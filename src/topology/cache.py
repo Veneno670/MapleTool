@@ -1,4 +1,4 @@
-"""拓扑缓存：data/maps/<id>/topology.json。签名 = map.json 内容 + physics/topology 配置，任一变化即重建。"""
+"""拓扑缓存：data/maps/<id>/topology.json。签名 = map.json + 构图代码 + physics/topology 配置，任一变化即重建。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ CACHE_VERSION = 1
 def signature(map_json: Path, phys: Physics, params: BuildParams) -> str:
     h = hashlib.sha256()
     h.update(Path(map_json).read_bytes())
+    for module in ("builder.py", "model.py"):  # 构图代码变化也要重建
+        h.update((Path(__file__).parent / module).read_bytes())
     h.update(json.dumps([CACHE_VERSION, asdict(phys), asdict(params)], sort_keys=True).encode())
     return h.hexdigest()
 
