@@ -284,13 +284,24 @@ class MotionController:
         return edge.source, "多次斜跳仍未抓住绳梯"
 
     def _climb_down(self, edge: Edge, rope):
+        """对准后按↓抓绳下爬。小地图精度 ±8、最小点按位移 ≈10~16px（F25），
+        所以按「原位 → 右一步 → 左一步 → 右两步 → 左两步」逐次试抓。"""
         if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance):
             return None, "无法对准绳梯"
-        self.driver.key_down("down")
-        t0 = self.clock()
-        while self.clock() - t0 < 1.0:
-            if self._pose().rope_id == rope.id:
-                return self._hold_until_platform("down", rope, edge.target), ""
-            self._tick()
-        self._release("down")
-        return edge.source, "没有抓到绳梯"
+        pos = 0
+        for target in (0, 1, -1, 2, -2):        # 以「点按步」为单位的试抓位置
+            while pos != target:
+                step = 1 if target > pos else -1
+                self._tap("right" if step > 0 else "left", self.p.pulse_on_ms / 1000)
+                self.sleep(self.p.settle_ms / 1000)
+                pos += step
+            if self._pose().platform_id != edge.source:
+                return self._pose().platform_id, "试抓时离开了平台"
+            self.driver.key_down("down")
+            t0 = self.clock()
+            while self.clock() - t0 < 0.35:
+                if self._pose().rope_id == rope.id:
+                    return self._hold_until_platform("down", rope, edge.target), ""
+                self._tick()
+            self._release("down")
+        return edge.source, "多次对准仍未抓住绳梯"

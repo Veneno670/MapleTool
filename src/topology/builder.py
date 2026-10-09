@@ -43,6 +43,7 @@ class BuildParams:
     edge_margin: float
     min_drop: float
     min_trigger_width: float
+    max_down_jump_drop: float
     sim_dt: float
     max_air_time: float
     cost_jump: float
@@ -171,14 +172,12 @@ class _Builder:
                 if pl.forbid_fall_down_at(x):
                     continue
                 sy = pl.surface_y_at(x)
-                # 绳梯顶端附近按↓会抓绳下爬而不是下跳
-                if any(abs(r.x - x) <= self.phys.rope_reach and abs(r.y1 - sy) <= 30
-                       for r in self.g.ropes):
-                    continue
                 below = self.g.platform_below(x, sy + self.p.min_drop, exclude=pl.id)
                 if below is None:
                     continue
                 drop = below.surface_y_at(x) - sy
+                if drop > self.p.max_down_jump_drop:   # 落差过大下跳会失效（用户确认，F25）
+                    continue
                 samples.append((x, below.id, x, self._fall_time(drop)))
             for grp in self._group(samples, self.p.sample_step):
                 if grp["hi"] - grp["lo"] < self.p.min_trigger_width:

@@ -65,6 +65,7 @@ topology:
   edge_margin: 10              # 下跳触发区距平台端点的安全距离
   min_drop: 10                 # 下跳最小落差
   min_trigger_width: 10        # 可触发区间最小宽度
+  max_down_jump_drop: 600      # 下跳最大落差：超过则下跳失效（实测 390 成功，上限待测，F25）
   sim_dt: 0.008333             # 模拟步长（1/120 s）
   max_air_time: 3.0
   cost_jump: 0.15              # 动作额外耗时（秒）
