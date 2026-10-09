@@ -38,6 +38,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
+    sub.add_parser("pose")
     f = sub.add_parser("frame")
     f.add_argument("out")
     f.add_argument("--roi")
@@ -51,6 +52,8 @@ def main(argv=None) -> int:
 
     if args.cmd == "status":
         code, body, _ = call("GET", "/status")
+    elif args.cmd == "pose":
+        code, body, _ = call("GET", "/pose")
     elif args.cmd == "frame":
         code, body, ctype = call("GET", "/frame" + (f"?roi={args.roi}" if args.roi else ""))
         if code == 200:

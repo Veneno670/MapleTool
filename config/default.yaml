@@ -68,3 +68,35 @@ topology:
   cost_down_jump: 0.35
   cost_walk_off: 0.10
   cost_climb: 0.8
+
+bot:
+  map_id: "103010000"          # 当前地图（V1 手动指定；后续用小地图地图名 OCR / canvas 匹配识别）
+
+minimap:
+  search_w: 480                # 左上角搜索区
+  search_h: 360
+  white_min: 250               # 画布白边框阈值
+  min_canvas: 40               # 画布最小边长
+  match_threshold: 0.6         # canvas 对齐最低分（实测正常 ≈0.975）
+  offset_hold_s: 2.0           # 对齐失败时沿用上次偏移的最长时间
+  dot_hsv_lo: [18, 80, 150]    # 自身黄点 HSV（OpenCV 量纲）
+  dot_hsv_hi: [35, 255, 255]
+  dot_area: [8, 60]            # 实测面积 24
+  dot_max_side: 12
+  background_bgr: [60, 60, 60] # canvas 透明处游戏绘制的深灰底
+
+localization:
+  dot_feet_offset: 43          # 黄点中心到脚底的世界距离（实测 P14：653 → 696）
+  platform_tolerance: 20       # 平台吸附容差（小地图纵向量化 ≈16）
+  rope_tolerance: 12
+
+kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
+  v_max: 0                     # 0 = 使用 physics.walk_speed
+  push_accel: 1500
+  drag_accel: 900
+  process_accel_noise: 520
+  measurement_noise_floor: 4
+  max_dt: 0.25
+  reanchor_min: 60
+  reanchor_steps: 2.25
+  stationary_s: 0.15

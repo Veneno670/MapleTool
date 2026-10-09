@@ -1,0 +1,116 @@
+"""帧 → 世界位姿：小地图 canvas 坐标 → 世界坐标 → 水平 Kalman → 平台 / 梯绳吸附。"""
+
+from __future__ import annotations
+
+import json
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from src.minimap.tracker import MinimapParams, MinimapResult, MinimapTracker
+from src.topology.model import TopologyGraph
+from src.world.filter import InputAwareHorizontalKalman, KalmanParams
+
+
+@dataclass(frozen=True)
+class MapGeometry:
+    center_x: float
+    center_y: float
+    width: float
+    height: float
+    canvas_w: int
+    canvas_h: int
+
+    @classmethod
+    def from_map_json(cls, doc: dict) -> MapGeometry:
+        mm = doc["miniMap"]
+        cw, ch = mm["canvas_size"]
+        return cls(mm["centerX"], mm["centerY"], mm["width"], mm["height"], cw, ch)
+
+    @property
+    def step(self) -> tuple[float, float]:
+        return (self.width / self.canvas_w, self.height / self.canvas_h)
+
+    def canvas_to_world(self, cx: float, cy: float) -> tuple[float, float]:
+        sx, sy = self.step
+        return (cx * sx - self.center_x, cy * sy - self.center_y)
+
+
+@dataclass(frozen=True)
+class Pose:
+    ok: bool
+    reason: str
+    t: float
+    raw_x: float | None = None       # 黄点中心的原始世界坐标
+    raw_y: float | None = None
+    x: float | None = None           # Kalman 后的连续 X
+    feet_y: float | None = None      # 脚底（站立在平台上时为平台表面）
+    platform_id: int | None = None
+    rope_id: int | None = None
+    minimap: MinimapResult | None = None
+
+    def brief(self) -> dict:
+        m = self.minimap
+        return {
+            "ok": self.ok, "reason": self.reason,
+            "raw": None if self.raw_x is None else [round(self.raw_x, 1), round(self.raw_y, 1)],
+            "x": None if self.x is None else round(self.x, 1),
+            "feet_y": None if self.feet_y is None else round(self.feet_y, 1),
+            "platform": self.platform_id, "rope": self.rope_id,
+            "minimap": None if m is None else {
+                "inner_box": m.inner_box, "offset": m.offset, "score": round(m.match_score, 3),
+                "held": m.offset_from_hold, "dot": m.dot_local, "area": m.dot_area,
+                "other_yellow": len(m.candidates)},
+        }
+
+
+class Localizer:
+    def __init__(self, map_dir: Path, graph: TopologyGraph, cfg: dict):
+        doc = json.loads((Path(map_dir) / "map.json").read_text(encoding="utf-8"))
+        self.geo = MapGeometry.from_map_json(doc)
+        self.graph = graph
+        lcfg = cfg["localization"]
+        self.tracker = MinimapTracker(Path(map_dir) / "minimap.png",
+                                      MinimapParams.from_cfg(cfg["minimap"]))
+        self.dot_feet_offset = float(lcfg["dot_feet_offset"])
+        self.platform_tolerance = float(lcfg["platform_tolerance"])
+        self.rope_tolerance = float(lcfg["rope_tolerance"])
+        self.kalman = InputAwareHorizontalKalman(
+            KalmanParams.from_cfg(cfg["kalman"], float(cfg["physics"]["walk_speed"])),
+            self.geo.step[0])
+        self._lock = threading.Lock()
+        self.latest: Pose | None = None
+
+    def on_key(self, key: str, down: bool, t: float, active: set[str] | None = None) -> None:
+        """InputDriver 监听回调：左右键决定 Kalman 控制方向。"""
+        if key not in ("left", "right"):
+            return
+        held = set(active or ())
+        direction = (1 if "right" in held else 0) - (1 if "left" in held else 0)
+        with self._lock:
+            self.kalman.set_direction(direction, t)
+
+    def update(self, frame: np.ndarray, t: float) -> Pose:
+        mres = self.tracker.update(frame, t)
+        if not mres.ok:
+            pose = Pose(False, mres.reason, t, minimap=mres)
+        else:
+            raw_x, raw_y = self.geo.canvas_to_world(*mres.dot_canvas)
+            with self._lock:
+                x = self.kalman.correct(raw_x, t)
+            feet = raw_y + self.dot_feet_offset
+            platform = self.graph.locate(x, feet, self.platform_tolerance)
+            rope = None
+            if platform is not None:
+                feet = platform.surface_y_at(x)
+            else:
+                for r in self.graph.ropes:
+                    if abs(r.x - raw_x) <= self.rope_tolerance and r.y1 - 20 <= raw_y <= r.y2 + 20:
+                        rope, x = r, float(r.x)
+                        break
+            pose = Pose(True, "", t, raw_x, raw_y, x, feet,
+                        platform.id if platform else None, rope.id if rope else None, mres)
+        self.latest = pose
+        return pose

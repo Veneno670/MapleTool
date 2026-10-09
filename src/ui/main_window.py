@@ -57,7 +57,8 @@ class MainWindow(QMainWindow):
         grid = QGridLayout(status_box)
         rows = [("admin", "管理员权限"), ("window", "游戏窗口"), ("client", "Client Area"),
                 ("dpi", "DPI"), ("foreground", "游戏前台"), ("capture", "捕获"),
-                ("keys", "按下的键"), ("facing", "朝向"), ("storage", "运行文件")]
+                ("keys", "按下的键"), ("facing", "朝向"), ("pose", "世界坐标"),
+                ("platform", "平台 / 绳"), ("minimap", "小地图对齐"), ("storage", "运行文件")]
         for i, (key, title) in enumerate(rows):
             grid.addWidget(QLabel(title), i, 0)
             label = QLabel("-")
@@ -137,6 +138,18 @@ class MainWindow(QMainWindow):
         self._set("keys", ", ".join(s["input"]["active"]) or "无")
         self._set("facing", s["input"]["facing"])
         self._set("storage", f"{s['storage_mb']} MB")
+        p = s["pose"]
+        if p.get("ok"):
+            self._set("pose", f"x={p['x']}  脚底y={p['feet_y']}  (原始 {p['raw'][0]}, {p['raw'][1]})", OK)
+            where = f"P{p['platform']}" if p["platform"] else (f"绳 R{p['rope']}" if p["rope"] else "空中")
+            self._set("platform", where, OK if p["platform"] or p["rope"] else WARN)
+            m = p["minimap"]
+            self._set("minimap", f"分数 {m['score']}  偏移 {m['offset']}{'（沿用）' if m['held'] else ''}"
+                      f"  视觉 {s['vision_fps']} FPS")
+        else:
+            self._set("pose", p.get("reason", "-"), BAD)
+            self._set("platform", "-")
+            self._set("minimap", f"视觉 {s['vision_fps']} FPS")
         if self.allow_box.isChecked() != s["allowed"]:
             self.allow_box.blockSignals(True)
             self.allow_box.setChecked(s["allowed"])
@@ -146,7 +159,16 @@ class MainWindow(QMainWindow):
         pkt = self.core.capture.get_frame()
         if pkt is None:
             return
-        rgb = cv2.cvtColor(pkt.image, cv2.COLOR_BGR2RGB)
+        img = pkt.image
+        latest = self.core.localizer.latest if self.core.localizer else None
+        if latest and latest.minimap and latest.minimap.inner_box:
+            img = img.copy()
+            x, y, w, h = latest.minimap.inner_box
+            cv2.rectangle(img, (x - 1, y - 1), (x + w, y + h), (0, 200, 255), 1)
+            if latest.minimap.dot_local:
+                dx, dy = latest.minimap.dot_local
+                cv2.circle(img, (int(x + dx), int(y + dy)), 6, (0, 0, 255), 1)
+        rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         h, w = rgb.shape[:2]
         qimg = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888)
         self.preview.setPixmap(QPixmap.fromImage(qimg).scaled(

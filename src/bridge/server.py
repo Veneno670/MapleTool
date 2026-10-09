@@ -1,6 +1,7 @@
 """本地桥接 API（D14）：仅监听 127.0.0.1，需令牌；只提供白名单操作，不执行任何外部代码。
 
 GET  /status                       状态 JSON
+GET  /pose                         定位结果（世界坐标、平台、小地图对齐信息）
 GET  /frame[?roi=x,y,w,h]          Client Area PNG
 POST /screenshot {"roi": [...]}    存到 .runtime/shots，返回路径
 POST /actions    {"steps": [...]}  执行动作序列（需在控制台勾选「允许控制」）
@@ -72,6 +73,8 @@ def make_handler(core, token: str):
             try:
                 if method == "GET" and url.path == "/status":
                     self._json(200, core.status())
+                elif method == "GET" and url.path == "/pose":
+                    self._json(200, core.pose())
                 elif method == "GET" and url.path == "/frame":
                     pkt = core.capture.get_frame()
                     if pkt is None:

@@ -1,0 +1,75 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from src.common.config import ROOT, load_config
+from src.minimap.tracker import MinimapParams, find_canvas_boxes
+from src.topology.builder import BuildParams, Physics
+from src.topology.cache import load_or_build
+from src.world.filter import InputAwareHorizontalKalman, KalmanParams
+from src.world.localizer import Localizer
+
+FIX = Path(__file__).parent / "fixtures"
+MAP_DIR = ROOT / "data" / "maps" / "103010000"
+
+
+def read(name):
+    return cv2.imdecode(np.fromfile(str(FIX / name), np.uint8), cv2.IMREAD_COLOR)
+
+
+@pytest.fixture(scope="module")
+def localizer():
+    cfg = load_config()
+    graph = load_or_build(MAP_DIR, Physics.from_cfg(cfg["physics"]),
+                          BuildParams.from_cfg(cfg["topology"]))
+    return Localizer(MAP_DIR, graph, cfg)
+
+
+def test_canvas_box_found_in_real_frame():
+    p = MinimapParams.from_cfg(load_config()["minimap"])
+    assert (6, 72, 210, 129) in find_canvas_boxes(read("minimap_stand.png"), p)
+
+
+def test_canvas_box_synthetic():
+    p = MinimapParams.from_cfg(load_config()["minimap"])
+    img = np.full((300, 400, 3), 40, np.uint8)
+    cv2.rectangle(img, (20, 50), (220, 160), (255, 255, 255), 1)
+    img[51:160, 21:220] = (90, 60, 30)
+    assert (21, 51, 199, 109) in find_canvas_boxes(img, p)
+
+
+def test_standing_pose(localizer):
+    pose = localizer.update(read("minimap_stand.png"), 1.0)
+    m = pose.minimap
+    assert pose.ok and m.offset == (81, 0) and m.match_score > 0.9
+    assert m.dot_local == pytest.approx((137.5, 42.5), abs=0.6)
+    assert m.candidates == []                 # 涂鸦黄色被 canvas 掩码排除（F2）
+    assert pose.platform_id == 14 and pose.feet_y == pytest.approx(696, abs=0.5)
+
+
+def test_jump_pose_is_airborne(localizer):
+    pose = localizer.update(read("minimap_jump.png"), 2.0)
+    assert pose.ok and pose.platform_id is None and pose.rope_id is None
+    assert pose.raw_y < 653 - 40
+
+
+def kalman():
+    cfg = load_config()
+    return InputAwareHorizontalKalman(KalmanParams.from_cfg(cfg["kalman"], 125), 16.0)
+
+
+def test_kalman_moves_continuously_with_input():
+    k = kalman()
+    k.correct(0.0, 0.0)
+    k.set_direction(1, 0.0)
+    xs = [k.correct(0.0 if t < 0.2 else 16.0, t) for t in np.arange(0.033, 0.4, 0.033)]
+    assert all(b >= a for a, b in zip(xs, xs[1:]))      # 单调前进
+    assert -8 <= xs[0] <= 8 and 8 <= xs[-1] <= 24       # 始终在量化区间内
+
+
+def test_kalman_reanchors_on_jump_in_position():
+    k = kalman()
+    k.correct(0.0, 0.0)
+    assert k.correct(500.0, 0.1) == 500.0

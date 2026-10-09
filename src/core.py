@@ -12,11 +12,14 @@ from pathlib import Path
 from src.bridge.actions import Limits, SequenceExecutor
 from src.bridge.recorder import ExperimentRecorder, save_png
 from src.capture.capture import CaptureManager
-from src.common.config import runtime_dir
+from src.common.config import ROOT, runtime_dir
 from src.common.storage import StorageManager
 from src.input.input_driver import FocusGuard, InputDriver, SendInputBackend
+from src.topology.builder import BuildParams, Physics
+from src.topology.cache import load_or_build
 from src.window import win32
 from src.window.window_manager import WindowManager
+from src.world.localizer import Localizer
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +46,19 @@ class ConsoleCore:
         self.guard = FocusGuard(self.driver, self._game_foreground,
                                 cfg["input"]["focus_poll_ms"] / 1000.0)
         self._sinks: list[EventSink] = []
+        self.localizer: Localizer | None = None
+        self.map_error = ""
+        try:
+            map_dir = ROOT / "data" / "maps" / str(cfg["bot"]["map_id"])
+            graph = load_or_build(map_dir, Physics.from_cfg(cfg["physics"]),
+                                  BuildParams.from_cfg(cfg["topology"]))
+            self.localizer = Localizer(map_dir, graph, cfg)
+            self.driver.add_listener(
+                lambda k, d, t: self.localizer.on_key(k, d, t, set(self.driver.active)))
+        except (OSError, KeyError, ValueError) as exc:
+            self.map_error = f"地图数据加载失败: {exc}"
+            log.error(self.map_error)
+        self.vision = VisionLoop(self, float(cfg.get("vision", {}).get("fps", 30)))
 
     # ---- 状态 ----
     def _game_foreground(self) -> bool:
@@ -86,7 +102,15 @@ class ConsoleCore:
             "input": {"active": sorted(self.driver.active), "facing": self.driver.facing,
                       "keys": self.driver.keymap},
             "storage_mb": round(self.storage.usage_bytes() / 2**20, 1),
+            "vision_fps": round(self.vision.fps, 1),
+            "pose": self.pose(),
         }
+
+    def pose(self) -> dict:
+        if self.localizer is None:
+            return {"ok": False, "reason": self.map_error}
+        latest = self.localizer.latest
+        return latest.brief() if latest else {"ok": False, "reason": "尚无定位结果"}
 
     # ---- 事件 ----
     def add_sink(self, sink: EventSink) -> None:
@@ -127,6 +151,7 @@ class ConsoleCore:
 
     def start(self) -> None:
         self.guard.start()
+        self.vision.start()
         self.windows.find()
         log.info("core started, admin=%s", win32.is_admin())
 
@@ -134,5 +159,38 @@ class ConsoleCore:
         self.executor.cancel.set()
         self.driver.release_all()
         self.guard.stop()
+        self.vision.stop()
         self.capture.stop()
         time.sleep(0.05)
+
+
+class VisionLoop(threading.Thread):
+    """视觉主线程（D10：30 FPS）：取最新帧 → 小地图定位。结果放在 localizer.latest 供各处读取。"""
+
+    def __init__(self, core: ConsoleCore, fps: float):
+        super().__init__(daemon=True, name="VisionLoop")
+        self.core = core
+        self.period = 1.0 / fps
+        self._stop = threading.Event()
+        self.fps = 0.0
+
+    def run(self) -> None:
+        last_id, count, t0 = -1, 0, time.perf_counter()
+        while not self._stop.is_set():
+            t_next = time.perf_counter() + self.period
+            loc = self.core.localizer
+            pkt = self.core.capture.get_frame() if loc else None
+            if pkt is not None and pkt.frame_id != last_id:
+                last_id = pkt.frame_id
+                try:
+                    loc.update(pkt.image, pkt.timestamp)
+                except Exception:
+                    log.exception("localization failed")
+                count += 1
+            now = time.perf_counter()
+            if now - t0 >= 1.0:
+                self.fps, count, t0 = count / (now - t0), 0, now
+            self._stop.wait(max(0.0, t_next - time.perf_counter()))
+
+    def stop(self) -> None:
+        self._stop.set()
