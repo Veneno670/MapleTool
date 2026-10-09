@@ -57,7 +57,7 @@ physics:                       # 原版基础值 × 角色面板百分比（M3 �
   terminal_fall: 670           # px/s
   air_speed_factor: 1.0        # 助跑跳空中水平速度 / 走速
   walk_off_speed_factor: 1.0   # 走出平台时保持的水平速度比例
-  climb_speed: 100             # px/s 梯绳攀爬速度（待实测）
+  climb_speed: 100             # px/s 梯绳攀爬速度（M3 实测 100.7，F24）
   rope_reach: 30               # 站立按↑能抓到绳底的最大间隙
 
 topology:
@@ -110,12 +110,16 @@ motion:                        # MotionController（M3 实测：滑行 ≈16px�
   loop_hz: 60
   walk_tolerance: 10           # 走位到达容差（世界 px）
   brake_distance: 24           # 剩余距离小于此值改为点按
-  pulse_on_ms: 40
+  pulse_on_ms: 90               # 起步响应 ≈100ms，太短的点按不产生位移（F23）
   pulse_off_ms: 70
   settle_ms: 150
   edge_margin: 20              # 走位目标距平台端点的最小距离（防跌落）
   pre_run_ms: 120              # 跳跃前先按方向键的助跑时长
   rope_align_tolerance: 6
   climb_timeout: 8.0
+  rope_approach: 60            # 斜跳抓绳：助跑起点距绳 x（F24）
+  rope_run_ms: 250             # 起跳前助跑时长（达到满速）
+  rope_cross_ms: 500           # 起跳后继续按方向的时长（穿过绳 x）
+  climb_attempts: 3
   land_timeout: 2.5
   pose_timeout: 0.5            # 超过该时间无有效定位即中止

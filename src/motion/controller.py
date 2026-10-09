@@ -31,6 +31,10 @@ class MotionParams:
     rope_align_tolerance: float
     climb_timeout: float
     land_timeout: float
+    rope_approach: float
+    rope_run_ms: float
+    rope_cross_ms: float
+    climb_attempts: float
     pose_timeout: float
 
     @classmethod
@@ -52,12 +56,14 @@ class EdgeResult:
 class MotionController:
     def __init__(self, driver: InputDriver, get_pose: Callable, graph: TopologyGraph,
                  walk_speed: float, params: MotionParams, cancel,
+                 climb_speed: float = 100.0,
                  clock: Callable[[], float] = time.perf_counter,
                  sleep: Callable[[float], None] = time.sleep):
         self.driver = driver
         self.get_pose = get_pose
         self.graph = graph
         self.walk_speed = walk_speed
+        self.climb_speed = climb_speed
         self.p = params
         self.cancel = cancel
         self.clock = clock
@@ -223,24 +229,68 @@ class MotionController:
 
     def _climb(self, edge: Edge):
         rope = next(r for r in self.graph.ropes if r.id == edge.rope_id)
-        up = edge.action == "climb_up"
-        if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance):
-            return None, "无法对准绳梯"
-        key = "up" if up else "down"
-        self.driver.key_down(key)
-        if up and "jump" in edge.note:      # 绳底离地较高：跳起抓绳
-            self._tap("jump", 0.08)
-        t0, grabbed = self.clock(), False
-        while self.clock() - t0 < self.p.climb_timeout:
+        if edge.action == "climb_up":
+            return self._climb_up(edge, rope)
+        return self._climb_down(edge, rope)
+
+    def _hold_until_platform(self, key: str, rope, target: int):
+        """已在绳上：按住方向直到站上平台（顶端自动出绳 / 底端落地）。"""
+        length = abs(rope.y2 - rope.y1)
+        t0 = self.clock()
+        while self.clock() - t0 < length / self.climb_speed + self.p.climb_timeout:
             pose = self._pose()
-            if pose.rope_id == rope.id:
-                grabbed = True
-            elif grabbed and pose.platform_id is not None:
-                break                       # 已离开绳子站上平台
-            elif not grabbed and self.clock() - t0 > 1.0:
-                return pose.platform_id, "没有抓到绳梯"
+            if pose.rope_id is None and pose.platform_id is not None:
+                break
             self._tick()
         self._release(key)
-        if not grabbed:
-            return None, "没有抓到绳梯"
-        return self.wait_landing(timeout=1.5), ""
+        return self.wait_landing(timeout=1.5)
+
+    def _on_rope_steady(self, rope, duration: float) -> bool:
+        """持续 duration 秒都在该绳上（横跳路过的不会这么久停在绳 x）。"""
+        t0 = self.clock()
+        while self.clock() - t0 < duration:
+            if self._pose().rope_id != rope.id:
+                return False
+            self._tick()
+        return True
+
+    def _climb_up(self, edge: Edge, rope):
+        """F24：斜跳抓绳——助跑后按住↑+跳，抛物线穿过绳 x 时抓住。不依赖精确对准。"""
+        lo, hi = self._src_bounds(edge)
+        lo, hi = lo + self.p.edge_margin, hi - self.p.edge_margin
+        x = self._pose().x
+        first = -1 if x < rope.x else 1
+        sides = [s for s in (first, -first) if lo <= rope.x + s * self.p.rope_approach <= hi]
+        if not sides:
+            return None, "绳两侧都没有助跑空间"
+        for attempt in range(int(self.p.climb_attempts)):
+            side = sides[attempt % len(sides)]
+            start = rope.x + side * self.p.rope_approach
+            if not self.walk_to_x(start, tolerance=12, bounds=self._src_bounds(edge)):
+                continue
+            key = "left" if side > 0 else "right"
+            self.driver.key_down(key)
+            self.sleep(self.p.rope_run_ms / 1000)
+            self.driver.key_down("up")
+            self._tap("jump", 0.08)
+            self.sleep(self.p.rope_cross_ms / 1000)
+            self._release(key)
+            if self._on_rope_steady(rope, 0.3):
+                return self._hold_until_platform("up", rope, edge.target), ""
+            self._release("up")
+            landed = self.wait_landing()
+            if landed != edge.source:
+                return landed, "抓绳失败并落到其他平台"
+        return edge.source, "多次斜跳仍未抓住绳梯"
+
+    def _climb_down(self, edge: Edge, rope):
+        if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance):
+            return None, "无法对准绳梯"
+        self.driver.key_down("down")
+        t0 = self.clock()
+        while self.clock() - t0 < 1.0:
+            if self._pose().rope_id == rope.id:
+                return self._hold_until_platform("down", rope, edge.target), ""
+            self._tick()
+        self._release("down")
+        return edge.source, "没有抓到绳梯"

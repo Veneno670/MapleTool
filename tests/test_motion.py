@@ -13,9 +13,10 @@ from tests.test_topology import DOC, PARAMS, PHYS
 
 KEYS = {k: k.upper() if k != "jump" else "ALT" for k in ("left", "right", "up", "down", "jump")}
 KEYS["attack"] = "A"
-MP = MotionParams(loop_hz=60, walk_tolerance=10, brake_distance=24, pulse_on_ms=40,
+MP = MotionParams(loop_hz=60, walk_tolerance=10, brake_distance=24, pulse_on_ms=90,
                   pulse_off_ms=70, settle_ms=150, edge_margin=20, pre_run_ms=120,
-                  rope_align_tolerance=6, climb_timeout=8, land_timeout=2.5, pose_timeout=0.5)
+                  rope_align_tolerance=6, climb_timeout=8, land_timeout=2.5, pose_timeout=0.5,
+                  rope_approach=60, rope_run_ms=250, rope_cross_ms=500, climb_attempts=3)
 
 
 class World:
@@ -53,12 +54,6 @@ class World:
                 self.rope, self.vx, self.vy = None, d * 135, -300
             return
         if self.platform is not None:
-            if "up" in k:
-                for r in self.g.ropes:
-                    if abs(r.x - self.x) <= 10 and r.y1 - 5 <= self.y <= r.y2 + 30:
-                        self.rope, self.platform, self.x = r, None, r.x
-                        self.y = min(self.y, r.y2)
-                        return
             if "down" in k:
                 for r in self.g.ropes:
                     if abs(r.x - self.x) <= 10 and abs(r.y1 - self.y) <= 30:
@@ -83,7 +78,12 @@ class World:
                 self.y = sy
             self.x = nx
             return
-        # 空中
+        # 空中：按住↑且穿过绳 x 附近（实机 F24：站立按↑抓不住，需斜跳/跳起）
+        if "up" in k:
+            for r in self.g.ropes:
+                if abs(r.x - self.x) <= 6 and r.y1 <= self.y <= r.y2 + 5:
+                    self.rope, self.x, self.vx, self.vy = r, r.x, 0.0, 0.0
+                    return
         if d:
             self.vx = d * 135
         self.vy = min(self.vy + 2000 * dt, 670)
