@@ -48,7 +48,7 @@ runtime:
   storage_limit_gb: 5          # 截图/实验/日志总上限，超出按时间删除最旧文件
 
 physics:                       # 初值（原版参数 + M0 实测吻合），M3 标定后更新
-  walk_speed: 125              # px/s（M0 屏幕实测 ≈139，待用小地图标定）
+  walk_speed: 135              # px/s = 125 × 移动速度 108%（M3 实测 135.7，F16）
   jump_vy0: -555               # px/s
   gravity: 2000                # px/s²
   terminal_fall: 670           # px/s

@@ -171,6 +171,10 @@ class _Builder:
                 if pl.forbid_fall_down_at(x):
                     continue
                 sy = pl.surface_y_at(x)
+                # 绳梯顶端附近按↓会抓绳下爬而不是下跳
+                if any(abs(r.x - x) <= self.phys.rope_reach and abs(r.y1 - sy) <= 30
+                       for r in self.g.ropes):
+                    continue
                 below = self.g.platform_below(x, sy + self.p.min_drop, exclude=pl.id)
                 if below is None:
                     continue
