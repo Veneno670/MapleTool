@@ -3,7 +3,8 @@
 本客户端（盛趣 Unity 怀旧服）实测：
 - 画布四周是纯白边框线（≥250），位于左上角面板「小地图」标题栏、地图名栏之下；
 - 屏幕画布与 Bundle 导出的 miniMap canvas 为 1:1；canvas 透明处游戏画深灰底（≈60）；
-- 地图原画里有黄色涂鸦等，所以黄点 = 屏幕黄色 − 对齐后 canvas 自带的黄色（F2）。
+- 地图原画里有黄色涂鸦等：黄点 = 屏幕黄色 ∩ 与对齐后 canvas 颜色明显不同的像素（F2/F12）。
+  不能直接剔除 canvas 的黄色区域，否则黄点压在黄色涂鸦上时会被整个抹掉。
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ class MinimapParams:
     dot_area: tuple[int, int]
     dot_max_side: int
     background_bgr: tuple[int, int, int]
+    overlay_diff: int
 
     @classmethod
     def from_cfg(cls, c: dict) -> MinimapParams:
@@ -41,6 +43,7 @@ class MinimapParams:
             dot_hsv_lo=tuple(c["dot_hsv_lo"]), dot_hsv_hi=tuple(c["dot_hsv_hi"]),
             dot_area=tuple(c["dot_area"]), dot_max_side=int(c["dot_max_side"]),
             background_bgr=tuple(c["background_bgr"]),
+            overlay_diff=int(c["overlay_diff"]),
         )
 
 
@@ -118,9 +121,6 @@ class MinimapTracker:
         else:
             self.canvas = raw
         self.p = params
-        hsv = cv2.cvtColor(self.canvas, cv2.COLOR_BGR2HSV)
-        art_yellow = cv2.inRange(hsv, params.dot_hsv_lo, params.dot_hsv_hi)
-        self.art_yellow = cv2.dilate(art_yellow, np.ones((3, 3), np.uint8))
         self.canvas_size = (self.canvas.shape[1], self.canvas.shape[0])
         self.box: Box | None = None
         self._last_offset: tuple[int, int] | None = None
@@ -128,32 +128,33 @@ class MinimapTracker:
         self._last_dot: tuple[float, float] | None = None
 
     # ---- 对齐 ----
-    def _padded(self, w: int, h: int) -> tuple[np.ndarray, np.ndarray, int, int]:
+    def _padded(self, w: int, h: int) -> tuple[np.ndarray, int, int]:
         cw, ch = self.canvas_size
         px, py = max(0, w - cw), max(0, h - ch)
-        bg = self.p.background_bgr
-        img = cv2.copyMakeBorder(self.canvas, py, py, px, px, cv2.BORDER_CONSTANT, value=bg)
-        yel = cv2.copyMakeBorder(self.art_yellow, py, py, px, px, cv2.BORDER_CONSTANT, value=0)
-        return img, yel, px, py
+        img = cv2.copyMakeBorder(self.canvas, py, py, px, px, cv2.BORDER_CONSTANT,
+                                 value=self.p.background_bgr)
+        return img, px, py
 
     def align(self, crop: np.ndarray) -> tuple[tuple[int, int], float, np.ndarray]:
+        """返回 (偏移, 分数, 与 crop 同尺寸的对齐 canvas 窗口)。"""
         h, w = crop.shape[:2]
-        img, yel, px, py = self._padded(w, h)
+        img, px, py = self._padded(w, h)
         res = cv2.matchTemplate(img, crop, cv2.TM_CCOEFF_NORMED)
         _, score, _, (lx, ly) = cv2.minMaxLoc(res)
-        return (lx - px, ly - py), float(score), yel[ly:ly + h, lx:lx + w]
+        return (lx - px, ly - py), float(score), img[ly:ly + h, lx:lx + w]
 
-    def _art_mask(self, offset: tuple[int, int], w: int, h: int) -> np.ndarray:
-        img, yel, px, py = self._padded(w, h)
+    def _window(self, offset: tuple[int, int], w: int, h: int) -> np.ndarray:
+        img, px, py = self._padded(w, h)
         ox, oy = offset[0] + px, offset[1] + py
-        return yel[oy:oy + h, ox:ox + w]
+        return img[oy:oy + h, ox:ox + w]
 
     # ---- 黄点 ----
-    def find_dot(self, crop: np.ndarray, art_mask: np.ndarray | None):
+    def find_dot(self, crop: np.ndarray, background: np.ndarray | None):
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
         mask = cv2.inRange(hsv, self.p.dot_hsv_lo, self.p.dot_hsv_hi)
-        if art_mask is not None and art_mask.shape == mask.shape:
-            mask[art_mask > 0] = 0
+        if background is not None and background.shape == crop.shape:
+            diff = cv2.absdiff(crop, background).max(axis=2)
+            mask[diff < self.p.overlay_diff] = 0   # 与原画一致的像素不是叠加标记
         n, lab, st, cen = cv2.connectedComponentsWithStats(mask)
         lo, hi = self.p.dot_area
         cands = []
@@ -187,24 +188,24 @@ class MinimapTracker:
             crop = frame[y:y + h, x:x + w]
             if crop.shape[:2] != (h, w) or w < 8 or h < 8:
                 continue
-            offset, score, art = self.align(crop)
+            offset, score, bg = self.align(crop)
             if best is None or score > best[1]:
-                best = (box, score, offset, art, crop)
+                best = (box, score, offset, bg, crop)
         if best is None:
             return MinimapResult(False, "未找到小地图画布", timestamp=now)
-        box, score, offset, art, crop = best
+        box, score, offset, bg, crop = best
         held = False
         if score < self.p.match_threshold:
             if self._last_offset and self.box == box and now - self._last_offset_t <= self.p.offset_hold_s:
                 offset, held = self._last_offset, True
-                art = self._art_mask(offset, box[2], box[3])
+                bg = self._window(offset, box[2], box[3])
             else:
                 return MinimapResult(False, f"canvas 对齐分数过低 {score:.2f}", inner_box=box,
                                      match_score=score, timestamp=now)
         else:
             self.box = box
             self._last_offset, self._last_offset_t = offset, now
-        cands = self.find_dot(crop, art)
+        cands = self.find_dot(crop, bg)
         if not cands:
             return MinimapResult(False, "未找到自身黄点", inner_box=box, offset=offset,
                                  match_score=score, offset_from_hold=held, timestamp=now)

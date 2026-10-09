@@ -77,6 +77,8 @@ class Localizer:
         self.dot_feet_offset = float(lcfg["dot_feet_offset"])
         self.platform_tolerance = float(lcfg["platform_tolerance"])
         self.rope_tolerance = float(lcfg["rope_tolerance"])
+        self.sticky_tolerance = float(lcfg["sticky_tolerance"])
+        self._last_platform = None
         self.kalman = InputAwareHorizontalKalman(
             KalmanParams.from_cfg(cfg["kalman"], float(cfg["physics"]["walk_speed"])),
             self.geo.step[0])
@@ -102,6 +104,13 @@ class Localizer:
                 x = self.kalman.correct(raw_x, t)
             feet = raw_y + self.dot_feet_offset
             platform = self.graph.locate(x, feet, self.platform_tolerance)
+            last = self._last_platform
+            if platform is None and last is not None:
+                # 粘滞：上一帧所在平台在容差内则保持（斜坡上纵向量化抖动，F13）
+                sy = last.surface_y_at(x)
+                if sy is not None and abs(sy - feet) <= self.sticky_tolerance:
+                    platform = last
+            self._last_platform = platform
             rope = None
             if platform is not None:
                 feet = platform.surface_y_at(x)

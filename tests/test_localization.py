@@ -80,3 +80,11 @@ def test_on_rope_r9_near_top(localizer):
     pose = localizer.update(read("minimap_rope_r9.png"), 3.0)
     assert pose.ok and pose.minimap.offset == (0, 0)
     assert pose.platform_id is None and pose.rope_id == 9 and pose.x == -1297
+
+
+@pytest.mark.parametrize("name", ["shot1.png", "shot2.png"])
+def test_dot_over_yellow_graffiti_on_slope(localizer, name):
+    """F12/F13：黄点压在「Hoop」黄色涂鸦上（用户截图），且位于地面斜坡。"""
+    pose = localizer.update(read(name), 4.0)
+    assert pose.ok and pose.minimap.dot_area >= 20
+    assert pose.platform_id == 50

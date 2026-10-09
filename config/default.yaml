@@ -84,10 +84,12 @@ minimap:
   dot_area: [8, 60]            # 实测面积 24
   dot_max_side: 12
   background_bgr: [60, 60, 60] # canvas 透明处游戏绘制的深灰底
+  overlay_diff: 35             # 与对齐 canvas 的最大通道差 ≥ 此值才算叠加标记（黄点）
 
 localization:
-  dot_feet_offset: 43          # 黄点中心到脚底的世界距离（实测 P14：653 → 696）
+  dot_feet_offset: 48          # 黄点中心到脚底的世界距离（854 个平地样本中位数，F13）
   platform_tolerance: 20       # 平台吸附容差（小地图纵向量化 ≈16）
+  sticky_tolerance: 32         # 已在某平台上时，保持该平台的容差
   rope_tolerance: 20           # 须大于小地图量化步长 16（F10）
 
 kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
