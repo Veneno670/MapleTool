@@ -95,7 +95,7 @@ world_y = pose.feet_y + (sy - feet_sy) * k
 
 1. 用 `tools/bundle_parser/extract_mob.py` 导出 5 种怪：
    ```
-   python -m tools.bundle_parser.extract_mob --source "E:\冒险岛online\mxdclassic\Maplestory_Classic_Data\StreamingAssets\aa\w" --output tools/output/mobs --mob-id 0130100 --map-id 103010000
+   .venv/Scripts/python.exe -m tools.bundle_parser.extract_mob --source "E:/冒险岛online/mxdclassic/Maplestory_Classic_Data/StreamingAssets/aa/w" --output tools/output/mobs --mob-id <ID> --map-id 103010000
    ```
    （已验证可用，见 §2.1。）
 2. 新增 `scripts/build_mob_templates.py`：把导出的帧转成 `data/templates/mobs/<mob_id>/<action>_<frame>.png`（RGBA）+ `meta.json`（origin、尺寸、动作）。保留 stand / move / hit1 等动作；die1 等死亡动作单独标记，**不能**作为「新鲜命中」。
