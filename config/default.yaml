@@ -102,3 +102,17 @@ kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
   reanchor_min: 60
   reanchor_steps: 2.25
   stationary_s: 0.15
+
+motion:                        # MotionController（M3 实测：滑行 ≈16px，起步 ≈100ms）
+  loop_hz: 60
+  walk_tolerance: 10           # 走位到达容差（世界 px）
+  brake_distance: 24           # 剩余距离小于此值改为点按
+  pulse_on_ms: 40
+  pulse_off_ms: 70
+  settle_ms: 150
+  edge_margin: 20              # 走位目标距平台端点的最小距离（防跌落）
+  pre_run_ms: 120              # 跳跃前先按方向键的助跑时长
+  rope_align_tolerance: 6
+  climb_timeout: 8.0
+  land_timeout: 2.5
+  pose_timeout: 0.5            # 超过该时间无有效定位即中止

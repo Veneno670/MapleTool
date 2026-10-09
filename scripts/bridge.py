@@ -47,6 +47,11 @@ def main(argv=None) -> int:
     a.add_argument("steps")
     e = sub.add_parser("experiment")
     e.add_argument("file")
+    n = sub.add_parser("navigate")
+    n.add_argument("platform", type=int)
+    n.add_argument("--x", type=float)
+    w = sub.add_parser("walk_to")
+    w.add_argument("x", type=float)
     sub.add_parser("stop")
     args = p.parse_args(argv)
 
@@ -67,6 +72,11 @@ def main(argv=None) -> int:
     elif args.cmd == "experiment":
         payload = json.loads(Path(args.file).read_text(encoding="utf-8"))
         code, body, _ = call("POST", "/experiment", payload, timeout=120.0)
+    elif args.cmd == "navigate":
+        code, body, _ = call("POST", "/navigate", {"platform": args.platform, "x": args.x},
+                             timeout=300.0)
+    elif args.cmd == "walk_to":
+        code, body, _ = call("POST", "/walk_to", {"x": args.x}, timeout=120.0)
     else:
         code, body, _ = call("POST", "/stop", {})
     text = body.decode("utf-8", "replace")

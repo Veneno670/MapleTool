@@ -15,6 +15,8 @@ from src.capture.capture import CaptureManager
 from src.common.config import ROOT, runtime_dir
 from src.common.storage import StorageManager
 from src.input.input_driver import FocusGuard, InputDriver, SendInputBackend
+from src.motion.controller import MotionController, MotionParams
+from src.motion.navigator import Navigator
 from src.topology.builder import BuildParams, Physics
 from src.topology.cache import load_or_build
 from src.window import win32
@@ -47,6 +49,8 @@ class ConsoleCore:
                                 cfg["input"]["focus_poll_ms"] / 1000.0)
         self._sinks: list[EventSink] = []
         self.localizer: Localizer | None = None
+        self.motion: MotionController | None = None
+        self.navigator: Navigator | None = None
         self.map_error = ""
         try:
             map_dir = ROOT / "data" / "maps" / str(cfg["bot"]["map_id"])
@@ -55,6 +59,11 @@ class ConsoleCore:
             self.localizer = Localizer(map_dir, graph, cfg)
             self.driver.add_listener(
                 lambda k, d, t: self.localizer.on_key(k, d, t, set(self.driver.active)))
+            self.motion = MotionController(
+                self.driver, lambda: self.localizer.latest, graph,
+                float(cfg["physics"]["walk_speed"]), MotionParams.from_cfg(cfg["motion"]),
+                self.executor.cancel)
+            self.navigator = Navigator(self.motion)
         except (OSError, KeyError, ValueError) as exc:
             self.map_error = f"地图数据加载失败: {exc}"
             log.error(self.map_error)
@@ -143,6 +152,29 @@ class ConsoleCore:
     def run_actions(self, steps) -> dict:
         result = self.executor.run(steps)
         return result
+
+    def _with_control(self, fn):
+        """导航/走位与动作序列共用同一把控制锁，互斥执行。"""
+        if self.navigator is None:
+            raise RuntimeError(self.map_error or "导航未初始化")
+        if not self.executor._busy.acquire(blocking=False):
+            from src.bridge.actions import ExecutorBusy
+            raise ExecutorBusy("已有动作在执行")
+        self.executor.cancel.clear()
+        try:
+            return fn()
+        finally:
+            self.driver.release_all()
+            self.executor._busy.release()
+
+    def navigate(self, platform: int, x: float | None = None) -> dict:
+        return self._with_control(lambda: self.navigator.navigate(int(platform), x).to_dict())
+
+    def walk_to(self, x: float) -> dict:
+        def run():
+            ok = self.motion.walk_to_x(float(x))
+            return {"ok": ok, "pose": self.pose(), "samples": self.motion.samples}
+        return self._with_control(run)
 
     def run_experiment(self, **kwargs) -> dict:
         result = self.recorder.run(**kwargs)

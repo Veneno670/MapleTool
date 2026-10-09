@@ -6,6 +6,8 @@ GET  /frame[?roi=x,y,w,h]          Client Area PNG
 POST /screenshot {"roi": [...]}    存到 .runtime/shots，返回路径
 POST /actions    {"steps": [...]}  执行动作序列（需在控制台勾选「允许控制」）
 POST /experiment {"steps": [...], "pre_ms", "post_ms", "fps", "roi", "label"}
+POST /navigate   {"platform": N, "x": 可选}   自动导航到平台（需「允许控制」）
+POST /walk_to    {"x": 世界x}                    在当前平台走到 x（需「允许控制」）
 POST /stop                         急停
 """
 
@@ -95,6 +97,18 @@ def make_handler(core, token: str):
                 elif method == "POST" and url.path == "/stop":
                     core.emergency_stop("桥接 /stop")
                     self._json(200, {"ok": True})
+                elif method == "POST" and url.path in ("/navigate", "/walk_to"):
+                    if not core.allowed:
+                        raise Forbidden("控制台未勾选「允许控制」")
+                    body = self._body()
+                    core.emit({"type": "cmd", "cmd": url.path[1:], "body": body})
+                    if url.path == "/navigate":
+                        result = core.navigate(body["platform"], body.get("x"))
+                    else:
+                        result = core.walk_to(body["x"])
+                    brief = {k: v for k, v in result.items() if k != "samples"}
+                    core.emit({"type": "result", "cmd": url.path[1:], "result": brief})
+                    self._json(200, result)
                 elif method == "POST" and url.path in ("/actions", "/experiment"):
                     if not core.allowed:
                         raise Forbidden("控制台未勾选「允许控制」")

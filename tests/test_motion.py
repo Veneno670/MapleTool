@@ -1,0 +1,158 @@
+"""MotionController / Navigator 在简化物理模拟里的闭环测试（参数取自 M3 实测）。"""
+
+import threading
+
+import pytest
+
+from src.input.input_driver import InputDriver
+from src.motion.controller import MotionController, MotionParams
+from src.motion.navigator import Navigator
+from src.topology.builder import build_graph
+from src.world.localizer import Pose
+from tests.test_topology import DOC, PARAMS, PHYS
+
+KEYS = {k: k.upper() if k != "jump" else "ALT" for k in ("left", "right", "up", "down", "jump")}
+KEYS["attack"] = "A"
+MP = MotionParams(loop_hz=60, walk_tolerance=10, brake_distance=24, pulse_on_ms=40,
+                  pulse_off_ms=70, settle_ms=150, edge_margin=20, pre_run_ms=120,
+                  rope_align_tolerance=6, climb_timeout=8, land_timeout=2.5, pose_timeout=0.5)
+
+
+class World:
+    """1 个角色的简化冒险岛物理：走速 135、滑行减速、跳跃、下跳、梯绳。"""
+
+    def __init__(self, graph, x, y):
+        self.g, self.t = graph, 0.0
+        self.x, self.y, self.vx, self.vy = x, y, 0.0, 0.0
+        self.platform = graph.locate(x, y)
+        self.rope = None
+        self.drop_through = None
+        self.keys: set[str] = set()
+        self.prev_keys: set[str] = set()
+
+    def send(self, physical, down):  # InputDriver 后端
+        name = {v: k for k, v in KEYS.items()}[physical]
+        (self.keys.add if down else self.keys.discard)(name)
+
+    def step(self, dt):
+        k, pressed = self.keys, self.keys - self.prev_keys
+        self.prev_keys = set(k)
+        d = ("right" in k) - ("left" in k)
+        if self.rope is not None:
+            r = self.rope
+            if "up" in k:
+                self.y -= 100 * dt
+                if self.y <= r.y1:
+                    self.rope, self.platform = None, self.g.locate(r.x, r.y1, 30)
+                    self.y = self.platform.surface_y_at(self.x)
+            elif "down" in k:
+                self.y += 100 * dt
+                if self.y >= r.y2:
+                    self.rope, self.vy = None, 0.0
+            if "jump" in pressed and d:
+                self.rope, self.vx, self.vy = None, d * 135, -300
+            return
+        if self.platform is not None:
+            if "up" in k:
+                for r in self.g.ropes:
+                    if abs(r.x - self.x) <= 10 and r.y1 - 5 <= self.y <= r.y2 + 30:
+                        self.rope, self.platform, self.x = r, None, r.x
+                        self.y = min(self.y, r.y2)
+                        return
+            if "down" in k:
+                for r in self.g.ropes:
+                    if abs(r.x - self.x) <= 10 and abs(r.y1 - self.y) <= 30:
+                        self.rope, self.platform, self.x = r, None, r.x
+                        return
+            if "jump" in pressed:
+                if "down" in k:
+                    self.drop_through, self.platform, self.vy = self.platform.id, None, -100
+                else:
+                    self.platform, self.vy = None, -555
+                    self.vx = d * 135
+                return
+            if d:
+                self.vx = d * 135
+            else:
+                self.vx -= min(abs(self.vx), 900 * dt) * (1 if self.vx > 0 else -1)
+            nx = self.x + self.vx * dt
+            sy = self.platform.surface_y_at(nx)
+            if sy is None:                          # 走出端点
+                self.platform, self.vy = None, 0.0
+            else:
+                self.y = sy
+            self.x = nx
+            return
+        # 空中
+        if d:
+            self.vx = d * 135
+        self.vy = min(self.vy + 2000 * dt, 670)
+        nx, ny = self.x + self.vx * dt, self.y + self.vy * dt
+        if self.vy > 0:
+            for p in self.g.platforms.values():
+                if p.id == self.drop_through:
+                    continue
+                sy = p.surface_y_at(nx)
+                if sy is not None and self.y <= sy <= ny:
+                    self.platform, self.x, self.y, self.vy = p, nx, sy, 0.0
+                    self.drop_through = None
+                    return
+        self.x, self.y = nx, ny
+
+    def sleep(self, dt):
+        n = max(1, int(dt / 0.005))
+        for _ in range(n):
+            self.step(dt / n)
+        self.t += dt
+
+    def pose(self):
+        return Pose(True, "", self.t, self.x, self.y - 48, self.x, self.y,
+                    self.platform.id if self.platform else None,
+                    self.rope.id if self.rope else None)
+
+
+def setup(x, y):
+    g = build_graph(DOC, PHYS, PARAMS)
+    w = World(g, x, y)
+    drv = InputDriver(KEYS, w, gate=lambda: True)
+    cancel = threading.Event()
+    mc = MotionController(drv, w.pose, g, 135, MP, cancel, clock=lambda: w.t, sleep=w.sleep)
+    return g, w, mc, cancel
+
+
+def test_walk_to_x_converges_and_stops():
+    g, w, mc, _ = setup(50, 500)
+    assert mc.walk_to_x(420)
+    assert abs(w.x - 420) <= 16 and abs(w.vx) < 1
+    assert mc.walk_to_x(100)
+    assert abs(w.x - 100) <= 16
+
+
+def test_walk_to_x_respects_platform_margin():
+    g, w, mc, _ = setup(500, 500)
+    assert mc.walk_to_x(5000, bounds=(0, 1000))
+    assert w.platform is not None and w.x <= 1000 - 20 + 16
+
+
+def test_cancel_releases_keys():
+    g, w, mc, cancel = setup(50, 500)
+    cancel.set()
+    with pytest.raises(Exception):
+        mc.walk_to_x(900)
+    mc.driver.release_all()
+    assert w.keys == set()
+
+
+@pytest.mark.parametrize("start,goal_xy", [
+    ((50, 500), (200, 440)),     # 地面 → A：助跑跳
+    ((200, 440), (50, 500)),     # A → 地面：下跳/走出
+    ((100, 500), (700, 300)),    # 地面 → B：爬绳
+    ((700, 300), (900, 500)),    # B → 地面：下绳或走出
+])
+def test_navigate_between_platforms(start, goal_xy):
+    g, w, mc, _ = setup(*start)
+    goal = g.locate(*goal_xy).id
+    res = Navigator(mc).navigate(goal)
+    assert res.ok, res
+    assert w.platform is not None and w.platform.id == goal
+    assert w.keys == set()
