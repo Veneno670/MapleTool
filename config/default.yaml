@@ -1,0 +1,48 @@
+# MapleTool 默认配置。本机覆盖写在 config/local.yaml（同结构，只写要改的键）。
+
+window:
+  title: "冒险岛怀旧服"        # 游戏窗口标题
+  match: exact                 # exact: 完全相等；contains: 包含即可
+  class_name: UnityWndClass    # Unity 主窗口类名，空字符串表示不校验
+  client_size: [1366, 768]     # 期望的 Client Area 尺寸
+
+capture:
+  backend: wgc                 # wgc（主）/ screen（屏幕 BitBlt 回退）
+  fallback: screen
+  wgc_min_interval_ms: 16      # WGC 最小推帧间隔
+  stale_after_ms: 1500         # WGC 超过该时长无新帧且窗口内容在变 → 切回退（静止画面不会推帧）
+  window_refresh_ms: 250       # 重新读取窗口几何的间隔
+
+input:
+  # 逻辑键 → 物理键。桥接与上层模块只使用逻辑键名。
+  keys:
+    left: LEFT
+    right: RIGHT
+    up: UP
+    down: DOWN
+    jump: ALT
+    attack: A
+  focus_poll_ms: 50            # 失焦检测间隔；游戏失焦立即释放全部按键
+
+skills:
+  thunderbolt:                 # 雷电术 Skill/220 → 2201005
+    skill_id: 2201005
+    level: 30
+    key: attack
+    needs_facing: false        # 判定盒左右对称，无需转身
+    range: {lt: [-170, -70], rb: [170, 70]}   # WZ 原值（世界坐标），屏幕换算待实测
+    mob_count: 6
+    mp_cost: 40
+
+bridge:
+  host: 127.0.0.1
+  port: 47815                  # 0 = 随机端口；实际端口写入 .runtime/bridge.json
+  max_sequence_ms: 10000       # 单个动作序列的总时长上限
+  max_steps: 200
+  max_wait_ms: 5000            # 单步等待/按住上限
+  max_record_ms: 15000         # 实验录制总时长上限
+  max_record_fps: 30
+
+runtime:
+  dir: .runtime
+  storage_limit_gb: 5          # 截图/实验/日志总上限，超出按时间删除最旧文件

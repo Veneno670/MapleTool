@@ -1,0 +1,153 @@
+"""本地桥接 API（D14）：仅监听 127.0.0.1，需令牌；只提供白名单操作，不执行任何外部代码。
+
+GET  /status                       状态 JSON
+GET  /frame[?roi=x,y,w,h]          Client Area PNG
+POST /screenshot {"roi": [...]}    存到 .runtime/shots，返回路径
+POST /actions    {"steps": [...]}  执行动作序列（需在控制台勾选「允许控制」）
+POST /experiment {"steps": [...], "pre_ms", "post_ms", "fps", "roi", "label"}
+POST /stop                         急停
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import secrets
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import cv2
+
+from src.bridge.actions import ActionError, ExecutorBusy
+
+log = logging.getLogger(__name__)
+MAX_BODY = 1 << 20
+
+
+class Forbidden(Exception):
+    pass
+
+
+def make_handler(core, token: str):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "MapleToolBridge/1"
+
+        def log_message(self, fmt, *args):
+            log.debug("bridge %s", fmt % args)
+
+        def _send(self, code: int, body: bytes, ctype: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, code: int, obj) -> None:
+            self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+
+        def _authorized(self) -> bool:
+            got = self.headers.get("X-Token", "")
+            return hmac.compare_digest(got.encode(), token.encode())
+
+        def _body(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                raise ActionError("请求体过大")
+            if length == 0:
+                return {}
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ActionError("请求体必须是 JSON 对象")
+            return data
+
+        def _dispatch(self, method: str) -> None:
+            if not self._authorized():
+                self._json(401, {"error": "unauthorized"})
+                return
+            url = urlparse(self.path)
+            try:
+                if method == "GET" and url.path == "/status":
+                    self._json(200, core.status())
+                elif method == "GET" and url.path == "/frame":
+                    pkt = core.capture.get_frame()
+                    if pkt is None:
+                        self._json(503, {"error": core.capture.last_error})
+                        return
+                    img = pkt.image
+                    roi = parse_qs(url.query).get("roi")
+                    if roi:
+                        x, y, w, h = (int(v) for v in roi[0].split(","))
+                        img = img[y:y + h, x:x + w]
+                    ok, buf = cv2.imencode(".png", img)
+                    self._send(200, buf.tobytes(), "image/png")
+                elif method == "POST" and url.path == "/screenshot":
+                    body = self._body()
+                    path = core.screenshot(body.get("roi"))
+                    core.emit({"type": "cmd", "cmd": "screenshot", "path": str(path)})
+                    self._json(200, {"path": str(path)})
+                elif method == "POST" and url.path == "/stop":
+                    core.emergency_stop("桥接 /stop")
+                    self._json(200, {"ok": True})
+                elif method == "POST" and url.path in ("/actions", "/experiment"):
+                    if not core.allowed:
+                        raise Forbidden("控制台未勾选「允许控制」")
+                    body = self._body()
+                    core.emit({"type": "cmd", "cmd": url.path[1:], "body": body})
+                    if url.path == "/actions":
+                        result = core.run_actions(body.get("steps"))
+                    else:
+                        params = {k: body[k] for k in
+                                  ("steps", "pre_ms", "post_ms", "fps", "roi", "label") if k in body}
+                        result = core.run_experiment(**params)
+                    core.emit({"type": "result", "cmd": url.path[1:], "result": result})
+                    self._json(200, result)
+                else:
+                    self._json(404, {"error": "not found"})
+            except Forbidden as exc:
+                self._json(403, {"error": str(exc)})
+            except ExecutorBusy as exc:
+                self._json(409, {"error": str(exc)})
+            except (ActionError, ValueError, KeyError, TypeError) as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:
+                log.exception("bridge error")
+                self._json(500, {"error": str(exc)})
+
+        def do_GET(self):
+            self._dispatch("GET")
+
+        def do_POST(self):
+            self._dispatch("POST")
+
+    return Handler
+
+
+class BridgeServer:
+    def __init__(self, core, host: str, port: int, info_path: Path):
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("桥接只允许监听本机地址")
+        self.token = secrets.token_urlsafe(24)
+        self.httpd = ThreadingHTTPServer((host, port), make_handler(core, self.token))
+        self.httpd.daemon_threads = True
+        self.host, self.port = self.httpd.server_address[:2]
+        self.info_path = Path(info_path)
+        self._thread = threading.Thread(target=self.httpd.serve_forever, daemon=True,
+                                        name="BridgeServer")
+
+    def start(self) -> None:
+        self.info_path.write_text(json.dumps(
+            {"url": f"http://{self.host}:{self.port}", "token": self.token}), encoding="utf-8")
+        self._thread.start()
+        log.info("bridge listening on %s:%s", self.host, self.port)
+
+    def stop(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        try:
+            self.info_path.unlink()
+        except OSError:
+            pass

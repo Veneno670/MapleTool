@@ -1,0 +1,138 @@
+"""控制台核心：组装窗口、捕获、输入、存储；持有「允许控制」开关与急停。UI 与桥接都只调用这里。"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from src.bridge.actions import Limits, SequenceExecutor
+from src.bridge.recorder import ExperimentRecorder, save_png
+from src.capture.capture import CaptureManager
+from src.common.config import runtime_dir
+from src.common.storage import StorageManager
+from src.input.input_driver import FocusGuard, InputDriver, SendInputBackend
+from src.window import win32
+from src.window.window_manager import WindowManager
+
+log = logging.getLogger(__name__)
+
+EventSink = Callable[[dict], None]
+
+
+class ConsoleCore:
+    def __init__(self, cfg: dict, input_backend=None):
+        self.cfg = cfg
+        self.runtime = runtime_dir(cfg)
+        self.storage = StorageManager(
+            self.runtime, int(float(cfg["runtime"]["storage_limit_gb"]) * 2**30)
+        )
+        self.windows = WindowManager(cfg)
+        self.capture = CaptureManager(cfg, self.windows)
+        self._allow = threading.Event()   # 「允许控制」：每次启动默认关闭
+        self.driver = InputDriver(cfg["input"]["keys"], input_backend or SendInputBackend(),
+                                  gate=self._gate)
+        self.executor = SequenceExecutor(self.driver, Limits.from_cfg(cfg["bridge"]))
+        self.recorder = ExperimentRecorder(
+            self.capture, self.executor, self.runtime / "experiments",
+            int(cfg["bridge"]["max_record_ms"]), int(cfg["bridge"]["max_record_fps"]),
+        )
+        self.guard = FocusGuard(self.driver, self._game_foreground,
+                                cfg["input"]["focus_poll_ms"] / 1000.0)
+        self._sinks: list[EventSink] = []
+
+    # ---- 状态 ----
+    def _game_foreground(self) -> bool:
+        hwnd = self.windows.find()
+        return bool(hwnd) and win32.foreground_window() == hwnd
+
+    def _gate(self) -> bool:
+        return self._allow.is_set() and self._game_foreground()
+
+    @property
+    def allowed(self) -> bool:
+        return self._allow.is_set()
+
+    def set_allowed(self, value: bool) -> None:
+        if value:
+            self._allow.set()
+        else:
+            self._allow.clear()
+            self.emergency_stop("关闭允许控制")
+        self.emit({"type": "allow", "value": value})
+
+    def emergency_stop(self, reason: str = "急停") -> None:
+        self.executor.cancel.set()
+        self.driver.release_all()
+        self.emit({"type": "stop", "reason": reason})
+        log.warning("emergency stop: %s", reason)
+
+    def status(self) -> dict:
+        info = self.capture.window_info(force=True)
+        return {
+            "admin": win32.is_admin(),
+            "allowed": self.allowed,
+            "window": None if info is None else {
+                "hwnd": info.hwnd, "title": info.title, "class": info.class_name,
+                "client": info.client, "frame": info.frame, "window": info.window,
+                "dpi": info.dpi, "minimized": info.minimized, "foreground": info.foreground,
+                "client_size_ok": self.windows.size_ok(info),
+            },
+            "capture": {"backend": self.capture.backend_name, "fps": round(self.capture.fps, 1),
+                        "last_error": self.capture.last_error},
+            "input": {"active": sorted(self.driver.active), "facing": self.driver.facing,
+                      "keys": self.driver.keymap},
+            "storage_mb": round(self.storage.usage_bytes() / 2**20, 1),
+        }
+
+    # ---- 事件 ----
+    def add_sink(self, sink: EventSink) -> None:
+        self._sinks.append(sink)
+
+    def emit(self, event: dict) -> None:
+        event = {"ts": datetime.now().strftime("%H:%M:%S.%f")[:-3], **event}
+        for sink in self._sinks:
+            try:
+                sink(event)
+            except Exception:
+                log.exception("event sink failed")
+
+    # ---- 操作 ----
+    def screenshot(self, roi=None) -> Path:
+        pkt = self.capture.get_frame()
+        if pkt is None:
+            raise RuntimeError(self.capture.last_error or "无法取帧")
+        img = pkt.image
+        if roi:
+            x, y, w, h = roi
+            img = img[y:y + h, x:x + w]
+        shots = self.runtime / "shots"
+        shots.mkdir(exist_ok=True)
+        path = shots / f"{datetime.now():%Y%m%d-%H%M%S-%f}.png"
+        save_png(path, img)
+        self.storage.prune()
+        return path
+
+    def run_actions(self, steps) -> dict:
+        result = self.executor.run(steps)
+        return result
+
+    def run_experiment(self, **kwargs) -> dict:
+        result = self.recorder.run(**kwargs)
+        self.storage.prune()
+        return result
+
+    def start(self) -> None:
+        self.guard.start()
+        self.windows.find()
+        log.info("core started, admin=%s", win32.is_admin())
+
+    def shutdown(self) -> None:
+        self.executor.cancel.set()
+        self.driver.release_all()
+        self.guard.stop()
+        self.capture.stop()
+        time.sleep(0.05)
