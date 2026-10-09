@@ -79,3 +79,10 @@ def test_cache_roundtrip():
     g2 = from_dict(to_dict(g))
     assert len(g2.edges) == len(g.edges) and g2.edges[0] == g.edges[0]
     assert g2.platforms[1].surface_y_at(10) == g.platforms[1].surface_y_at(10)
+
+
+def test_dead_end_platform_is_not_a_target():
+    doc = {**DOC, "footholds": DOC["footholds"] + [fh(9, 400, 900, 420, 900)]}  # 地面下方孤立小段
+    g = build_graph(doc, PHYS, PARAMS)
+    sink = g.locate(410, 900).id
+    assert not any(e.target == sink for e in g.edges)

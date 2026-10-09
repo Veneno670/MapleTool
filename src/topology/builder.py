@@ -277,5 +277,20 @@ def build_graph(doc: dict, phys: Physics, params: BuildParams) -> TopologyGraph:
     b.down_jumps()
     b.jumps()
     b.climbs()
-    graph.edges = b.edges
+    graph.edges = prune_dead_ends(b.edges, graph.platforms)
     return graph
+
+
+def prune_dead_ends(edges: list[Edge], platforms: dict[int, Platform]) -> list[Edge]:
+    """去掉通往「进去出不来」平台的边（如 103010000 的 P51/P52，用户确认无法正常到达）。
+
+    迭代进行：某平台唯一的出边被删后，它自己也会变成死角。
+    """
+    edges = list(edges)
+    while True:
+        has_out = {e.source for e in edges}
+        dead = {pid for pid in platforms if pid not in has_out}
+        kept = [e for e in edges if e.target not in dead]
+        if len(kept) == len(edges):
+            return [Edge(**{**e.__dict__, "id": i + 1}) for i, e in enumerate(kept)]
+        edges = kept
