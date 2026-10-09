@@ -37,6 +37,18 @@ WGC 帧 ──► VisionLoop(30Hz)：小地图定位 Pose（已有，M2/M3）
 - 大数据（录制的帧、数据集）放 `.runtime/`（已被 git 忽略）；只把少量裁剪后的测试图放进 `tests/fixtures/`（每张 < 300KB，总计 < 5MB）。
 - 不新增依赖；如必须新增，写进 `requirements.txt` 并在报告中说明原因。
 
+### 2.1 运行环境（已由 Claude 预先确认，2026-10-09）
+
+- **在本仓库目录 `C:\Users\49703\Documents\Claude\MapleTool` 里工作**（切到 `m4-perception` 分支即可），不要另外 clone：`.venv/`、`.runtime/bridge.json`（桥接地址与令牌，控制台每次启动重写）、`reference/` 都被 git 忽略，新 clone 里没有，`scripts/bridge.py` 会找不到控制台。
+- Python：`.venv/Scripts/python.exe`；开工前 35 个测试全部通过。
+- 桥接可用；开工前基线 `vision_fps ≈ 21.4`（`/status`），捕获 ≈ 26 FPS。
+- 资源包目录存在：`E:/冒险岛online/mxdclassic/Maplestory_Classic_Data/StreamingAssets/aa/w`。导出命令已验证可用（从仓库根目录运行）：
+  ```
+  .venv/Scripts/python.exe -m tools.bundle_parser.extract_mob --source "E:/冒险岛online/mxdclassic/Maplestory_Classic_Data/StreamingAssets/aa/w" --output tools/output/mobs --mob-id 0130100 --map-id 103010000
+  ```
+  输出 `tools/output/mobs/extract-<时间戳>/sprites/Mob/<id>/<动作>/<帧>.png`（RGBA）+ `manifest.json`（每帧 origin、size）。`0130100` 实测有 `stand`(1)、`move`(4)、`hit1`(1)、`die1`(3) 共 9 帧，约 62×51。动作名带编号（`hit1`、`die1`），不要写死成 `hit`/`die`。
+- 同一时间只能有一个会话操作游戏。执行 Agent 工作期间，Claude 不会发送任何按键。
+
 ## 3. 实施步骤
 
 ### 步骤 1　采集数据集（实机）
@@ -85,8 +97,8 @@ world_y = pose.feet_y + (sy - feet_sy) * k
    ```
    python -m tools.bundle_parser.extract_mob --source "E:\冒险岛online\mxdclassic\Maplestory_Classic_Data\StreamingAssets\aa\w" --output tools/output/mobs --mob-id 0130100 --map-id 103010000
    ```
-   （模块导入方式以 `tools/bundle_parser/README.md` 为准。）
-2. 新增 `scripts/build_mob_templates.py`：把导出的帧转成 `data/templates/mobs/<mob_id>/<action>_<frame>.png`（RGBA）+ `meta.json`（origin、尺寸、动作）。保留 stand / move / hit 类动作；die 动作单独标记，**不能**作为「新鲜命中」。
+   （已验证可用，见 §2.1。）
+2. 新增 `scripts/build_mob_templates.py`：把导出的帧转成 `data/templates/mobs/<mob_id>/<action>_<frame>.png`（RGBA）+ `meta.json`（origin、尺寸、动作）。保留 stand / move / hit1 等动作；die1 等死亡动作单独标记，**不能**作为「新鲜命中」。
 3. **渲染比例**：在数据集里找到同一种怪，比较屏幕尺寸和精灵尺寸，得出 `mob_scale`（设计 03 §8.1 提到经典版可能有固定缩放，这里必须实测）。写进配置与 FINDINGS。
 4. 锚点：按 03 §3.2 用 Sobel 能量自动提取每帧的局部高反差切片，作为第二通道。
 
