@@ -22,6 +22,7 @@ class MotionAborted(RuntimeError):
 class MotionParams:
     loop_hz: float
     walk_tolerance: float
+    min_tolerance: float
     brake_distance: float
     pulse_on_ms: float
     pulse_off_ms: float
@@ -124,7 +125,8 @@ class MotionController:
     def walk_to_x(self, target: float, tolerance: float | None = None,
                   bounds: tuple[float, float] | None = None, timeout: float | None = None,
                   keep_direction: bool = False) -> bool:
-        tol = self.p.walk_tolerance if tolerance is None else tolerance
+        # 点按最小步长 ≈10~16px，容差过小会在目标附近来回振荡（F26）
+        tol = max(self.p.min_tolerance, self.p.walk_tolerance if tolerance is None else tolerance)
         if bounds is not None:
             lo, hi = bounds[0] + self.p.edge_margin, bounds[1] - self.p.edge_margin
             target = min(max(target, lo), hi) if lo <= hi else (bounds[0] + bounds[1]) / 2
@@ -183,13 +185,17 @@ class MotionController:
     def _jump(self, edge: Edge):
         key = edge.direction
         lo, hi = edge.takeoff
-        # 起跳前要先带速：目标点往反方向留出 pre_run 的助跑距离
+        # 起跳前先助跑 pre_run：有效起点区间整体向反方向平移助跑距离
         run = self.walk_speed * self.p.pre_run_ms / 1000
+        shift = -run if key == "right" else run
+        a, b = lo + shift, hi + shift
         x = self._pose().x
-        target = min(max(x, lo), hi)
-        target = max(lo, target - run) if key == "right" else min(hi, target + run)
-        if not self.walk_to_x(target, tolerance=6):
-            return None, "走不到起跳点"
+        if not a <= x <= b:
+            inner = 4.0                                 # 走进区间内侧一点
+            target = a + inner if x < a else b - inner
+            tol = max(self.p.walk_tolerance, min(12.0, (b - a) / 2))
+            if not self.walk_to_x(target, tolerance=tol):
+                return None, "走不到起跳点"
         self.driver.key_down(key)
         self.sleep(self.p.pre_run_ms / 1000)
         self._tap("jump", 0.08)

@@ -110,6 +110,7 @@ kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
 motion:                        # MotionController（M3 实测：滑行 ≈16px，起步 ≈100ms）
   loop_hz: 60
   walk_tolerance: 10           # 走位到达容差（世界 px）
+  min_tolerance: 8             # 任何走位容差的下限（点按步长 ≈10~16，F26）
   brake_distance: 24           # 剩余距离小于此值改为点按
   pulse_on_ms: 90               # 起步响应 ≈100ms，太短的点按不产生位移（F23）
   pulse_off_ms: 70

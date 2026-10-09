@@ -13,7 +13,7 @@ from tests.test_topology import DOC, PARAMS, PHYS
 
 KEYS = {k: k.upper() if k != "jump" else "ALT" for k in ("left", "right", "up", "down", "jump")}
 KEYS["attack"] = "A"
-MP = MotionParams(loop_hz=60, walk_tolerance=10, brake_distance=24, pulse_on_ms=90,
+MP = MotionParams(loop_hz=60, walk_tolerance=10, min_tolerance=8, brake_distance=24, pulse_on_ms=90,
                   pulse_off_ms=70, settle_ms=150, edge_margin=20, pre_run_ms=120,
                   rope_align_tolerance=6, climb_timeout=8, land_timeout=2.5, pose_timeout=0.5,
                   rope_approach=60, rope_run_ms=250, rope_cross_ms=500, climb_attempts=3)
