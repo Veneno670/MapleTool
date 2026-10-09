@@ -106,10 +106,15 @@ class Localizer:
             if platform is not None:
                 feet = platform.surface_y_at(x)
             else:
-                for r in self.graph.ropes:
-                    if abs(r.x - raw_x) <= self.rope_tolerance and r.y1 - 20 <= raw_y <= r.y2 + 20:
-                        rope, x = r, float(r.x)
-                        break
+                # 横向容差必须大于小地图量化步长（≈16 世界 px），否则抓不住绳（F10）
+                near = [r for r in self.graph.ropes
+                        if abs(r.x - raw_x) <= self.rope_tolerance
+                        and r.y1 - 20 <= feet <= r.y2 + 20]
+                if near:
+                    rope = min(near, key=lambda r: abs(r.x - raw_x))
+                    x = float(rope.x)
+                    with self._lock:
+                        self.kalman.x, self.kalman.v = x, 0.0
             pose = Pose(True, "", t, raw_x, raw_y, x, feet,
                         platform.id if platform else None, rope.id if rope else None, mres)
         self.latest = pose

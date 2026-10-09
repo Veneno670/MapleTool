@@ -73,3 +73,10 @@ def test_kalman_reanchors_on_jump_in_position():
     k = kalman()
     k.correct(0.0, 0.0)
     assert k.correct(500.0, 0.1) == 500.0
+
+
+def test_on_rope_r9_near_top(localizer):
+    """F10：挂在 R9 上端，小地图读数 x=-1310（绳 x=-1297，差 13 > 旧容差 12）。"""
+    pose = localizer.update(read("minimap_rope_r9.png"), 3.0)
+    assert pose.ok and pose.minimap.offset == (0, 0)
+    assert pose.platform_id is None and pose.rope_id == 9 and pose.x == -1297

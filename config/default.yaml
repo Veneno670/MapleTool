@@ -88,7 +88,7 @@ minimap:
 localization:
   dot_feet_offset: 43          # 黄点中心到脚底的世界距离（实测 P14：653 → 696）
   platform_tolerance: 20       # 平台吸附容差（小地图纵向量化 ≈16）
-  rope_tolerance: 12
+  rope_tolerance: 20           # 须大于小地图量化步长 16（F10）
 
 kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
   v_max: 0                     # 0 = 使用 physics.walk_speed
