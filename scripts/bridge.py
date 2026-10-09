@@ -34,6 +34,7 @@ def call(method: str, path: str, body=None, timeout: float = 60.0) -> tuple[int,
 
 
 def main(argv=None) -> int:
+    sys.stdout.reconfigure(encoding="utf-8")  # 管道输出默认 GBK，中文会乱码
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
