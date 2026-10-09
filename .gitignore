@@ -5,3 +5,6 @@ __pycache__/
 .pytest_cache/
 tools/output/
 reference/
+data/maps/*/scene.png
+data/maps/*/topology*.png
+data/maps/*/topology.json

@@ -46,3 +46,25 @@ bridge:
 runtime:
   dir: .runtime
   storage_limit_gb: 5          # 截图/实验/日志总上限，超出按时间删除最旧文件
+
+physics:                       # 初值（原版参数 + M0 实测吻合），M3 标定后更新
+  walk_speed: 125              # px/s（M0 屏幕实测 ≈139，待用小地图标定）
+  jump_vy0: -555               # px/s
+  gravity: 2000                # px/s²
+  terminal_fall: 670           # px/s
+  air_speed_factor: 1.0        # 助跑跳空中水平速度 / 走速
+  walk_off_speed_factor: 1.0   # 走出平台时保持的水平速度比例
+  climb_speed: 100             # px/s 梯绳攀爬速度（待实测）
+  rope_reach: 30               # 站立按↑能抓到绳底的最大间隙
+
+topology:
+  sample_step: 8               # 起跳点采样间隔（世界 px）
+  edge_margin: 10              # 下跳触发区距平台端点的安全距离
+  min_drop: 10                 # 下跳最小落差
+  min_trigger_width: 10        # 可触发区间最小宽度
+  sim_dt: 0.008333             # 模拟步长（1/120 s）
+  max_air_time: 3.0
+  cost_jump: 0.15              # 动作额外耗时（秒）
+  cost_down_jump: 0.35
+  cost_walk_off: 0.10
+  cost_climb: 0.8
