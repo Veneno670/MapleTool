@@ -34,8 +34,9 @@ class MapGeometry:
         return (self.width / self.canvas_w, self.height / self.canvas_h)
 
     def canvas_to_world(self, cx: float, cy: float) -> tuple[float, float]:
+        """cx/cy 是像素下标的均值；像素 i 覆盖 [i, i+1)，中心在 i+0.5（F21：否则 x 系统性偏小 ≈8）。"""
         sx, sy = self.step
-        return (cx * sx - self.center_x, cy * sy - self.center_y)
+        return ((cx + 0.5) * sx - self.center_x, (cy + 0.5) * sy - self.center_y)
 
 
 @dataclass(frozen=True)

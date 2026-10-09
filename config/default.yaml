@@ -90,7 +90,7 @@ minimap:
   overlay_diff: 35             # 与对齐 canvas 的最大通道差 ≥ 此值才算叠加标记（黄点）
 
 localization:
-  dot_feet_offset: 48          # 黄点中心到脚底的世界距离（854 个平地样本中位数，F13）
+  dot_feet_offset: 40          # 黄点像素中心到脚底（854 个平地样本中位数 48，减去半像素修正 8，F13/F21）
   platform_tolerance: 20       # 平台吸附容差（小地图纵向量化 ≈16）
   sticky_tolerance: 32         # 已在某平台上时，保持该平台的容差
   rope_tolerance: 20           # 须大于小地图量化步长 16（F10）
