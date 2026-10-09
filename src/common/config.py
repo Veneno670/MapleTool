@@ -22,6 +22,15 @@ def deep_merge(base: dict, override: dict) -> dict:
     return result
 
 
+def derive_physics(phys: dict) -> dict:
+    """walk_speed = 基础走速 × 移动速度%；jump_vy0 = 基础起跳速度 × 跳跃力%。"""
+    if "speed_percent" in phys:
+        phys["walk_speed"] = phys["base_walk_speed"] * phys["speed_percent"] / 100.0
+    if "jump_percent" in phys:
+        phys["jump_vy0"] = phys["base_jump_vy0"] * phys["jump_percent"] / 100.0
+    return phys
+
+
 def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
     with (config_dir / "default.yaml").open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
@@ -29,6 +38,8 @@ def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
     if local.is_file():
         with local.open(encoding="utf-8") as f:
             cfg = deep_merge(cfg, yaml.safe_load(f) or {})
+    if "physics" in cfg:
+        derive_physics(cfg["physics"])
     return cfg
 
 

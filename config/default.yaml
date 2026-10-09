@@ -47,9 +47,12 @@ runtime:
   dir: .runtime
   storage_limit_gb: 5          # 截图/实验/日志总上限，超出按时间删除最旧文件
 
-physics:                       # 初值（原版参数 + M0 实测吻合），M3 标定后更新
-  walk_speed: 135              # px/s = 125 × 移动速度 108%（M3 实测 135.7，F16）
-  jump_vy0: -555               # px/s
+physics:                       # 原版基础值 × 角色面板百分比（M3 实测吻合，F16/F17）
+  speed_percent: 108           # 角色能力 → 移动速度（换装备/技能后改这里）
+  jump_percent: 100            # 角色能力 → 跳跃力
+  base_walk_speed: 125         # px/s，100% 移动速度
+  base_jump_vy0: -555          # px/s，100% 跳跃力
+  # walk_speed / jump_vy0 由上面两组值自动计算，不要手写
   gravity: 2000                # px/s²
   terminal_fall: 670           # px/s
   air_speed_factor: 1.0        # 助跑跳空中水平速度 / 走速
