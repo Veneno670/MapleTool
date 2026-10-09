@@ -13,6 +13,7 @@ from src.topology.planner import find_path, landing_x
 PHYS = Physics(walk_speed=125, jump_vy0=-555, gravity=2000, terminal_fall=670,
                air_speed_factor=1.0, walk_off_speed_factor=1.0, climb_speed=100, rope_reach=30)
 PARAMS = BuildParams(sample_step=8, edge_margin=10, min_drop=10, min_trigger_width=10,
+                     land_margin=12, edge_land_penalty=3.0,
                      max_down_jump_drop=600,
                      sim_dt=1 / 120, max_air_time=3.0, cost_jump=0.15, cost_down_jump=0.35,
                      cost_walk_off=0.1, cost_climb=0.8)

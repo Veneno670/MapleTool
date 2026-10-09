@@ -65,7 +65,9 @@ topology:
   edge_margin: 10              # 下跳触发区距平台端点的安全距离
   min_drop: 10                 # 下跳最小落差
   min_trigger_width: 10        # 可触发区间最小宽度
-  max_down_jump_drop: 600      # 下跳最大落差：超过则下跳失效（实测 390 成功，上限待测，F25）
+  land_margin: 12              # 跳跃落点距目标平台端点的最小距离（F29：P6 宽 90，贴边落点会落空）
+  edge_land_penalty: 3.0       # 走出边落点贴边时的额外代价（秒），不删边以免断开通路（F34）
+  max_down_jump_drop: 600      # 下跳最大落差：超过则下跳失效（P7→P18 落差 540 成功；贴目标端点时实际正下方无近平台，不下落，F25/F35）
   sim_dt: 0.008333             # 模拟步长（1/120 s）
   max_air_time: 3.0
   cost_jump: 0.15              # 动作额外耗时（秒）
@@ -94,6 +96,7 @@ localization:
   dot_feet_offset: 40          # 黄点像素中心到脚底（854 个平地样本中位数 48，减去半像素修正 8，F13/F21）
   platform_tolerance: 20       # 平台吸附容差（小地图纵向量化 ≈16）
   sticky_tolerance: 32         # 已在某平台上时，保持该平台的容差
+  end_slack: 10                # 横向读数越过平台端点仍算站在该平台的距离（量化 ±8，F37）
   rope_tolerance: 20           # 须大于小地图量化步长 16（F10）
 
 kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
@@ -116,12 +119,23 @@ motion:                        # MotionController（M3 实测：滑行 ≈16px�
   pulse_off_ms: 70
   settle_ms: 150
   edge_margin: 20              # 走位目标距平台端点的最小距离（防跌落）
-  pre_run_ms: 120              # 跳跃前先按方向键的助跑时长
+  pre_run_ms: 30               # 方向键先于跳跃键的时长；空中水平速度与助跑无关（F17），助跑只会先走出窄窗口（F32）
   rope_align_tolerance: 6
   climb_timeout: 8.0
-  rope_approach: 60            # 斜跳抓绳：助跑起点距绳 x（F24）
+  rope_approach: 85            # 斜跳抓绳：助跑起点距绳 x（F36 实验：50px 0/4、60px 2/4、≥70px 12/12）
+  rope_min_approach: 70        # 平台空间不足时允许的最小助跑距离（F36）
   rope_run_ms: 250             # 起跳前助跑时长（达到满速）
   rope_cross_ms: 500           # 起跳后继续按方向的时长（穿过绳 x）
   climb_attempts: 3
+  rope_exit_ms: 500            # 读到平台后继续按↑的时长（绳顶最后一格与平台读数相同，F27）
+  walk_probe_px: 6             # 出绳确认：左右点按后 x 变化 ≥ 此值才算站在平台上
+  rope_clear_px: 30           # 下跳点距绳顶的最小水平距离（绳顶↓会抓绳，F27）
+  land_confirm_ms: 300         # 落地确认：同平台、纵向读数不变持续此时长（跳跃顶点会短暂读成上方平台，F28）
+  pre_run_shift_px: 0          # 从静止按方向键 pre_run_ms 内的实际位移（起步 ≈100ms，30ms 内不动，F23/F29/F32）
+  takeoff_edge_px: 12          # 起跳点距源平台（起跳方向一侧）端点的最小距离（F30）
+  still_ms: 200                # 停稳判定：x 变化 < 2px 持续此时长（松键滑行 ≈0.3s，F30）
+  release_margin: 16           # 空中松键点距目标平台端点的最小距离（F35）
+  release_lead_ms: 100         # 松键提前量：定位滞后 ≈100ms（F31/F35）
+  leave_ms: 150                # 起跳后至少过这么久才允许松键（起跳时目标可能与源平台 x 重叠，F35）
   land_timeout: 2.5
   pose_timeout: 0.5            # 超过该时间无有效定位即中止

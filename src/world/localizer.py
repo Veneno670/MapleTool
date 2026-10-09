@@ -79,6 +79,7 @@ class Localizer:
         self.platform_tolerance = float(lcfg["platform_tolerance"])
         self.rope_tolerance = float(lcfg["rope_tolerance"])
         self.sticky_tolerance = float(lcfg["sticky_tolerance"])
+        self.end_slack = float(lcfg["end_slack"])
         self._last_platform = None
         self.kalman = InputAwareHorizontalKalman(
             KalmanParams.from_cfg(cfg["kalman"], float(cfg["physics"]["walk_speed"])),
@@ -95,6 +96,21 @@ class Localizer:
         with self._lock:
             self.kalman.set_direction(direction, t)
 
+    def _locate_near_end(self, x: float, feet: float):
+        """F37：站在平台端点（尤其端点接墙、下方是低一级平台）时，横向量化误差（±8）会把 x 读到端点外，
+        正下方又没有容差内的平台 → 判为空中，导航「无法确定当前平台」。允许 x 越过端点 end_slack。"""
+        best, best_d = None, self.platform_tolerance
+        for p in self.graph.platforms.values():
+            if p.x_min - self.end_slack <= x < p.x_min:
+                sy = p.surface_y_at(p.x_min)
+            elif p.x_max < x <= p.x_max + self.end_slack:
+                sy = p.surface_y_at(p.x_max)
+            else:
+                continue
+            if sy is not None and abs(sy - feet) <= best_d:
+                best, best_d = p, abs(sy - feet)
+        return best
+
     def update(self, frame: np.ndarray, t: float) -> Pose:
         mres = self.tracker.update(frame, t)
         if not mres.ok:
@@ -105,6 +121,8 @@ class Localizer:
                 x = self.kalman.correct(raw_x, t)
             feet = raw_y + self.dot_feet_offset
             platform = self.graph.locate(x, feet, self.platform_tolerance)
+            if platform is None:
+                platform = self._locate_near_end(x, feet)
             last = self._last_platform
             if platform is None and last is not None:
                 # 粘滞：上一帧所在平台在容差内则保持（斜坡上纵向量化抖动，F13）
@@ -114,7 +132,7 @@ class Localizer:
             self._last_platform = platform
             rope = None
             if platform is not None:
-                feet = platform.surface_y_at(x)
+                feet = platform.surface_y_at(min(max(x, platform.x_min), platform.x_max))
             else:
                 # 横向容差必须大于小地图量化步长（≈16 世界 px），否则抓不住绳（F10）
                 near = [r for r in self.graph.ropes

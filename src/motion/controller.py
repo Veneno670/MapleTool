@@ -33,10 +33,21 @@ class MotionParams:
     climb_timeout: float
     land_timeout: float
     rope_approach: float
+    rope_min_approach: float
     rope_run_ms: float
     rope_cross_ms: float
     climb_attempts: float
     pose_timeout: float
+    rope_exit_ms: float
+    walk_probe_px: float
+    rope_clear_px: float
+    land_confirm_ms: float
+    pre_run_shift_px: float
+    takeoff_edge_px: float
+    still_ms: float
+    release_margin: float
+    release_lead_ms: float
+    leave_ms: float
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
@@ -105,18 +116,21 @@ class MotionController:
                 self.driver.key_up(k)
 
     def wait_landing(self, timeout: float | None = None, exclude: int | None = None) -> int | None:
-        """等到连续两次读到站在平台上（且不是 exclude），返回平台 id。"""
-        t0, hits, last = self.clock(), 0, None
+        """等到同一平台、同一纵向读数持续 land_confirm_ms（且不是 exclude），返回平台 id。
+        F28：视觉 ≈25fps 而循环 60Hz，同一帧会被数两次；从 P7 起跳上升/顶点经过 P6 表面高度时
+        也会读到 P6。所以按帧时间计时，并要求纵向读数不变（跳跃顶点在一个量化格内最多 ≈0.25s）。"""
+        t0, last, start = self.clock(), None, None
         while self.clock() - t0 < (timeout or self.p.land_timeout):
             pose = self._pose()
             pid = pose.platform_id
             if pid is not None and pid != exclude:
-                hits = hits + 1 if pid == last else 1
-                last = pid
-                if hits >= 2:
+                key = (pid, round(pose.raw_y))
+                if key != last:
+                    last, start = key, pose.t
+                elif pose.t - start >= self.p.land_confirm_ms / 1000:
                     return pid
             else:
-                hits, last = 0, None
+                last = None
             self._tick()
         pose = self._pose()
         return pose.platform_id
@@ -149,11 +163,15 @@ class MotionController:
                         self.driver.key_down(key)
                     self._tick()
                 else:  # 接近目标：点按，抵消松键滑行
-                    self._release(key)
+                    if key in self.driver.active:       # 刚从满速松键：先等滑行结束再看还差多少
+                        self._release(key)
+                        self._wait_still(timeout=0.8)
+                        continue
                     self.driver.key_down(key)
                     self.sleep(self.p.pulse_on_ms / 1000)
                     self.driver.key_up(key)
-                    self.sleep(self.p.pulse_off_ms / 1000)
+                    # F31：定位滞后 ≈100ms，按固定间隔连续点按会用旧读数多按 1~2 下而冲过头
+                    self._wait_still(timeout=0.6)
             return False
         finally:
             if not keep_direction:
@@ -178,6 +196,20 @@ class MotionController:
         return EdgeResult(ok, edge.id, edge.action, landed, reason,
                           round(self.clock() - t0, 3), self.samples)
 
+    def _wait_still(self, timeout: float = 1.0) -> float:
+        """等到 x 在 still_ms 内变化 < 2px（松键滑行结束），返回停稳后的 x。"""
+        t0 = self.clock()
+        pose = self._pose()
+        ref_x, ref_t = pose.x, pose.t
+        while self.clock() - t0 < timeout:
+            pose = self._pose()
+            if abs(pose.x - ref_x) >= 2.0:
+                ref_x, ref_t = pose.x, pose.t
+            elif pose.t - ref_t >= self.p.still_ms / 1000:
+                break
+            self._tick()
+        return pose.x
+
     def _src_bounds(self, edge: Edge) -> tuple[float, float]:
         p = self.graph.platforms[edge.source]
         return (p.x_min, p.x_max)
@@ -185,26 +217,65 @@ class MotionController:
     def _jump(self, edge: Edge):
         key = edge.direction
         lo, hi = edge.takeoff
-        # 起跳前先助跑 pre_run：有效起点区间整体向反方向平移助跑距离
-        run = self.walk_speed * self.p.pre_run_ms / 1000
-        shift = -run if key == "right" else run
+        # 起跳前按方向键 pre_run_ms：从静止起步 ≈100ms 才动（F23），实际位移只有 pre_run_shift_px（F29）
+        shift = -self.p.pre_run_shift_px if key == "right" else self.p.pre_run_shift_px
         a, b = lo + shift, hi + shift
-        x = self._pose().x
-        if not a <= x <= b:
-            inner = 4.0                                 # 走进区间内侧一点
-            target = a + inner if x < a else b - inner
-            tol = max(self.p.walk_tolerance, min(12.0, (b - a) / 2))
-            if not self.walk_to_x(target, tolerance=tol):
+        # F29：满速走位 + 识别延迟 + 滑行会冲过头几十 px；停稳后必须确认仍在起跳区间内
+        # 区间可能只有 8px 宽（< 点按步长）：两侧各放宽 4px，落点余量 land_margin 足以吸收
+        a, b = a - 4, b + 4
+        # F30：起跳方向一侧离源平台端点至少 takeoff_edge_px，否则助跑+按键延迟会先走出平台
+        src = self.graph.platforms[edge.source]
+        if key == "right":
+            b = min(b, src.x_max - self.p.takeoff_edge_px)
+        else:
+            a = max(a, src.x_min + self.p.takeoff_edge_px)
+        if a > b:
+            return None, "起跳区间离平台端点太近"
+        for _ in range(3):
+            # F30：松键后滑行 ≈30px 持续 ≈0.3s；未停稳时读到的 x 会继续变，助跑位移也是满速 16px
+            x = self._wait_still()
+            if a <= x <= b:
+                break
+            # F32：walk_to_x 容差下限 8，窗口窄时「距中点 ≤8」仍可能在窗口外 → 永远判为已到位。
+            # 目标改为从越界一侧往回退一个容差：从越界侧接近时，一进入 goal±m 就停，第一个停点 ≤ b（或 ≥ a）。
+            # 窗口窄于 2m 时可能越过另一端，下一轮从另一侧再来
+            m = self.p.min_tolerance
+            goal = b - m if x > b else a + m
+            self.walk_to_x(goal, tolerance=m)
+        else:
+            if not a <= self._wait_still() <= b:
                 return None, "走不到起跳点"
         self.driver.key_down(key)
         self.sleep(self.p.pre_run_ms / 1000)
         self._tap("jump", 0.08)
-        landed = self.wait_landing(timeout=edge.cost + 1.5, exclude=None)
+        self._hold_until_over(key, edge, timeout=edge.cost + 1.5, after=self.p.leave_ms / 1000)
+        landed = self.wait_landing(timeout=1.5, exclude=None)
         # 起跳后最初几帧仍可能读到源平台：确认真正离开再落地
         if landed == edge.source and edge.target != edge.source:
             landed = self.wait_landing(timeout=1.0, exclude=edge.source) or landed
-        self._release(key)
         return landed, ""
+
+    def _hold_until_over(self, key: str, edge: Edge, timeout: float, after: float) -> None:
+        """按住方向直到（预测的）x 越过目标平台上的松键点，然后在空中松键竖直落下。
+        F34/F35：空中松开方向键水平速度立即归零。等着地再松键的问题：下落途中会读到经过的平台、
+        斜坡上纵向读数一直变化永远等不到「着地」、窄平台上着地后滑行又走出去。
+        改为利用「空中松键=竖直下落」：松键点 = 模拟落点钳到目标平台安全区内，按定位滞后提前。"""
+        tgt = self.graph.platforms[edge.target]
+        m = min(self.p.release_margin, (tgt.x_max - tgt.x_min) / 2)
+        land = (edge.landing[0] + edge.landing[1]) / 2
+        release_x = min(max(land, tgt.x_min + m), tgt.x_max - m)
+        sign = 1 if key == "right" else -1
+        lead = self.walk_speed * self.p.release_lead_ms / 1000   # 定位滞后期间走过的距离
+        t0 = self.clock()
+        try:
+            while self.clock() - t0 < timeout:
+                pose = self._pose()
+                if (self.clock() - t0 >= after and pose.platform_id != edge.source
+                        and sign * (pose.x + sign * lead - release_x) >= 0):
+                    return
+                self._tick()
+        finally:
+            self._release(key)
 
     def _walk_off(self, edge: Edge):
         key = edge.direction
@@ -217,14 +288,27 @@ class MotionController:
             if self.clock() - t0 > 2.0:
                 return edge.source, "走不出平台（可能有墙）"
             self._tick()
-        landed = self.wait_landing(timeout=edge.cost + 2.0, exclude=edge.source)
-        self._release(key)
+        self._hold_until_over(key, edge, timeout=edge.cost + 2.0, after=0.0)
+        landed = self.wait_landing(timeout=1.5, exclude=edge.source)
         return landed, ""
+
+    def _clear_of_ropes(self, x: float, lo: float, hi: float, platform: int) -> float:
+        """F27：在绳顶按↓+跳会抓住绳挂在顶端而不是下跳。下跳点尽量避开该平台上的绳顶。"""
+        surface = self.graph.platforms[platform]
+        tops = [r.x for r in self.graph.ropes
+                if (sy := surface.surface_y_at(r.x)) is not None and abs(r.y1 - sy) <= 20]
+        gap = self.p.rope_clear_px
+        if all(abs(x - t) > gap for t in tops):
+            return x
+        cands = [c for t in tops for c in (t - gap - 4, t + gap + 4)
+                 if lo <= c <= hi and all(abs(c - u) > gap for u in tops)]
+        return min(cands, key=lambda c: abs(c - x)) if cands else x
 
     def _down_jump(self, edge: Edge):
         x = self._pose().x
         lo, hi = edge.takeoff
-        if not self.walk_to_x(min(max(x, lo + 5), hi - 5), tolerance=8):
+        target = self._clear_of_ropes(min(max(x, lo + 5), hi - 5), lo + 5, hi - 5, edge.source)
+        if not self.walk_to_x(target, tolerance=8):
             return None, "走不到下跳区间"
         self.driver.key_down("down")
         self.sleep(0.06)
@@ -248,8 +332,30 @@ class MotionController:
             if pose.rope_id is None and pose.platform_id is not None:
                 break
             self._tick()
+        if key == "up":
+            # F27：挂在绳最上一格与站在平台上，小地图读数完全相同（量化 16）。
+            # 读到平台后继续按住↑，确保真正爬出绳顶
+            self.sleep(self.p.rope_exit_ms / 1000)
         self._release(key)
-        return self.wait_landing(timeout=1.5)
+        landed = self.wait_landing(timeout=1.5)
+        if key == "up" and landed is not None and not self._can_walk():
+            self.driver.key_down("up")                  # 仍挂在绳上：再爬一次
+            self.sleep(self.p.rope_exit_ms / 1000)
+            self._release("up")
+            if not self._can_walk():
+                return None
+            landed = self._pose().platform_id
+        return landed
+
+    def _can_walk(self) -> bool:
+        """点按左右各一次看 x 是否变化：挂在绳上时左右键不产生位移。"""
+        x0 = self._pose().x
+        moved = 0.0
+        for key in ("right", "left"):
+            self._tap(key, self.p.pulse_on_ms / 1000)
+            self.sleep(self.p.settle_ms / 1000)
+            moved = max(moved, abs(self._pose().x - x0))
+        return moved >= self.p.walk_probe_px
 
     def _on_rope_steady(self, rope, duration: float) -> bool:
         """持续 duration 秒都在该绳上（横跳路过的不会这么久停在绳 x）。"""
@@ -266,12 +372,19 @@ class MotionController:
         lo, hi = lo + self.p.edge_margin, hi - self.p.edge_margin
         x = self._pose().x
         first = -1 if x < rope.x else 1
-        sides = [s for s in (first, -first) if lo <= rope.x + s * self.p.rope_approach <= hi]
+        # F36：R14 对照实验——离绳 50px 0/4、60px 2/4、≥70px 全部抓住。理想 rope_approach，
+        # 空间不够时钳到平台内，但不得小于 rope_min_approach
+        starts = {}
+        for s in (first, -first):
+            start = min(max(rope.x + s * self.p.rope_approach, lo), hi)
+            if abs(start - rope.x) >= self.p.rope_min_approach and (start - rope.x) * s > 0:
+                starts[s] = start
+        sides = [s for s in (first, -first) if s in starts]
         if not sides:
             return None, "绳两侧都没有助跑空间"
         for attempt in range(int(self.p.climb_attempts)):
             side = sides[attempt % len(sides)]
-            start = rope.x + side * self.p.rope_approach
+            start = starts[side]
             if not self.walk_to_x(start, tolerance=12, bounds=self._src_bounds(edge)):
                 continue
             key = "left" if side > 0 else "right"

@@ -43,6 +43,8 @@ class BuildParams:
     edge_margin: float
     min_drop: float
     min_trigger_width: float
+    land_margin: float
+    edge_land_penalty: float
     max_down_jump_drop: float
     sim_dt: float
     max_air_time: float
@@ -175,6 +177,8 @@ class _Builder:
                 below = self.g.platform_below(x, sy + self.p.min_drop, exclude=pl.id)
                 if below is None:
                     continue
+                if not below.x_min + self.p.land_margin <= x <= below.x_max - self.p.land_margin:
+                    continue        # F35：贴着下方平台端点下跳（P7→P18 在 1453，端点 1450），±8 误差即落空
                 drop = below.surface_y_at(x) - sy
                 if drop > self.p.max_down_jump_drop:   # 落差过大下跳会失效（用户确认，F25）
                     continue
@@ -208,9 +212,14 @@ class _Builder:
                     continue
                 target, lx, t = hit
                 trig = (ex - 20, ex) if direction == "right" else (ex, ex + 20)
+                # F34：落点贴目标平台端点的走出边不删（可能是唯一通路），但加罚时让规划优先别的边
+                edge_land = not (target.x_min + self.p.land_margin <= lx
+                                 <= target.x_max - self.p.land_margin)
                 self._add(source=pl.id, target=target.id, action="walk_off", direction=direction,
                           takeoff=trig, landing=(lx, lx),
-                          cost=round(self.p.cost_walk_off + t, 3))
+                          cost=round(self.p.cost_walk_off + t
+                                     + (self.p.edge_land_penalty if edge_land else 0.0), 3),
+                          note="落点贴边" if edge_land else "")
 
     def jumps(self) -> None:
         vy0 = self.phys.jump_vy0
@@ -221,6 +230,10 @@ class _Builder:
                 for x in self._samples(pl, 0.0):
                     hit = self.simulate(x, pl.surface_y_at(x), vx, vy0)
                     if hit is None or hit[0].id == pl.id:
+                        continue
+                    # F29：落点贴着目标平台端点时，小地图 ±8 + 起跳误差会落空或滑出窄平台
+                    if not (hit[0].x_min + self.p.land_margin <= hit[1]
+                            <= hit[0].x_max - self.p.land_margin):
                         continue
                     samples.append((x, hit[0].id, hit[1], hit[2]))
                 for grp in self._group(samples, self.p.sample_step):

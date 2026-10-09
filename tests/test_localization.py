@@ -88,3 +88,11 @@ def test_dot_over_yellow_graffiti_on_slope(localizer, name):
     pose = localizer.update(read(name), 4.0)
     assert pose.ok and pose.minimap.dot_area >= 20
     assert pose.platform_id == 50
+
+
+def test_standing_at_platform_end_next_to_step_down(localizer):
+    """F37：站在 P39 右端（-595，接墙，下方 28px 是 P50），量化后 x 读到 -585 仍应判为 P39。"""
+    assert localizer.graph.locate(-585, 1357.7, localizer.platform_tolerance) is None
+    p = localizer._locate_near_end(-585, 1357.7)
+    assert p is not None and p.id == 39
+    assert localizer._locate_near_end(-570, 1357.7) is None      # 超出 end_slack 不算

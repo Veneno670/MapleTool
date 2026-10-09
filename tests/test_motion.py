@@ -16,7 +16,10 @@ KEYS["attack"] = "A"
 MP = MotionParams(loop_hz=60, walk_tolerance=10, min_tolerance=8, brake_distance=24, pulse_on_ms=90,
                   pulse_off_ms=70, settle_ms=150, edge_margin=20, pre_run_ms=120,
                   rope_align_tolerance=6, climb_timeout=8, land_timeout=2.5, pose_timeout=0.5,
-                  rope_approach=60, rope_run_ms=250, rope_cross_ms=500, climb_attempts=3)
+                  rope_approach=85, rope_min_approach=70, rope_run_ms=250, rope_cross_ms=500, climb_attempts=3,
+                  rope_exit_ms=500, walk_probe_px=6, rope_clear_px=30, land_confirm_ms=300,
+                  pre_run_shift_px=4, takeoff_edge_px=12, still_ms=200,
+                  release_margin=16, release_lead_ms=100, leave_ms=150)
 
 
 class World:
@@ -84,8 +87,7 @@ class World:
                 if abs(r.x - self.x) <= 6 and r.y1 <= self.y <= r.y2 + 5:
                     self.rope, self.x, self.vx, self.vy = r, r.x, 0.0, 0.0
                     return
-        if d:
-            self.vx = d * 135
+        self.vx = d * 135                           # 实机 F34：空中松开方向键水平速度立即归零
         self.vy = min(self.vy + 2000 * dt, 670)
         nx, ny = self.x + self.vx * dt, self.y + self.vy * dt
         if self.vy > 0:
@@ -132,6 +134,21 @@ def test_walk_to_x_respects_platform_margin():
     g, w, mc, _ = setup(500, 500)
     assert mc.walk_to_x(5000, bounds=(0, 1000))
     assert w.platform is not None and w.x <= 1000 - 20 + 16
+
+
+def test_wait_landing_ignores_brief_platform_reading_at_jump_apex():
+    """F28：跳跃上升/顶点短暂读到上方平台（同一帧被循环读两次），不能当作落地。"""
+    g, w, mc, _ = setup(50, 500)
+    # 帧序列 (t, raw_y, 平台)：0.10~0.20 顶点附近读到 P6，随后掉回 P7 并稳定
+    frames = [(0.00, 300, None), (0.10, 205, 6), (0.20, 205, 6), (0.30, 240, None),
+              (0.40, 266, 7), (0.50, 266, 7), (0.60, 266, 7), (0.70, 266, 7), (0.80, 266, 7)]
+
+    def pose():
+        t, y, pid = [f for f in frames if f[0] <= w.t][-1]
+        return Pose(True, "", t, 1340, y, 1340, y + 40, pid, None)
+
+    mc.get_pose = pose
+    assert mc.wait_landing(timeout=2.0) == 7
 
 
 def test_cancel_releases_keys():
