@@ -172,6 +172,23 @@ def task_skill_edge(task):
     return {'left': 'right', 'right': 'left', 'top': 'bottom', 'bottom': 'top'}.get(edge, edge)
 
 
+def task_priority(task, pose, coverage, minimum):
+    """补足边界两侧几何；预设内外只排序，不用于填写实际受击标签。"""
+    counts = coverage.get(task_skill_edge(task), {})
+    hit_need = max(0, minimum-counts.get('hit', 0))
+    miss_need = max(0, minimum-counts.get('miss', 0))
+    label = task['preset_label']
+    if '_bbox_' in label:
+        depth = float(label.split('_bbox_', 1)[1].split('_', 1)[0])
+    else:
+        depth = 1 if label.endswith('_in') else (-1 if label.endswith('_out') else 0)
+    # 数量相等时先保留外侧机会；缺命中更多时优先内侧，避免外侧永远占队列。
+    desired_sign = 1 if hit_need > miss_need else -1
+    side_rank = 0 if depth*desired_sign > 0 else (1 if depth == 0 else 2)
+    distance = abs(task['target_pose'][0]-pose['x'])+abs(task['target_pose'][1]-pose['feet_y'])
+    return -(hit_need+miss_need), side_rank, distance
+
+
 def navigate_task(task, cfg, attempts, save):
     for retry in range(cfg['nav_retries']+1):
         result = navigate_once(task, cfg)
@@ -397,10 +414,7 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
                 tasks = [t for t in tasks if now-cooldown.get((t['mob_track_id'], t['preset_label']), -math.inf) >= active['task_cooldown_s']]
                 if metrics:
                     # 欠覆盖边优先；已达标的边仍可贡献样本，不能因预期命中筛标签。
-                    tasks.sort(key=lambda t: (-sum(max(0, sweep['min_edge_each']-metrics['edge_coverage'].get(
-                        task_skill_edge(t), {}).get(k, 0)) for k in ('hit', 'miss')),
-                        not ('_out' in t['preset_label'] or '_bbox_-10' in t['preset_label']),
-                        abs(t['target_pose'][0]-pose['x'])+abs(t['target_pose'][1]-pose['feet_y'])))
+                    tasks.sort(key=lambda t: task_priority(t, pose, metrics['edge_coverage'], sweep['min_edge_each']))
                 else:
                     tasks.sort(key=lambda t: not ('_out' in t['preset_label'] or '_bbox_-10' in t['preset_label']))
                 if len(manifest['casts'])-last_scan_cast >= active['scan_every_casts']:

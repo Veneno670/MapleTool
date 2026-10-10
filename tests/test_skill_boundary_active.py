@@ -20,6 +20,20 @@ def test_task_priority_maps_player_offset_to_opposite_skill_edge():
     assert active.task_skill_edge({'preset_label': 'top_left'}) == 'bottom'
 
 
+def test_priority_prefers_missing_edge_side_before_distance():
+    pose = {'x': 0, 'feet_y': 0}
+    tasks = [{'preset_label': 'top_bbox_-10_lateral_P2', 'target_pose': [0, 0, 2]},
+             {'preset_label': 'top_bbox_+10_lateral_P2', 'target_pose': [500, 0, 2]},
+             {'preset_label': 'top_bbox_+0_lateral_P2', 'target_pose': [10, 0, 2]}]
+    priority = lambda t: active.task_priority(t, pose, {'top': counts}, 3)
+    counts = {'hit': 2, 'miss': 4}
+    assert min(tasks, key=priority) is tasks[1]  # 远处内侧先于近处外侧。
+    counts = {'hit': 4, 'miss': 2}
+    assert min(tasks, key=priority) is tasks[0]
+    counts = {'hit': 2, 'miss': 2}
+    assert min(tasks, key=priority) is tasks[0]  # 两侧都缺时先保留未命中机会。
+
+
 def test_vertical_surface_probe_reaches_edge_on_lateral_slope_only():
     def platform(pid, y1, y2):
         return Platform(pid, [Foothold(pid, 0, 0, 0, y1, 600, y2, 0, 0)])
