@@ -37,6 +37,41 @@ skills:
     cast_interval_ms: 870      # 8次实机施法的重复间隔约863~876ms；非底层冷却精确下限
     calibrated: false         # 脚底原点有实机支持；精确边界/≥90%一致率仍待验收
 
+skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
+  pre_ms: 350                 # 按键前站定观测窗口至少300ms
+  post_ms: 1100               # 覆盖按键后0~1000ms，留一帧余量
+  fps: 30                    # 请求值；验收另算实际保存帧率
+  min_saved_fps: 20           # 低于此值整次排除并有限重录
+  max_retries: 2              # 每次最多重录两次，坏录像仍保留
+  interval_s: 1.2             # 相邻攻击键down至少间隔1.2秒
+  attack_ms: 50               # 单次点按A；仅实验脚本允许发键
+  roi_size: [700, 400]        # 脚底居中，记录Client Area偏移
+  settle_s: 1.0               # 换站位后额外停稳
+  stationary_ms: 300          # 按键前脚底检查窗口
+  stationary_px: 3            # 窗口内任意两脚底距离须严格小于3px
+  hit_window_ms: 1000         # hit1/die1证据观察截止时间
+  missing_frames: 3           # 连续三帧丢失标为不确定；首受击后消失不当作活怪漏检
+  track_min_iou: 0.05         # 同种怪按屏幕IoU一对一关联
+  track_ambiguity_margin: 0.08 # 两个候选IoU太接近，保守排除身份不确定
+  delta_ms: [0, 100, 200, 300, 400, 500] # 仅训练集选目标位置时刻
+  position_tolerance_ms: 60   # δ附近真实检测帧最大距离；不外推/复用死亡前位置
+  search_start: [-170, 170, -70, 70] # WZ四边，顺序left/right/top/bottom
+  search_radius_px: 80        # 每边围绕WZ的固定搜索范围
+  search_step_px: 2           # 一维坐标搜索步长
+  search_passes: 12           # 坐标搜索上限；收敛即停止
+  train_fraction: 0.7         # 按施法编号拆分，测试集不参与δ或四边选择
+  seed: 1007                 # 分组拆分及人工抽查可复现
+  symmetry_px: 6              # abs(left+right)≤6时检验对称候选
+  edge_band_px: 20            # 四边附近覆盖，需同时与另一轴范围相交
+  min_samples: 300            # 所有δ共有的有效样本
+  min_casts: 100              # 贡献有效样本且有新受击证据的施法；空按键不计
+  min_stations: 3             # 有效实测站位数
+  station_separation_px: 64   # 同一实机位置的分批录制合并；旧manifest沿用相同64px默认值
+  min_edge_each: 3            # 各边命中/未命中各至少三例
+  min_test_agreement: 0.90    # 未见施法测试一致率
+  review_count: 40            # 独立人工审查，命中/未命中各半
+  min_review_accuracy: 0.95   # 不用自动预测填写人工标签
+
 perception:
   fps: 12                     # 独立感知循环，目标 10~15 次/秒
   tracking_fps: 24            # 两次模板扫描之间，按当前同帧投影外推轨迹

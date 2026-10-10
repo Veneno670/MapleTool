@@ -5,11 +5,11 @@
   "base_commit": "39556ba40a20031bc99ab398cef918c5ed1ba227",
   "acceptance_complete": false,
   "tests": {
-    "passed": 172,
-    "baseline_tests": 165,
-    "new_tests": 7,
-    "elapsed_s": 10.15,
-    "baseline_scope": "fix plan b0757a5"
+    "passed": 192,
+    "baseline_tests": 172,
+    "new_tests": 20,
+    "elapsed_s": 10.72,
+    "baseline_scope": "A7 round3 plan 834b8a6; earlier fix baseline retained"
   },
   "player": {
     "new_frames": 1120,
@@ -111,8 +111,8 @@
     "interval_actual_casts": 8,
     "observed_cast_interval_ms": 870,
     "calibrated": false,
-    "exact_boundaries": "not_measured",
-    "hit_agreement": "not_measured",
+    "exact_boundaries": "not_calibrated; round3 provisional fit failed sample/edge/heldout gates",
+    "hit_agreement": "round3 heldout 11/13=0.8461538461538461; not accepted",
     "supplement": {
       "new_single_casts": 12,
       "first_single": ".runtime/experiments/20261010-111620-857",
@@ -990,6 +990,273 @@
       "origin_offset_verified": false,
       "hit_agreement": "not_measured",
       "calibrated": false
+    },
+    "round3": {
+      "total_samples": 335,
+      "valid_samples": 46,
+      "excluded_samples": 289,
+      "exclusion_ratio": 0.8626865671641791,
+      "valid_casts": 19,
+      "confirmed_casts": 22,
+      "casts_with_valid_samples": 19,
+      "stations": 5,
+      "valid_recordings": 200,
+      "train_cast_ids": [
+        "a7-round3-dense/s00-c004-r0",
+        "a7-round3-dense/s00-c025-r0",
+        "a7-round3-dense/s00-c032-r1",
+        "a7-round3-dense/s02-c003-r0",
+        "a7-round3-dense/s02-c005-r0",
+        "a7-round3-p42/s00-c009-r0",
+        "a7-round3-p42/s00-c011-r0",
+        "a7-round3-p42/s00-c012-r0",
+        "a7-round3-p42/s00-c021-r0",
+        "a7-round3-p42/s00-c034-r0",
+        "a7-round3-tail/s00-c005-r1",
+        "a7-round3/s01-c011-r0",
+        "a7-round3/s01-c016-r0"
+      ],
+      "test_cast_ids": [
+        "a7-round3-dense/s00-c014-r2",
+        "a7-round3-dense/s00-c029-r0",
+        "a7-round3-dense/s01-c020-r0",
+        "a7-round3-p42/s00-c000-r0",
+        "a7-round3-p42/s00-c003-r0",
+        "a7-round3/s01-c014-r0"
+      ],
+      "delta_curve": [
+        {
+          "delta_ms": 0,
+          "train_samples": 33,
+          "test_samples": 13,
+          "train_agreement": 0.9696969696969697,
+          "box": [
+            -170.0,
+            170.0,
+            -70.0,
+            66.0
+          ],
+          "test_agreement": 0.8461538461538461
+        },
+        {
+          "delta_ms": 100,
+          "train_samples": 33,
+          "test_samples": 13,
+          "train_agreement": 0.9696969696969697,
+          "box": [
+            -170.0,
+            170.0,
+            -70.0,
+            66.0
+          ],
+          "test_agreement": 0.8461538461538461
+        },
+        {
+          "delta_ms": 200,
+          "train_samples": 33,
+          "test_samples": 13,
+          "train_agreement": 0.9696969696969697,
+          "box": [
+            -170.0,
+            170.0,
+            -70.0,
+            70.0
+          ],
+          "test_agreement": 0.8461538461538461
+        },
+        {
+          "delta_ms": 300,
+          "train_samples": 33,
+          "test_samples": 13,
+          "train_agreement": 0.9696969696969697,
+          "box": [
+            -170.0,
+            170.0,
+            -70.0,
+            70.0
+          ],
+          "test_agreement": 0.8461538461538461
+        },
+        {
+          "delta_ms": 400,
+          "train_samples": 33,
+          "test_samples": 13,
+          "train_agreement": 0.9696969696969697,
+          "box": [
+            -170.0,
+            170.0,
+            -70.0,
+            66.0
+          ],
+          "test_agreement": 0.8461538461538461
+        },
+        {
+          "delta_ms": 500,
+          "train_samples": 33,
+          "test_samples": 13,
+          "train_agreement": 0.9696969696969697,
+          "box": [
+            -170.0,
+            170.0,
+            -70.0,
+            66.0
+          ],
+          "test_agreement": 0.7692307692307693
+        }
+      ],
+      "delta_ms": 0,
+      "box": [
+        -170.0,
+        170.0,
+        -70.0,
+        66.0
+      ],
+      "independent_box": [
+        -170.0,
+        170.0,
+        -70.0,
+        66.0
+      ],
+      "symmetry_difference_px": 0.0,
+      "symmetric": true,
+      "needs_facing": false,
+      "train_agreement": 0.9696969696969697,
+      "test_agreement": 0.8461538461538461,
+      "edge_coverage": {
+        "left": {
+          "hit": 3,
+          "miss": 0,
+          "inside": 3,
+          "outside": 0
+        },
+        "right": {
+          "hit": 0,
+          "miss": 0,
+          "inside": 0,
+          "outside": 0
+        },
+        "top": {
+          "hit": 0,
+          "miss": 0,
+          "inside": 0,
+          "outside": 0
+        },
+        "bottom": {
+          "hit": 1,
+          "miss": 1,
+          "inside": 1,
+          "outside": 1
+        }
+      },
+      "sampling_audited": true,
+      "regression_verified": true,
+      "exclusion_reasons": {
+        "player_not_stationary": 5,
+        "cast_not_confirmed": 272,
+        "pre_missing": 13,
+        "post_missing": 41,
+        "delta_position_missing": 104,
+        "pre_window_short": 51,
+        "post_window_short": 27,
+        "player_pre_missing": 7,
+        "preexisting_hit": 4,
+        "identity_ambiguous": 1
+      },
+      "cast_exclusion_reasons": {
+        "post_window_short": 20,
+        "player_not_stationary": 2,
+        "bad_recording_or_key_events": 45,
+        "player_pre_missing": 5,
+        "pre_window_short": 27
+      },
+      "recorded_casts": 293,
+      "empty_casts": 122,
+      "raw_config_sha256": "51802e320dd82922d27c9c862f7716844acd69214171fc273c15898b7c1fc4c6",
+      "assets_sha256": "26668f7fa9b86885e029be5dc06449e09307e8fd01498f8861e75d785811b520",
+      "station_positions": [
+        [
+          281.6,
+          876.0
+        ],
+        [
+          -649.2,
+          1343.2
+        ],
+        [
+          -568.5,
+          1386.0
+        ],
+        [
+          -859.1,
+          1330.0
+        ],
+        [
+          -1488.8,
+          1116.9
+        ],
+        [
+          -1488.8,
+          1296.0
+        ],
+        [
+          -1476.6,
+          1566.0
+        ]
+      ],
+      "collection_complete": false,
+      "analysis_finalized": true,
+      "detector_config_sha256": "1a0dc4cb25ae1fe14c32e16b87108c6ece581ad224913e88d020e1e980bdbdc9",
+      "label_review_pool": 49,
+      "manual": {
+        "selected": 39,
+        "reviewed": 31,
+        "correct": 29,
+        "balanced": false,
+        "accuracy": null
+      },
+      "acceptance": {
+        "passed": false,
+        "gates": {
+          "sample_count": false,
+          "casts_and_stations": false,
+          "edge_coverage": false,
+          "test_agreement": false,
+          "manual_quality": false,
+          "delta_curve": true,
+          "symmetry": true,
+          "sampling": true,
+          "regression": true
+        },
+        "failed": [
+          "sample_count",
+          "casts_and_stations",
+          "edge_coverage",
+          "test_agreement",
+          "manual_quality"
+        ]
+      },
+      "status": "failed_acceptance",
+      "calibrated": false,
+      "key_attempt_ordinals": 252,
+      "recordings_including_retries": 293,
+      "physical_stations_recorded": 7,
+      "visual_review_actor": "Codex; not independent human acceptance",
+      "visual_review_inspected": 39,
+      "visual_review_uncertain": 8,
+      "visual_review_partial_agreement": 0.9354838709677419,
+      "a5_replay": {
+        "tp": 657,
+        "fp": 18,
+        "fn": 71,
+        "precision": 0.9733333333333334,
+        "recall": 0.9024725274725275,
+        "duplicates": 0
+      },
+      "a5_replay_evidence": ".runtime/m4-work/a7-a5-regression.json",
+      "dataset_root": ".runtime/datasets/m4/skill-sweep",
+      "analysis_root": ".runtime/m4-work/a7-final",
+      "manifest_config_note": "station_separation_px absent in frozen collection config uses original 64px default; now explicit in default.yaml",
+      "manual_accuracy_status": "not_measured_to_required_40_independent_human_samples"
     }
   },
   "performance": {
@@ -1231,12 +1498,19 @@
     "stability-m4-fix-release.jsonl",
     "stability-m4-fix-release-summary.json",
     "slow-context-comparison.json",
-    "mot-death-m4-fix.json"
+    "mot-death-m4-fix.json",
+    "a7-final/summary.json",
+    "a7-final/samples.json",
+    "a7-final/casts.json",
+    "a7-final/review.json",
+    "a7-final/regression.json",
+    "a7-final/pytest.txt",
+    "a7-a5-regression.json"
   ],
   "unmet": [
     "A2 real other-player identity disambiguation unverified",
     "A6 three ID changes exceeds two",
-    "A7 exact boundaries and hit agreement unverified",
+    "A7 round3: 46/300 effective samples, 19/100 contributing casts, insufficient all four edge hit/miss coverage, heldout 84.62%<90%; independent human 40-case audit incomplete (39 candidates; Codex visual 31 definite, 29 agree)",
     "A8 all-scene latency non-regression unverified: small matched slow-scene tail cost; live max 537.84ms and 17 stale snapshots",
     "Step6 60ms detection budget exceeded; live detection rate briefly below 10Hz"
   ],
