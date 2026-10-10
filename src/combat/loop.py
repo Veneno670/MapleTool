@@ -251,7 +251,11 @@ class CombatLoop(threading.Thread):
             result = {'ok': False, 'reason': reason}
         self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
         if owner == 'combat':
-            self.fsm.complete_action(result, now)
+            if reason == 'range_wait_ground':
+                # 入范围先停横移，仍留在 APPROACH 等原落地门控；不虚报到达或失败。
+                self.fsm.in_flight = None
+            else:
+                self.fsm.complete_action(result, now)
         elif owner in ('scan', 'recovery'):
             # 扫描/遮挡横移不代表跨平台到达，不计巡逻失败或刷新清完计时。
             pass
@@ -301,6 +305,34 @@ class CombatLoop(threading.Thread):
                       'platform_id': pose.platform_id, 'x': target})
         self._submit(CombatAction('walk', pose.platform_id, target, timeout_s=remaining), 'recovery', now)
 
+    def _stop_in_range_walk(self, perception, now):
+        # 斜坡行走不断改变 raw_y；停止行走不必先满足“可以施法”的纵向稳定门控。
+        # 仅处理 M5 同平台逼近，不打断 M3 导航、跳跃/爬绳或绳顶避让。
+        if (not self.worker or self._owner != 'combat' or self._action_kind != 'walk'
+                or self.fsm.state != CombatState.APPROACH or not self._get_pose
+                or perception['pose'].get('grounded') is not False
+                or not self.caster.ready(now) or self._action_cancel.is_set()
+                or {'jump', 'up', 'down'} & self.core.driver.active
+                or not any(m.get('in_range') for m in live_mobs(perception))):
+            return
+        pose = self._get_pose()
+        if (pose is None or not pose.ok or pose.rope_id is not None
+                or pose.platform_id != self._action_platform
+                or pose.platform_id != perception['pose'].get('platform')
+                or not 0 <= now-pose.t <= self.ground.stale_s):
+            return
+        platform = self.core.motion.graph.platforms.get(pose.platform_id)
+        if platform is None or not finite_position((pose.x, pose.feet_y)):
+            return
+        margin = self.cfg['motion']['edge_margin']
+        if not platform.x_min+margin <= pose.x <= platform.x_max-margin:
+            return
+        view = dict(perception, pose=dict(perception['pose'], x=pose.x, feet_y=pose.feet_y))
+        if cast_reposition_x(view, self.core.motion.graph, self.cfg) is not None:
+            return
+        self._record({'timestamp': now, 'kind': 'walk_range_stop', 'platform_id': pose.platform_id})
+        self._cancel_action('range_wait_ground')
+
     def tick(self, now=None):
         now = time.perf_counter() if now is None else now
         started = time.perf_counter()
@@ -334,7 +366,7 @@ class CombatLoop(threading.Thread):
                     self.stop_session('hp_unavailable'); return
                 if not valid:
                     # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
-                    # 不启动新动作；5 秒保护、M3 定位超时、失焦/急停仍然有效。
+                    # 新动作仅允许下方受限横移恢复；5 秒保护、定位超时和急停仍有效。
                     if self.worker and self._action_kind == 'cast':
                         self._cancel_action('perception_unavailable')
                     if self.worker and self._owner == 'recovery':
@@ -354,6 +386,7 @@ class CombatLoop(threading.Thread):
                         self.fsm.stats.total_kills += 1
                         self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
                 inside = can_attack(perception) and any(m.get('in_range') for m in live_mobs(perception))
+                self._stop_in_range_walk(perception, now)
                 repositioning = (self._owner == 'combat' and self.worker and self._action_kind == 'walk'
                                  and self.fsm.state == CombatState.ATTACK)
                 if (self.worker and self._owner == 'recovery'
