@@ -309,6 +309,7 @@ motion:                        # MotionController（M3 实测：滑行 ≈16px�
   climb_attempts: 3            # 常规/各短间隔档分别最多尝试3次，全部斜跳失败后退出
   rope_exit_ms: 500            # 读到平台后继续按↑的时长（绳顶最后一格与平台读数相同，F27）
   walk_probe_px: 6             # 出绳确认：左右点按后 x 变化 ≥ 此值才算站在平台上
+  rope_walk_probe_ms: 200      # 绳顶确认最大短走时长；90ms会受约100ms起步延迟和16px定位量化漏判
   rope_clear_px: 30           # 下跳点距绳顶的最小水平距离（绳顶↓会抓绳，F27）
   land_confirm_ms: 300         # 落地确认：同平台、纵向读数不变持续此时长（跳跃顶点会短暂读成上方平台，F28）
   pre_run_shift_px: 0          # 从静止按方向键 pre_run_ms 内的实际位移（起步 ≈100ms，30ms 内不动，F23/F29/F32）

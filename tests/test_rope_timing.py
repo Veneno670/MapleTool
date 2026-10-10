@@ -344,3 +344,64 @@ def test_cancelled_navigation_clears_narrow_progress(monkeypatch):
     assert len(jumps) == 1
     assert motion.narrow_retries_remaining(edge) is None
     assert not world.keys and not motion.driver.active
+
+
+def test_rope_exit_probe_handles_100ms_start_delay_and_16px_quantization(monkeypatch):
+    """90ms点按读不到位移；站上平台后超过起步延迟才进入下一个量化格。"""
+    world, motion, _, _, _, _ = rope_case(monkeypatch)
+    pressed_at = {}
+    def key_event(key, down, ts):
+        if down and key in ('left','right'):
+            pressed_at[key] = world.t
+    motion.driver.add_listener(key_event)
+    def delayed_sleep(dt):
+        for key, sign in (('left',-1),('right',1)):
+            if key in motion.driver.active:
+                t0 = pressed_at[key]+.1
+                moving_s = max(0,world.t+dt-t0)-max(0,world.t-t0)
+                world.x += sign*135*moving_s
+        world.t += dt
+    motion.sleep = delayed_sleep
+    motion.get_pose = lambda: replace(world.pose(), x=round(world.x/16)*16,
+                                     raw_x=round(world.x/16)*16)
+    assert motion._can_walk()
+    assert world.x > 52
+    assert not world.keys and not motion.driver.active
+
+
+def test_rope_exit_probe_rejects_stationary_position(monkeypatch):
+    world, motion, _, _, _, _ = rope_case(monkeypatch)
+    assert not motion._can_walk()
+    assert world.t < 1
+    assert not world.keys and not motion.driver.active
+
+
+def test_rope_exit_probe_does_not_walk_out_of_tiny_safe_area(monkeypatch):
+    world, motion, _, _, _, _ = rope_case(monkeypatch, (0,60), 30)
+    directions = []
+    motion.driver.add_listener(lambda key, down, ts: directions.append(key) if down else None)
+    assert not motion._can_walk()
+    assert not directions and world.x == 30
+    assert not world.keys
+
+
+def test_rope_exit_probe_stops_if_platform_changes(monkeypatch):
+    world, motion, _, _, _, _ = rope_case(monkeypatch)
+    def fall_during_probe(dt):
+        world.t += dt
+        world.platform = None
+        world.x += 16
+    motion.sleep = fall_during_probe
+    assert not motion._can_walk()
+    assert not world.keys and not motion.driver.active
+
+
+def test_cancel_during_rope_exit_probe_releases_horizontal(monkeypatch):
+    world, motion, _, _, _, cancel = rope_case(monkeypatch)
+    def cancel_during_probe(dt):
+        world.t += dt
+        cancel.set()
+    motion.sleep = cancel_during_probe
+    with pytest.raises(MotionAborted, match='急停'):
+        motion._can_walk()
+    assert not world.keys and not motion.driver.active

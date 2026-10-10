@@ -52,6 +52,7 @@ class MotionParams:
     rope_extreme_run_ms: float = 125
     rope_extreme_retry_run_ms: float = 100
     rope_short_run_ms: float = 150
+    rope_walk_probe_ms: float = 200
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
@@ -363,14 +364,46 @@ class MotionController:
         return landed
 
     def _can_walk(self) -> bool:
-        """点按左右各一次看 x 是否变化：挂在绳上时左右键不产生位移。"""
-        x0 = self._pose().x
-        moved = 0.0
-        for key in ("right", "left"):
-            self._tap(key, self.p.pulse_on_ms / 1000)
+        """在当前平台安全区内短走，克服起步延迟/量化；挂绳时仍不能横移。"""
+        initial = self._pose()
+        platform = self.graph.platforms.get(initial.platform_id)
+        if platform is None or initial.rope_id is not None:
+            return False
+        lo, hi = platform.x_min + self.p.edge_margin, platform.x_max - self.p.edge_margin
+        if lo >= hi:
+            return False
+        x0 = initial.x
+        lead = self.walk_speed * self.p.release_lead_ms / 1000
+        directions = sorted((("right", 1, hi-x0), ("left", -1, x0-lo)),
+                            key=lambda item: item[2], reverse=True)
+        for key, sign, _ in directions:
+            pose = self._pose()
+            if pose.platform_id != initial.platform_id or pose.rope_id is not None:
+                return False
+            predicted_x = pose.x + sign * lead
+            if not lo < predicted_x < hi:
+                continue
+            self.driver.key_down(key)
+            t0 = self.clock()
+            try:
+                while self.clock() - t0 < self.p.rope_walk_probe_ms / 1000:
+                    pose = self._pose()
+                    if pose.platform_id != initial.platform_id or pose.rope_id is not None:
+                        return False
+                    predicted_x = pose.x + sign * lead
+                    if (abs(pose.x-x0) >= self.p.walk_probe_px
+                            or predicted_x <= lo or predicted_x >= hi):
+                        break
+                    self._tick()
+            finally:
+                self._release(key)
             self.sleep(self.p.settle_ms / 1000)
-            moved = max(moved, abs(self._pose().x - x0))
-        return moved >= self.p.walk_probe_px
+            pose = self._pose()
+            if pose.platform_id != initial.platform_id or pose.rope_id is not None:
+                return False
+            if abs(pose.x-x0) >= self.p.walk_probe_px:
+                return True
+        return False
 
     def _on_rope_steady(self, rope, duration: float) -> bool:
         """持续 duration 秒都在该绳上（横跳路过的不会这么久停在绳 x）。"""
