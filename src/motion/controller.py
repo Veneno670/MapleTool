@@ -367,7 +367,8 @@ class MotionController:
         return True
 
     def _climb_up(self, edge: Edge, rope):
-        """F24：斜跳抓绳——助跑后按住↑+跳，抛物线穿过绳 x 时抓住。不依赖精确对准。"""
+        """F24：斜跳抓绳——助跑后按住↑+跳，抛物线穿过绳 x 时抓住。不依赖精确对准。
+        窄平台备用：正对绳下方按↑+跳垂直抓绳（F24 方法①）。"""
         lo, hi = self._src_bounds(edge)
         lo, hi = lo + self.p.edge_margin, hi - self.p.edge_margin
         x = self._pose().x
@@ -376,12 +377,16 @@ class MotionController:
         # 空间不够时钳到平台内，但不得小于 rope_min_approach
         starts = {}
         for s in (first, -first):
-            start = min(max(rope.x + s * self.p.rope_approach, lo), hi)
-            if abs(start - rope.x) >= self.p.rope_min_approach and (start - rope.x) * s > 0:
-                starts[s] = start
+            ideal_start = rope.x + s * self.p.rope_approach
+            # 检查理想起点钳制到平台内后，是否仍满足最小助跑距离
+            clamped_start = min(max(ideal_start, lo), hi)
+            actual_distance = abs(clamped_start - rope.x)
+            if actual_distance >= self.p.rope_min_approach and (clamped_start - rope.x) * s > 0:
+                starts[s] = clamped_start
         sides = [s for s in (first, -first) if s in starts]
         if not sides:
-            return None, "绳两侧都没有助跑空间"
+            # 平台太窄，无法满足最小助跑距离 → 切换到垂直抓绳
+            return self._climb_up_vertical(edge, rope)
         for attempt in range(int(self.p.climb_attempts)):
             side = sides[attempt % len(sides)]
             start = starts[side]
@@ -401,6 +406,27 @@ class MotionController:
             if landed != edge.source:
                 return landed, "抓绳失败并落到其他平台"
         return edge.source, "多次斜跳仍未抓住绳梯"
+
+    def _climb_up_vertical(self, edge: Edge, rope):
+        """窄平台备用方案：正对绳下方按↑+跳垂直抓绳（F24 方法①）。
+        平台宽度 < 2*rope_min_approach 时触发。"""
+        # 正对绳 x，容差放宽到 rope_align_tolerance（小地图精度限制）
+        if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance,
+                              bounds=self._src_bounds(edge)):
+            return None, "无法对准绳梯下方"
+
+        for attempt in range(int(self.p.climb_attempts)):
+            # 按住↑ + 跳：垂直起跳，在绳 x 处被吸附
+            self.driver.key_down("up")
+            self._tap("jump", 0.08)
+            self.sleep(0.5)  # 等待跳跃顶点
+            if self._on_rope_steady(rope, 0.3):
+                return self._hold_until_platform("up", rope, edge.target), ""
+            self._release("up")
+            landed = self.wait_landing()
+            if landed != edge.source:
+                return landed, "垂直抓绳失败并落到其他平台"
+        return edge.source, "多次垂直跳跃仍未抓住绳梯"
 
     def _climb_down(self, edge: Edge, rope):
         """对准后按↓抓绳下爬。小地图精度 ±8、最小点按位移 ≈10~16px（F25），

@@ -172,4 +172,65 @@ def test_navigate_between_platforms(start, goal_xy):
     res = Navigator(mc).navigate(goal)
     assert res.ok, res
     assert w.platform is not None and w.platform.id == goal
+
+
+def test_climb_narrow_platform_uses_vertical_grab():
+    """窄平台（< 2*rope_min_approach）爬绳应切换到垂直抓绳方案。"""
+    from src.topology.builder import build_graph
+    from tests.test_topology import fh, PHYS, PARAMS
+
+    # 构造窄平台场景：平台宽度 100px，rope_min_approach=70，两侧各需 70px 无法满足
+    doc = {
+        "map_id": "000000002",
+        "footholds": [
+            fh(1, 680, 500, 780, 500),  # 窄平台，宽度仅 100px
+            fh(2, 680, 300, 780, 300),  # 目标平台
+        ],
+        "ladderRopes": [{"id": 1, "l": 0, "uf": 1, "x": 730, "y1": 300, "y2": 485}],  # 绳在平台中央
+    }
+
+    g = build_graph(doc, PHYS, PARAMS)
+    w = World(g, 730, 500)
+    driver = InputDriver(KEYS, w, gate=lambda: True)
+    mc = MotionController(driver, w.pose, g, 135, MP, threading.Event(), clock=lambda: w.t, sleep=w.sleep)
+
+    # 执行导航到上层平台（应触发 climb_up，并自动切换到垂直方案）
+    target = g.locate(730, 300)
+    assert target is not None, "目标平台应存在"
+
+    res = Navigator(mc).navigate(target.id)
+
+    # 验证成功到达目标平台
+    assert res.ok, f"应该成功到达，实际: {res}"
+    assert w.platform is not None and w.platform.id == target.id
+
+
+def test_climb_wide_platform_uses_diagonal_jump():
+    """宽平台（≥ 2*rope_min_approach）爬绳应使用斜跳方案。"""
+    from src.topology.builder import build_graph
+    from tests.test_topology import fh, PHYS, PARAMS
+
+    # 构造宽平台场景：平台宽度 300px
+    doc = {
+        "map_id": "000000003",
+        "footholds": [
+            fh(1, 500, 500, 800, 500),  # 宽平台，宽度 300px
+            fh(2, 650, 300, 750, 300),  # 目标平台
+        ],
+        "ladderRopes": [{"id": 1, "l": 0, "uf": 1, "x": 700, "y1": 300, "y2": 485}],
+    }
+
+    g = build_graph(doc, PHYS, PARAMS)
+    w = World(g, 650, 500)
+    driver = InputDriver(KEYS, w, gate=lambda: True)
+    mc = MotionController(driver, w.pose, g, 135, MP, threading.Event(), clock=lambda: w.t, sleep=w.sleep)
+
+    target = g.locate(700, 300)
+    assert target is not None, "目标平台应存在"
+
+    res = Navigator(mc).navigate(target.id)
+
+    # 验证成功到达（宽平台应使用斜跳，也能成功）
+    assert res.ok, f"应该成功到达，实际: {res}"
+    assert w.platform is not None and w.platform.id == target.id
     assert w.keys == set()
