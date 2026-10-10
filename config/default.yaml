@@ -30,12 +30,12 @@ skills:
     level: 30
     key: attack
     needs_facing: false        # 判定盒左右对称，无需转身
-    range: {lt: [-170, -70], rb: [170, 70]}   # WZ 原值（世界坐标），屏幕换算待实测
+    range: {lt: [-169, -70], rb: [169, 84]}   # A7 round-4标定值：344样本/171施法，测试97.06%
     mob_count: 6
     mp_cost: 40
     origin_offset: [0, 0]      # 脚底到技能原点的世界偏移；实机标定结果见 M4_REPORT
     cast_interval_ms: 870      # 8次实机施法的重复间隔约863~876ms；非底层冷却精确下限
-    calibrated: false         # 脚底原点有实机支持；精确边界/≥90%一致率仍待验收
+    calibrated: true          # A7 round-4通过验收：被动扫描拟合，人工验证28例100%
 
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms
