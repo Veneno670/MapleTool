@@ -54,6 +54,47 @@ def reachable(graph, pose):
     return result
 
 
+def vertical_surface_presets(mob, probes, graph, accessible, cfg):
+    """在平台线段上反解垂直框探针，允许横向移动且保留水平框内余量。"""
+    bx, by, bw, bh = mob['world_bbox']
+    mx, my = mob['world']
+    left, right, top, bottom = probes['box']
+    margin = cfg['edge_margin']
+    # 整个怪物框需处于左右边内，避免以水平越界制造垂直负例。
+    core_lo, core_hi = bx+bw-right+margin, bx-left-margin
+    if core_lo > core_hi:
+        return []
+    presets = []
+    for edge, boundary in (('top', top), ('bottom', bottom)):
+        for d in probes['distances']:
+            desired_y = by+bh-boundary-d if edge == 'top' else by-boundary+d
+            for pid in sorted(accessible):
+                platform = graph.platforms[pid]
+                candidates = []
+                for segment in platform.segments:
+                    if not segment.is_floor:
+                        continue
+                    lo = max(segment.x1, platform.x_min+margin, core_lo)
+                    hi = min(segment.x2, platform.x_max-margin, core_hi)
+                    if lo > hi:
+                        continue
+                    dy = segment.y2-segment.y1
+                    x = segment.x1+(desired_y-segment.y1)*(segment.x2-segment.x1)/dy if dy else mx
+                    x = min(hi, max(lo, x))
+                    sy = platform.surface_y_at(x)
+                    if sy is not None and abs(sy-desired_y) <= cfg['platform_y_tolerance_px']:
+                        candidates.append((abs(sy-desired_y), abs(x-mx), x))
+                if not candidates:
+                    continue
+                x = min(candidates)[2]
+                if math.isclose(x, mx, abs_tol=1e-6):
+                    continue  # 原来的同x框探针已经覆盖此点。
+                presets.append({'label': f'{edge}_bbox_{d:+g}_lateral_P{pid}',
+                    'offset': [x-mx, desired_y-my], 'expected': 'diagnostic',
+                    'probe_box': probes['box'], 'probe_method': 'platform_surface_lateral'})
+    return presets
+
+
 def generate_tasks(snapshot, positions, graph, cfg):
     if snapshot.get('stale') or not snapshot.get('player', {}).get('found'):
         return []
@@ -78,6 +119,7 @@ def generate_tasks(snapshot, positions, graph, cfg):
                     presets.append({'label': f'{edge}_bbox_{d:+g}',
                                     'offset': [point[0]-mx, point[1]-my], 'expected': 'diagnostic',
                                     'probe_box': probes['box']})
+            presets.extend(vertical_surface_presets(mob, probes, graph, accessible, cfg))
         for preset in presets:
             dx, dy = preset['offset']
             x, y = mx+dx, my+dy
@@ -90,6 +132,7 @@ def generate_tasks(snapshot, positions, graph, cfg):
                 'mob_world': world, 'target_pose': [x, platform.surface_y_at(x), platform.id],
                 'relative_offset': [dx, dy], 'preset_label': preset['label'],
                 'probe_box': preset.get('probe_box'),
+                'probe_method': preset.get('probe_method'),
                 'expected_diagnostic': preset['expected']})
     tasks.sort(key=lambda t: abs(t['target_pose'][0]-pose['x'])+abs(t['target_pose'][1]-pose['feet_y']))
     return tasks

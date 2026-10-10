@@ -304,7 +304,11 @@ Bootstrap名牌中心(779.5,475.5)、脚底初值(775,461)，偏移(-4.5,-14.5)�
 
 停点独立文件审计：8项清单文件的大小/SHA256一致，67/30施法拆分无交叉；40例唯一、20命中/20未命中、无auto_hit泄漏且manual_hit全null。165个有效样本逐项核对原meta：位置帧均为attack down前最后一帧，positions只含0，同帧bbox减feet精确复现保存相对框。完整before/after HUD覆盖175段；附加小HUD序列从c00023至c00174，共152段，不能声称早期23段也有序列。审计结果保存在检查点files.json。
 
-正式数据：`.runtime/datasets/m4/skill-sweep/a7-active-round4`；进度分析：该目录`analysis/`。最终结果在采集停止并完成冻结分析后补充，当前因新游戏场景等待用户恢复；calibrated保持false。
+用户回复“已回到地图”后，重新核对Pose在P7、画布对齐分数0.978，allowed/foreground为true、active键为空，从c00175开始--resume --still-max-s 3续录原目录。checkpoint175的盲审和分析保持冻结；续采进度只写原始目录analysis/，最终输出使用新目录。
+
+206段的批次统计已达215有效样本、115贡献施法、61站位，但垂直覆盖仍为1/3、7/0。核对c00181/c00205：目的地偏移错误164/278px，原下边探针未贡献边界样本。217段任务边界暂停后增加平台表面横向候选：对可达平台的每段直线反解目标高度，整个怪物水平框保持在技能左右边内且留20px余量；沿用原框探针±10距离、12px平台容差、训练拟合边及原预设。不是放宽标签门限，位置和受击仍只由原帧离线确定。task中记录probe_method=platform_surface_lateral，每次续录保存新源码/hash，允许复核不同阶段的任务选择。
+
+正式数据：`.runtime/datasets/m4/skill-sweep/a7-active-round4`；进度分析：该目录`analysis/`。最终结果在采集停止并完成冻结分析后补充；calibrated保持false。
 
 ```powershell
 .venv/Scripts/python.exe scripts/exp_skill_boundary_active.py --target-samples 320 --positions config/a7_boundary_positions.json --interval-s 0.3 --max-nav-time 15 --output .runtime/datasets/m4/skill-sweep/a7-active-round4

@@ -1888,7 +1888,7 @@
           "manual_quality"
         ]
       },
-      "status": "stopped_pending_user_return_to_map",
+      "status": "checkpoint175_not_accepted_collection_resumed_after_user_map_return",
       "dataset": ".runtime/datasets/m4/skill-sweep/a7-active-round4",
       "analysis": ".runtime/m4-work/a7-active-round4-checkpoint175",
       "train_casts": 67,
@@ -1896,7 +1896,8 @@
       "stop_evidence": ".runtime/datasets/m4/skill-sweep/a7-active-round4/stop-observation-02.png",
       "calibrated": false,
       "a5_regression": ".runtime/m4-work/a7-active-round4-checkpoint175/a5-regression.json",
-      "review_note": "40 balanced blind cases prepared; 0 independently reviewed; manual_hit remains null"
+      "review_note": "40 balanced blind cases prepared; 0 independently reviewed; manual_hit remains null",
+      "resume_note": "User reported return to map; pre-resume Pose P7, canvas score 0.978, foreground/allowed true, no active keys. Collection resumes from c00175; checkpoint175 remains frozen."
     }
   },
   "performance": {

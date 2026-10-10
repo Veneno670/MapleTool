@@ -20,6 +20,35 @@ def test_task_priority_maps_player_offset_to_opposite_skill_edge():
     assert active.task_skill_edge({'preset_label': 'top_left'}) == 'bottom'
 
 
+def test_vertical_surface_probe_reaches_edge_on_lateral_slope_only():
+    def platform(pid, y1, y2):
+        return Platform(pid, [Foothold(pid, 0, 0, 0, y1, 600, y2, 0, 0)])
+    graph = TopologyGraph('test', {1: platform(1, 200, 200),
+        2: platform(2, -10, 230), 3: platform(3, 180, 420)}, [], [])
+    graph.edges = [Edge(1, 1, 2, 'jump', 'right', (0, 600), (0, 600), 1)]
+    mob = {'mob_id': 'a', 'track_id': 1, 'fresh': True, 'action': 'move',
+           'world': [300, 200], 'world_bbox': [280, 150, 40, 50]}
+    snapshot = {'pose': {'ok': True, 'platform': 1, 'x': 300, 'feet_y': 200},
+                'player': {'found': True}, 'mobs': [mob]}
+    positions = {'positions': [], 'bbox_edge_probes': {
+        'box': [-170, 170, -70, 70], 'distances': [-10, 0, 10]}}
+    cfg = {'platform_y_tolerance_px': 12, 'edge_margin': 20}
+    tasks = active.generate_tasks(snapshot, positions, graph, cfg)
+    selected = next(t for t in tasks if t['preset_label'] == 'bottom_bbox_-10_lateral_P2')
+    assert selected['target_pose'] == [200, 70, 2]
+    assert selected['probe_method'] == 'platform_surface_lateral'
+    assert not any(t['preset_label'] == 'bottom_bbox_-10' for t in tasks)
+    assert not any(t['target_pose'][2] == 3 for t in tasks)
+    # 目标相对框top=80，越过bottom=70十像素，且整个水平框留≥20px余量。
+    px, py, _ = selected['target_pose']
+    assert mob['world_bbox'][1]-py == 80
+    assert 280-px >= -150 and 320-px <= 150
+    graph.edges.append(Edge(2, 1, 3, 'jump', 'right', (0, 600), (0, 600), 1))
+    tasks = active.generate_tasks(snapshot, positions, graph, cfg)
+    top = next(t for t in tasks if t['preset_label'] == 'top_bbox_-10_lateral_P3')
+    assert top['target_pose'] == [250, 280, 3]
+
+
 def test_candidates_reject_walls_edges_and_unreachable_platforms():
     def platform(pid, x1, x2, y):
         return Platform(pid, [Foothold(pid, 0, 0, x1, y, x2, y, 0, 0)])
