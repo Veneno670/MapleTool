@@ -294,11 +294,7 @@ Bootstrap名牌中心(779.5,475.5)、脚底初值(775,461)，偏移(-4.5,-14.5)�
 
 冻结检查点：`.runtime/m4-work/a7-active-round4-checkpoint175/`，包括casts.json、samples.json、summary.json、review.json、review/00.png至39.png、regression.json、pytest.txt、a5-regression.json、dataset-manifest.json、files.json及detections/。67训练施法/114样本，30测试施法/51样本；仅训练拟合，训练111/114=97.37%、测试49/51=96.08%。保存帧率13.30–29.86fps，10段低于20fps整段排除。analysis_finalized=true表示冻结此停点，collection_complete=false仍保留。该集合未达到A7验收；正式range不变、calibrated=false，main仍为39556ba。提交前状态复核：active键为空，小地图画布对齐分数0.34、Pose仍无效，未恢复采集。
 
-该停点复现命令：
-
-```powershell
-.venv/Scripts/python.exe scripts/analyze_skill_sweep.py --dataset .runtime/datasets/m4/skill-sweep/a7-active-round4 --out .runtime/m4-work/a7-active-round4-checkpoint175 --finalize --verify
-```
+该停点的原始目录现已续录到296段，不能直接用增长后的manifest重跑checkpoint175。复现175段时须使用该停点dataset-manifest.json和c00000..c00174建立独立输入目录（叶目录名仍为a7-active-round4），分析到新的输出目录；保留原checkpoint175的冻结盲审及hash。最终296段的复现命令见下文。
 
 待用户处理新游戏场景并恢复原地图后，可执行--resume --still-max-s 3继续同一原始目录；不要把新增数据的分析写入已冻结checkpoint175，以免替换盲审证据。
 
@@ -310,9 +306,29 @@ Bootstrap名牌中心(779.5,475.5)、脚底初值(775,461)，偏移(-4.5,-14.5)�
 
 240段时已263有效样本、140贡献施法、68站位，测试72/74=97.30%，拟合−169/169/−70/84。四边命中/未命中7/9、8/9、2/4、3/3，除上边少1命中外均通过。260段任务边界暂停后改为按两侧实际缺口选择内外探针：缺命中多则优先内侧、缺未命中多则外侧；同缺时先外侧，距离仍作后级排序。预设内外只影响采样顺序，不用于自动标注。
 
-正式数据：`.runtime/datasets/m4/skill-sweep/a7-active-round4`；进度分析：该目录`analysis/`。最终结果在采集停止并完成冻结分析后补充；calibrated保持false。
+正式数据：`.runtime/datasets/m4/skill-sweep/a7-active-round4`；进度分析：该目录`analysis/`。最终296段结果及交付见下节；calibrated保持false。
 
 ```powershell
 .venv/Scripts/python.exe scripts/exp_skill_boundary_active.py --target-samples 320 --positions config/a7_boundary_positions.json --interval-s 0.3 --max-nav-time 15 --output .runtime/datasets/m4/skill-sweep/a7-active-round4
+.venv/Scripts/python.exe scripts/analyze_skill_sweep.py --dataset .runtime/datasets/m4/skill-sweep/a7-active-round4 --out .runtime/m4-work/a7-active-round4-final --finalize --verify
+```
+
+#### 第四轮最终交付（296段，等待独立人工验收）
+
+用户恢复地图后续采至296段，采集器在第6个完成批次自动以target_and_coverage_reached结束，manifest.complete=true；最终analysis_finalized=true。停止后核对游戏前台、允许控制、active键为空，定位有效。未合并或推送main。
+
+626个原始目标中344个有效（139命中/205未命中），来自171次贡献施法、76个所选物理站位；282例排除（45.05%）。已达到320采集目标及300验收线。MP确认226/296=76.35%；有效样本取按键前最后一帧同帧bbox/feet，positions仅含δ=0，按键后帧只用于hit1/die1证据。MP优先，其次受击；hud_sequence确认时应查看mp_hud_evidence.drop，完整before/after的mp_drop可能因恢复为负数，不能将其误作确认成本。
+
+按施法编号、seed1007作70/30拆分：训练119次/242样本，测试52次/102样本，无施法交叉。独立四边为left=-168/right=170/top=-70/bottom=84，左右差值2px；对称处理后[-169,169,-70,84]、needs_facing=false。训练235/242=97.11%，测试99/102=97.06%。只用训练拟合。拟合四边±20px内命中/未命中：左8/10、右10/10、上5/16、下4/4，全部≥3。
+
+所有录像保存帧率5.31–29.95fps；16段低于20fps整段排除，未计入有效样本。最终pytest **221 passed / 11.11s**，相对本轮起点199新增22项；A5配置hash保持48a78e7ff2085e20ec5b90235001100bc48aefb09d355a970c28baf4b5e2bb9d。原60帧复评657TP/18FP/71FN，召回90.25%、精确97.33%、UI/重复0，与原验收相同；源代码src/motion、src/topology、src/perception均未改动。
+
+最终40例20/20盲审已冻结到review.json和review/00.png..39.png；不展示auto_hit，manual_hit全null、已审0、人工准确率null。**自动验收门全部通过，A7.4独立人工质量≥95%尚未完成；acceptance.passed=false且仅manual_quality失败。** 正式skills.thunderbolt.range保持原值，calibrated=false。用户/Claude应独立检查40例并填manual_hit（true/false，不确定留null），随后重跑下方分析命令；通过所有门后才允许更新正式配置。
+
+最终分析目录：`.runtime/m4-work/a7-active-round4-final/`。包含casts.json、samples.json、summary.json、review.json、40张review PNG、regression.json、pytest.txt、a5-regression.json、dataset-manifest.json、acceptance-audit.json、files.json及detections/缓存。files.json记录9项核心文件大小和SHA256；acceptance-audit逐个验证344例位置为最后pre-key帧、同帧框减脚底一致、低帧率整段排除、拆分无交叉、盲审唯一20/20且隐藏自动标签、12段采集session源码hash。296段均有完整before/after HUD与metadata；c00023..c00295的273段额外保留小HUD序列，前23段没有该序列。
+
+原始数据保持在`.runtime/datasets/m4/skill-sweep/a7-active-round4/`，c00000..c00295各有meta.json、frames/*.png、before.png/after.png及同帧metadata；manifest.json保留配置/原16预设/任务/导航/失败/批次/session源码hash。原11段与175段检查点继续保留，不能将最终数据分析写入其冻结输出。运行文件ignored，验收应在此工作区读取；不要只克隆Git后声称复现了实机结果。
+
+```powershell
 .venv/Scripts/python.exe scripts/analyze_skill_sweep.py --dataset .runtime/datasets/m4/skill-sweep/a7-active-round4 --out .runtime/m4-work/a7-active-round4-final --finalize --verify
 ```

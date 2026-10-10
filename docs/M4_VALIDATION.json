@@ -5,11 +5,11 @@
   "base_commit": "39556ba40a20031bc99ab398cef918c5ed1ba227",
   "acceptance_complete": false,
   "tests": {
-    "passed": 219,
+    "passed": 221,
     "baseline_tests": 172,
-    "new_tests": 47,
-    "elapsed_s": 11.37,
-    "baseline_scope": "M4 baseline 172; round4 starts at 199; 20 active collection tests added; checkpoint175/pytest.txt"
+    "new_tests": 49,
+    "elapsed_s": 11.11,
+    "baseline_scope": "M4 baseline 172; round4 starts at 199; 22 active collection tests added; a7-active-round4-final/pytest.txt"
   },
   "player": {
     "new_frames": 1120,
@@ -111,8 +111,8 @@
     "interval_actual_casts": 8,
     "observed_cast_interval_ms": 870,
     "calibrated": false,
-    "exact_boundaries": "not_calibrated; round4 checkpoint fit [-169,169,-70,70] fails sample/cast/vertical-edge/manual gates",
-    "hit_agreement": "round4 checkpoint175 heldout 49/51=0.9607843137254902; overall acceptance false",
+    "exact_boundaries": "round4 fit [-169,169,-70,84]; automatic gates passed, independent human review pending; not calibrated",
+    "hit_agreement": "round4 heldout 99/102=0.9705882352941176; overall A7 acceptance pending human_quality",
     "supplement": {
       "new_single_casts": 12,
       "first_single": ".runtime/experiments/20261010-111620-857",
@@ -1783,6 +1783,121 @@
       "analysis_rule_note": "Frozen labels/exclusions/fit gates unchanged. Only acquisition interval compatibility and selected-station attribution corrected; MP diagnostic not used to refit."
     },
     "round4_active": {
+      "recorded_casts": 296,
+      "total_samples": 626,
+      "valid_samples": 344,
+      "excluded_samples": 282,
+      "exclusion_ratio": 0.45047923322683703,
+      "valid_casts": 171,
+      "confirmed_casts": 207,
+      "casts_with_valid_samples": 171,
+      "stations": 76,
+      "mp_confirmed_casts": 226,
+      "mp_confirmation_ratio": 0.7635135135135135,
+      "valid_hits": 139,
+      "valid_misses": 205,
+      "saved_fps": {
+        "min": 5.307684126663382,
+        "max": 29.950964144664567,
+        "rejected_recordings": 16
+      },
+      "box": [
+        -169.0,
+        169.0,
+        -70.0,
+        84.0
+      ],
+      "independent_box": [
+        -168.0,
+        170.0,
+        -70.0,
+        84.0
+      ],
+      "symmetry_difference_px": 2.0,
+      "needs_facing": false,
+      "train_agreement": 0.9710743801652892,
+      "test_agreement": 0.9705882352941176,
+      "delta_curve": [
+        {
+          "delta_ms": 0,
+          "train_samples": 242,
+          "test_samples": 102,
+          "train_agreement": 0.9710743801652892,
+          "box": [
+            -168.0,
+            170.0,
+            -70.0,
+            84.0
+          ],
+          "test_agreement": 0.9705882352941176
+        }
+      ],
+      "edge_coverage": {
+        "left": {
+          "hit": 8,
+          "miss": 10,
+          "inside": 8,
+          "outside": 10
+        },
+        "right": {
+          "hit": 10,
+          "miss": 10,
+          "inside": 10,
+          "outside": 10
+        },
+        "top": {
+          "hit": 5,
+          "miss": 16,
+          "inside": 5,
+          "outside": 16
+        },
+        "bottom": {
+          "hit": 4,
+          "miss": 4,
+          "inside": 4,
+          "outside": 4
+        }
+      },
+      "position_policy": "pre_key_last_frame_delta_0",
+      "collection_complete": true,
+      "analysis_finalized": true,
+      "manual": {
+        "selected": 40,
+        "reviewed": 0,
+        "correct": 0,
+        "balanced": true,
+        "accuracy": null
+      },
+      "acceptance": {
+        "passed": false,
+        "gates": {
+          "sample_count": true,
+          "casts_and_stations": true,
+          "edge_coverage": true,
+          "test_agreement": true,
+          "manual_quality": false,
+          "delta_curve": true,
+          "symmetry": true,
+          "sampling": true,
+          "regression": true
+        },
+        "failed": [
+          "manual_quality"
+        ]
+      },
+      "status": "automatic_gates_passed_pending_independent_human_review",
+      "dataset": ".runtime/datasets/m4/skill-sweep/a7-active-round4",
+      "analysis": ".runtime/m4-work/a7-active-round4-final",
+      "train_casts": 119,
+      "test_casts": 52,
+      "stop_reason": "target_and_coverage_reached",
+      "calibrated": false,
+      "a5_regression": ".runtime/m4-work/a7-active-round4-final/a5-regression.json",
+      "review_note": "Frozen 40-case blind review (20 hit/20 miss); manual_hit all null, 0 reviewed. A7.4 >=95% independent human accuracy is pending; formal range unchanged.",
+      "audit": ".runtime/m4-work/a7-active-round4-final/acceptance-audit.json",
+      "artifact_index": ".runtime/m4-work/a7-active-round4-final/files.json"
+    },
+    "round4_active_checkpoint175": {
       "recorded_casts": 175,
       "total_samples": 313,
       "valid_samples": 165,
@@ -2146,14 +2261,24 @@
     "a7-final/review.json",
     "a7-final/regression.json",
     "a7-final/pytest.txt",
-    "a7-a5-regression.json"
+    "a7-a5-regression.json",
+    "a7-active-round4-final/casts.json",
+    "a7-active-round4-final/samples.json",
+    "a7-active-round4-final/summary.json",
+    "a7-active-round4-final/review.json",
+    "a7-active-round4-final/regression.json",
+    "a7-active-round4-final/pytest.txt",
+    "a7-active-round4-final/a5-regression.json",
+    "a7-active-round4-final/dataset-manifest.json",
+    "a7-active-round4-final/acceptance-audit.json",
+    "a7-active-round4-final/files.json"
   ],
   "unmet": [
     "A2 real other-player identity disambiguation unverified",
     "A6 three ID changes exceeds two",
-    "A7 round3: 46/300 effective samples, 19/100 contributing casts, insufficient all four edge hit/miss coverage, heldout 84.62%<90%; independent human 40-case audit incomplete (39 candidates; Codex visual 31 definite, 29 agree)",
     "A8 all-scene latency non-regression unverified: small matched slow-scene tail cost; live max 537.84ms and 17 stale snapshots",
-    "Step6 60ms detection budget exceeded; live detection rate briefly below 10Hz"
+    "Step6 60ms detection budget exceeded; live detection rate briefly below 10Hz",
+    "A7 round4: automatic gates passed (344 samples, 171 casts, 76 stations, all four edge hit/miss >=3, heldout 97.06%); independent 40-case human quality >=95% pending (0 reviewed), calibrated=false"
   ],
   "fix_baseline": {
     "commit": "b0757a5",
