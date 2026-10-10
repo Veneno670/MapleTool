@@ -101,6 +101,30 @@ def test_cross_platform_approach_uses_navigation():
     assert a.kind == 'navigate' and a.platform_id == 2
 
 
+def test_attack_steps_away_from_rope_top_before_stopping_to_cast():
+    from src.combat.fsm import CombatFSM
+    from src.topology.model import LadderRope
+    g = graph(); g.ropes.append(LadderRope(6, 100, 100, 200, False, True))
+    fsm = CombatFSM(g, load_config()); p = perception([mob(x=200)])
+    fsm.update(p, 0); action = fsm.get_action()
+    assert action.kind == 'walk' and action.platform_id == 1
+    assert abs(action.x-100) >= 30
+    p['pose']['x'] = action.x
+    fsm.complete_action({'ok': True}, .5); fsm.update(p, .6)
+    assert fsm.get_action().kind == 'cast'
+
+
+def test_approach_does_not_stop_at_rope_top_when_target_enters_range():
+    from src.combat.fsm import CombatFSM, CombatState
+    from src.topology.model import LadderRope
+    g = graph(); g.ropes.append(LadderRope(6, 100, 100, 200, False, True))
+    fsm = CombatFSM(g, load_config()); p = perception([mob(x=400, in_range=False)])
+    fsm.update(p, 0); assert fsm.get_action().kind == 'walk'
+    p['mobs'][0]['in_range'] = True
+    fsm.update(p, .2)
+    assert fsm.state == CombatState.APPROACH and fsm.get_action() is None
+
+
 class Clock:
     def __init__(self): self.t = 0.
     def __call__(self): return self.t

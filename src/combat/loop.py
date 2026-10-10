@@ -11,6 +11,7 @@ import time
 from src.bridge.actions import ExecutorBusy
 from src.motion.controller import MotionAborted
 from src.combat.cast import CastController
+from src.combat.approach import cast_reposition_x
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.health import HealthReader
 from src.combat.patrol import build_route, PlatformPatrolFSM, PatrolState
@@ -290,7 +291,8 @@ class CombatLoop(threading.Thread):
                         self.fsm.stats.total_kills += 1
                         self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
                 inside = can_attack(perception) and any(m.get('in_range') for m in live_mobs(perception))
-                if self.worker and self._owner == 'patrol' and inside and self.caster.ready(now):
+                if (self.worker and self._owner == 'patrol' and inside and self.caster.ready(now)
+                        and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None):
                     self._cancel_action('priority_attack')
                 if self.worker and now-self._action_started >= self._action_timeout:
                     self._cancel_action('action_timeout')

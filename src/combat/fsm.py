@@ -2,7 +2,7 @@
 from collections import deque
 from enum import Enum
 
-from src.combat.approach import plan_approach
+from src.combat.approach import plan_approach, cast_reposition_x
 from src.combat.models import CombatAction, CombatEvent, CombatStats
 from src.combat.targeting import TargetSelector, can_attack
 
@@ -88,6 +88,8 @@ class CombatFSM:
             # 攻击优先检查先于旧目标丢失/死亡等待，避免错过贴脸新怪。
             targets = self.selector.targets(perception, now)
             inside = next((t for t in targets if t.in_range), None)
+            if cast_reposition_x(perception, self.graph, self.cfg) is not None:
+                inside = None
             if inside:
                 if inside.track_id == self.target.track_id:
                     self.approach_times.append(now-self._approach_started)
@@ -130,7 +132,13 @@ class CombatFSM:
                 self._transition(CombatState.SELECT_TARGET, now, 'target_left_range')
                 return
             self.target = target
-            self._action = CombatAction('cast', track_id=target.track_id)
+            reposition = cast_reposition_x(perception, self.graph, self.cfg)
+            if reposition is not None:
+                self._action = CombatAction('walk', perception['pose']['platform'], reposition,
+                                            target.track_id, self.cfg['combat']['approach_timeout_s'])
+                self._event(now, 'avoid_rope_top')
+            else:
+                self._action = CombatAction('cast', track_id=target.track_id)
 
     def complete_action(self, result, now):
         action, self.in_flight = self.in_flight, None
