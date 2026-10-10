@@ -1,6 +1,7 @@
 """抓绳策略的按键顺序、分档重试、退出和急停；不用于推断实机成功率。"""
 
 import threading
+from dataclasses import replace
 
 import pytest
 
@@ -172,3 +173,25 @@ def test_p11_geometry_with_simulated_movement():
     assert result.ok, result
     assert world.platform.id == 2
     assert not world.keys and not driver.active
+
+
+def test_failed_narrow_jumps_land_near_rope_despite_position_bias():
+    """故意使绳底不可达并给定位加16px偏差，仍须留在原窄台完成三个间隔档。"""
+    lower = Platform(1, [Foothold(1, 0, 0, 0, 500, 116, 500, 0, 0)])
+    upper = Platform(2, [Foothold(2, 0, 1, 12, 300, 92, 300, 0, 0)])
+    rope = LadderRope(1, 52, 300, 400, False, True)
+    edge = Edge(1, 1, 2, "climb_up", "up", (52, 52), (52, 52), 3, 1)
+    graph = TopologyGraph("test", {1: lower, 2: upper}, [rope], [], [edge])
+    world = World(graph, 52, 500)
+    driver = InputDriver(KEYS, world, gate=lambda: True)
+    jumps = []
+    driver.add_listener(lambda k, down, t: jumps.append(world.x) if k == 'jump' and down else None)
+    def biased_pose():
+        pose = world.pose()
+        return replace(pose, x=pose.x+16, raw_x=pose.raw_x+16)
+    motion = MotionController(driver, biased_pose, graph, 135, MP, threading.Event(),
+                              clock=lambda: world.t, sleep=world.sleep)
+    result = motion.execute(edge)
+    assert not result.ok and result.landed == 1
+    assert len(jumps) == 12
+    assert world.platform.id == 1 and not world.keys and not driver.active

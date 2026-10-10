@@ -394,9 +394,12 @@ class MotionController:
         short_starts = dict(sorted(short_starts.items(),
                                    key=lambda item: abs(item[1] - rope.x), reverse=True))
         if short_starts:
+            # 在绳附近结束横移，而不是一直走到窄台另一端；给定位误差和落地滑行留余量。
+            cross_margin = 2 * self.p.min_tolerance
+            cross_bounds = (max(lo, rope.x - cross_margin), min(hi, rope.x + cross_margin))
             for run_ms in (200, 150, 120):
                 landed, reason = self._climb_up_diagonal(edge, rope, short_starts, run_ms,
-                                                        cross_bounds=(lo, hi))
+                                                        cross_bounds=cross_bounds)
                 if landed != edge.source or reason != "多次斜跳仍未抓住绳梯":
                     return landed, reason
         return self._climb_up_vertical(edge, rope)
