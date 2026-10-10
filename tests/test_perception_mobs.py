@@ -170,11 +170,12 @@ def test_animation_frame_can_refine_without_full_screen_scan_for_each_frame(extr
     assert len(detector.templates) == 8  # 粗层仍只保留每动作一个原图和镜像。
 
 
-def test_death_numbered_actions_can_be_disabled(tmp_path):
+@pytest.mark.parametrize("proposal_mode", ["pyramid", "sparse_parts"])
+def test_death_numbered_actions_can_be_disabled(tmp_path, proposal_mode):
     image = templates(tmp_path, actions=("die2",))
-    detector = api()[1](tmp_path, ["0130100"], {})
+    detector = api()[1](tmp_path, ["0130100"], {"proposal_mode": proposal_mode})
     assert detector.detect(paste(image), 1)[0].action == "die2"
-    assert api()[1](tmp_path, ["0130100"], {"include_death": False}).detect(paste(image), 1) == []
+    assert api()[1](tmp_path, ["0130100"], {"proposal_mode": proposal_mode, "include_death": False}).detect(paste(image), 1) == []
 
 
 @pytest.mark.parametrize("extra,expected", [({}, False), ({"0130100": {"move": ["3"]}}, True)])

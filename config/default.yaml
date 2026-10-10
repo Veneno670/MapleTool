@@ -71,7 +71,25 @@ perception:
     coarse_threshold: 0.75   # 粗层候选最低分
     match_threshold: 0.85    # 60帧标注对比：降低门限仍保持>95%精确率
     method: ccorr            # 实景对比后采用 CCORR+颜色门控，耗时较低
-    nms_iou: 0.35            # 跨动作、朝向和种类的重复框抑制
+    nms_iou: 0.4             # 同60帧局部锚点：0.35吞掉相邻树桩；0.4仍重复0
+    proposal_mode: sparse_parts # 分散局部纹理直接提名，共享颜色索引替代逐模板整图扫描
+    part_seeds: 8            # 树/蜗牛等全身分散Sobel峰；同60帧遮挡召回对比
+    part_death_seeds: 2      # 死亡模板只用两峰控制成本，仍单独输出die动作
+    part_grid_by_id:
+      "1210102": [4, 3]     # 橙菇帽/脸/身体分区，顶部裁切后仍有下部锚点
+    part_chroma_min: 40      # 树皮/蜗牛彩色纹理，抑制灰色建筑背景候选
+    part_chroma_min_by_id:
+      "1210102": 0          # 橙菇白色身体需纳入；必须同时通过连续纹理核验
+    part_probe_radius: 2    # 原尺度5×5探针；不是整身或单像素接受判据
+    part_seed_tolerance: 2  # 提名像素BGR差；Bundle与真实原尺寸像素近乎一致
+    part_pixel_tolerance: 12 # 原尺度局部颜色核验，较旧整身32更严格
+    part_probe_fraction: 0.8 # 5×5纹理至少20像素吻合；实景负样本校验
+    part_std_min: 5         # 忽略近乎纯色块，避免大量建筑/天空提名
+    part_seed_spacing: 8    # 同模板峰距；不抑制画面上相邻个体
+    part_visible_fraction: 0.12 # 局部通道最低整身支持，须再过8×8连续纹理门控
+    part_support_size: 8    # 连续原尺寸纹理块，防单色屋顶/管道误报
+    part_support_fraction: 0.875 # 至少56/64像素吻合；空城负样本必须0
+    part_death_visible_fraction: 0.6 # die不放宽整身支持，避免活体局部被判死亡
     max_candidates: 12       # 60帧对比兼顾召回与10Hz预算；16候选p95超过100ms
     max_templates_per_candidate: 2 # 每粗候选区域最多精检模板数
     coarse_alias_ratio: 0.65 # 下采样对比度保留不足时补充相邻粗峰

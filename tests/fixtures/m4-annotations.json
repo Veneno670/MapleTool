@@ -124,5 +124,77 @@
     ],
     "mobs": [],
     "purpose": "屋顶/管道背景真实负样本，visible=.3统一阈值会误认橙蘑菇"
+  },
+  "m4-tree-parts.png": {
+    "source": ".runtime/datasets/m4/multi-mobs/20261009-235313/00030.png",
+    "crop_xyxy": [
+      1020,
+      560,
+      1145,
+      675
+    ],
+    "mob_id": "0130100",
+    "bbox": [
+      30,
+      30,
+      64,
+      51
+    ],
+    "annotation_source": ".runtime/m4-work/mob-labels.json",
+    "purpose": "真实遮挡/裁切补做回归；原60帧/728标签未改动"
+  },
+  "m4-orange-pillar.png": {
+    "source": ".runtime/datasets/m4/multi-mobs/20261009-235313/00005.png",
+    "crop_xyxy": [
+      440,
+      25,
+      585,
+      140
+    ],
+    "mob_id": "1210102",
+    "bbox": [
+      40,
+      27,
+      64,
+      55
+    ],
+    "annotation_source": ".runtime/m4-work/mob-labels.json",
+    "purpose": "真实遮挡/裁切补做回归；原60帧/728标签未改动"
+  },
+  "m4-orange-clipped.png": {
+    "source": ".runtime/datasets/m4/multi-mobs/20261009-235313/00170.png",
+    "crop_xyxy": [
+      490,
+      0,
+      610,
+      85
+    ],
+    "mob_id": "1210102",
+    "bbox": [
+      28,
+      -27,
+      62,
+      64
+    ],
+    "annotation_source": ".runtime/m4-work/mob-labels.json",
+    "purpose": "真实遮挡/裁切补做回归；原60帧/728标签未改动"
+  },
+  "m4-snail-clipped.png": {
+    "source": ".runtime/datasets/m4/multi-mobs/20261009-235313/00015.png",
+    "crop_xyxy": [
+      0,
+      580,
+      85,
+      670
+    ],
+    "mob_id": "0100101",
+    "bbox": [
+      -6,
+      26,
+      35,
+      34
+    ],
+    "annotation_source": ".runtime/m4-work/mob-labels.json",
+    "purpose": "真实遮挡/裁切补做回归；原60帧/728标签未改动"
   }
 }

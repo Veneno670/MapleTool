@@ -94,6 +94,155 @@ class MobDetector:
                    template.bgr.tobytes(), template.mask.tobytes(), template.origin)
             representatives.setdefault(key, template)
         self._coarse_templates = list(representatives.values())
+        self._parts = []
+        self._palette = np.zeros(1 << 18, bool)
+        if self.cfg.get("proposal_mode") == "sparse_parts":
+            self._build_parts()
+
+    @staticmethod
+    def _color_codes(pixels):
+        # 每通道六位，索引仅用于提名；接受前仍核对原始 BGR。
+        colors = pixels.astype(np.int32) >> 2
+        return colors[..., 0] + (colors[..., 1] << 6) + (colors[..., 2] << 12)
+
+    def _build_parts(self):
+        """各动画的分散 Sobel 锚点共享颜色索引，不增加整图模板扫描。"""
+        seen = set()
+        radius = int(self.cfg.get("part_probe_radius", 2))
+        tolerance = int(self.cfg.get("part_seed_tolerance", 2))
+        grids = self.cfg.get("part_grid_by_id", {})
+        for siblings in self._animation_templates.values():
+            for template in siblings:
+                key = (template.mob_id, template.bgr.shape, template.bgr.tobytes(),
+                       template.mask.tobytes(), template.origin, template.action.startswith("die"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                h, w = template.gray.shape
+                if min(h, w) <= radius * 2:
+                    continue
+                interior = cv2.erode(template.mask, np.ones((radius * 2 + 1,) * 2, np.uint8)) > 0
+                energy = cv2.magnitude(cv2.Sobel(template.gray, cv2.CV_32F, 1, 0),
+                                       cv2.Sobel(template.gray, cv2.CV_32F, 0, 1))
+                codes = self._color_codes(template.bgr)
+                counts = np.bincount(codes[template.mask > 0], minlength=len(self._palette))
+                rank = energy / np.sqrt(np.maximum(1, counts[codes]))
+                rank[~interior] = 0
+                chroma = self.cfg.get("part_chroma_min_by_id", {}).get(
+                    template.mob_id, self.cfg.get("part_chroma_min", 40))
+                rank[np.ptp(template.bgr.astype(np.int16), axis=2) < chroma] = 0
+                rank[:radius] = rank[-radius:] = 0
+                rank[:, :radius] = rank[:, -radius:] = 0
+                grid = grids.get(template.mob_id) if not template.action.startswith("die") else None
+                budget = (int(grid[0]) * int(grid[1]) if grid else int(self.cfg.get(
+                    "part_death_seeds" if template.action.startswith("die") else "part_seeds", 2 if template.action.startswith("die") else 8)))
+                seeds = []
+                for index in range(budget):
+                    if grid:
+                        cols, rows = map(int, grid)
+                        gx, gy = index % cols, index // cols
+                        x0, x1 = gx * w // cols, (gx + 1) * w // cols
+                        y0, y1 = gy * h // rows, (gy + 1) * h // rows
+                        _, value, _, (x, y) = cv2.minMaxLoc(rank[y0:y1, x0:x1])
+                        x, y = x + x0, y + y0
+                    else:
+                        _, value, _, (x, y) = cv2.minMaxLoc(rank)
+                    if value <= 0:
+                        continue
+                    patch = template.bgr[y-radius:y+radius+1, x-radius:x+radius+1]
+                    if template.gray[y-radius:y+radius+1, x-radius:x+radius+1].std() < float(self.cfg.get("part_std_min", 5)):
+                        continue
+                    b, g, r = template.bgr[y, x].astype(int)
+                    keys = np.array([bb + (gg << 6) + (rr << 12)
+                        for bb in range(max(0, b-tolerance) >> 2, (min(255, b+tolerance) >> 2)+1)
+                        for gg in range(max(0, g-tolerance) >> 2, (min(255, g+tolerance) >> 2)+1)
+                        for rr in range(max(0, r-tolerance) >> 2, (min(255, r+tolerance) >> 2)+1)])
+                    self._palette[keys] = True
+                    seeds.append((x, y, keys, patch.reshape(-1, 3).astype(np.int16), patch.tobytes()))
+                    gap = int(self.cfg.get("part_seed_spacing", 8))
+                    rank[max(0, y-gap):y+gap+1, max(0, x-gap):x+gap+1] = 0
+                self._parts.append((template, seeds, int(np.count_nonzero(template.mask))))
+
+    def _detect_parts(self, frame, ts):
+        """局部提名 → 原尺寸颜色/连续纹理核验；裁切只截取可见模板区域。"""
+        # WGC Client Area 是带行间距的视图；每种颜色再reshape会重复拷贝整帧。
+        # 一次转连续BGR，所有种类/部件共享，避免线上与PNG回放的耗时分叉。
+        frame = np.ascontiguousarray(frame[:, :, :3])
+        flat_pixels = frame.reshape(-1, 3)
+        height, width = frame.shape[:2]
+        sx, sy, sw, sh = map(int, self.cfg.get("search_box", [0, 0, width, height]))
+        ex, ey = min(width, sx+sw), min(height, sy+sh)
+        sx, sy = max(0, sx), max(0, sy)
+        codes = self._color_codes(frame[:, :, :3])
+        usable = np.zeros((height, width), bool)
+        usable[sy:ey, sx:ex] = self._palette[codes[sy:ey, sx:ex]]
+        excluded = self.cfg.get("exclude", [])
+        for x, y, w, h in excluded:
+            usable[max(0, int(y)):min(height, int(y+h)), max(0, int(x)):min(width, int(x+w))] = False
+        flat = np.flatnonzero(usable)
+        values = codes.ravel()[flat]
+        order = np.argsort(values)
+        flat, values = flat[order], values[order]
+        starts = np.searchsorted(values, np.arange(len(self._palette)+1))
+        radius = int(self.cfg.get("part_probe_radius", 2))
+        seed_tolerance = int(self.cfg.get("part_seed_tolerance", 2))
+        tolerance = int(self.cfg.get("part_pixel_tolerance", 12))
+        offsets = np.array([(dx, dy) for dy in range(-radius, radius+1) for dx in range(-radius, radius+1)])
+        patches, colors, detections = {}, {}, []
+        for template, seeds, opaque_count in self._parts:
+            th, tw = template.gray.shape
+            candidates = set()
+            for x, y, keys, target_patch, signature in seeds:
+                if signature not in patches:
+                    color = template.bgr[y, x]
+                    color_key = color.tobytes()
+                    if color_key not in colors:
+                        ids = np.concatenate([flat[starts[k]:starts[k+1]] for k in keys])
+                        pixels = flat_pixels[ids]
+                        target = color.astype(int)
+                        good = np.all((pixels >= np.maximum(0, target-seed_tolerance)) &
+                                      (pixels <= np.minimum(255, target+seed_tolerance)), axis=1)
+                        colors[color_key] = ids[good]
+                    ids = colors[color_key]
+                    yy, xx = ids // width, ids % width
+                    valid = (xx >= sx+radius) & (xx < ex-radius) & (yy >= sy+radius) & (yy < ey-radius)
+                    xx, yy = xx[valid], yy[valid]
+                    # 先筛两角再核对整块，柱子上的单个近色像素无法通过。
+                    for dx, dy in [(-radius, -radius), (radius, radius)]:
+                        difference = np.max(np.abs(frame[yy+dy, xx+dx, :3].astype(np.int16) -
+                                                   template.bgr[y+dy, x+dx].astype(np.int16)), axis=1)
+                        valid = difference <= tolerance
+                        xx, yy = xx[valid], yy[valid]
+                    if len(xx):
+                        pixels = frame[yy[:, None]+offsets[:, 1], xx[:, None]+offsets[:, 0], :3]
+                        difference = np.max(np.abs(pixels.astype(np.int16)-target_patch), axis=2)
+                        valid = np.mean(difference <= tolerance, axis=1) >= float(self.cfg.get("part_probe_fraction", .8))
+                        xx, yy = xx[valid], yy[valid]
+                    patches[signature] = xx, yy
+                xx, yy = patches[signature]
+                candidates.update(zip((xx-x).tolist(), (yy-y).tolist()))
+            for bx, by in candidates:
+                # UI 策略仍检查完整反推框；负坐标不是截掉标签或缩小输出框。
+                if any(bx < x+ew and bx+tw > x and by < y+eh and by+th > y for x, y, ew, eh in excluded):
+                    continue
+                x0, y0, x1, y1 = max(sx, bx), max(sy, by), min(ex, bx+tw), min(ey, by+th)
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                tx, ty = x0-bx, y0-by
+                mask = template.mask[ty:ty+y1-y0, tx:tx+x1-x0] > 0
+                difference = cv2.absdiff(frame[y0:y1, x0:x1, :3], template.bgr[ty:ty+y1-y0, tx:tx+x1-x0])
+                good = (cv2.inRange(difference, (0, 0, 0), (tolerance,)*3) > 0) & mask
+                visible = np.count_nonzero(good) / opaque_count
+                floor = self.cfg.get("part_death_visible_fraction", .6) if template.action.startswith("die") else self.cfg.get("part_visible_fraction", .12)
+                if visible < float(floor):
+                    continue
+                size = int(self.cfg.get("part_support_size", 8))
+                support = cv2.boxFilter(good.astype(np.float32), -1, (size, size), normalize=False, borderType=cv2.BORDER_CONSTANT)
+                if support.max() < size*size*float(self.cfg.get("part_support_fraction", .875)):
+                    continue
+                detections.append(MobDetection(template.mob_id, (float(bx), float(by), float(tw), float(th)),
+                    float(visible), template.action, float(ts), (bx+template.origin[0], by+template.origin[1])))
+        return nms(detections, float(self.cfg.get("nms_iou", .35)))
 
     def _load(self, root, mob_id, errors):
         if not mob_id.isdigit():
@@ -256,6 +405,8 @@ class MobDetector:
                 raise ValueError("frame 必须为 uint8 BGR/灰度图")
             if not self.templates:
                 return []
+            if self.cfg.get("proposal_mode") == "sparse_parts" and frame.ndim == 3:
+                return self._detect_parts(frame, ts)
             gray = cv2.cvtColor(frame[:, :, :3], cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame.copy()
             sample_frame = cv2.blur(frame[:, :, :3] if frame.ndim == 3 else frame, (3, 3))
             height, width = gray.shape
