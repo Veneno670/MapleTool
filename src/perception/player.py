@@ -1,0 +1,234 @@
+"""名牌/勋章多分区投票；纯离线 BGR 图像输入，不判定视觉朝向。"""
+
+from dataclasses import dataclass
+from pathlib import Path
+import math
+
+import cv2
+import numpy as np
+
+
+@dataclass(frozen=True)
+class PlayerView:
+    found: bool
+    nametag_center: tuple | None = None
+    feet: tuple | None = None
+    body_box: tuple | None = None
+    score: float = 0
+    votes: int = 0
+    facing: str = "right"
+    reason: str = ""
+    ts: float = 0
+
+    def brief(self):
+        return {"found": self.found,
+                "nametag_center": list(self.nametag_center) if self.nametag_center is not None else None,
+                "feet": list(self.feet) if self.feet is not None else None,
+                "body_box": list(self.body_box) if self.body_box is not None else None,
+                "score": float(self.score), "votes": int(self.votes),
+                "facing": self.facing, "reason": self.reason, "ts": float(self.ts)}
+
+
+@dataclass(frozen=True)
+class _Part:
+    name: str
+    gray: np.ndarray
+    coarse: np.ndarray
+    hsv: np.ndarray
+    background: np.ndarray
+    offset: tuple
+    rect: tuple
+    full: bool
+
+
+@dataclass(frozen=True)
+class _Vote:
+    part: _Part
+    center: tuple
+    score: float
+    color: float
+
+
+class PlayerDetector:
+    def __init__(self, template_dir: Path, cfg: dict):
+        self.cfg = dict(cfg)
+        self.parts = []
+        self.missing = []
+        self._last_center = None
+        medal_dx, medal_dy = cfg.get("medal_offset", [0, 22])
+        for name, delta in (("nametag", (0, 0)), ("medal", (medal_dx, medal_dy))):
+            path = Path(template_dir) / f"{name}.png"
+            image = None
+            if path.is_file():
+                try:
+                    image = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+                except (OSError, cv2.error):
+                    pass
+            if image is None or min(image.shape[:2]) < 2:
+                self.missing.append(name)
+                continue
+            self.parts.extend(self._split(name, image, delta))
+
+    @staticmethod
+    def _split(name, image, delta):
+        h, w = image.shape[:2]
+        pw, ph = max(2, math.ceil(w * 0.4)), max(2, math.ceil(h * 2 / 3))
+        xs = (0, (w - pw) // 2, w - pw)
+        rects = [("full", 0, 0, w, h)]
+        # 主分区独立覆盖三等份，避免两根梯边同时污染左右宽分区。
+        edges = (0, w // 3, w * 2 // 3, w)
+        rects.extend((f"third{i}", edges[i], 0, edges[i + 1] - edges[i], h) for i in range(3))
+        # 六个重叠小块沿模板自身坐标保留完整中心偏移。
+        if name == "nametag":
+            rects.extend((f"row{j}_{i}", x, y, pw, ph)
+                         for j, y in enumerate((0, h - ph)) for i, x in enumerate(xs))
+        else:
+            # 柱子可遮住整个名牌和大半勋章；两端各一成仍保留独立颜色/文字锚点。
+            edge_width = max(2, w // 10)
+            rects.extend((("edge_left", 0, 0, edge_width, h),
+                          ("edge_right", w - edge_width, 0, edge_width, h)))
+        for label, x, y, width, height in rects:
+            crop = image[y:y + height, x:x + width]
+            hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).astype(np.float32)
+            valid = (hsv[:, :, 2] >= 35) & ~((hsv[:, :, 1] < 30) & (hsv[:, :, 2] > 200))
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            coarse = cv2.resize(gray, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+            yield _Part(f"{name}.{label}", gray, coarse,
+                        hsv, valid, (w / 2 - x - delta[0], h / 2 - y - delta[1]),
+                        (x, y, width, height), label == "full")
+
+    def detect(self, frame: np.ndarray, ts: float, facing: str = "right") -> PlayerView:
+        if not self.parts:
+            return PlayerView(False, facing=facing, reason="missing templates: " + ", ".join(self.missing), ts=ts)
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[2] != 3 or frame.size == 0:
+            return PlayerView(False, facing=facing, reason="invalid BGR frame", ts=ts)
+        h, w = frame.shape[:2]
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if int(gray.max()) == int(gray.min()):
+            return PlayerView(False, facing=facing, reason="no consistent player evidence", ts=ts)
+        hx, hy = self.cfg.get("roi_half_size", [400, 300])
+        roi = (max(0, int(w / 2 - hx)), max(0, int(h / 2 - hy)),
+               min(w, int(w / 2 + hx)), min(h, int(h / 2 + hy)))
+        boxes = [roi] if roi == (0, 0, w, h) else [roi, (0, 0, w, h)]
+        if self._last_center is not None:
+            # 仍对当前帧做真实投票；上次位置只缩小首选搜索区域，失败继续正常回退。
+            px, py = self._last_center
+            tx, ty = self.cfg.get("tracking_roi_half_size", [140, 90])
+            local = (max(0, int(px-tx)), max(0, int(py-ty)), min(w, int(px+tx)), min(h, int(py+ty)))
+            if local[0] < local[2] and local[1] < local[3]:
+                boxes.insert(0, local)
+        for box in boxes:
+            votes = self._votes(frame, gray, box, coarse=True)
+            best = self._consensus(votes, (w / 2, h / 2), math.hypot(w, h))
+            if best is None:
+                # 极小文字/遮挡可能在缩小后丢失，原尺度回退保持检出能力。
+                votes = self._votes(frame, gray, box, coarse=False)
+                best = self._consensus(votes, (w / 2, h / 2), math.hypot(w, h))
+                if best is None:
+                    continue
+            center, score, count = best
+            self._last_center = center
+            dx, dy = self.cfg.get("feet_offset", [0, -9])
+            feet = (center[0] + dx, center[1] + dy)
+            bw, bh = self.cfg.get("body_size", [45, 55])
+            body = (feet[0] - bw / 2, feet[1] - bh, bw, bh)
+            return PlayerView(True, center, feet, body, score, count, facing, "", ts)
+        self._last_center = None
+        return PlayerView(False, facing=facing, reason="no consistent player evidence", ts=ts)
+
+    def _votes(self, frame, gray, box, coarse=False):
+        x0, y0, x1, y1 = box
+        search = gray[y0:y1, x0:x1]
+        small = cv2.resize(search, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA) if coarse else None
+        votes = []
+        radius = max(1, int(math.ceil(float(self.cfg.get("cluster_px", 6)))))
+        limit = max(1, int(self.cfg.get("max_candidates", 3)))
+        for part in self.parts:
+            ph, pw = part.gray.shape
+            if search.shape[0] < ph or search.shape[1] < pw:
+                continue
+            method = cv2.TM_CCOEFF_NORMED if np.std(part.gray) > 0 else cv2.TM_SQDIFF_NORMED
+            template = part.coarse if coarse else part.gray
+            source = small if coarse else search
+            if source.shape[0] < template.shape[0] or source.shape[1] < template.shape[1]:
+                continue
+            response = cv2.matchTemplate(source, template, method)
+            if method == cv2.TM_SQDIFF_NORMED:
+                response = 1 - response
+            response = np.nan_to_num(response, nan=-1, posinf=-1, neginf=-1)
+            threshold = float(self.cfg.get("min_score", 0.72) if part.full else self.cfg.get("part_score", 0.75))
+            locations = []
+            for _ in range(limit):
+                _, score, _, location = cv2.minMaxLoc(response)
+                # 粗检只提候选，最终分数始终在原尺度计算。
+                if score < (threshold * self.cfg.get("part_score", 0.75) if coarse else threshold):
+                    break
+                px, py = location
+                suppression = max(1, radius // 2) if coarse else radius
+                response[max(0, py - suppression):py + suppression + 1,
+                         max(0, px - suppression):px + suppression + 1] = -1
+                if coarse:
+                    rx, ry = max(0, px * 2 - radius), max(0, py * 2 - radius)
+                    crop = search[ry:min(search.shape[0], py * 2 + ph + radius + 1),
+                                  rx:min(search.shape[1], px * 2 + pw + radius + 1)]
+                    if crop.shape[0] < ph or crop.shape[1] < pw:
+                        continue
+                    fine = cv2.matchTemplate(crop, part.gray, method)
+                    if method == cv2.TM_SQDIFF_NORMED:
+                        fine = 1 - fine
+                    _, score, _, fine_location = cv2.minMaxLoc(fine)
+                    if not math.isfinite(score) or score < threshold:
+                        continue
+                    px, py = rx + fine_location[0], ry + fine_location[1]
+                if any(math.dist((px, py), previous) <= radius for previous in locations):
+                    continue
+                locations.append((px, py))
+                x, y = px + x0, py + y0
+                patch = frame[y:y + ph, x:x + pw]
+                color = self._color_match(part, patch)
+                # 灰度形状相同的异色名牌不能仅靠中心先验胜出。
+                if color >= float(self.cfg.get("min_score", 0.72)):
+                    votes.append(_Vote(part, (x + part.offset[0], y + part.offset[1]), float(score), color))
+        return votes
+
+    def _color_match(self, part, patch):
+        if not np.any(part.background):
+            return 1.0
+        actual = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV).astype(np.float32)
+        diff = np.abs(actual - part.hsv)
+        hue = np.minimum(diff[:, :, 0], 180 - diff[:, :, 0])
+        good = ((hue <= float(self.cfg.get("color_hue_tolerance", 18))) &
+                (diff[:, :, 1] <= float(self.cfg.get("color_sat_tolerance", 75))) &
+                (diff[:, :, 2] <= float(self.cfg.get("color_value_tolerance", 75))))
+        return float(np.mean(good[part.background]))
+
+    def _consensus(self, votes, screen_center, diagonal):
+        best, best_rank = None, -math.inf
+        radius = float(self.cfg.get("cluster_px", 6))
+        minimum = max(1, int(self.cfg.get("min_votes", 2)))
+        for seed in votes:
+            cluster = [seed]
+            names = {seed.part.name}
+            # 限制整个簇的直径，防止不同玩家的投票经链式连接拼成假共识。
+            for vote in sorted(votes, key=lambda v: v.score, reverse=True):
+                if vote.part.name in names:
+                    continue
+                if all(math.dist(vote.center, member.center) <= radius for member in cluster):
+                    cluster.append(vote)
+                    names.add(vote.part.name)
+            # 竖条已由上/下两块覆盖时，不把同一条纹再计为第三份独立证据。
+            redundant = {f"nametag.third{i}" for i in range(3)
+                         if f"nametag.row0_{i}" in names and f"nametag.row1_{i}" in names}
+            cluster = [vote for vote in cluster if vote.part.name not in redundant]
+            if len(cluster) < minimum:
+                continue
+            weights = np.array([v.score for v in cluster])
+            center = tuple(float(c) for c in np.average([v.center for v in cluster], axis=0, weights=weights))
+            score = float(np.mean(weights))
+            color = float(np.mean([v.color for v in cluster]))
+            rank = (score + len(cluster) / len(self.parts) * float(self.cfg.get("part_score", 0.75))
+                    - float(self.cfg.get("color_weight", 0.10)) * (1 - color)
+                    - float(self.cfg.get("center_weight", 0.08)) * math.dist(center, screen_center) / diagonal)
+            if rank > best_rank:
+                best, best_rank = (center, score, len(cluster)), rank
+        return best

@@ -33,6 +33,78 @@ skills:
     range: {lt: [-170, -70], rb: [170, 70]}   # WZ 原值（世界坐标），屏幕换算待实测
     mob_count: 6
     mp_cost: 40
+    origin_offset: [0, 0]      # 脚底到技能原点的世界偏移；实机标定结果见 M4_REPORT
+    cast_interval_ms: 870      # 8次实机施法的重复间隔约863~876ms；非底层冷却精确下限
+    calibrated: false         # 脚底原点有实机支持；精确边界/≥90%一致率仍待验收
+
+perception:
+  fps: 12                     # 独立感知循环，目标 10~15 次/秒
+  tracking_fps: 24            # 两次模板扫描之间，按当前同帧投影外推轨迹
+  opencv_threads: 1           # 避免 OpenCV 线程池拖慢小地图定位
+  stale_s: 0.5                # 超时帧不输出有效攻击范围
+  screen_to_world: 1.0        # 同帧相对比例；两组平台高差180/180、60/60实测
+  exclude:                    # Client Area 固定 UI，XYWH，与之重叠的怪物框全部丢弃
+    - [0, 0, 222, 215]        # 小地图
+    - [0, 305, 205, 140]      # 左侧任务栏
+    - [0, 690, 1366, 78]      # 底部聊天和状态栏
+    - [1205, 610, 161, 82]    # 右下快捷栏
+    - [1330, 0, 36, 36]       # 右上图标
+  player:
+    min_score: 0.72           # 整牌最低相关分数与颜色一致率
+    part_score: 0.75          # 分块最低相关分数
+    min_votes: 2              # 最少独立模板投票
+    cluster_px: 6             # 同一名牌投票最大距离
+    roi_half_size: [400, 300] # 首选中心 ROI，失败才全屏寻找
+    tracking_roi_half_size: [140, 90] # 后续帧先在最近名牌附近真实投票，失败回退
+    center_weight: 0.08       # 离屏幕中心距离的先验权重
+    color_weight: 0.10        # 模板颜色指纹权重
+    feet_offset: [-4.5, -14.5] # 名牌中心到脚底；20帧视觉鞋底核对最大误差2.5px
+    body_size: [45, 55]       # 调试用身体框宽高
+    medal_offset: [0.5, 18]   # 名牌中心到勋章中心
+    max_candidates: 3        # 每块模板最多候选数
+    color_hue_tolerance: 18   # HSV 色相最大差（OpenCV 0~179）
+    color_sat_tolerance: 75   # HSV 饱和度最大差
+    color_value_tolerance: 75 # HSV 亮度最大差
+  mobs:
+    scale: 1.0               # Bundle原尺寸实景匹配；五种怪都有真实回放支持
+    coarse_scale: 0.5        # 搜索画面金字塔比例
+    coarse_threshold: 0.75   # 粗层候选最低分
+    match_threshold: 0.85    # 60帧标注对比：降低门限仍保持>95%精确率
+    method: ccorr            # 实景对比后采用 CCORR+颜色门控，耗时较低
+    nms_iou: 0.35            # 跨动作、朝向和种类的重复框抑制
+    max_candidates: 12       # 60帧对比兼顾召回与10Hz预算；16候选p95超过100ms
+    max_templates_per_candidate: 2 # 每粗候选区域最多精检模板数
+    coarse_alias_ratio: 0.65 # 下采样对比度保留不足时补充相邻粗峰
+    max_templates_per_action: 1 # 粗层每动作帧数；其余动画仅在候选 ROI 精检
+    extra_coarse_frames:     # 指定漏提名的额外动画，不把所有动画加入整图扫描
+      "0130100":
+        move: ["3"]          # 真实00050树桩move_3无粗候选，额外两个朝向补检
+    animation_refine_threshold: 0.2 # 追加动画精检所需粗层颜色支持
+    max_animation_templates: 8 # 每候选同种怪物额外动画帧上限
+    roi_margin: 8            # 粗候选精检扩边 px
+    alpha_min: 32            # 透明通道可见像素阈值
+    min_visible_fraction: 0.6 # 默认严格颜色门控，避免屋顶/管道被误认成橙蘑菇
+    min_visible_fraction_by_id: # 仅有人工遮挡标签支持的种类降低门限
+      "0130100": 0.3         # 树桩，柱子遮挡仍保留树皮/眼部证据
+      "0100101": 0.3         # 蓝蜗牛，真实遮挡场景的颜色支持
+    visible_pixel_tolerance: 32 # 可见像素 BGR 最大通道差
+    anchor_size: [24, 24]    # Sobel 能量锚点宽高
+    anchor_energy_floor: 1   # 锚点最低梯度能量
+    search_box: [0, 0, 1366, 690] # 整个主视口；顶部非 UI 区也会出现怪物
+    include_death: true      # 死亡模板只更新动作，不刷新攻击新鲜度
+  tracker:
+    fresh_s: 0.5             # 唯一攻击新鲜度判据：最近真实非死亡命中
+    drop_s: 0.6              # 无真实非死亡命中后的删除时限
+    max_distance: 90         # 关联最大距离（有投影时世界 px）
+    min_iou: 0.05            # 距离超限时可由重叠关联
+    distance_weight: 1.0     # 关联距离代价权重
+    iou_weight: 0.35         # 关联 IoU 代价权重
+    ema_alpha: 0.6           # 真实位置 EMA 当前观测权重
+    velocity_alpha: 0.4      # 速度 EMA 当前观测权重，单位 px/s
+    max_predict_s: 0.5       # 从最近命中外推的最大秒数
+    damping: 0.85            # 每秒速度外推衰减系数
+    max_speed: 500           # 有限速度上限 px/s
+    max_dt: 0.6              # 计算速度的最大可信间隔 s
 
 bridge:
   host: 127.0.0.1

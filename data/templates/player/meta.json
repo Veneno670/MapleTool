@@ -1,0 +1,11 @@
+{
+  "source": ".runtime/datasets/m4/bootstrap/current.png",
+  "client_size": [1366, 768],
+  "nametag_xyxy": [757, 468, 802, 483],
+  "medal_xyxy": [727, 486, 833, 501],
+  "nametag": "林皇",
+  "medal": "诚实的冒险家勋章",
+  "medal_offset": [0.5, 18],
+  "feet_offset": [-4.5, -14.5],
+  "calibration_status": "single_frame_initial_estimate"
+}

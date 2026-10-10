@@ -1,0 +1,311 @@
+{
+  "schema_version": 1,
+  "validation_date": "2026-10-10",
+  "branch": "m4-perception",
+  "base_commit": "39556ba40a20031bc99ab398cef918c5ed1ba227",
+  "acceptance_complete": false,
+  "tests": {
+    "passed": 165,
+    "baseline_tests": 35,
+    "new_tests": 130,
+    "elapsed_s": 9.98
+  },
+  "player": {
+    "new_frames": 1120,
+    "found": 1116,
+    "standing_visual_feet_max_error_px": 2.5,
+    "pet_frames": 60,
+    "pet_found": 60,
+    "confirmed_rope_frames": 60,
+    "confirmed_rope_found": 60,
+    "other_players": "not_measured",
+    "medal_only_ambiguity": "Common medal outer anchors alone can form a match; no real other-player scenario available."
+  },
+  "projection": {
+    "scale": 1.0,
+    "world_screen_delta_pairs": [
+      [
+        180,
+        180
+      ],
+      [
+        60,
+        60
+      ]
+    ]
+  },
+  "mobs": {
+    "status": "measured",
+    "labelled_frames": 60,
+    "iou_threshold": 0.5,
+    "tp": 507,
+    "fp": 9,
+    "fn": 221,
+    "duplicates": 0,
+    "precision": 0.9825581395348837,
+    "recall": 0.6964285714285714,
+    "by_class": {
+      "0100101": {
+        "tp": 67,
+        "fp": 1,
+        "fn": 12,
+        "duplicates": 0,
+        "precision": 0.9852941176470589,
+        "recall": 0.8481012658227848
+      },
+      "0130100": {
+        "tp": 414,
+        "fp": 8,
+        "fn": 161,
+        "duplicates": 0,
+        "precision": 0.981042654028436,
+        "recall": 0.72
+      },
+      "1210102": {
+        "tp": 26,
+        "fp": 0,
+        "fn": 48,
+        "duplicates": 0,
+        "precision": 1.0,
+        "recall": 0.35135135135135137
+      }
+    },
+    "detections": 2540,
+    "ui_violations": 0
+  },
+  "mob_cpu_ms": {
+    "p50": 81.27840000088327,
+    "p95": 89.33800500672078
+  },
+  "mob_recall_strata": {
+    "unoccluded_inside_frame": {
+      "tp": 318,
+      "fn": 16,
+      "recall": 0.9520958083832335
+    },
+    "occluded_or_clipped": {
+      "tp": 189,
+      "fn": 205,
+      "recall": 0.4796954314720812
+    }
+  },
+  "mot": {
+    "manual_ground_snail_span_s": 28.463,
+    "final_ids": [
+      12,
+      22,
+      31,
+      44
+    ],
+    "id_changes": 3,
+    "allowed_id_changes": 2,
+    "death_to_not_fresh_ms": 453.6,
+    "sampling_upper_bound_ms": 525.6
+  },
+  "thunderbolt": {
+    "single_casts": 20,
+    "interval_key_taps": 50,
+    "interval_actual_casts": 8,
+    "observed_cast_interval_ms": 870,
+    "calibrated": false,
+    "exact_boundaries": "not_measured",
+    "hit_agreement": "not_measured"
+  },
+  "performance": {
+    "samples": 278,
+    "duration_s": 604.88,
+    "request_errors": 0,
+    "capture_errors": 0,
+    "perception_errors": 0,
+    "stale_snapshots": 0,
+    "all_foreground": true,
+    "vision_fps": {
+      "mean": 21.440287769784174,
+      "min": 21.2,
+      "p5": 21.3,
+      "p50": 21.4,
+      "max": 21.9
+    },
+    "detection_fps": {
+      "mean": 11.864388489208634,
+      "min": 4.8,
+      "p5": 11.0,
+      "p50": 11.9,
+      "max": 12.9
+    }
+  },
+  "navigation": {
+    "seed": 1009,
+    "targets": 15,
+    "reached": 15,
+    "first_success": 99,
+    "first_total": 106,
+    "ratio": 0.9339622641509434,
+    "actions": {
+      "jump": [
+        57,
+        62
+      ],
+      "walk_off": [
+        24,
+        26
+      ],
+      "climb_up": [
+        11,
+        11
+      ],
+      "down_jump": [
+        7,
+        7
+      ]
+    }
+  },
+  "config": {
+    "fps": 12,
+    "tracking_fps": 24,
+    "opencv_threads": 1,
+    "stale_s": 0.5,
+    "screen_to_world": 1.0,
+    "exclude": [
+      [
+        0,
+        0,
+        222,
+        215
+      ],
+      [
+        0,
+        305,
+        205,
+        140
+      ],
+      [
+        0,
+        690,
+        1366,
+        78
+      ],
+      [
+        1205,
+        610,
+        161,
+        82
+      ],
+      [
+        1330,
+        0,
+        36,
+        36
+      ]
+    ],
+    "player": {
+      "min_score": 0.72,
+      "part_score": 0.75,
+      "min_votes": 2,
+      "cluster_px": 6,
+      "roi_half_size": [
+        400,
+        300
+      ],
+      "tracking_roi_half_size": [
+        140,
+        90
+      ],
+      "center_weight": 0.08,
+      "color_weight": 0.1,
+      "feet_offset": [
+        -4.5,
+        -14.5
+      ],
+      "body_size": [
+        45,
+        55
+      ],
+      "medal_offset": [
+        0.5,
+        18
+      ],
+      "max_candidates": 3,
+      "color_hue_tolerance": 18,
+      "color_sat_tolerance": 75,
+      "color_value_tolerance": 75
+    },
+    "mobs": {
+      "scale": 1.0,
+      "coarse_scale": 0.5,
+      "coarse_threshold": 0.75,
+      "match_threshold": 0.85,
+      "method": "ccorr",
+      "nms_iou": 0.35,
+      "max_candidates": 12,
+      "max_templates_per_candidate": 2,
+      "coarse_alias_ratio": 0.65,
+      "max_templates_per_action": 1,
+      "extra_coarse_frames": {
+        "0130100": {
+          "move": [
+            "3"
+          ]
+        }
+      },
+      "animation_refine_threshold": 0.2,
+      "max_animation_templates": 8,
+      "roi_margin": 8,
+      "alpha_min": 32,
+      "min_visible_fraction": 0.6,
+      "min_visible_fraction_by_id": {
+        "0130100": 0.3,
+        "0100101": 0.3
+      },
+      "visible_pixel_tolerance": 32,
+      "anchor_size": [
+        24,
+        24
+      ],
+      "anchor_energy_floor": 1,
+      "search_box": [
+        0,
+        0,
+        1366,
+        690
+      ],
+      "include_death": true
+    },
+    "tracker": {
+      "fresh_s": 0.5,
+      "drop_s": 0.6,
+      "max_distance": 90,
+      "min_iou": 0.05,
+      "distance_weight": 1.0,
+      "iou_weight": 0.35,
+      "ema_alpha": 0.6,
+      "velocity_alpha": 0.4,
+      "max_predict_s": 0.5,
+      "damping": 0.85,
+      "max_speed": 500,
+      "max_dt": 0.6
+    }
+  },
+  "evidence_root": ".runtime/m4-work",
+  "evidence_files": [
+    "player-all-new-final.json",
+    "standing20-eval.json",
+    "mob-labels.json",
+    "mob-labels-excluded-ui.json",
+    "mob-eval-60-final.json",
+    "mob-methods-release.json",
+    "mot-final-config-audit.json",
+    "mot-death-release.json",
+    "skill-analysis-report.md",
+    "stability-release.jsonl",
+    "stability-release-summary.json",
+    "nav-regression-1009.jsonl"
+  ],
+  "unmet": [
+    "A2 real other-player identity disambiguation unverified",
+    "A5 total recall below 90%",
+    "A6 three ID changes exceeds two",
+    "A7 exact boundaries and hit agreement unverified",
+    "Step6 60ms detection budget exceeded; brief live detection rates below 10Hz"
+  ]
+}

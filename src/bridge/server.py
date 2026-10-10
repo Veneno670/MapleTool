@@ -2,7 +2,8 @@
 
 GET  /status                       状态 JSON
 GET  /pose                         定位结果（世界坐标、平台、小地图对齐信息）
-GET  /frame[?roi=x,y,w,h]          Client Area PNG
+GET  /perception                   自身、怪物、世界判定盒、耗时（只读）
+GET  /frame[?roi=x,y,w,h&overlay=1&metadata=1] PNG；overlay/metadata 使用同帧快照
 POST /screenshot {"roi": [...]}    存到 .runtime/shots，返回路径
 POST /actions    {"steps": [...]}  执行动作序列（需在控制台勾选「允许控制」）
 POST /experiment {"steps": [...], "pre_ms", "post_ms", "fps", "roi", "label"}
@@ -17,6 +18,8 @@ import hmac
 import json
 import logging
 import secrets
+import socket
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,9 +28,19 @@ from urllib.parse import parse_qs, urlparse
 import cv2
 
 from src.bridge.actions import ActionError, ExecutorBusy
+from src.bridge.recorder import parse_roi
 
 log = logging.getLogger(__name__)
 MAX_BODY = 1 << 20
+
+
+class LocalHTTPServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # Windows 的 SO_REUSEADDR 允许两个控制台抢同一端口，导致请求与令牌错配。
+        if sys.platform == "win32":
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class Forbidden(Exception):
@@ -41,10 +54,12 @@ def make_handler(core, token: str):
         def log_message(self, fmt, *args):
             log.debug("bridge %s", fmt % args)
 
-        def _send(self, code: int, body: bytes, ctype: str) -> None:
+        def _send(self, code: int, body: bytes, ctype: str, headers=None) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -77,18 +92,39 @@ def make_handler(core, token: str):
                     self._json(200, core.status())
                 elif method == "GET" and url.path == "/pose":
                     self._json(200, core.pose())
+                elif method == "GET" and url.path == "/perception":
+                    self._json(200, core.perception_status())
                 elif method == "GET" and url.path == "/frame":
-                    pkt = core.capture.get_frame()
+                    query = parse_qs(url.query)
+                    headers = {}
+                    if query.get("overlay") == ["1"]:
+                        snapshot = core.perception.latest
+                        if snapshot is None:
+                            self._json(503, {"error": "尚无感知结果"})
+                            return
+                        observation = snapshot.observation
+                        pkt, img = observation.packet, snapshot.overlay()
+                    elif query.get("metadata") == ["1"]:
+                        observation = core.observations.latest
+                        pkt = observation.packet if observation else None
+                        img = pkt.image if pkt else None
+                    else:
+                        observation = None
+                        pkt = core.capture.get_frame()
+                        img = pkt.image if pkt else None
                     if pkt is None:
                         self._json(503, {"error": core.capture.last_error})
                         return
-                    img = pkt.image
-                    roi = parse_qs(url.query).get("roi")
+                    if observation is not None:
+                        headers["X-Observation"] = json.dumps(observation.brief(), ensure_ascii=True, separators=(",", ":"))
+                    roi = query.get("roi")
                     if roi:
-                        x, y, w, h = (int(v) for v in roi[0].split(","))
+                        x, y, w, h = parse_roi([int(v) for v in roi[0].split(",")], (img.shape[1], img.shape[0]))
                         img = img[y:y + h, x:x + w]
                     ok, buf = cv2.imencode(".png", img)
-                    self._send(200, buf.tobytes(), "image/png")
+                    if not ok:
+                        raise RuntimeError("PNG 编码失败")
+                    self._send(200, buf.tobytes(), "image/png", headers)
                 elif method == "POST" and url.path == "/screenshot":
                     body = self._body()
                     path = core.screenshot(body.get("roi"))
@@ -148,7 +184,7 @@ class BridgeServer:
         if host not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError("桥接只允许监听本机地址")
         self.token = secrets.token_urlsafe(24)
-        self.httpd = ThreadingHTTPServer((host, port), make_handler(core, self.token))
+        self.httpd = LocalHTTPServer((host, port), make_handler(core, self.token))
         self.httpd.daemon_threads = True
         self.host, self.port = self.httpd.server_address[:2]
         self.info_path = Path(info_path)
@@ -163,8 +199,13 @@ class BridgeServer:
 
     def stop(self) -> None:
         self.httpd.shutdown()
-        self.httpd.server_close()
         try:
-            self.info_path.unlink()
-        except OSError:
+            # 旧实例退出不能删除已经由新实例重写的桥接信息。
+            info = json.loads(self.info_path.read_text(encoding="utf-8"))
+            if info.get("token") == self.token:
+                self.info_path.unlink()
+        except (OSError, ValueError):
             pass
+        finally:
+            # 保持端口独占直到旧文件清理完，新控制台才能绑定并写入自己的信息。
+            self.httpd.server_close()
