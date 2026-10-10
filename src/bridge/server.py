@@ -3,6 +3,9 @@
 GET  /status                       状态 JSON
 GET  /pose                         定位结果（世界坐标、平台、小地图对齐信息）
 GET  /perception                   自身、怪物、世界判定盒、耗时（只读）
+GET  /combat/status                战斗/巡逻状态、统计、HP 告警（只读）
+POST /combat/start {"approved": true} 自动战斗（非只读；需明确批准及「允许控制」）
+POST /combat/stop                  停止战斗，始终允许带令牌调用
 GET  /frame[?roi=x,y,w,h&overlay=1&metadata=1] PNG；overlay/metadata 使用同帧快照
 POST /screenshot {"roi": [...]}    存到 .runtime/shots，返回路径
 POST /actions    {"steps": [...]}  执行动作序列（需在控制台勾选「允许控制」）
@@ -94,6 +97,8 @@ def make_handler(core, token: str):
                     self._json(200, core.pose())
                 elif method == "GET" and url.path == "/perception":
                     self._json(200, core.perception_status())
+                elif method == "GET" and url.path == "/combat/status":
+                    self._json(200, core.combat_status())
                 elif method == "GET" and url.path == "/frame":
                     query = parse_qs(url.query)
                     headers = {}
@@ -133,6 +138,13 @@ def make_handler(core, token: str):
                 elif method == "POST" and url.path == "/stop":
                     core.emergency_stop("桥接 /stop")
                     self._json(200, {"ok": True})
+                elif method == "POST" and url.path == "/combat/start":
+                    body = self._body()
+                    if not core.allowed or body.get('approved') is not True:
+                        raise Forbidden('启动自动战斗需「允许控制」及 approved=true 明确批准')
+                    self._json(200, core.start_combat(approved=True))
+                elif method == "POST" and url.path == "/combat/stop":
+                    self._json(200, core.stop_combat())
                 elif method == "POST" and url.path in ("/navigate", "/walk_to"):
                     if not core.allowed:
                         raise Forbidden("控制台未勾选「允许控制」")
