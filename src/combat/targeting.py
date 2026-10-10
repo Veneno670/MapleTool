@@ -23,6 +23,14 @@ def live_mobs(perception):
             and finite_position(m.get('world')) and isinstance(m.get('track_id'), int)]
 
 
+def can_attack(perception):
+    # 技能框相交不代表可以施法：挂绳或尚未落台时，游戏会忽略攻击键。
+    pose = (perception or {}).get('pose', {})
+    return (pose.get('ok') and isinstance(pose.get('platform'), int)
+            and pose.get('rope') is None
+            and finite_position((pose.get('x'), pose.get('feet_y'))))
+
+
 def mob_platform(mob, graph, tolerance):
     # M4 没有 platform_id；投影锚点是怪物脚底，交给既有拓扑表面查询。
     if mob.get('platform_id') in graph.platforms:
@@ -93,6 +101,8 @@ class TargetSelector:
                 self.failures.pop(i, None)
         pose = perception.get('pose', {}) if perception else {}
         result = []
+        if not can_attack(perception):
+            return result
         mobs = live_mobs(perception)
         for m in mobs:
             tid = m['track_id']

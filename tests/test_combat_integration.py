@@ -190,6 +190,25 @@ def test_navigation_cancellation_drains_worker_before_restart(tmp_path):
     assert c.executor._busy.acquire(False); c.executor._busy.release()
 
 
+def test_patrol_keeps_climbing_when_mobs_are_in_range_on_rope(tmp_path):
+    from src.combat.models import CombatAction
+    l, c = loop(tmp_path)
+    entered, leave = threading.Event(), threading.Event()
+    def climbing(*args):
+        entered.set(); leave.wait(2)
+        return SimpleNamespace(ok=True, reason='')
+    c.navigator.navigate = climbing
+    l.start_session(True)
+    c.snapshot['pose'].update(platform=None, rope=6)
+    l._submit(CombatAction('navigate', 1, 100), 'patrol', time.perf_counter())
+    try:
+        assert entered.wait(1)
+        l.tick(time.perf_counter())
+        assert not l._action_cancel.is_set() and c.driver.downs == []
+    finally:
+        l.stop_session(); leave.set(); l.worker.join(2); l.tick(time.perf_counter())
+
+
 @pytest.fixture
 def combat_server(tmp_path):
     calls = []

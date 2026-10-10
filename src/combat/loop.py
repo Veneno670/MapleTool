@@ -13,7 +13,7 @@ from src.combat.cast import CastController
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.health import HealthReader
 from src.combat.patrol import build_route, PlatformPatrolFSM, PatrolState
-from src.combat.targeting import live_mobs, finite_position
+from src.combat.targeting import live_mobs, finite_position, can_attack
 
 log = logging.getLogger(__name__)
 
@@ -268,7 +268,7 @@ class CombatLoop(threading.Thread):
                         self._kills.add(m['track_id'])
                         self.fsm.stats.total_kills += 1
                         self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
-                inside = any(m.get('in_range') for m in live_mobs(perception))
+                inside = can_attack(perception) and any(m.get('in_range') for m in live_mobs(perception))
                 if self.worker and self._owner == 'patrol' and inside and self.caster.ready(now):
                     self._cancel_action('priority_attack')
                 if self.worker and now-self._action_started >= self._action_timeout:

@@ -1,7 +1,7 @@
 """雷电术施法门控；单调时钟记录真实按键，冷却不会因会话重启缩短。"""
 import time
 
-from src.combat.targeting import live_mobs
+from src.combat.targeting import live_mobs, can_attack
 
 
 class CastController:
@@ -16,6 +16,8 @@ class CastController:
         return self.last_cast_time is None or now-self.last_cast_time >= self.interval_s
 
     def cast(self, perception):
+        if not can_attack(perception):
+            return {'ok': False, 'reason': 'player_not_grounded'}
         mobs = [m for m in live_mobs(perception) if m.get('in_range')]
         if not mobs or not self.ready():
             return {'ok': False, 'reason': 'no_target_or_cooldown'}

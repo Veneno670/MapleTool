@@ -4,7 +4,7 @@ from enum import Enum
 
 from src.combat.approach import plan_approach
 from src.combat.models import CombatAction, CombatEvent, CombatStats
-from src.combat.targeting import TargetSelector, live_mobs
+from src.combat.targeting import TargetSelector, can_attack
 
 
 class CombatState(Enum):
@@ -110,6 +110,9 @@ class CombatFSM:
                 self._last_seen = now
                 if now-self._approach_started >= self.cfg['combat']['approach_timeout_s']:
                     self._fail(now, 'approach_timeout'); return
+                if not can_attack(perception):
+                    # M3 正在爬绳/跳跃时当前平台暂缺，不将其当作路径不可达。
+                    return
                 updated = next((t for t in targets if t.track_id == self.target.track_id), None)
                 if updated is None:
                     self._fail(now, 'target_unreachable'); return

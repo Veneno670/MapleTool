@@ -114,6 +114,31 @@ class Driver:
     def release_all(self): self.active.clear()
 
 
+@pytest.mark.parametrize('pose_patch', [dict(platform=None, rope=6), dict(platform=1, rope=6),
+                                       dict(platform=None, rope=None)])
+def test_cast_rejects_rope_and_airborne_pose(pose_patch):
+    from src.combat.cast import CastController
+    driver = Driver(); p = perception([mob()]); p['pose'].update(pose_patch)
+    result = CastController(driver, load_config()).cast(p)
+    assert not result['ok'] and result['reason'] == 'player_not_grounded'
+    assert driver.downs == []
+
+
+def test_approach_does_not_cancel_navigation_when_climbing_through_attack_range():
+    from src.combat.fsm import CombatFSM, CombatState
+    fsm = CombatFSM(graph(), load_config())
+    p = perception([mob(x=400, pid=2, in_range=False)])
+    fsm.update(p, 0); assert fsm.get_action().kind == 'navigate'
+    p['pose'].update(platform=None, rope=6, feet_y=160)
+    p['mobs'][0]['in_range'] = True
+    fsm.update(p, 1)
+    assert fsm.state == CombatState.APPROACH
+    assert fsm.get_action() is None and fsm.stats.failed_approaches == 0
+    p['pose'].update(platform=2, rope=None, feet_y=200)
+    fsm.update(p, 2)
+    assert fsm.state == CombatState.ATTACK and fsm.get_action().kind == 'cancel'
+
+
 def caster():
     from src.combat.cast import CastController
     clock = Clock(); driver = Driver()
