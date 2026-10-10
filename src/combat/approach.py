@@ -10,7 +10,8 @@ def rope_safe_positions(xs, platform, graph, cfg):
             and abs(platform.surface_y_at(r.x)-r.y1) <= tolerance]
     lo, hi = platform.x_min+cfg['motion']['edge_margin'], platform.x_max-cfg['motion']['edge_margin']
     clearance = gap+cfg['motion']['walk_tolerance']
-    candidates = list(xs)+[r+d for r in tops for d in (-clearance, clearance)]
+    candidates = list(xs)+[r+d for r in tops if any(abs(cx-r) < clearance for cx in xs)
+                          for d in (-clearance, clearance)]
     safe = [x for x in candidates if lo <= x <= hi and all(abs(x-r) >= clearance for r in tops)]
     return safe or list(xs)
 

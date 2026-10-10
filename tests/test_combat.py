@@ -125,6 +125,13 @@ def test_approach_does_not_stop_at_rope_top_when_target_enters_range():
     assert fsm.state == CombatState.APPROACH and fsm.get_action() is None
 
 
+def test_rope_safety_does_not_add_unrelated_far_away_standpoints():
+    from src.combat.approach import rope_safe_positions
+    from src.topology.model import LadderRope
+    g = graph(); g.ropes.append(LadderRope(6, 100, 100, 200, False, True))
+    assert rope_safe_positions([400, 480, 560], g.platforms[1], g, load_config()) == [400, 480, 560]
+
+
 class Clock:
     def __init__(self): self.t = 0.
     def __call__(self): return self.t
