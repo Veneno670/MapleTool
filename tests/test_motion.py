@@ -174,8 +174,8 @@ def test_navigate_between_platforms(start, goal_xy):
     assert w.platform is not None and w.platform.id == goal
 
 
-def test_climb_narrow_platform_uses_vertical_grab():
-    """窄平台（< 2*rope_min_approach）爬绳应切换到垂直抓绳方案。"""
+def test_climb_narrow_platform_retries_without_walking_off():
+    """窄平台的失败斜跳必须留在源平台，才能继续缩短间隔或采用垂直方案。"""
     from src.topology.builder import build_graph
     from tests.test_topology import fh, PHYS, PARAMS
 
@@ -194,7 +194,7 @@ def test_climb_narrow_platform_uses_vertical_grab():
     driver = InputDriver(KEYS, w, gate=lambda: True)
     mc = MotionController(driver, w.pose, g, 135, MP, threading.Event(), clock=lambda: w.t, sleep=w.sleep)
 
-    # 执行导航到上层平台（应触发 climb_up，并自动切换到垂直方案）
+    # 执行导航到上层平台（短间隔斜跳，耗尽后才垂直起跳）
     target = g.locate(730, 300)
     assert target is not None, "目标平台应存在"
 

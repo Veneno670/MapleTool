@@ -368,36 +368,81 @@ class MotionController:
 
     def _climb_up(self, edge: Edge, rope):
         """F24：斜跳抓绳——助跑后按住↑+跳，抛物线穿过绳 x 时抓住。不依赖精确对准。
-        窄平台备用：正对绳下方按↑+跳垂直抓绳（F24 方法①）。"""
+        极窄平台：依次缩短助跑间隔，全部失败后再尝试垂直抓绳。"""
         lo, hi = self._src_bounds(edge)
         lo, hi = lo + self.p.edge_margin, hi - self.p.edge_margin
         x = self._pose().x
         first = -1 if x < rope.x else 1
         # F36：R14 对照实验——离绳 50px 0/4、60px 2/4、≥70px 全部抓住。理想 rope_approach，
         # 空间不够时钳到平台内，但不得小于 rope_min_approach
-        starts = {}
+        starts, short_starts = {}, {}
         for s in (first, -first):
+            if lo > hi:
+                break
             ideal_start = rope.x + s * self.p.rope_approach
             # 检查理想起点钳制到平台内后，是否仍满足最小助跑距离
             clamped_start = min(max(ideal_start, lo), hi)
             actual_distance = abs(clamped_start - rope.x)
-            if actual_distance >= self.p.rope_min_approach and (clamped_start - rope.x) * s > 0:
-                starts[s] = clamped_start
-        sides = [s for s in (first, -first) if s in starts]
+            if (clamped_start - rope.x) * s > 0:
+                short_starts[s] = clamped_start
+                if actual_distance >= self.p.rope_min_approach:
+                    starts[s] = clamped_start
+        if starts:
+            return self._climb_up_diagonal(edge, rope, starts, self.p.rope_run_ms)
+        # 只有两侧都达不到常规最小距离时才启用短间隔策略。
+        # 优先使用空间更大的一侧；失败时交替尝试另一侧。
+        short_starts = dict(sorted(short_starts.items(),
+                                   key=lambda item: abs(item[1] - rope.x), reverse=True))
+        if short_starts:
+            for run_ms in (200, 150, 120):
+                landed, reason = self._climb_up_diagonal(edge, rope, short_starts, run_ms,
+                                                        cross_bounds=(lo, hi))
+                if landed != edge.source or reason != "多次斜跳仍未抓住绳梯":
+                    return landed, reason
+        return self._climb_up_vertical(edge, rope)
+
+    def _climb_up_diagonal(self, edge: Edge, rope, starts: dict, run_ms: float,
+                           cross_bounds: tuple[float, float] | None = None):
+        """每档 climb_attempts 次；重试前重新站到安全起点并确认仍在源平台。"""
+        sides = list(starts)
         if not sides:
-            # 平台太窄，无法满足最小助跑距离 → 切换到垂直抓绳
-            return self._climb_up_vertical(edge, rope)
+            return edge.source, "没有可用的斜跳起点"
         for attempt in range(int(self.p.climb_attempts)):
+            if self.cancel.is_set():
+                raise MotionAborted("急停")
+            pose = self._pose()
+            if pose.platform_id != edge.source or pose.rope_id is not None:
+                return pose.platform_id, "抓绳重试时未停留在源平台"
             side = sides[attempt % len(sides)]
             start = starts[side]
             if not self.walk_to_x(start, tolerance=12, bounds=self._src_bounds(edge)):
                 continue
+            x = self._wait_still()
+            pose = self._pose()
+            if pose.platform_id != edge.source or pose.rope_id is not None:
+                return pose.platform_id, "走到抓绳起点时离开了源平台"
+            if (x - rope.x) * side <= 0:
+                continue  # 走位误差越过绳子，不能继续向平台外起跳。
             key = "left" if side > 0 else "right"
             self.driver.key_down(key)
-            self.sleep(self.p.rope_run_ms / 1000)
+            self.sleep(run_ms / 1000)
+            if self.cancel.is_set():
+                raise MotionAborted("急停")
             self.driver.key_down("up")
             self._tap("jump", 0.08)
-            self.sleep(self.p.rope_cross_ms / 1000)
+            if cross_bounds is None:
+                self.sleep(self.p.rope_cross_ms / 1000)
+            else:
+                # 极窄平台不能照搬 500ms 横移：抓绳失败时会越过另一端并掉下。
+                # 沿用定位滞后提前量，在安全区边缘前松方向，保持↑尝试抓绳。
+                t0 = self.clock()
+                sign = -side
+                lead = self.walk_speed * self.p.release_lead_ms / 1000
+                while self.clock() - t0 < self.p.rope_cross_ms / 1000:
+                    predicted_x = self._pose().x + sign * lead
+                    if predicted_x <= cross_bounds[0] or predicted_x >= cross_bounds[1]:
+                        break
+                    self._tick()
             self._release(key)
             if self._on_rope_steady(rope, 0.3):
                 return self._hold_until_platform("up", rope, edge.target), ""
@@ -408,14 +453,18 @@ class MotionController:
         return edge.source, "多次斜跳仍未抓住绳梯"
 
     def _climb_up_vertical(self, edge: Edge, rope):
-        """窄平台备用方案：正对绳下方按↑+跳垂直抓绳（F24 方法①）。
-        平台宽度 < 2*rope_min_approach 时触发。"""
-        # 正对绳 x，容差放宽到 rope_align_tolerance（小地图精度限制）
-        if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance,
-                              bounds=self._src_bounds(edge)):
-            return None, "无法对准绳梯下方"
-
+        """短间隔斜跳耗尽或没有安全起点后，重新对准绳下方再垂直起跳。"""
         for attempt in range(int(self.p.climb_attempts)):
+            if self.cancel.is_set():
+                raise MotionAborted("急停")
+            # 每次失败后都重新对准，避免碰撞或落地漂移累积到下一次尝试。
+            if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance,
+                                  bounds=self._src_bounds(edge)):
+                return None, "无法对准绳梯下方"
+            self._wait_still()
+            pose = self._pose()
+            if pose.platform_id != edge.source or pose.rope_id is not None:
+                return pose.platform_id, "垂直起跳前离开了源平台"
             # 按住↑ + 跳：垂直起跳，在绳 x 处被吸附
             self.driver.key_down("up")
             self._tap("jump", 0.08)
