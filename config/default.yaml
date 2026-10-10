@@ -37,34 +37,6 @@ skills:
     cast_interval_ms: 870      # 8次实机施法的重复间隔约863~876ms；非底层冷却精确下限
     calibrated: true          # A7 round-4通过验收：被动扫描拟合，人工验证28例100%
 
-combat:                       # M5 自动战斗；仅 /combat/start 明确启动后发键
-  fps: 5                      # 决策/安全检查频率；导航在独立动作线程执行
-  approach_timeout_s: 15.0    # 单目标/巡逻点导航总时限（秒）
-  approach_offset_px: 80      # 目标附近候选站位偏移；选最多覆盖六只的站位
-  attack_range_margin_px: 20  # 逼近站位用技能框内缩余量（世界 px）
-  platform_tolerance_px: 12   # 怪物脚底映射平台表面容差（世界 px）
-  cooldown_ms: 870            # 不能低于技能间隔及 F48 的 870ms 下限
-  target_lost_s: 2.0          # track 消失超过此时限放弃（秒）
-  max_retries: 3              # 同一目标逼近失败次数上限
-  unreachable_s: 60.0         # 三次失败目标忽略时限（秒）
-  recent_attack_s: 0.5        # 刚施法候选暂不重选；die 动画立即排除（F55）
-  selection_retry_s: 2.0      # 没有目标时重试间隔（秒）
-  attack_ms: 50               # 攻击逻辑键按住时长（毫秒）
-  facing_tap_ms: 30           # needs_facing=true 时方向键点按时长（毫秒）
-  event_buffer: 1000          # 内存保留最近事件数；完整事件写运行目录
-  perception_timeout_s: 5.0   # 感知持续不可用/未更新则停止（秒）
-  stuck_timeout_s: 30.0       # 连续无状态变化且无施法/移动进展则停止（秒）
-  hp_stop_ratio: 0.30         # HP 低于 30% 停止并报警；不自动吃药
-  hp_unknown_timeout_s: 5.0   # HP 持续无法读取则停止（秒）
-  hp_crop: [487, 734, 62, 7]  # 1366×768 HUD HP 数字；复用已保存数字字形
-  hp_glyphs: config/a7_mp_glyphs.json # HP/MP 共用 HUD 字体；读取失败显示 unknown
-
-patrol:                       # M5 静态怪物出生点密度路线
-  idle_threshold_s: 5.0       # 当前平台无新鲜活怪五秒后清完
-  spawn_wait_s: 10.0          # 空巡一圈后等待刷新时长（秒）
-  max_nav_failures: 3         # 巡逻点导航失败三次跳过；全不可达停止
-  route_cache: patrol_routes.json # 缓存存入 .runtime/combat；地图/拓扑变更自动重建
-
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms
   post_ms: 1100               # 覆盖按键后0~1000ms，留一帧余量

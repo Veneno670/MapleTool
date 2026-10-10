@@ -25,7 +25,6 @@ from src.window.window_manager import WindowManager
 from src.world.localizer import Localizer
 from src.perception.observation import ObservationStore
 from src.perception.engine import PerceptionEngine, PerceptionLoop
-from src.combat.loop import CombatLoop
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +56,6 @@ class ConsoleCore:
         self.navigator: Navigator | None = None
         self.map_error = ""
         mob_ids = []
-        map_doc = {}
         try:
             map_dir = ROOT / "data" / "maps" / str(cfg["bot"]["map_id"])
             map_doc = json.loads((map_dir / "map.json").read_text(encoding="utf-8"))
@@ -84,7 +82,6 @@ class ConsoleCore:
         self.perception = PerceptionLoop(self.observations, engine,
                                         cfg.get("perception", {}).get("fps", 12),
                                         cfg.get("perception", {}).get("tracking_fps", 24))
-        self.combat = CombatLoop(self, map_doc)
 
     # ---- 状态 ----
     def _game_foreground(self) -> bool:
@@ -92,9 +89,7 @@ class ConsoleCore:
         return bool(hwnd) and win32.foreground_window() == hwnd
 
     def _gate(self) -> bool:
-        executor = getattr(self, 'executor', None)
-        return (self._allow.is_set() and self._game_foreground()
-                and not (executor and executor.cancel.is_set()))
+        return self._allow.is_set() and self._game_foreground()
 
     @property
     def allowed(self) -> bool:
@@ -109,8 +104,6 @@ class ConsoleCore:
         self.emit({"type": "allow", "value": value})
 
     def emergency_stop(self, reason: str = "急停") -> None:
-        if hasattr(self, 'combat'):
-            self.combat.stop_session(reason, emergency=True)
         self.executor.cancel.set()
         self.driver.release_all()
         self.emit({"type": "stop", "reason": reason})
@@ -144,15 +137,6 @@ class ConsoleCore:
         result["tracking_fps"] = round(self.perception.tracking_fps, 1)
         result["error"] = self.perception.last_error
         return result
-
-    def start_combat(self, approved=False) -> dict:
-        return self.combat.start_session(approved)
-
-    def stop_combat(self) -> dict:
-        return self.combat.stop_session()
-
-    def combat_status(self) -> dict:
-        return self.combat.status()
 
     def pose(self) -> dict:
         if self.localizer is None:
@@ -224,12 +208,10 @@ class ConsoleCore:
         self.guard.start()
         self.vision.start()
         self.perception.start()
-        self.combat.start()
         self.windows.find()
         log.info("core started, admin=%s", win32.is_admin())
 
     def shutdown(self) -> None:
-        self.combat.shutdown()
         self.executor.cancel.set()
         self.driver.release_all()
         self.guard.stop()
