@@ -1,0 +1,151 @@
+"""六状态纯决策机；update 的时间和动作结果可由合成序列注入。"""
+from collections import deque
+from enum import Enum
+
+from src.combat.approach import plan_approach
+from src.combat.models import CombatAction, CombatEvent, CombatStats
+from src.combat.targeting import TargetSelector, live_mobs
+
+
+class CombatState(Enum):
+    IDLE = 'idle'
+    SELECT_TARGET = 'select_target'
+    APPROACH = 'approach'
+    ATTACK = 'attack'
+    COOLDOWN = 'cooldown'
+    FAILED = 'failed'
+
+
+class CombatFSM:
+    def __init__(self, graph, cfg):
+        self.cfg, self.graph = cfg, graph
+        self.selector = TargetSelector(graph, cfg)
+        self.state = CombatState.IDLE
+        self.target = None
+        self.events = deque(maxlen=int(cfg['combat']['event_buffer']))
+        self.stats = CombatStats()
+        self.last_transition = None
+        self._action = self.in_flight = None
+        self._approach_started = self._last_seen = 0.
+        self._retry_at = 0.
+        self._replan = False
+        self.last_cast_time = None
+        self.interval_s = max(870., cfg['combat']['cooldown_ms'],
+                              cfg['skills']['thunderbolt']['cast_interval_ms'])/1000
+        self.approach_times = []
+
+    def _event(self, now, kind, reason=''):
+        self.events.append(CombatEvent(now, kind, self.state.value, reason,
+                                       self.target.track_id if self.target else None))
+
+    def _transition(self, state, now, reason=''):
+        if self.state != state:
+            self.state, self.last_transition = state, now
+            self._event(now, 'transition', reason)
+
+    def get_action(self):
+        action, self._action = self._action, None
+        if action and action.kind != 'cancel':
+            self.in_flight = action
+        return action
+
+    def _fail(self, now, reason):
+        if self.target:
+            self.selector.mark_failed(self.target.track_id, now)
+        self.stats.failed_approaches += 1
+        self._transition(CombatState.FAILED, now, reason)
+        self._event(now, 'failure', reason)
+        if self.in_flight:
+            self._action = CombatAction('cancel')
+
+    def update(self, perception, now):
+        if self.last_transition is None:
+            self.last_transition = now
+        if self.state == CombatState.COOLDOWN:
+            if now-self.last_cast_time < self.interval_s:
+                return
+            self._transition(CombatState.SELECT_TARGET, now)
+        if self.state == CombatState.FAILED:
+            if self.in_flight:
+                return
+            self.target = None
+            self._transition(CombatState.SELECT_TARGET, now)
+        if self.state == CombatState.IDLE:
+            if now < self._retry_at:
+                return
+            self._transition(CombatState.SELECT_TARGET, now)
+        if self.state == CombatState.SELECT_TARGET:
+            self.target = self.selector.select(perception, now)
+            if self.target is None:
+                self._retry_at = now + self.cfg['combat']['selection_retry_s']
+                self._transition(CombatState.IDLE, now)
+                return
+            self._approach_started = self._last_seen = now
+            self._transition(CombatState.ATTACK if self.target.in_range else CombatState.APPROACH, now)
+            if self.state == CombatState.APPROACH:
+                self.stats.total_approaches += 1
+        if self.state == CombatState.APPROACH:
+            seen = next((m for m in perception.get('mobs', []) if m.get('track_id') == self.target.track_id), None)
+            if seen is not None and (not seen.get('fresh') or str(seen.get('action')).startswith('die')):
+                self._fail(now, 'target_dead_or_stale'); return
+            if seen is None:
+                if now-self._last_seen >= self.cfg['combat']['target_lost_s']:
+                    self._fail(now, 'target_lost')
+                return
+            self._last_seen = now
+            if now-self._approach_started >= self.cfg['combat']['approach_timeout_s']:
+                self._fail(now, 'approach_timeout'); return
+            # 范围内新鲜怪抢占移动；由宿主先取消并等动作线程松键。
+            inside = next((t for t in self.selector.targets(perception, now) if t.in_range), None)
+            if inside:
+                self.target = inside
+                self._transition(CombatState.ATTACK, now)
+                if self.in_flight:
+                    self._action = CombatAction('cancel')
+                    return
+            else:
+                updated = next((t for t in self.selector.targets(perception, now)
+                                if t.track_id == self.target.track_id), None)
+                if updated is None:
+                    self._fail(now, 'target_unreachable'); return
+                if updated.platform_id != self.target.platform_id and self.in_flight:
+                    self._replan = True
+                    self._action = CombatAction('cancel')
+                self.target = updated
+                if not self.in_flight and self._action is None:
+                    self._action = plan_approach(perception, self.target, self.graph, self.cfg)
+                return
+        if self.state == CombatState.ATTACK and not self.in_flight:
+            target = next((t for t in self.selector.targets(perception, now) if t.in_range), None)
+            if not target:
+                self.target = None
+                self._transition(CombatState.SELECT_TARGET, now, 'target_left_range')
+                return
+            self.target = target
+            self._action = CombatAction('cast', track_id=target.track_id)
+
+    def complete_action(self, result, now):
+        action, self.in_flight = self.in_flight, None
+        if action is None:
+            return
+        if action.kind == 'cast':
+            if result.get('ok'):
+                self.last_cast_time = result['cast_time']
+                self.selector.mark_attacked(result['track_ids'], self.last_cast_time)
+                self.stats.total_casts += 1
+                self._event(now, 'cast')
+                self._transition(CombatState.COOLDOWN, now)
+            else:
+                self._transition(CombatState.SELECT_TARGET, now, result.get('reason', 'cast_failed'))
+            return
+        if self._replan:
+            self._replan = False
+            return
+        if self.state in (CombatState.ATTACK, CombatState.FAILED):
+            return
+        if result.get('ok'):
+            self.approach_times.append(now-self._approach_started)
+            self.stats.avg_approach_time_s = sum(self.approach_times)/len(self.approach_times)
+            self._event(now, 'approach_arrived')
+        else:
+            self._fail(now, result.get('reason', 'approach_failed'))
