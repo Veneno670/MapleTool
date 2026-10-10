@@ -301,12 +301,12 @@ motion:                        # MotionController（M3 实测：滑行 ≈16px�
   rope_approach: 85            # 斜跳抓绳：助跑起点距绳 x（F36 实验：50px 0/4、60px 2/4、≥70px 12/12）
   rope_min_approach: 70        # 常规斜跳最小起始距离；两侧均不足时使用窄平台策略
   rope_run_ms: 250             # 常规≥70px用250ms，默认优先85px起点
-  rope_short_run_ms: 150       # 用户定义：50≤安全起点距离<70px，最多3次，最后垂直兜底
+  rope_short_run_ms: 150       # 用户定义：50≤安全起点距离<70px，最多3次，耗尽返回失败
   rope_extreme_distance: 50    # 用户定义：安全起点距绳不足50px为极窄平台（严格小于）
   rope_extreme_run_ms: 125     # 极窄平台第一档，最多3次
-  rope_extreme_retry_run_ms: 100 # 第一档耗尽后再尝试3次，最后沿用垂直兜底
+  rope_extreme_retry_run_ms: 100 # 第一档耗尽后再尝试3次；不使用垂直跳跃兜底
   rope_cross_ms: 500           # 抓绳等待窗口；极窄平台提前松方向后仍保持↑等待
-  climb_attempts: 3            # 常规/各短间隔档/最终垂直方案分别最多尝试 3 次
+  climb_attempts: 3            # 常规/各短间隔档分别最多尝试3次，全部斜跳失败后退出
   rope_exit_ms: 500            # 读到平台后继续按↑的时长（绳顶最后一格与平台读数相同，F27）
   walk_probe_px: 6             # 出绳确认：左右点按后 x 变化 ≥ 此值才算站在平台上
   rope_clear_px: 30           # 下跳点距绳顶的最小水平距离（绳顶↓会抓绳，F27）

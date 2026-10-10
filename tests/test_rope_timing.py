@@ -69,22 +69,22 @@ def test_narrow_stage_order_and_stop_on_success(monkeypatch, success_at, expecte
     assert not world.keys and not motion.driver.active
 
 
-def test_narrow_exhaustion_then_three_vertical_attempts(monkeypatch):
+def test_narrow_exhaustion_stops_after_six_diagonal_attempts(monkeypatch):
     world, motion, edge, jumps, walks, _ = rope_case(monkeypatch)
     result = motion.execute(edge)
     assert not result.ok and result.landed == edge.source
-    assert result.reason == "多次垂直跳跃仍未抓住绳梯"
+    assert result.reason == "斜跳抓绳重试已耗尽"
     assert [j["interval"] for j in jumps[:6]] == pytest.approx([.125]*3+[.1]*3)
-    assert [j["direction"] for j in jumps[6:]] == [None]*3
-    assert len(jumps) == 9 and walks[-3:] == [52]*3
+    assert all(j['direction'] is not None for j in jumps)
+    assert len(jumps) == 6 and len(walks) == 6 and 52 not in walks
     assert not world.keys and not motion.driver.active
 
 
-def test_vertical_fallback_success_stops_retries(monkeypatch):
+def test_seventh_attempt_is_not_made_after_diagonal_exhaustion(monkeypatch):
     world, motion, edge, jumps, walks, _ = rope_case(monkeypatch, success_at=7)
-    assert motion.execute(edge).ok
-    assert len(jumps) == 7 and jumps[-1]["direction"] is None
-    assert walks[-1] == 52
+    assert not motion.execute(edge).ok
+    assert len(jumps) == 6 and all(j['direction'] is not None for j in jumps)
+    assert 52 not in walks
     assert not world.keys
 
 
@@ -118,13 +118,14 @@ def test_distance_band_boundaries(monkeypatch, distance, expected):
     assert not world.keys
 
 
-def test_short_band_has_three_150ms_attempts_then_vertical(monkeypatch):
+def test_short_band_stops_after_three_150ms_attempts(monkeypatch):
     world, motion, edge, jumps, walks, _ = rope_case(monkeypatch, (0,160), 80)
     result = motion.execute(edge)
     assert not result.ok
     assert [j['interval'] for j in jumps[:3]] == pytest.approx([.15]*3)
-    assert [j['direction'] for j in jumps[3:]] == [None]*3
-    assert len(jumps) == 6 and walks[-3:] == [80]*3
+    assert result.reason == '斜跳抓绳重试已耗尽'
+    assert all(j['direction'] is not None for j in jumps)
+    assert len(jumps) == 3 and len(walks) == 3 and 80 not in walks
     assert not world.keys
 
 
@@ -144,14 +145,16 @@ def test_timing_thresholds_load_from_config():
             params.rope_extreme_retry_run_ms, params.rope_short_run_ms) == (50,125,100,150)
 
 
-def test_no_safe_diagonal_start_goes_directly_vertical(monkeypatch):
-    world, motion, edge, jumps, walks, _ = rope_case(monkeypatch, (0, 30), 15, success_at=1)
-    assert motion.execute(edge).ok
-    assert jumps[0]["direction"] is None and walks == [15]
+@pytest.mark.parametrize('width', [30,40])
+def test_no_safe_diagonal_start_returns_without_keys(monkeypatch, width):
+    world, motion, edge, jumps, walks, _ = rope_case(monkeypatch, (0, width), width/2, success_at=1)
+    result = motion.execute(edge)
+    assert not result.ok and result.reason == '没有安全的斜跳起点'
+    assert not jumps and not walks
     assert not world.keys
 
 
-def test_falling_elsewhere_stops_stages_and_fallback(monkeypatch):
+def test_falling_elsewhere_stops_current_edge(monkeypatch):
     world, motion, edge, jumps, walks, _ = rope_case(monkeypatch)
     monkeypatch.setattr(motion, "wait_landing", lambda: 99)
     result = motion.execute(edge)
@@ -213,7 +216,7 @@ def test_p11_geometry_with_simulated_movement():
 
 
 def test_failed_narrow_jumps_land_near_rope_despite_position_bias():
-    """故意使绳底不可达并给定位加16px偏差，仍须留在原窄台完成三个间隔档。"""
+    """故意使绳底不可达并给定位加16px偏差，仍须留在原窄台完成两档斜跳。"""
     lower = Platform(1, [Foothold(1, 0, 0, 0, 500, 116, 500, 0, 0)])
     upper = Platform(2, [Foothold(2, 0, 1, 12, 300, 92, 300, 0, 0)])
     rope = LadderRope(1, 52, 300, 400, False, True)
@@ -230,7 +233,7 @@ def test_failed_narrow_jumps_land_near_rope_despite_position_bias():
                               clock=lambda: world.t, sleep=world.sleep)
     result = motion.execute(edge)
     assert not result.ok and result.landed == 1
-    assert len(jumps) == 9
+    assert len(jumps) == 6
     assert world.platform.id == 1 and not world.keys and not driver.active
 
 
@@ -252,8 +255,8 @@ def test_releasing_horizontal_keeps_full_up_window(monkeypatch):
     assert not world.keys
 
 
-def falling_navigation_case(monkeypatch, success_at=None):
-    world, motion, edge, jumps, walks, cancel = rope_case(monkeypatch, success_at=success_at)
+def falling_navigation_case(monkeypatch, success_at=None, bounds=(0,116), rope_x=52):
+    world, motion, edge, jumps, walks, cancel = rope_case(monkeypatch, bounds, rope_x, success_at)
     lower = motion.graph.platforms[edge.source]
     below = Platform(3, [Foothold(3, 0, 0, -100, 600, 200, 600, 0, 0)])
     recovery = Edge(2, 3, 1, 'jump', 'left', (0, 116), (0, 116), 1)
@@ -264,26 +267,26 @@ def falling_navigation_case(monkeypatch, success_at=None):
         return below.id
     def recover(*args):
         world.platform = lower
-        world.x = 52
+        world.x = rope_x
         return lower.id, ''
     monkeypatch.setattr(motion, 'wait_landing', fall)
     monkeypatch.setattr(motion, '_jump', recover)
     return world, motion, edge, jumps, walks, cancel
 
 
-@pytest.mark.parametrize('success_at', [4, 6, 7, None])
+@pytest.mark.parametrize('success_at', [4, 5, 6, None])
 def test_navigation_resumes_narrow_stages_after_falls(monkeypatch, success_at):
-    """每次失败都落到下层，恢复后仍能走完125→100→垂直，最多9次。"""
+    """每次失败都落到下层，恢复后仍能走完125→100，最多6次。"""
     world, motion, edge, jumps, walks, _ = falling_navigation_case(monkeypatch, success_at)
     result = Navigator(motion).navigate(edge.target)
     assert result.ok == (success_at is not None)
-    count = success_at or 9
+    count = success_at or 6
     assert len(jumps) == count
     assert [j['interval'] for j in jumps[:6]] == pytest.approx(([.125]*3+[.1]*3)[:min(count,6)])
-    assert all(j['direction'] is None for j in jumps[6:])
+    assert all(j['direction'] is not None for j in jumps)
     assert len(result.steps) == 2*count-1
     if success_at is None:
-        assert result.reason == '极窄平台抓绳重试已耗尽'
+        assert result.reason == '斜跳抓绳重试已耗尽'
     assert motion.narrow_retries_remaining(edge) is None
     assert not world.keys and not motion.driver.active
 
@@ -296,6 +299,17 @@ def test_narrow_recovery_failures_keep_original_limit(monkeypatch):
     assert len(jumps) == 1 and len(result.steps) == 5
     assert motion.narrow_retries_remaining(edge) is None
     assert not world.keys
+
+
+def test_short_band_navigation_stops_after_three_falls(monkeypatch):
+    world, motion, edge, jumps, _, _ = falling_navigation_case(monkeypatch, bounds=(0,160), rope_x=80)
+    result = Navigator(motion).navigate(edge.target)
+    assert not result.ok and result.reason == '斜跳抓绳重试已耗尽'
+    assert [j['interval'] for j in jumps] == pytest.approx([.15]*3)
+    assert len(result.steps) == 5
+    assert all(j['direction'] is not None for j in jumps)
+    assert motion.narrow_retries_remaining(edge) is None
+    assert not world.keys and not motion.driver.active
 
 
 def test_new_navigation_restarts_at_125ms(monkeypatch):

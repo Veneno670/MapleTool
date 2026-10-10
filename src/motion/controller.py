@@ -383,7 +383,7 @@ class MotionController:
 
     def _climb_up(self, edge: Edge, rope):
         """F24：斜跳抓绳——助跑后按住↑+跳，抛物线穿过绳 x 时抓住。不依赖精确对准。
-        极窄平台：依次缩短助跑间隔，全部失败后再尝试垂直抓绳。"""
+        极窄平台：依次缩短助跑间隔，次数耗尽后返回失败。"""
         lo, hi = self._src_bounds(edge)
         lo, hi = lo + self.p.edge_margin, hi - self.p.edge_margin
         x = self._pose().x
@@ -422,7 +422,7 @@ class MotionController:
             cross_bounds = (max(lo, rope.x - cross_margin), min(hi, rope.x + cross_margin))
             attempts = int(self.p.climb_attempts)
             self._narrow_retries.setdefault(edge.id, 0)
-            self._narrow_retry_limits[edge.id] = (len(runs) + 1) * attempts
+            self._narrow_retry_limits[edge.id] = len(runs) * attempts
             for stage, run_ms in enumerate(runs):
                 base = stage * attempts
                 offset = max(0, self._narrow_retries[edge.id] - base)
@@ -433,10 +433,8 @@ class MotionController:
                                                         attempt_start=offset, retry_base=base)
                 if landed != edge.source or reason != "多次斜跳仍未抓住绳梯":
                     return landed, reason
-            offset = max(0, self._narrow_retries[edge.id] - len(runs) * attempts)
-            return self._climb_up_vertical(edge, rope, attempt_start=offset,
-                                           retry_base=len(runs) * attempts)
-        return self._climb_up_vertical(edge, rope)
+            return edge.source, "斜跳抓绳重试已耗尽"
+        return edge.source, "没有安全的斜跳起点"
 
     def _climb_up_diagonal(self, edge: Edge, rope, starts: dict, run_ms: float,
                            cross_bounds: tuple[float, float] | None = None,
@@ -494,34 +492,6 @@ class MotionController:
             if landed != edge.source:
                 return landed, "抓绳失败并落到其他平台"
         return edge.source, "多次斜跳仍未抓住绳梯"
-
-    def _climb_up_vertical(self, edge: Edge, rope, attempt_start: int = 0,
-                           retry_base: int | None = None):
-        """短间隔斜跳耗尽或没有安全起点后，重新对准绳下方再垂直起跳。"""
-        for attempt in range(attempt_start, int(self.p.climb_attempts)):
-            if self.cancel.is_set():
-                raise MotionAborted("急停")
-            if retry_base is not None:
-                self._narrow_retries[edge.id] = retry_base + attempt + 1
-            # 每次失败后都重新对准，避免碰撞或落地漂移累积到下一次尝试。
-            if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance,
-                                  bounds=self._src_bounds(edge)):
-                return None, "无法对准绳梯下方"
-            self._wait_still()
-            pose = self._pose()
-            if pose.platform_id != edge.source or pose.rope_id is not None:
-                return pose.platform_id, "垂直起跳前离开了源平台"
-            # 按住↑ + 跳：垂直起跳，在绳 x 处被吸附
-            self.driver.key_down("up")
-            self._tap("jump", 0.08)
-            self.sleep(0.5)  # 等待跳跃顶点
-            if self._on_rope_steady(rope, 0.3):
-                return self._hold_until_platform("up", rope, edge.target), ""
-            self._release("up")
-            landed = self.wait_landing()
-            if landed != edge.source:
-                return landed, "垂直抓绳失败并落到其他平台"
-        return edge.source, "多次垂直跳跃仍未抓住绳梯"
 
     def _climb_down(self, edge: Edge, rope):
         """对准后按↓抓绳下爬。小地图精度 ±8、最小点按位移 ≈10~16px（F25），

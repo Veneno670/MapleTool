@@ -175,7 +175,7 @@ def test_navigate_between_platforms(start, goal_xy):
 
 
 def test_climb_narrow_platform_retries_without_walking_off():
-    """窄平台的失败斜跳必须留在源平台，才能继续缩短间隔或采用垂直方案。"""
+    """窄平台的失败斜跳必须留在源平台，才能继续缩短间隔。"""
     from src.topology.builder import build_graph
     from tests.test_topology import fh, PHYS, PARAMS
 
@@ -194,7 +194,7 @@ def test_climb_narrow_platform_retries_without_walking_off():
     driver = InputDriver(KEYS, w, gate=lambda: True)
     mc = MotionController(driver, w.pose, g, 135, MP, threading.Event(), clock=lambda: w.t, sleep=w.sleep)
 
-    # 执行导航到上层平台（短间隔斜跳，耗尽后才垂直起跳）
+    # 执行导航到上层平台（只用短间隔斜跳）
     target = g.locate(730, 300)
     assert target is not None, "目标平台应存在"
 

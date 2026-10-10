@@ -71,11 +71,11 @@ class Navigator:
                 if not res.ok:
                     remaining = m.narrow_retries_remaining(edge)
                     if remaining == 0:
-                        return NavResult(False, "极窄平台抓绳重试已耗尽", res.landed, steps)
+                        return NavResult(False, "斜跳抓绳重试已耗尽", res.landed, steps)
                     # 极窄平台可能掉到下层：先按原规划恢复，保留档位和次数。
                     # 只为明确的抓绳落地失败保留重试；恢复失败仍受原4次/30步上限约束。
-                    if remaining is not None and remaining > 0 and res.reason in (
-                            "抓绳失败并落到其他平台", "垂直抓绳失败并落到其他平台"):
+                    if (remaining is not None and remaining > 0
+                            and res.reason == "抓绳失败并落到其他平台"):
                         self.penalty[edge.id] = self.penalty.get(edge.id, 0.0) + self.failure_penalty
                         continue
                     failures += 1
