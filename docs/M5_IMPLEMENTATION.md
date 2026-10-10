@@ -51,3 +51,4 @@
 - F28跳跃假落台导致无效攻击：M5独立落地门控沿用M3 300ms帧时间确认，读最新Pose、监听纵向输入，并在实际攻击前复查。8项回归，完整297项通过；M3/M4源码差异仍为空，需重启实测。
 - 共享目录由另一Agent处理M3，M5改在独立工作目录C:/Users/49703/.codex/worktrees/m5-validation/MapleTool的m5-combat分支继续；用户误推main已按授权通过a33c833撤销，不据此宣布验收完成。
 - 第五轮B4两片段复核为避绳横移等待，补充安全离绳后的ATTACK横移抢占；3项门控回归，完整300项通过。下一轮源码加载前完成此补充，不再切换共享目录分支。
+- 用户重申M5_PLAN §2.1原仓库目录要求后，已将m5-combat切回C:/Users/49703/Documents/Claude/MapleTool；临时工作目录解除分支占用，采集辅助脚本迁回原.runtime/combat。0b0b5ef修复保留，main/M3分支未改动。后续控制台使用原目录run_console.cmd。
