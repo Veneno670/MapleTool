@@ -30,9 +30,157 @@ skills:
     level: 30
     key: attack
     needs_facing: false        # 判定盒左右对称，无需转身
-    range: {lt: [-170, -70], rb: [170, 70]}   # WZ 原值（世界坐标），屏幕换算待实测
+    range: {lt: [-169, -70], rb: [169, 84]}   # A7 round-4标定值：344样本/171施法，测试97.06%
     mob_count: 6
     mp_cost: 40
+    origin_offset: [0, 0]      # 脚底到技能原点的世界偏移；实机标定结果见 M4_REPORT
+    cast_interval_ms: 870      # 8次实机施法的重复间隔约863~876ms；非底层冷却精确下限
+    calibrated: true          # A7 round-4通过验收：被动扫描拟合，人工验证28例100%
+
+skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
+  pre_ms: 350                 # 按键前站定观测窗口至少300ms
+  post_ms: 1100               # 覆盖按键后0~1000ms，留一帧余量
+  fps: 30                    # 请求值；验收另算实际保存帧率
+  min_saved_fps: 20           # 低于此值整次排除并有限重录
+  max_retries: 2              # 每次最多重录两次，坏录像仍保留
+  interval_s: 1.2             # 相邻攻击键down至少间隔1.2秒
+  attack_ms: 50               # 单次点按A；仅实验脚本允许发键
+  roi_size: [700, 400]        # 脚底居中，记录Client Area偏移
+  settle_s: 1.0               # 换站位后额外停稳
+  stationary_ms: 300          # 按键前脚底检查窗口
+  stationary_px: 3            # 窗口内任意两脚底距离须严格小于3px
+  hit_window_ms: 1000         # hit1/die1证据观察截止时间
+  missing_frames: 3           # 连续三帧丢失标为不确定；首受击后消失不当作活怪漏检
+  track_min_iou: 0.05         # 同种怪按屏幕IoU一对一关联
+  track_ambiguity_margin: 0.08 # 两个候选IoU太接近，保守排除身份不确定
+  delta_ms: [0]               # 第四轮预注册：仅按键前最后一帧；旧manifest保留六δ
+  mp_tolerance: 2             # 单次MP消耗须在mp_cost±2，不能把小幅波动当施法
+  mp_max_interval_s: 6        # 前后HUD时间间隔上限
+  position_tolerance_ms: 60   # δ附近真实检测帧最大距离；不外推/复用死亡前位置
+  search_start: [-170, 170, -70, 70] # WZ四边，顺序left/right/top/bottom
+  search_radius_px: 80        # 每边围绕WZ的固定搜索范围
+  search_step_px: 2           # 一维坐标搜索步长
+  search_passes: 12           # 坐标搜索上限；收敛即停止
+  train_fraction: 0.7         # 按施法编号拆分，测试集不参与δ或四边选择
+  seed: 1007                 # 分组拆分及人工抽查可复现
+  symmetry_px: 6              # abs(left+right)≤6时检验对称候选
+  edge_band_px: 20            # 四边附近覆盖，需同时与另一轴范围相交
+  min_samples: 300            # 施法瞬间有效样本；旧manifest沿用所有δ共有样本
+  min_casts: 100              # 贡献有效样本且有MP或新受击证据的施法；空按键不计
+  min_stations: 3             # 有效实测站位数
+  station_separation_px: 64   # 同一实机位置的分批录制合并；旧manifest沿用相同64px默认值
+  min_edge_each: 3            # 各边命中/未命中各至少三例
+  min_test_agreement: 0.90    # 未见施法测试一致率
+  review_count: 40            # 独立人工审查，命中/未命中各半
+  min_review_accuracy: 0.95   # 不用自动预测填写人工标签
+
+skill_boundary_active:        # 有限主动标定实验，仅scripts使用；不参与感知
+  target_samples: 320         # 300验收线的采集余量
+  batch_casts: 50             # 每批结束暂停采集再离线分析
+  max_casts: 1200             # 总按键尝试上限，禁止无限施法
+  max_rounds: 40              # 每轮至多50次；连续无新增提前停止
+  empty_rounds: 5             # 连续五轮无新增有效样本停止
+  max_nav_time: 15            # 到时调用/stop并等待服务端退出
+  nav_retries: 1             # 每个目标最多重试一次，失败证据全部保存
+  consecutive_nav_failures: 5 # 连续五次失败停止
+  nav_tolerance_px: 12        # 与已有M3走位量化一致；保存实际误差
+  platform_y_tolerance_px: 12 # 目标脚底到平台表面的最大偏差
+  mob_move_tolerance_px: 50   # 导航后目标移动过远则重新扫描
+  still_max_s: 3.0           # 导航后的画面缓移需要额外等待；站定/离线位移门限不变
+  still_window_s: 0.1        # 两个不同截图脚底间隔至少100ms
+  still_threshold_px: 2      # 站定脚底位移严格小于2px
+  poll_s: 0.05               # 只读检查/导航监视轮询间隔
+  interval_s: 0.3            # 录像完成后的缓冲；攻击down仍至少1.2秒
+  task_cooldown_s: 30         # 同轨迹/预设短期去重，不连打同一个位置
+  scan_every_casts: 25        # 即使当前有怪，也定期访问其它区域，防止只积累水平负例
+
+perception:
+  fps: 12                     # 独立感知循环，目标 10~15 次/秒
+  tracking_fps: 24            # 两次模板扫描之间，按当前同帧投影外推轨迹
+  opencv_threads: 1           # 避免 OpenCV 线程池拖慢小地图定位
+  stale_s: 0.5                # 超时帧不输出有效攻击范围
+  screen_to_world: 1.0        # 同帧相对比例；两组平台高差180/180、60/60实测
+  exclude:                    # Client Area 固定 UI，XYWH，与之重叠的怪物框全部丢弃
+    - [0, 0, 222, 215]        # 小地图
+    - [0, 305, 205, 140]      # 左侧任务栏
+    - [0, 690, 1366, 78]      # 底部聊天和状态栏
+    - [1205, 610, 161, 82]    # 右下快捷栏
+    - [1330, 0, 36, 36]       # 右上图标
+  player:
+    min_score: 0.72           # 整牌最低相关分数与颜色一致率
+    part_score: 0.75          # 分块最低相关分数
+    min_votes: 2              # 最少独立模板投票
+    cluster_px: 6             # 同一名牌投票最大距离
+    roi_half_size: [400, 300] # 首选中心 ROI，失败才全屏寻找
+    tracking_roi_half_size: [140, 90] # 后续帧先在最近名牌附近真实投票，失败回退
+    center_weight: 0.08       # 离屏幕中心距离的先验权重
+    color_weight: 0.10        # 模板颜色指纹权重
+    feet_offset: [-4.5, -14.5] # 名牌中心到脚底；20帧视觉鞋底核对最大误差2.5px
+    body_size: [45, 55]       # 调试用身体框宽高
+    medal_offset: [0.5, 18]   # 名牌中心到勋章中心
+    max_candidates: 3        # 每块模板最多候选数
+    color_hue_tolerance: 18   # HSV 色相最大差（OpenCV 0~179）
+    color_sat_tolerance: 75   # HSV 饱和度最大差
+    color_value_tolerance: 75 # HSV 亮度最大差
+  mobs:
+    scale: 1.0               # Bundle原尺寸实景匹配；五种怪都有真实回放支持
+    coarse_scale: 0.5        # 搜索画面金字塔比例
+    enable_opencl: false     # OpenCL加速开关；实测9800X3D+B580反而慢2-5ms（传输开销>收益），默认禁用
+    coarse_threshold: 0.75   # 粗层候选最低分
+    match_threshold: 0.85    # 60帧标注对比：降低门限仍保持>95%精确率
+    method: ccorr            # 实景对比后采用 CCORR+颜色门控，耗时较低
+    nms_iou: 0.4             # 同60帧局部锚点：0.35吞掉相邻树桩；0.4仍重复0
+    proposal_mode: sparse_parts # 分散局部纹理直接提名，共享颜色索引替代逐模板整图扫描
+    part_seeds: 8            # 树/蜗牛等全身分散Sobel峰；同60帧遮挡召回对比
+    part_death_seeds: 2      # 死亡模板只用两峰控制成本，仍单独输出die动作
+    part_grid_by_id:
+      "1210102": [4, 3]     # 橙菇帽/脸/身体分区，顶部裁切后仍有下部锚点
+    part_chroma_min: 40      # 树皮/蜗牛彩色纹理，抑制灰色建筑背景候选
+    part_chroma_min_by_id:
+      "1210102": 0          # 橙菇白色身体需纳入；必须同时通过连续纹理核验
+    part_probe_radius: 2    # 原尺度5×5探针；不是整身或单像素接受判据
+    part_seed_tolerance: 2  # 提名像素BGR差；Bundle与真实原尺寸像素近乎一致
+    part_pixel_tolerance: 12 # 原尺度局部颜色核验，较旧整身32更严格
+    part_probe_fraction: 0.8 # 5×5纹理至少20像素吻合；实景负样本校验
+    part_std_min: 5         # 忽略近乎纯色块，避免大量建筑/天空提名
+    part_seed_spacing: 8    # 同模板峰距；不抑制画面上相邻个体
+    part_visible_fraction: 0.12 # 局部通道最低整身支持，须再过8×8连续纹理门控
+    part_support_size: 8    # 连续原尺寸纹理块，防单色屋顶/管道误报
+    part_support_fraction: 0.875 # 至少56/64像素吻合；空城负样本必须0
+    part_death_visible_fraction: 0.6 # die不放宽整身支持，避免活体局部被判死亡
+    max_candidates: 12       # 60帧对比兼顾召回与10Hz预算；16候选p95超过100ms
+    max_templates_per_candidate: 2 # 每粗候选区域最多精检模板数
+    coarse_alias_ratio: 0.65 # 下采样对比度保留不足时补充相邻粗峰
+    max_templates_per_action: 1 # 粗层每动作帧数；其余动画仅在候选 ROI 精检
+    extra_coarse_frames:     # 指定漏提名的额外动画，不把所有动画加入整图扫描
+      "0130100":
+        move: ["3"]          # 真实00050树桩move_3无粗候选，额外两个朝向补检
+    animation_refine_threshold: 0.2 # 追加动画精检所需粗层颜色支持
+    max_animation_templates: 8 # 每候选同种怪物额外动画帧上限
+    roi_margin: 8            # 粗候选精检扩边 px
+    alpha_min: 32            # 透明通道可见像素阈值
+    min_visible_fraction: 0.6 # 默认严格颜色门控，避免屋顶/管道被误认成橙蘑菇
+    min_visible_fraction_by_id: # 仅有人工遮挡标签支持的种类降低门限
+      "0130100": 0.3         # 树桩，柱子遮挡仍保留树皮/眼部证据
+      "0100101": 0.3         # 蓝蜗牛，真实遮挡场景的颜色支持
+    visible_pixel_tolerance: 32 # 可见像素 BGR 最大通道差
+    anchor_size: [24, 24]    # Sobel 能量锚点宽高
+    anchor_energy_floor: 1   # 锚点最低梯度能量
+    search_box: [0, 0, 1366, 690] # 整个主视口；顶部非 UI 区也会出现怪物
+    include_death: true      # 死亡模板只更新动作，不刷新攻击新鲜度
+  tracker:
+    fresh_s: 0.5             # 唯一攻击新鲜度判据：最近真实非死亡命中
+    drop_s: 0.6              # 无真实非死亡命中后的删除时限
+    max_distance: 90         # 关联最大距离（有投影时世界 px）
+    min_iou: 0.05            # 距离超限时可由重叠关联
+    distance_weight: 1.0     # 关联距离代价权重
+    iou_weight: 0.35         # 关联 IoU 代价权重
+    ema_alpha: 0.6           # 真实位置 EMA 当前观测权重
+    velocity_alpha: 0.4      # 速度 EMA 当前观测权重，单位 px/s
+    max_predict_s: 0.5       # 从最近命中外推的最大秒数
+    damping: 0.85            # 每秒速度外推衰减系数
+    max_speed: 500           # 有限速度上限 px/s
+    max_dt: 0.6              # 计算速度的最大可信间隔 s
 
 bridge:
   host: 127.0.0.1

@@ -1,0 +1,22 @@
+{
+  "positions": [
+    {"label": "left_in", "offset": [-160, 0], "expected": "hit"},
+    {"label": "left_edge", "offset": [-170, 0], "expected": "boundary"},
+    {"label": "left_out", "offset": [-180, 0], "expected": "miss"},
+    {"label": "right_in", "offset": [160, 0], "expected": "hit"},
+    {"label": "right_edge", "offset": [170, 0], "expected": "boundary"},
+    {"label": "right_out", "offset": [180, 0], "expected": "miss"},
+    {"label": "top_in", "offset": [0, -60], "expected": "hit"},
+    {"label": "top_edge", "offset": [0, -70], "expected": "boundary"},
+    {"label": "top_out", "offset": [0, -80], "expected": "miss"},
+    {"label": "bottom_in", "offset": [0, 60], "expected": "hit"},
+    {"label": "bottom_edge", "offset": [0, 66], "expected": "boundary"},
+    {"label": "bottom_out", "offset": [0, 76], "expected": "miss"},
+    {"label": "top_left", "offset": [-120, -40], "expected": "hit"},
+    {"label": "top_right", "offset": [120, -40], "expected": "hit"},
+    {"label": "bottom_left", "offset": [-120, 40], "expected": "hit"},
+    {"label": "bottom_right", "offset": [120, 40], "expected": "hit"}
+  ],
+  "bbox_edge_probes": {"distances": [-10, 0, 10], "box": [-170, 170, -70, 70]},
+  "note": "offset为角色相对怪物脚底的偏移；expected仅诊断。附加bbox探针按目标框与技能边的距离生成，避免脚底偏移误当框相交边界；标签只来自录像。"
+}

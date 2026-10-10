@@ -1,6 +1,7 @@
 """桥接客户端（普通权限运行）：读取 .runtime/bridge.json 调用控制台。
 
 python scripts/bridge.py status
+python scripts/bridge.py perception
 python scripts/bridge.py frame out.png [--roi x,y,w,h]
 python scripts/bridge.py screenshot
 python scripts/bridge.py actions '[{"tap":"right","ms":300}]'
@@ -39,9 +40,12 @@ def main(argv=None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     sub.add_parser("pose")
+    sub.add_parser("perception")
     f = sub.add_parser("frame")
     f.add_argument("out")
     f.add_argument("--roi")
+    f.add_argument("--overlay", action="store_true")
+    f.add_argument("--metadata", action="store_true")
     sub.add_parser("screenshot")
     a = sub.add_parser("actions")
     a.add_argument("steps")
@@ -57,10 +61,13 @@ def main(argv=None) -> int:
 
     if args.cmd == "status":
         code, body, _ = call("GET", "/status")
-    elif args.cmd == "pose":
-        code, body, _ = call("GET", "/pose")
+    elif args.cmd in ("pose", "perception"):
+        code, body, _ = call("GET", "/"+args.cmd)
     elif args.cmd == "frame":
-        code, body, ctype = call("GET", "/frame" + (f"?roi={args.roi}" if args.roi else ""))
+        query = ([f"roi={args.roi}"] if args.roi else [])
+        query += ["overlay=1"] if args.overlay else []
+        query += ["metadata=1"] if args.metadata else []
+        code, body, ctype = call("GET", "/frame" + ("?"+"&".join(query) if query else ""))
         if code == 200:
             Path(args.out).write_bytes(body)
             print(f"saved {args.out} ({len(body)} bytes)")

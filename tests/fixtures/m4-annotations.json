@@ -1,0 +1,200 @@
+{
+  "m4-player-standing.png": {
+    "source": ".runtime/datasets/m4/bootstrap/current.png",
+    "crop_xyxy": [
+      700,
+      380,
+      870,
+      520
+    ],
+    "visible_feet": [
+      72.5,
+      81
+    ],
+    "physical_origin_x_uncertainty_px": 2.5
+  },
+  "m4-player-pets.png": {
+    "source": ".runtime/experiments/20261009-161849-043/frames/00080.png",
+    "crop_xyxy": [
+      560,
+      380,
+      760,
+      520
+    ],
+    "template_feet_anchor": [
+      92,
+      81
+    ],
+    "purpose": "真实宠物名牌遮挡回归；脚底精度验收采用独立standing20标签"
+  },
+  "m4-platforms.png": {
+    "source": ".runtime/datasets/m4/bootstrap/current.png",
+    "crop_xyxy": [
+      450,
+      270,
+      900,
+      520
+    ],
+    "pairs_world_y_screen_y": [
+      [
+        126,
+        306,
+        281,
+        461
+      ],
+      [
+        246,
+        306,
+        401,
+        461
+      ]
+    ],
+    "screen_to_world": 1.0
+  },
+  "m4-player-rope.png": {
+    "source": ".runtime/m4-work/ladder-grab.png",
+    "crop_xyxy": [
+      560,
+      290,
+      760,
+      450
+    ],
+    "pose_rope": 14,
+    "template_feet_anchor": [
+      92,
+      81
+    ],
+    "purpose": "主画面真实挂梯，Pose rope=14；不是站立脚底精度验收样本"
+  },
+  "m4-player-pillar.png": {
+    "source": ".runtime/datasets/m4/multi-mobs/20261009-235313/00155.png",
+    "crop_xyxy": [
+      490,
+      440,
+      690,
+      590
+    ],
+    "template_feet_anchor": [
+      93,
+      73
+    ],
+    "purpose": "真实柱子遮掉名牌，勋章两侧不足1/5宽可见；不作为人工脚底精度标签"
+  },
+  "m4-mob-green.png": {
+    "source": ".runtime/datasets/m4/purple-mobs/20261010-001716/00000.png",
+    "crop_xyxy": [
+      980,
+      20,
+      1150,
+      150
+    ],
+    "mob_id": "1110100",
+    "visible_bbox": [
+      48,
+      40,
+      56,
+      52
+    ],
+    "purpose": "真实主视口原尺寸模板回归；裁剪图无UI，测试局部坐标不使用全屏UI矩形"
+  },
+  "m4-mob-purple.png": {
+    "source": ".runtime/datasets/m4/purple-mobs/20261010-001716/00000.png",
+    "crop_xyxy": [
+      660,
+      280,
+      850,
+      400
+    ],
+    "mob_id": "1120100",
+    "visible_bbox": [
+      45,
+      28,
+      62,
+      69
+    ],
+    "purpose": "真实主视口原尺寸模板回归；裁剪图无UI，测试局部坐标不使用全屏UI矩形"
+  },
+  "m4-empty-city.png": {
+    "source": ".runtime/datasets/m4/pets-overlap/20261010-002959/00020.png",
+    "crop_xyxy": [
+      920,
+      170,
+      1100,
+      290
+    ],
+    "mobs": [],
+    "purpose": "屋顶/管道背景真实负样本，visible=.3统一阈值会误认橙蘑菇"
+  },
+  "m4-tree-parts.png": {
+    "source": ".runtime/datasets/m4/multi-mobs/20261009-235313/00030.png",
+    "crop_xyxy": [
+      1020,
+      560,
+      1145,
+      675
+    ],
+    "mob_id": "0130100",
+    "bbox": [
+      30,
+      30,
+      64,
+      51
+    ],
+    "annotation_source": ".runtime/m4-work/mob-labels.json",
+    "purpose": "真实遮挡/裁切补做回归；原60帧/728标签未改动"
+  },
+  "m4-orange-pillar.png": {
+    "source": ".runtime/datasets/m4/multi-mobs/20261009-235313/00005.png",
+    "crop_xyxy": [
+      440,
+      25,
+      585,
+      140
+    ],
+    "mob_id": "1210102",
+    "bbox": [
+      40,
+      27,
+      64,
+      55
+    ],
+    "annotation_source": ".runtime/m4-work/mob-labels.json",
+    "purpose": "真实遮挡/裁切补做回归；原60帧/728标签未改动"
+  },
+  "m4-orange-clipped.png": {
+    "source": ".runtime/datasets/m4/multi-mobs/20261009-235313/00170.png",
+    "crop_xyxy": [
+      490,
+      0,
+      610,
+      85
+    ],
+    "mob_id": "1210102",
+    "bbox": [
+      28,
+      -27,
+      62,
+      64
+    ],
+    "annotation_source": ".runtime/m4-work/mob-labels.json",
+    "purpose": "真实遮挡/裁切补做回归；原60帧/728标签未改动"
+  },
+  "m4-snail-clipped.png": {
+    "source": ".runtime/datasets/m4/multi-mobs/20261009-235313/00015.png",
+    "crop_xyxy": [
+      0,
+      580,
+      85,
+      670
+    ],
+    "mob_id": "0100101",
+    "bbox": [
+      -6,
+      26,
+      35,
+      34
+    ],
+    "annotation_source": ".runtime/m4-work/mob-labels.json",
+    "purpose": "真实遮挡/裁切补做回归；原60帧/728标签未改动"
+  }
+}

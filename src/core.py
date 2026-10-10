@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import json
 import threading
 import time
 from collections.abc import Callable
@@ -22,6 +23,8 @@ from src.topology.cache import load_or_build
 from src.window import win32
 from src.window.window_manager import WindowManager
 from src.world.localizer import Localizer
+from src.perception.observation import ObservationStore
+from src.perception.engine import PerceptionEngine, PerceptionLoop
 
 log = logging.getLogger(__name__)
 
@@ -52,8 +55,11 @@ class ConsoleCore:
         self.motion: MotionController | None = None
         self.navigator: Navigator | None = None
         self.map_error = ""
+        mob_ids = []
         try:
             map_dir = ROOT / "data" / "maps" / str(cfg["bot"]["map_id"])
+            map_doc = json.loads((map_dir / "map.json").read_text(encoding="utf-8"))
+            mob_ids = sorted({str(life["id"]).zfill(7) for life in map_doc.get("life", []) if life.get("type") == "m"})
             graph = load_or_build(map_dir, Physics.from_cfg(cfg["physics"]),
                                   BuildParams.from_cfg(cfg["topology"]))
             self.localizer = Localizer(map_dir, graph, cfg)
@@ -68,6 +74,14 @@ class ConsoleCore:
             self.map_error = f"地图数据加载失败: {exc}"
             log.error(self.map_error)
         self.vision = VisionLoop(self, float(cfg.get("vision", {}).get("fps", 30)))
+        self.observations = ObservationStore()
+        # OpenCV 默认线程池会与小地图定位争抢 CPU；两条视觉循环各用一个工作线程。
+        import cv2
+        cv2.setNumThreads(int(cfg.get("perception", {}).get("opencv_threads", 1)))
+        engine = PerceptionEngine(ROOT / "data/templates", mob_ids, cfg)
+        self.perception = PerceptionLoop(self.observations, engine,
+                                        cfg.get("perception", {}).get("fps", 12),
+                                        cfg.get("perception", {}).get("tracking_fps", 24))
 
     # ---- 状态 ----
     def _game_foreground(self) -> bool:
@@ -113,7 +127,16 @@ class ConsoleCore:
             "storage_mb": round(self.storage.usage_bytes() / 2**20, 1),
             "vision_fps": round(self.vision.fps, 1),
             "pose": self.pose(),
+            "perception": {"fps": round(self.perception.fps, 1), "error": self.perception.last_error},
         }
+
+    def perception_status(self) -> dict:
+        latest = self.perception.latest
+        result = latest.brief() if latest else {"ready": False, "error": self.perception.last_error}
+        result["fps"] = round(self.perception.fps, 1)
+        result["tracking_fps"] = round(self.perception.tracking_fps, 1)
+        result["error"] = self.perception.last_error
+        return result
 
     def pose(self) -> dict:
         if self.localizer is None:
@@ -184,6 +207,7 @@ class ConsoleCore:
     def start(self) -> None:
         self.guard.start()
         self.vision.start()
+        self.perception.start()
         self.windows.find()
         log.info("core started, admin=%s", win32.is_admin())
 
@@ -192,6 +216,7 @@ class ConsoleCore:
         self.driver.release_all()
         self.guard.stop()
         self.vision.stop()
+        self.perception.stop()
         self.capture.stop()
         time.sleep(0.05)
 
@@ -207,15 +232,16 @@ class VisionLoop(threading.Thread):
         self.fps = 0.0
 
     def run(self) -> None:
-        last_id, count, t0 = -1, 0, time.perf_counter()
+        last_id, count, t0 = None, 0, time.perf_counter()
         while not self._stop.is_set():
             t_next = time.perf_counter() + self.period
             loc = self.core.localizer
             pkt = self.core.capture.get_frame() if loc else None
-            if pkt is not None and pkt.frame_id != last_id:
-                last_id = pkt.frame_id
+            if pkt is not None and (pkt.backend, pkt.frame_id) != last_id:
+                last_id = (pkt.backend, pkt.frame_id)
                 try:
-                    loc.update(pkt.image, pkt.timestamp)
+                    pose = loc.update(pkt.image, pkt.timestamp)
+                    self.core.observations.publish(pkt, pose, self.core.driver.active, self.core.driver.facing)
                 except Exception:
                     log.exception("localization failed")
                 count += 1
