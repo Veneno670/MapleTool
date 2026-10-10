@@ -263,3 +263,30 @@ Bootstrap名牌中心(779.5,475.5)、脚底初值(775,461)，偏移(-4.5,-14.5)�
 ```
 
 `--finalize`仅表示为已停止且续录完的批次冻结分析，原中断批次 `complete=false` 与汇总 `collection_complete=false` 均保留。加 `--redetect`可从原始帧复检；缓存同时校验原帧、配置、模板及检测源hash。复核使用原冻结抽查名单，名单/顺序/原始证据变化会拒绝计分。提交仅到 `m4-perception`，由用户转告Claude验收；本轮实验及报告交付不等于A7或M4验收通过。
+
+### A7 主动巡逻采样（第四轮）
+
+执行 `docs/M4_A7_ACTIVE_PLAN.md`。新增 `scripts/exp_skill_boundary_active.py`，只通过现有本地白名单桥接操作。完整计划中的接口例子按实际实现适配：`world`是二元数组，导航使用`/navigate`的platform/x，录像传steps中的逻辑键attack；完整HUD及其同帧时间戳由脚本另存，不给宿主添加未支持参数。未修改src/motion、src/topology或感知源代码。
+
+首键前在manifest冻结配置、预设、排除规则与配置hash。16个脚底偏移预设保持计划示例，另预注册按world_bbox反解技能四边±10px探针，避免脚底距离与框相交边界混淆。可达性由现有图的有向平台边计算，目标必须在平台表面容差内并留20px端点余量；只读视口扫描没有可执行目标时，有限访问其他可达平台扫描全图。每次重新扫描，不执行50个旧目标。原目标移走时可在目的地按预设相对位置重新选新目标，明确记录destination_target_policy，不能把新怪冒充原track_id；自动标签始终来自按键前最后一帧的全部实际目标。
+
+实施中增加两项采集修正：首先尝试外侧探针，为一击即死的目标保留负例机会；预设对象离开但ROI内仍有其它活怪时保存实际观测，策略记为visible_roi_after_target_moved，并保存destination_offset_error_px。这类样本不能称作精确到达预设怪物相对位置，但按键瞬间实际几何仍可离线审计。每批至多50个任务尝试，遇无怪/导航失败也能定期分析，比仅在50次真实录像后分析更频繁。
+
+实测P11→P4的边340连续被宿主判为“绳两侧都没有助跑空间”。触发连续五目标失败停止后，脚本从保存的明确几何失败中记住不可执行边，过滤其路线；不因普通超时或落空删除路线，不修改M3图或导航源代码。支持--resume，拒绝更改冻结参数/预设；每次续录保存源代码副本和hash，原停止原因进入interruptions。
+
+另增加只读62×7 HUD序列，使用/frame的ROI及同帧metadata，原完整before/after仍保留。只在按键前300ms内最后一个可读MP到按键后0–1000ms出现38–42下降且最大MP相同时确认，保存具体前后HUD图、时间和读数；恢复后的净消耗34不会被放宽接受。首段实机序列确认6152→6112、下降40。附加小ROI取样不运行怪物检测、不发额外键；录像仍单独审计20fps门限。
+
+35段后观察到最近15次失败均为not_still，续录用--still-max-s 1.5增加等待预算；每次session保存effective_acquisition，原manifest的初始配置保持不变。只变等待时长，不变两个独立帧相隔≥100ms/位移<2px及离线300ms/3px要求；新增失败脚底观测序列帮助区分慢检测与真实碰撞。遇帧率不足仍整段排除，不以长等待替代录像质量验收。
+
+导航最长15秒，到时发送/stop并等待原请求完成；每目标最多重试一次，连续五个目标导航失败停止。每段录像请求30fps、350ms前窗/1100ms后窗；保存原帧、事件、meta、完整before/after PNG及时间戳。施法后直接进入下一任务，不等在线击杀判定；每批暂停采集，使用--quick统计有效样本及欠覆盖边，再调整下一批任务优先级。上限1200次攻击尝试/40批、连续五批无新增停止；达到320有效例、100贡献施法、3个所选物理站位且四边各有3命中/3未命中才视为采集完成。异常中断complete=false，失败录像和导航轨迹全部保留。
+
+分析使用冻结的delta_ms=[0]；后续帧只用于hit1/die1判定，早死目标不要求后续δ位置。旧manifest仍沿用六δ规则。修正原MP代码未传入directory的问题，单次消耗严格38–42，优先MP其次新受击；自动恢复/补魔会遮蔽消耗，未匹配成本并不等于没有施法。字形参考从ignored诊断文件移入config/a7_mp_glyphs.json，便于从Git复现；不改A5门限。数据按施法ID拆分训练/测试，40例20/20盲审保留manual_hit=null，执行者不能以自动标签代填独立人工审查。
+
+试跑暴露/status遍历约5GB运行文件的延迟：三次实测2.242/2.315/2.314秒，因此不能放进500ms站定循环。状态审计移到窗口之前，窗口内仅用两个相隔至少100ms的独立同帧脚底，位移<2px；宿主现有前台门控仍对每个按键生效。第四次试录5段，保存帧率29.28–29.89，7有效样本、4贡献施法，MP确认2段。前三次无施法试跑均单独保留，不能计入正式样本。
+
+正式数据：`.runtime/datasets/m4/skill-sweep/a7-active-round4`；进度分析：该目录`analysis/`。最终验收结果在实机采集停止后写入本节及M4_VALIDATION.json；当前记录仅为方法与试跑证据，calibrated保持false。
+
+```powershell
+.venv/Scripts/python.exe scripts/exp_skill_boundary_active.py --target-samples 320 --positions config/a7_boundary_positions.json --interval-s 0.3 --max-nav-time 15 --output .runtime/datasets/m4/skill-sweep/a7-active-round4
+.venv/Scripts/python.exe scripts/analyze_skill_sweep.py --dataset .runtime/datasets/m4/skill-sweep/a7-active-round4 --out .runtime/m4-work/a7-active-round4 --finalize --verify
+```

@@ -53,7 +53,9 @@ skill_sweep:                   # A7有限标定实验；不参与线上检测，
   missing_frames: 3           # 连续三帧丢失标为不确定；首受击后消失不当作活怪漏检
   track_min_iou: 0.05         # 同种怪按屏幕IoU一对一关联
   track_ambiguity_margin: 0.08 # 两个候选IoU太接近，保守排除身份不确定
-  delta_ms: [0, 100, 200, 300, 400, 500] # 仅训练集选目标位置时刻
+  delta_ms: [0]               # 第四轮预注册：仅按键前最后一帧；旧manifest保留六δ
+  mp_tolerance: 2             # 单次MP消耗须在mp_cost±2，不能把小幅波动当施法
+  mp_max_interval_s: 6        # 前后HUD时间间隔上限
   position_tolerance_ms: 60   # δ附近真实检测帧最大距离；不外推/复用死亡前位置
   search_start: [-170, 170, -70, 70] # WZ四边，顺序left/right/top/bottom
   search_radius_px: 80        # 每边围绕WZ的固定搜索范围
@@ -63,14 +65,33 @@ skill_sweep:                   # A7有限标定实验；不参与线上检测，
   seed: 1007                 # 分组拆分及人工抽查可复现
   symmetry_px: 6              # abs(left+right)≤6时检验对称候选
   edge_band_px: 20            # 四边附近覆盖，需同时与另一轴范围相交
-  min_samples: 300            # 所有δ共有的有效样本
-  min_casts: 100              # 贡献有效样本且有新受击证据的施法；空按键不计
+  min_samples: 300            # 施法瞬间有效样本；旧manifest沿用所有δ共有样本
+  min_casts: 100              # 贡献有效样本且有MP或新受击证据的施法；空按键不计
   min_stations: 3             # 有效实测站位数
   station_separation_px: 64   # 同一实机位置的分批录制合并；旧manifest沿用相同64px默认值
   min_edge_each: 3            # 各边命中/未命中各至少三例
   min_test_agreement: 0.90    # 未见施法测试一致率
   review_count: 40            # 独立人工审查，命中/未命中各半
   min_review_accuracy: 0.95   # 不用自动预测填写人工标签
+
+skill_boundary_active:        # 有限主动标定实验，仅scripts使用；不参与感知
+  target_samples: 320         # 300验收线的采集余量
+  batch_casts: 50             # 每批结束暂停采集再离线分析
+  max_casts: 1200             # 总按键尝试上限，禁止无限施法
+  max_rounds: 40              # 每轮至多50次；连续无新增提前停止
+  empty_rounds: 5             # 连续五轮无新增有效样本停止
+  max_nav_time: 15            # 到时调用/stop并等待服务端退出
+  nav_retries: 1             # 每个目标最多重试一次，失败证据全部保存
+  consecutive_nav_failures: 5 # 连续五次失败停止
+  nav_tolerance_px: 12        # 与已有M3走位量化一致；保存实际误差
+  platform_y_tolerance_px: 12 # 目标脚底到平台表面的最大偏差
+  mob_move_tolerance_px: 50   # 导航后目标移动过远则重新扫描
+  still_max_s: 0.5           # 站定等待上限
+  still_window_s: 0.1        # 两个不同截图脚底间隔至少100ms
+  still_threshold_px: 2      # 站定脚底位移严格小于2px
+  poll_s: 0.05               # 只读检查/导航监视轮询间隔
+  interval_s: 0.3            # 录像完成后的缓冲；攻击down仍至少1.2秒
+  task_cooldown_s: 30         # 同轨迹/预设短期去重，不连打同一个位置
 
 perception:
   fps: 12                     # 独立感知循环，目标 10~15 次/秒

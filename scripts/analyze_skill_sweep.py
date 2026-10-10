@@ -41,23 +41,32 @@ def read_mp_value(image_path):
     try:
         # 加载字形模板（首次调用时缓存）
         if not hasattr(read_mp_value, '_templates'):
-            glyph_path = ROOT/'.runtime/m4-work/a7-mp-glyph-reference.json'
+            glyph_path = ROOT/'config/a7_mp_glyphs.json'
             if not glyph_path.exists():
                 return None
             reference = json.loads(glyph_path.read_text(encoding='utf-8'))
             read_mp_value._templates = {k: np.array(v, bool) for k, v in reference['glyphs'].items()}
+            read_mp_value._reference = reference
 
-        image = cv2.imread(str(image_path))
+        image = read_image(image_path)
         if image is None:
             return None
 
-        # HUD MP区域：734:741行，658:720列，识别白色数字
-        mask = image[734:741, 658:720].min(axis=2) > 230
+        reference = read_mp_value._reference
+        x, y, w, h = reference['crop']
+        if image.shape[:2] == (h, w):
+            crop = image  # 有roi元数据的实验HUD小序列。
+        elif image.shape[0] >= y+h and image.shape[1] >= x+w:
+            crop = image[y:y+h, x:x+w]
+        else:
+            return None
+        mask = crop.min(axis=2) > reference['threshold']
         numbers = []
-        for start in (3, 35):  # 当前MP和最大MP两组数字
+        for start in (reference['current_start'], reference['maximum_start']):
             chars = []
             for i in range(4):
-                glyph = mask[:, start+6*i:start+6*i+5]
+                at = start+reference['digit_step']*i
+                glyph = mask[:, at:at+reference['digit_width']]
                 matches = [char for char, template in read_mp_value._templates.items()
                           if np.array_equal(glyph, template)]
                 if len(matches) != 1:
@@ -85,11 +94,37 @@ def confirm_cast_mp(before_path, after_path, expected=40, tolerance=2, max_inter
         duration = after_meta.get('timestamp', 0) - before_meta.get('timestamp', 0)
         if duration <= 0 or duration > max_interval_s:
             return None
-    except Exception:
-        pass
+    except FileNotFoundError:
+        pass  # 旧数据仅保存在manifest，第四轮每段都有完整时间戳。
+    except (ValueError, TypeError):
+        return None
 
     drop = before[0] - after[0]
-    return 0 < drop <= expected + tolerance
+    return expected - tolerance <= drop <= expected + tolerance
+
+
+def confirm_cast_hud(directory, key_t, cfg, cost):
+    path = Path(directory)/'hud.json'
+    if not path.exists():
+        return None
+    sequence = json.loads(path.read_text(encoding='utf-8'))
+    reference = json.loads((ROOT/'config/a7_mp_glyphs.json').read_text(encoding='utf-8'))
+    if sequence['roi'] != reference['crop']:
+        return None
+    frames = sequence['frames']
+    pre = [f for f in frames if key_t-cfg['stationary_ms']/1000 <= f['t'] < key_t]
+    post = [f for f in frames if key_t <= f['t'] <= key_t+cfg['hit_window_ms']/1000]
+    if not pre:
+        return None
+    before = max(pre, key=lambda f: f['t'])
+    value = read_mp_value(Path(directory)/before['file'])
+    if value is None:
+        return None
+    for after in sorted(post, key=lambda f: f['t']):
+        other = read_mp_value(Path(directory)/after['file'])
+        if other and value[1] == other[1] and abs(value[0]-other[0]-cost) <= cfg.get('mp_tolerance', 2):
+            return {'before': {**before, 'mp': value}, 'after': {**after, 'mp': other}, 'drop': value[0]-other[0]}
+    return None
 
 
 def write_json(path, value):
@@ -144,7 +179,7 @@ def longest_missing(values):
     return maximum
 
 
-def annotate_cast(cast_id, station_id, frames, key_t, cfg, cap):
+def annotate_cast(cast_id, station_id, frames, key_t, cfg, cap, directory=None, mp_cost=40):
     pre = [i for i, f in enumerate(frames) if key_t-cfg['stationary_ms']/1000 <= f['t'] < key_t]
     post = [i for i, f in enumerate(frames) if key_t <= f['t'] <= key_t+cfg['hit_window_ms']/1000]
     audit = {'cast_id': cast_id, 'station_id': station_id, 'reasons': [], 'key_t': key_t,
@@ -243,26 +278,27 @@ def annotate_cast(cast_id, station_id, frames, key_t, cfg, cap):
             sample['reasons'].append('hit_count_exceeds_cap')
 
     # 施法确认：MP消耗 或 至少一只怪受击（旧规则）
-    mp_confirmed = False
-    try:
-        before_path = directory / 'before.png'
-        after_path = directory / 'after.png'
-        mp_result = confirm_cast_mp(before_path, after_path, expected=40, tolerance=2)
-        if mp_result is True:
-            mp_confirmed = True
-            audit['mp_confirmation'] = 'confirmed'
-        elif mp_result is False:
-            audit['mp_confirmation'] = 'no_cost'
-        else:
-            audit['mp_confirmation'] = 'unreadable'
-    except Exception as e:
-        audit['mp_confirmation'] = f'error: {e}'
+    mp_result = None if directory is None else confirm_cast_mp(
+        Path(directory)/'before.png', Path(directory)/'after.png', expected=mp_cost,
+        tolerance=cfg.get('mp_tolerance', 2), max_interval_s=cfg.get('mp_max_interval_s', 6))
+    mp_confirmed = mp_result is True
+    hud_evidence = None if directory is None else confirm_cast_hud(directory, key_t, cfg, mp_cost)
+    mp_confirmed = mp_confirmed or hud_evidence is not None
+    audit['mp_evidence_source'] = 'hud_sequence' if hud_evidence else ('before_after' if mp_result is True else None)
+    audit['mp_hud_evidence'] = hud_evidence
+    audit['mp_confirmation'] = 'confirmed' if mp_confirmed else ('no_matching_cost' if mp_result is False else 'unreadable')
+    if directory is not None:
+        audit['mp_before'] = read_mp_value(Path(directory)/'before.png')
+        audit['mp_after'] = read_mp_value(Path(directory)/'after.png')
+        audit['mp_drop'] = (audit['mp_before'][0]-audit['mp_after'][0]
+                            if audit['mp_before'] and audit['mp_after'] else None)
 
     hit_confirmed = not audit['reasons'] and any(s['hit'] is True and not any(
         reason in s['reasons'] for reason in ('preexisting_hit', 'preexisting_death',
             'identity_ambiguous', 'pre_missing', 'post_missing')) for s in samples)
 
     audit['confirmed_cast'] = mp_confirmed or hit_confirmed
+    audit['confirmation_source'] = 'mp' if mp_confirmed else ('hit' if hit_confirmed else None)
     if not audit['confirmed_cast']:
         for sample in samples:
             sample['reasons'].append('cast_not_confirmed')
@@ -423,6 +459,12 @@ def selected_station(entry, key, anchors, stations, separation):
     if not pose.get('ok') or pose.get('platform') is None:
         return None, None
     point = (float(pose['x']), float(pose['feet_y']))
+    target = (entry.get('task') or {}).get('target_pose')
+    if target is not None:
+        # 主动采集计所选目的地；碰撞漂移不能制造新的区域。
+        displacement = math.dist(point, target[:2])
+        intended = {'pose_before': {'ok': True, 'x': target[0], 'feet_y': target[1], 'platform': target[2]}}
+        return (physical_station(intended, stations, separation) if displacement < separation else None), displacement
     if key not in anchors:
         anchors[key] = (point, physical_station(entry, stations, separation))
     anchor, station = anchors[key]
@@ -437,6 +479,8 @@ def verify_regression(cfg, out):
                               capture_output=True, text=True, encoding='utf-8', check=True)
     expected = yaml.safe_load(baseline.stdout)['perception']
     current = yaml.safe_load((ROOT/'config/default.yaml').read_text(encoding='utf-8'))['perception']
+    # Agent-1新增禁用的OpenCL开关与A5的纯CPU缺省等价；开启则仍判回归失败。
+    expected.setdefault('mobs', {}).setdefault('enable_opencl', False)
     result = subprocess.run([sys.executable, '-m', 'pytest', '-q'], cwd=ROOT,
                             capture_output=True, text=True, encoding='utf-8', errors='replace')
     (out/'pytest.txt').write_text(result.stdout+result.stderr, encoding='utf-8')
@@ -456,7 +500,7 @@ def analysis_config(cfg):
     return normalized
 
 
-def analyze(datasets, out, redetect=False, review_path=None, verify=False, finalize=False):
+def analyze(datasets, out, redetect=False, review_path=None, verify=False, finalize=False, quick=False):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     paths = [Path(d).resolve() for d in datasets]
@@ -512,32 +556,45 @@ def analyze(datasets, out, redetect=False, review_path=None, verify=False, final
             else:
                 frames = detect_cast(directory, meta, cfg, detector)
                 write_json(cache_path, {'fingerprint': fingerprint, 'frames': frames})
-            labelled, audit = annotate_cast(cast_id, station, frames, events[0]['t'], sweep, cfg['skills']['thunderbolt']['mob_count'])
+            labelled, audit = annotate_cast(cast_id, station, frames, events[0]['t'], sweep,
+                cfg['skills']['thunderbolt']['mob_count'], directory, cfg['skills']['thunderbolt']['mp_cost'])
             audit.update({'quality': quality, 'directory': str(directory.resolve()), 'platform': entry['platform'],
                           'station_displacement_px': displacement})
             samples.extend(labelled)
             audits.append(audit)
             locations[cast_id] = directory, meta
-            print(json.dumps({'cast': cast_id, 'samples': len(labelled),
-                'eligible': sum(not s['reasons'] for s in labelled), 'reasons': audit['reasons']}, ensure_ascii=False), flush=True)
+            if not quick:
+                print(json.dumps({'cast': cast_id, 'samples': len(labelled),
+                    'eligible': sum(not s['reasons'] for s in labelled), 'reasons': audit['reasons']}, ensure_ascii=False), flush=True)
     metrics, rows = fit_samples(samples, audits, sweep)
     metrics['exclusion_reasons'] = dict(Counter(reason for s in samples for reason in s['reasons']))
     metrics['cast_exclusion_reasons'] = dict(Counter(reason for a in audits for reason in a['reasons']))
     metrics['recorded_casts'] = len(audits)
     metrics['empty_casts'] = sum(a.get('targets') == 0 for a in audits)
+    metrics['mp_confirmed_casts'] = sum(a.get('mp_confirmation') == 'confirmed' for a in audits)
+    metrics['mp_confirmation_ratio'] = metrics['mp_confirmed_casts']/len(audits) if audits else None
+    metrics['valid_hits'] = sum(r['hit'] is True for r in rows)
+    metrics['valid_misses'] = sum(r['hit'] is False for r in rows)
+    metrics['saved_fps'] = {'min': min((a['quality']['saved_fps'] for a in audits), default=None),
+        'max': max((a['quality']['saved_fps'] for a in audits), default=None),
+        'rejected_recordings': sum(not a['quality']['accepted'] for a in audits)}
+    metrics['position_policy'] = 'pre_key_last_frame_delta_0' if sweep['delta_ms'] == [0] else 'legacy_multi_delta'
     metrics['raw_config_sha256'] = manifests[0][1]['default_config_sha256']
     metrics['acquisition_intervals_s'] = {d.name: m['config']['skill_sweep']['interval_s']
                                          for d, m in manifests}
     metrics['assets_sha256'] = assets
+    metrics['mp_glyphs_sha256'] = hashlib.sha256((ROOT/'config/a7_mp_glyphs.json').read_bytes()).hexdigest()
+    metrics['analysis_source_sha256'] = hashlib.sha256(b''.join((ROOT/p).read_bytes() for p in (
+        'scripts/analyze_skill_sweep.py', 'scripts/skill_sweep_model.py'))).hexdigest()
     metrics['station_positions'] = stations
     metrics['collection_complete'] = all(m['complete'] for _, m in manifests)
     metrics['analysis_finalized'] = metrics['collection_complete'] or finalize
     metrics['detector_config_sha256'] = hashlib.sha256(json.dumps(cfg['perception'], sort_keys=True).encode()).hexdigest()
     review_pool = label_review_candidates(samples, metrics['delta_ms'])
     metrics['label_review_pool'] = len(review_pool)
-    chosen = select_review(review_pool, metrics, sweep)
-    expected = review_expected(chosen, locations)
-    if not metrics['analysis_finalized']:
+    chosen = [] if quick else select_review(review_pool, metrics, sweep)
+    expected = [] if quick else review_expected(chosen, locations)
+    if quick or not metrics['analysis_finalized']:
         review = {'samples': []}  # 录制未结束时只做进度分析，不提前冻结抽查集合。
     elif review_path:
         review = json.loads(Path(review_path).read_text(encoding='utf-8'))
@@ -569,5 +626,6 @@ if __name__ == '__main__':
     parser.add_argument('--review', type=Path)
     parser.add_argument('--verify', action='store_true', help='实际运行全量pytest并核对A5配置')
     parser.add_argument('--finalize', action='store_true', help='为已停止的部分数据集冻结人工抽查，不改录制完成状态')
+    parser.add_argument('--quick', action='store_true', help='只输出一个JSON摘要，不冻结盲审名单')
     args = parser.parse_args()
-    analyze(args.dataset, args.out, args.redetect, args.review, args.verify, args.finalize)
+    analyze(args.dataset, args.out, args.redetect, args.review, args.verify, args.finalize, args.quick)

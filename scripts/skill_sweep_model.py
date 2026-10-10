@@ -112,7 +112,9 @@ def acceptance(metrics, cfg=None):
         'test_agreement': (metrics.get('test_agreement') or 0) >= max(.9, cfg.get('min_test_agreement', .9)),
         'manual_quality': manual.get('reviewed', 0) >= max(40, cfg.get('review_count', 40))
             and (manual.get('accuracy') or 0) >= max(.95, cfg.get('min_review_accuracy', .95)),
-        'delta_curve': metrics.get('delta_ms') is not None and len(metrics.get('delta_curve', [])) == 6,
+        'delta_curve': metrics.get('delta_ms') is not None and (
+            [c.get('delta_ms') for c in metrics.get('delta_curve', []) if isinstance(c, dict)] == [0]
+            if cfg.get('delta_ms') == [0] else len(metrics.get('delta_curve', [])) == 6),
         'symmetry': metrics.get('symmetry_difference_px') is not None,
         'sampling': metrics.get('sampling_audited', False),
         'regression': metrics.get('regression_verified', False),
