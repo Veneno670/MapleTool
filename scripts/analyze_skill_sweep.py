@@ -34,6 +34,64 @@ from src.perception.player import PlayerDetector
 HIT_ACTIONS = ('hit1', 'die1')
 
 
+def read_mp_value(image_path):
+    """读取HUD中MP数值（复用a7_mp_audit.py的逻辑）。"""
+    if not image_path or not Path(image_path).exists():
+        return None
+    try:
+        # 加载字形模板（首次调用时缓存）
+        if not hasattr(read_mp_value, '_templates'):
+            glyph_path = ROOT/'.runtime/m4-work/a7-mp-glyph-reference.json'
+            if not glyph_path.exists():
+                return None
+            reference = json.loads(glyph_path.read_text(encoding='utf-8'))
+            read_mp_value._templates = {k: np.array(v, bool) for k, v in reference['glyphs'].items()}
+
+        image = cv2.imread(str(image_path))
+        if image is None:
+            return None
+
+        # HUD MP区域：734:741行，658:720列，识别白色数字
+        mask = image[734:741, 658:720].min(axis=2) > 230
+        numbers = []
+        for start in (3, 35):  # 当前MP和最大MP两组数字
+            chars = []
+            for i in range(4):
+                glyph = mask[:, start+6*i:start+6*i+5]
+                matches = [char for char, template in read_mp_value._templates.items()
+                          if np.array_equal(glyph, template)]
+                if len(matches) != 1:
+                    return None
+                chars.append(matches[0])
+            numbers.append(int(''.join(chars)))
+        return numbers  # [当前MP, 最大MP]
+    except Exception:
+        return None
+
+
+def confirm_cast_mp(before_path, after_path, expected=40, tolerance=2, max_interval_s=6):
+    """通过MP消耗确认施法。"""
+    before = read_mp_value(before_path)
+    after = read_mp_value(after_path)
+    if before is None or after is None:
+        return None
+    if before[1] != after[1]:  # 最大MP不同，说明截图不匹配
+        return None
+
+    # 检查时间戳（如果有meta）
+    try:
+        before_meta = json.loads(Path(before_path).with_name('before_meta.json').read_text(encoding='utf-8'))
+        after_meta = json.loads(Path(after_path).with_name('after_meta.json').read_text(encoding='utf-8'))
+        duration = after_meta.get('timestamp', 0) - before_meta.get('timestamp', 0)
+        if duration <= 0 or duration > max_interval_s:
+            return None
+    except Exception:
+        pass
+
+    drop = before[0] - after[0]
+    return 0 < drop <= expected + tolerance
+
+
 def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -183,9 +241,28 @@ def annotate_cast(cast_id, station_id, frames, key_t, cfg, cap):
         audit['reasons'].append('hit_count_exceeds_cap')
         for sample in samples:
             sample['reasons'].append('hit_count_exceeds_cap')
-    audit['confirmed_cast'] = not audit['reasons'] and any(s['hit'] is True and not any(
+
+    # 施法确认：MP消耗 或 至少一只怪受击（旧规则）
+    mp_confirmed = False
+    try:
+        before_path = directory / 'before.png'
+        after_path = directory / 'after.png'
+        mp_result = confirm_cast_mp(before_path, after_path, expected=40, tolerance=2)
+        if mp_result is True:
+            mp_confirmed = True
+            audit['mp_confirmation'] = 'confirmed'
+        elif mp_result is False:
+            audit['mp_confirmation'] = 'no_cost'
+        else:
+            audit['mp_confirmation'] = 'unreadable'
+    except Exception as e:
+        audit['mp_confirmation'] = f'error: {e}'
+
+    hit_confirmed = not audit['reasons'] and any(s['hit'] is True and not any(
         reason in s['reasons'] for reason in ('preexisting_hit', 'preexisting_death',
             'identity_ambiguous', 'pre_missing', 'post_missing')) for s in samples)
+
+    audit['confirmed_cast'] = mp_confirmed or hit_confirmed
     if not audit['confirmed_cast']:
         for sample in samples:
             sample['reasons'].append('cast_not_confirmed')

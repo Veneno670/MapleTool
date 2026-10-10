@@ -75,6 +75,19 @@ class MobDetector:
         self.coarse_scale = float(self.cfg.get("coarse_scale", .5))
         if self.scale <= 0 or not 0 < self.coarse_scale <= 1:
             raise ValueError("模板/金字塔比例无效")
+
+        # 启用 OpenCL 加速（如果可用）
+        self._opencl_enabled = False
+        if self.cfg.get("enable_opencl", True):
+            try:
+                if cv2.ocl.haveOpenCL():
+                    cv2.ocl.setUseOpenCL(True)
+                    device = cv2.ocl.Device.getDefault()
+                    self._opencl_enabled = True
+                    print(f"[MobDetector] OpenCL 已启用: {device.name()}")
+            except Exception as e:
+                print(f"[MobDetector] OpenCL 初始化失败: {e}")
+
         self.last_ms = 0.
         self.last_error = ""
         self.templates: list[_Template] = []

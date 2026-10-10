@@ -103,6 +103,7 @@ perception:
   mobs:
     scale: 1.0               # Bundle原尺寸实景匹配；五种怪都有真实回放支持
     coarse_scale: 0.5        # 搜索画面金字塔比例
+    enable_opencl: false     # OpenCL加速开关；实测9800X3D+B580反而慢2-5ms（传输开销>收益），默认禁用
     coarse_threshold: 0.75   # 粗层候选最低分
     match_threshold: 0.85    # 60帧标注对比：降低门限仍保持>95%精确率
     method: ccorr            # 实景对比后采用 CCORR+颜色门控，耗时较低
