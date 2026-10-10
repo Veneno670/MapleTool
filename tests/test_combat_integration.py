@@ -176,6 +176,8 @@ def test_stopped_session_keeps_its_final_kill_rate(tmp_path, monkeypatch):
 
 def test_navigation_cancellation_drains_worker_before_restart(tmp_path):
     l, c = loop(tmp_path)
+    c.map_doc['life'][0]['fh'] = 2
+    l.map_doc = c.map_doc
     entered, leave = threading.Event(), threading.Event()
     def blocking(*args):
         entered.set(); leave.wait(2)
@@ -207,6 +209,62 @@ def test_patrol_keeps_climbing_when_mobs_are_in_range_on_rope(tmp_path):
         assert not l._action_cancel.is_set() and c.driver.downs == []
     finally:
         l.stop_session(); leave.set(); l.worker.join(2); l.tick(time.perf_counter())
+
+
+def test_transient_combat_perception_loss_does_not_abort_valid_m3_navigation(tmp_path):
+    from src.combat.models import CombatAction
+    l, c = loop(tmp_path)
+    entered, leave = threading.Event(), threading.Event()
+    def moving(*args):
+        entered.set(); leave.wait(2)
+        return SimpleNamespace(ok=True, reason='')
+    c.navigator.navigate = moving
+    l.start_session(True); t = l._last_valid
+    l._submit(CombatAction('navigate', 1, 100), 'patrol', t)
+    try:
+        assert entered.wait(1)
+        c.snapshot['stale'] = True
+        l.tick(t+.3)
+        assert l.running and not l._action_cancel.is_set()
+        assert not c.driver.downs
+        l.tick(t+5.)
+        assert not l.running and l.stop_reason == 'perception_timeout'
+        assert l._action_cancel.is_set()
+    finally:
+        l.stop_session(); leave.set(); l.worker.join(2); l.tick(time.perf_counter())
+
+
+def test_patrol_route_does_not_chase_outside_mob_on_different_platform(tmp_path):
+    l, c = loop(tmp_path); l.start_session(True)
+    t = time.perf_counter()
+    c.snapshot = perception([mob(x=500, pid=2, in_range=False)], ts=t)
+    l.tick(t)
+    assert l.worker is None and l.fsm.state.value == 'idle'
+    c.snapshot['timestamp'] = t+5.
+    l.tick(t+5.)
+    assert l.patrol.state.value == 'move_next'
+    l.stop_session()
+
+
+def test_m3_injected_wait_is_interruptible_for_attack_priority(tmp_path):
+    from src.combat.loop import CombatLoop
+    from src.motion.controller import MotionAborted
+    c = TestCore(tmp_path); c.motion.sleep = time.sleep
+    l = CombatLoop(c, c.map_doc, hp_reader=lambda: (1344, 1344))
+    entered, exited = threading.Event(), threading.Event()
+    def waiting():
+        entered.set()
+        try:
+            c.motion.sleep(1.)
+        except MotionAborted:
+            exited.set()
+    worker = threading.Thread(target=waiting); worker.start()
+    try:
+        assert entered.wait(1)
+        l._action_cancel.set()
+        assert exited.wait(.2)
+    finally:
+        worker.join(2)
 
 
 @pytest.fixture

@@ -9,11 +9,12 @@ import threading
 import time
 
 from src.bridge.actions import ExecutorBusy
+from src.motion.controller import MotionAborted
 from src.combat.cast import CastController
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.health import HealthReader
 from src.combat.patrol import build_route, PlatformPatrolFSM, PatrolState
-from src.combat.targeting import live_mobs, finite_position, can_attack
+from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,10 @@ class CombatLoop(threading.Thread):
         self._motion_cancel = MotionCancellation(core.executor.cancel, self._action_cancel)
         if core.motion is not None:
             core.motion.cancel = self._motion_cancel
+            if hasattr(core.motion, 'sleep'):
+                # M3 已有可注入的等待接口；保持等待时长，增加取消检查。
+                # 避免长 settle/rope 等待拖延 M5 攻击抢占，不修改 M3 实现。
+                core.motion.sleep = self._motion_wait
         self.caster = CastController(core.driver, self.cfg, wait=self._action_cancel.wait)
         self.health = HealthReader(self.cfg)
         self.hp_reader = hp_reader or self._read_hp
@@ -56,6 +61,16 @@ class CombatLoop(threading.Thread):
         self.events = deque(maxlen=int(self.cfg['combat']['event_buffer']))
         self._log_path = None
         self.last_tick_ms = self.max_tick_ms = 0.
+
+    def _motion_wait(self, duration):
+        deadline = time.perf_counter()+duration
+        while True:
+            if self._motion_cancel.is_set():
+                raise MotionAborted('急停')
+            remaining = deadline-time.perf_counter()
+            if remaining <= 0:
+                return
+            self._action_cancel.wait(min(remaining, 1/self.cfg['motion']['loop_hz']))
 
     def _read_hp(self):
         snapshot = self.core.perception.latest
@@ -172,6 +187,7 @@ class CombatLoop(threading.Thread):
         if self.worker is not None:
             raise RuntimeError('动作线程尚未回收')
         self._owner, self._result, self._cancel_reason = owner, None, ''
+        self._action_kind = action.kind
         self._action_started, self._action_timeout = now, action.timeout_s
         self._action_cancel.clear()
 
@@ -261,7 +277,12 @@ class CombatLoop(threading.Thread):
                 elif now-self._hp_valid >= self.cfg['combat']['hp_unknown_timeout_s']:
                     self.stop_session('hp_unavailable'); return
                 if not valid:
-                    self._cancel_action('perception_unavailable')
+                    # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
+                    # 不启动新动作；5 秒保护、M3 定位超时、失焦/急停仍然有效。
+                    if self.worker and self._action_kind == 'cast':
+                        self._cancel_action('perception_unavailable')
+                    if self.worker and now-self._action_started >= self._action_timeout:
+                        self._cancel_action('action_timeout')
                     return
                 for m in perception.get('mobs', []):
                     if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
@@ -279,7 +300,12 @@ class CombatLoop(threading.Thread):
                 if self.patrol.stop_reason:
                     self.stop_session(self.patrol.stop_reason); return
                 if self.patrol.state == PatrolState.COMBAT or inside or self.fsm.state == CombatState.COOLDOWN:
-                    self.fsm.update(perception, now)
+                    # 静态巡逻点负责范围外追逐；沿路范围内怪仍可立即攻击。
+                    # 否则追其它平台的新怪会永久阻止当前点清完和路线覆盖。
+                    combat_view = dict(perception, mobs=[m for m in perception.get('mobs', [])
+                        if m.get('in_range') or mob_platform(m, self.core.motion.graph,
+                            self.cfg['combat']['platform_tolerance_px']) == self.patrol.current.platform_id])
+                    self.fsm.update(combat_view, now)
                     if self.fsm._action and self.fsm._action.kind == 'cancel':
                         self.fsm.get_action()
                         self._cancel_action('combat_interrupt')
