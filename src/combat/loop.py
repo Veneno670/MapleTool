@@ -302,8 +302,11 @@ class CombatLoop(threading.Thread):
                         self.fsm.stats.total_kills += 1
                         self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
                 inside = can_attack(perception) and any(m.get('in_range') for m in live_mobs(perception))
-                if (self.worker and self._owner == 'patrol' and inside and self.caster.ready(now)
+                repositioning = (self._owner == 'combat' and self.worker and self._action_kind == 'walk'
+                                 and self.fsm.state == CombatState.ATTACK)
+                if (self.worker and (self._owner == 'patrol' or repositioning) and inside and self.caster.ready(now)
                         and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None):
+                    # 避绳横移一旦离开遮挡区即可施法，不必等 M3 最终停稳等待。
                     self._cancel_action('priority_attack')
                 if self.worker and now-self._action_started >= self._action_timeout:
                     self._cancel_action('action_timeout')

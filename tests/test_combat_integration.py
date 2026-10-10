@@ -267,6 +267,36 @@ def test_m3_injected_wait_is_interruptible_for_attack_priority(tmp_path):
         worker.join(2)
 
 
+@pytest.mark.parametrize('position', ['safe', 'unconfirmed', 'rope_top'])
+def test_rope_reposition_walk_yields_as_soon_as_current_position_is_safe(tmp_path, position):
+    from src.combat.fsm import CombatState
+    from src.combat.models import CombatAction
+    l, c = loop(tmp_path)
+    entered, leave = threading.Event(), threading.Event()
+    def walking(*args, **kwargs):
+        entered.set(); leave.wait(2)
+        return True
+    c.motion.walk_to_x = walking
+    l.start_session(True)
+    l.fsm.update(c.snapshot, time.perf_counter())
+    l.fsm.get_action()  # 改为模拟已经离开绳顶、但M3尚在等待最终站位。
+    l.fsm.in_flight = CombatAction('walk', 1, 130)
+    assert l.fsm.state == CombatState.ATTACK
+    if position == 'unconfirmed':
+        c.snapshot['pose']['grounded'] = False
+    elif position == 'rope_top':
+        c.motion.graph.ropes.append(SimpleNamespace(x=100, y1=100))
+    l._submit(l.fsm.in_flight, 'combat', time.perf_counter())
+    try:
+        assert entered.wait(1)
+        l.tick(time.perf_counter())
+        assert l._action_cancel.is_set() == (position == 'safe')
+        if position == 'safe':
+            assert l._cancel_reason == 'priority_attack'
+    finally:
+        l.stop_session(); leave.set(); l.worker.join(2); l.tick(time.perf_counter())
+
+
 @pytest.fixture
 def combat_server(tmp_path):
     calls = []
