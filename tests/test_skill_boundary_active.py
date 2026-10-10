@@ -12,6 +12,14 @@ from src.topology.model import Edge, Foothold, Platform, TopologyGraph
 from tests.test_skill_sweep import observation
 
 
+def test_task_priority_maps_player_offset_to_opposite_skill_edge():
+    for offset_edge, skill_edge in [('left', 'right'), ('right', 'left'),
+                                   ('top', 'bottom'), ('bottom', 'top')]:
+        assert active.task_skill_edge({'preset_label': offset_edge+'_out'}) == skill_edge
+        assert active.task_skill_edge({'preset_label': offset_edge+'_bbox_-10'}) == offset_edge
+    assert active.task_skill_edge({'preset_label': 'top_left'}) == 'bottom'
+
+
 def test_candidates_reject_walls_edges_and_unreachable_platforms():
     def platform(pid, x1, x2, y):
         return Platform(pid, [Foothold(pid, 0, 0, x1, y, x2, y, 0, 0)])

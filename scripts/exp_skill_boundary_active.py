@@ -76,7 +76,8 @@ def generate_tasks(snapshot, positions, graph, cfg):
                     ('left', (x+w-l-d, my)), ('right', (x-r+d, my)),
                     ('top', (mx, y+h-t-d)), ('bottom', (mx, y-b+d))):
                     presets.append({'label': f'{edge}_bbox_{d:+g}',
-                                    'offset': [point[0]-mx, point[1]-my], 'expected': 'diagnostic'})
+                                    'offset': [point[0]-mx, point[1]-my], 'expected': 'diagnostic',
+                                    'probe_box': probes['box']})
         for preset in presets:
             dx, dy = preset['offset']
             x, y = mx+dx, my+dy
@@ -88,6 +89,7 @@ def generate_tasks(snapshot, positions, graph, cfg):
             tasks.append({'mob_id': mob['mob_id'], 'mob_track_id': mob['track_id'],
                 'mob_world': world, 'target_pose': [x, platform.surface_y_at(x), platform.id],
                 'relative_offset': [dx, dy], 'preset_label': preset['label'],
+                'probe_box': preset.get('probe_box'),
                 'expected_diagnostic': preset['expected']})
     tasks.sort(key=lambda t: abs(t['target_pose'][0]-pose['x'])+abs(t['target_pose'][1]-pose['feet_y']))
     return tasks
@@ -116,6 +118,15 @@ def navigate_once(task, cfg):
     result['target_error_px'] = math.dist((pose['x'], pose['feet_y']), (x, y)) if pose.get('ok') else None
     result['ok'] = result.get('ok') is True and pose.get('ok') and pose.get('platform') == platform and result['target_error_px'] <= cfg['nav_tolerance_px']
     return result
+
+
+def task_skill_edge(task):
+    """原预设是角色相对怪物的偏移；框探针标签直接命名技能边。"""
+    label = task['preset_label']
+    edge = label.split('_')[0]
+    if '_bbox_' in label:
+        return edge
+    return {'left': 'right', 'right': 'left', 'top': 'bottom', 'bottom': 'top'}.get(edge, edge)
 
 
 def navigate_task(task, cfg, attempts, save):
@@ -272,6 +283,7 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
             raise ValueError('只能续录未完成的主动采集目录')
         cfg = copy.deepcopy(existing['config'])
     active, sweep = cfg['skill_boundary_active'], cfg['skill_sweep']
+    active.setdefault('scan_every_casts', load_config()['skill_boundary_active']['scan_every_casts'])
     for key, value in (('target_samples', target_samples), ('interval_s', interval_s), ('max_nav_time', max_nav_time), ('max_casts', max_casts), ('still_max_s', still_max_s)):
         if value is not None:
             if existing and active[key] != value and key != 'still_max_s':
@@ -310,7 +322,9 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
         'effective_acquisition': copy.deepcopy(active),
         'sha256': hashlib.sha256(source.read_bytes()).hexdigest()})
     save()
-    cooldown, visits, metrics = {}, {}, None
+    cooldown, metrics = {}, None
+    visits = {int(k): v for k, v in manifest.get('platform_visits', {}).items()}
+    last_scan_cast = manifest.get('last_scan_cast', 0)
     blocked = impossible_edges(manifest['navigation'])
     manifest['impossible_route_edges'] = sorted(blocked)
     speed = Physics.from_cfg(cfg['physics']).walk_speed
@@ -330,16 +344,26 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
                 state = ready()
                 pose = state['pose']
                 snapshot = request('GET', '/perception')
-                tasks = generate_tasks(snapshot, positions, graph, active)
+                probe_positions = copy.deepcopy(positions)
+                if metrics and metrics.get('box') and probe_positions.get('bbox_edge_probes'):
+                    # 根据训练拟合边补采；不按测试一致率选位置或改标签。
+                    probe_positions['bbox_edge_probes']['box'] = metrics['box']
+                tasks = generate_tasks(snapshot, probe_positions, graph, active)
                 tasks = [t for t in tasks if route_viable(graph, pose, t['target_pose'], blocked, speed)]
                 now = time.perf_counter()
                 tasks = [t for t in tasks if now-cooldown.get((t['mob_track_id'], t['preset_label']), -math.inf) >= active['task_cooldown_s']]
                 if metrics:
                     # 欠覆盖边优先；已达标的边仍可贡献样本，不能因预期命中筛标签。
-                    tasks.sort(key=lambda t: (all(metrics['edge_coverage'].get(t['preset_label'].split('_')[0], {}).get(k, 0) >= sweep['min_edge_each'] for k in ('hit', 'miss')),
+                    tasks.sort(key=lambda t: (-sum(max(0, sweep['min_edge_each']-metrics['edge_coverage'].get(
+                        task_skill_edge(t), {}).get(k, 0)) for k in ('hit', 'miss')),
+                        not ('_out' in t['preset_label'] or '_bbox_-10' in t['preset_label']),
                         abs(t['target_pose'][0]-pose['x'])+abs(t['target_pose'][1]-pose['feet_y'])))
-                # 外侧探针先于击杀位置，给同一活怪留下负样本机会。
-                tasks.sort(key=lambda t: not ('_out' in t['preset_label'] or '_bbox_-10' in t['preset_label']))
+                else:
+                    tasks.sort(key=lambda t: not ('_out' in t['preset_label'] or '_bbox_-10' in t['preset_label']))
+                if len(manifest['casts'])-last_scan_cast >= active['scan_every_casts']:
+                    tasks = []
+                    last_scan_cast = len(manifest['casts'])
+                    manifest['last_scan_cast'] = last_scan_cast
                 if not tasks:
                     # /perception只看当前视口；有限访问其它可达平台以扫描全图。
                     accessible = reachable(graph, pose)
@@ -355,7 +379,6 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
                     if not choices:
                         break
                     _, _, pid, x = min(choices)
-                    visits[pid] = visits.get(pid, 0)+1
                     task = {'target_pose': [x, graph.platforms[pid].surface_y_at(x), pid], 'preset_label': 'patrol_scan'}
                 else:
                     task = tasks[0]
@@ -371,7 +394,12 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
                         raise RuntimeError('连续五个目标导航失败，停止实验')
                     continue
                 if task['preset_label'] == 'patrol_scan':
+                    visits[task['target_pose'][2]] = visits.get(task['target_pose'][2], 0)+1
+                    manifest['platform_visits'] = visits
+                    save()
                     continue
+                visits[task['target_pose'][2]] = visits.get(task['target_pose'][2], 0)+1
+                manifest['platform_visits'] = visits
                 refreshed = request('GET', '/perception')
                 mob, target_policy = select_destination_target(task, refreshed, active['mob_move_tolerance_px'], sweep['roi_size'])
                 if mob is None:
@@ -424,6 +452,7 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
             progress = {'round': round_no, 'casts': len(manifest['casts']), 'new_casts': len(manifest['casts'])-batch_start,
                 'valid_samples': previous, 'valid_casts': metrics['valid_casts'], 'stations': metrics['stations'],
                 'edge_coverage': metrics['edge_coverage'], 'empty_rounds': empty_rounds}
+            progress['probe_box'] = metrics['box']
             manifest['rounds'].append(progress)
             save()
             print(json.dumps(progress, ensure_ascii=False), flush=True)
@@ -446,6 +475,7 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
 
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target-samples', type=int)
     parser.add_argument('--positions', type=Path, default=ROOT/'config/a7_boundary_positions.json')

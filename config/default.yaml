@@ -92,6 +92,7 @@ skill_boundary_active:        # 有限主动标定实验，仅scripts使用；�
   poll_s: 0.05               # 只读检查/导航监视轮询间隔
   interval_s: 0.3            # 录像完成后的缓冲；攻击down仍至少1.2秒
   task_cooldown_s: 30         # 同轨迹/预设短期去重，不连打同一个位置
+  scan_every_casts: 25        # 即使当前有怪，也定期访问其它区域，防止只积累水平负例
 
 perception:
   fps: 12                     # 独立感知循环，目标 10~15 次/秒
