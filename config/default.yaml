@@ -64,6 +64,8 @@ patrol:                       # M5 静态怪物出生点密度路线
   spawn_wait_s: 10.0          # 空巡一圈后等待刷新时长（秒）
   max_nav_failures: 3         # 巡逻点导航失败三次跳过；全不可达停止
   route_cache: patrol_routes.json # 缓存存入 .runtime/combat；地图/拓扑变更自动重建
+  scan_min_span_px: 600       # 出生点跨度达到此值才横移扫描视野外区域
+  scan_step_px: 320           # 同平台分段扫描步长；只能使用五秒清完等待的剩余时间
 
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms

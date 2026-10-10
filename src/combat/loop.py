@@ -16,6 +16,7 @@ from src.combat.fsm import CombatFSM, CombatState
 from src.combat.health import HealthReader
 from src.combat.grounding import GroundMonitor
 from src.combat.patrol import build_route, PlatformPatrolFSM, PatrolState
+from src.combat.scanning import PlatformScanner
 from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform
 
 log = logging.getLogger(__name__)
@@ -122,6 +123,7 @@ class CombatLoop(threading.Thread):
                     raise RuntimeError('地图没有可用怪物巡逻点')
                 self.fsm = CombatFSM(self.core.motion.graph, self.cfg)
                 self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph)
+                self.scanner = PlatformScanner(self.map_doc, self.core.motion.graph, self.cfg)
                 self.fsm.last_cast_time = self.caster.last_cast_time
                 if self.caster.last_cast_time is not None and not self.caster.ready():
                     self.fsm.state = CombatState.COOLDOWN
@@ -247,6 +249,9 @@ class CombatLoop(threading.Thread):
         self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
         if owner == 'combat':
             self.fsm.complete_action(result, now)
+        elif owner == 'scan':
+            # 扫描不代表跨平台到达，不计巡逻失败，不刷新清完计时。
+            pass
         elif reason == 'priority_attack':
             self.patrol.in_flight = None
             self.patrol.last_fresh = now
@@ -308,6 +313,15 @@ class CombatLoop(threading.Thread):
                         and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None):
                     # 避绳横移一旦离开遮挡区即可施法，不必等 M3 最终停稳等待。
                     self._cancel_action('priority_attack')
+                if self.worker and self._owner == 'scan':
+                    if perception['pose'].get('platform') != self.patrol.current.platform_id:
+                        self._cancel_action('scan_left_platform')
+                    elif inside or any(mob_platform(m, self.core.motion.graph,
+                            self.cfg['combat']['platform_tolerance_px']) == self.patrol.current.platform_id
+                            for m in live_mobs(perception)):
+                        self._cancel_action('scan_target_found')
+                    elif now-self.patrol.last_fresh >= self.cfg['patrol']['idle_threshold_s']-self.period:
+                        self._cancel_action('scan_deadline')
                 if self.worker and now-self._action_started >= self._action_timeout:
                     self._cancel_action('action_timeout')
                 # 冷却期间不启动新的移动；巡逻清完计时仍用真实帧时间更新。
@@ -332,6 +346,12 @@ class CombatLoop(threading.Thread):
                         action = self.patrol.get_action()
                         if action:
                             self._submit(action, 'patrol', now)
+                    elif self.fsm.state == CombatState.IDLE:
+                        action = self.scanner.next_action(perception, self.patrol, now)
+                        if action:
+                            self._record({'timestamp': now, 'kind': 'platform_scan',
+                                          'platform_id': action.platform_id, 'x': action.x})
+                            self._submit(action, 'scan', now)
                 signature = (self.fsm.state, self.patrol.state, self.fsm.stats.total_casts, len(self.patrol.visited))
                 if signature != self._last_signature:
                     self._progress, self._last_signature = now, signature
