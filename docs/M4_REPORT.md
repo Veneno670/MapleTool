@@ -302,6 +302,8 @@ Bootstrap名牌中心(779.5,475.5)、脚底初值(775,461)，偏移(-4.5,-14.5)�
 
 待用户处理新游戏场景并恢复原地图后，可执行--resume --still-max-s 3继续同一原始目录；不要把新增数据的分析写入已冻结checkpoint175，以免替换盲审证据。
 
+停点独立文件审计：8项清单文件的大小/SHA256一致，67/30施法拆分无交叉；40例唯一、20命中/20未命中、无auto_hit泄漏且manual_hit全null。165个有效样本逐项核对原meta：位置帧均为attack down前最后一帧，positions只含0，同帧bbox减feet精确复现保存相对框。完整before/after HUD覆盖175段；附加小HUD序列从c00023至c00174，共152段，不能声称早期23段也有序列。审计结果保存在检查点files.json。
+
 正式数据：`.runtime/datasets/m4/skill-sweep/a7-active-round4`；进度分析：该目录`analysis/`。最终结果在采集停止并完成冻结分析后补充，当前因新游戏场景等待用户恢复；calibrated保持false。
 
 ```powershell
