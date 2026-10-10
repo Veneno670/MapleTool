@@ -102,6 +102,7 @@ class CombatLoop(threading.Thread):
                     self.fsm.state = CombatState.COOLDOWN
                 self.fsm.stats.session_start = time.time()
                 self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
+                self._session_ended = None
                 self._last_perception_ts = None
                 self._kills = set()
                 self._last_signature = None
@@ -126,6 +127,8 @@ class CombatLoop(threading.Thread):
     def stop_session(self, reason='user_stop', emergency=False):
         with self._lock:
             was_running = self.running
+            if was_running:
+                self._session_ended = time.perf_counter()
             self.running, self.stop_reason = False, reason
             self.state = 'emergency' if emergency else 'stopped'
             if self._owns_control:
@@ -142,7 +145,8 @@ class CombatLoop(threading.Thread):
             stats = asdict(self.fsm.stats) if self.fsm else None
             if stats:
                 stats['platforms_visited'] = len(self.patrol.visited)
-                elapsed = max(0., time.perf_counter()-self._session_started)
+                end = self._session_ended if self._session_ended is not None else time.perf_counter()
+                elapsed = max(0., end-self._session_started)
                 stats['avg_kills_per_minute'] = stats['total_kills']*60/elapsed if elapsed > 0 else 0.
             return {'running': self.running, 'state': self.state, 'stop_reason': self.stop_reason,
                     'combat_state': self.fsm.state.value if self.fsm else 'idle',

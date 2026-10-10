@@ -51,6 +51,13 @@ def test_nearest_reachable_outside_target():
     assert chosen.track_id == 2
 
 
+def test_outside_target_prefers_reachable_dense_group_before_isolated_nearest():
+    # 范围内立即施法；必须走位时按计划 §5.4 优先六只密集群。
+    mobs = [mob(1, 300, in_range=False)] + [mob(i, 680+i*10, in_range=False) for i in range(2, 9)]
+    chosen = selector().select(perception(mobs), 0)
+    assert chosen.track_id == 2
+
+
 def test_no_world_coordinates_cannot_be_selected():
     m = mob(); m['world'] = None
     assert selector().select(perception([m]), 0) is None
@@ -152,6 +159,32 @@ def test_fsm_in_range_reacts_within_one_tick():
     f = fsm(); f.update(perception([mob()]), 0)
     assert f.state.value == 'attack'
     assert f.get_action().kind == 'cast'
+
+
+def test_new_in_range_target_bypasses_empty_retry_delay():
+    f = fsm(); f.update(perception(), 0)
+    f.update(perception([mob()]), .2)
+    assert f.get_action().kind == 'cast'
+
+
+def test_missing_pursuit_target_yields_to_new_in_range_mob():
+    f = fsm(); f.update(perception([mob(x=500, in_range=False)]), 0); f.get_action()
+    f.update(perception([mob(2)]), .2)
+    assert f.get_action().kind == 'cancel'
+    assert f.state.value == 'attack' and f.target.track_id == 2
+    f.complete_action({'ok': False, 'reason': 'cancelled'}, .3)
+    f.update(perception([mob(2)]), .4)
+    assert f.get_action().kind == 'cast'
+
+
+def test_range_entry_records_one_approach_duration():
+    f = fsm(); f.update(perception([mob(x=500, in_range=False)]), 0); f.get_action()
+    f.update(perception([mob()]), 1.)
+    assert f.get_action().kind == 'cancel'
+    f.complete_action({'ok': False, 'reason': 'cancelled'}, 1.1)
+    f.update(perception([mob()]), 1.2)
+    assert f.stats.avg_approach_time_s == 1.
+    assert len(f.approach_times) == 1
 
 
 def test_fsm_cooldown_does_not_approach_new_target():

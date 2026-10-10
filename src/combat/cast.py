@@ -22,7 +22,7 @@ class CastController:
         skill = self.cfg['skills']['thunderbolt']
         pose = perception['pose']
         mobs.sort(key=lambda m: (abs(m['world'][0]-pose['x']), m['track_id']))
-        candidates = mobs[:int(skill['mob_count'])]
+        candidates = mobs[:min(6, int(skill['mob_count']))]
         if skill['needs_facing']:
             facing = 'left' if candidates[0]['world'][0] < pose['x'] else 'right'
             if facing != self.driver.facing:

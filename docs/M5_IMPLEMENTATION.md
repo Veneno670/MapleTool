@@ -35,3 +35,11 @@
 - Ruling: 使用更新后的 M5 计划覆盖旧状态/频率/路线/M6 范围；用户已明确批准，旧设计引用保留用于说明模块接口。
 - Ruling: 原 FINDINGS F63–F76 已被 M4 使用，后续从 F77 编号；重用编号会混淆既有证据。
 - Ruling: 非只读 start 要求 approved=true、允许控制、前台；状态/停止只需原有令牌。
+- Task 3 complete: 9253a62；完整273 passed in 13.64s，CLI及真实地图/内存输入宿主初始化检查通过。
+- Final review: 独立只读审查 bd1e4f6..9253a62，无Critical，两个Important；审查过程不改文件/分支。
+- Final: fixed 空闲退避与目标丢失阻挡贴脸攻击 — 两个命名回归 RED→GREEN。
+- Final: fixed 停止后速率下降 — test_stopped_session_keeps_its_final_kill_rate RED→GREEN。
+- Final: Ruling: 逼近计时原标Minor，但影响B3/统计评估，升为Important — 范围进入时记录一次实际逼近时长，回归 RED→GREEN。
+- Final: fixed 范围外密集区域选择 — 按M5§5.4，密度同级再最近；回归 RED→GREEN。
+- 最终离线验证：278 passed in 13.31s，新增57项；M3/M4源码差异为空。实机预检旧宿主404，需要重启。
+- Final: Ruling: 审查未判通过的实机响应/逼近/冷却/覆盖/效率/导航回归全部保留待验；代价为仍需实机运行，不能合成代替。

@@ -33,6 +33,29 @@ def mob_platform(mob, graph, tolerance):
     return p.id if p else None
 
 
+def candidate_positions(target_x, platform, cfg):
+    offset, margin = cfg['combat']['approach_offset_px'], cfg['motion']['edge_margin']
+    lo, hi = platform.x_min+margin, platform.x_max-margin
+    return [max(lo, min(hi, target_x+d)) if lo <= hi else (lo+hi)/2 for d in (-offset, 0, offset)]
+
+
+def coverage_at(mobs, x, y, skill, inset):
+    if y is None:
+        return 0
+    lt, rb = skill['range']['lt'], skill['range']['rb']
+    ox, oy = skill['origin_offset']
+    count = 0
+    for m in mobs:
+        box = m.get('world_bbox')
+        if not box or len(box) != 4 or not finite_position(box[:2]) or not finite_position(box[2:]):
+            continue
+        bx, by, bw, bh = box
+        if (bw > 0 and bh > 0 and bx < x+ox+rb[0]-inset and bx+bw > x+ox+lt[0]+inset
+                and by < y+oy+rb[1]-inset and by+bh > y+oy+lt[1]+inset):
+            count += 1
+    return min(count, 6, int(skill['mob_count']))
+
+
 @dataclass(frozen=True)
 class CombatTarget:
     track_id: int
@@ -70,7 +93,8 @@ class TargetSelector:
                 self.failures.pop(i, None)
         pose = perception.get('pose', {}) if perception else {}
         result = []
-        for m in live_mobs(perception):
+        mobs = live_mobs(perception)
+        for m in mobs:
             tid = m['track_id']
             if tid in self.last_attacked or tid in self.unreachable_until:
                 continue
@@ -86,7 +110,15 @@ class TargetSelector:
                 hops = len(path.steps)
             result.append(CombatTarget(tid, str(m.get('mob_id', '')), tuple(m['world']), inside,
                                        math.dist((pose['x'], pose['feet_y']), m['world']), pid, hops))
-        return sorted(result, key=lambda t: (not t.in_range, t.distance, t.path_length, t.track_id))
+        def rank(target):
+            density = 0
+            if not target.in_range:
+                platform = self.graph.platforms[target.platform_id]
+                density = max(coverage_at(mobs, x, platform.surface_y_at(x),
+                                           self.cfg['skills']['thunderbolt'], combat['attack_range_margin_px'])
+                              for x in candidate_positions(target.world_pos[0], platform, self.cfg))
+            return (not target.in_range, -density, target.distance, target.path_length, target.track_id)
+        return sorted(result, key=rank)
 
     def select(self, perception, now):
         targets = self.targets(perception, now)

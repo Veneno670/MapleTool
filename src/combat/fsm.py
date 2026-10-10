@@ -71,7 +71,7 @@ class CombatFSM:
             self.target = None
             self._transition(CombatState.SELECT_TARGET, now)
         if self.state == CombatState.IDLE:
-            if now < self._retry_at:
+            if now < self._retry_at and not any(t.in_range for t in self.selector.targets(perception, now)):
                 return
             self._transition(CombatState.SELECT_TARGET, now)
         if self.state == CombatState.SELECT_TARGET:
@@ -85,27 +85,32 @@ class CombatFSM:
             if self.state == CombatState.APPROACH:
                 self.stats.total_approaches += 1
         if self.state == CombatState.APPROACH:
-            seen = next((m for m in perception.get('mobs', []) if m.get('track_id') == self.target.track_id), None)
-            if seen is not None and (not seen.get('fresh') or str(seen.get('action')).startswith('die')):
-                self._fail(now, 'target_dead_or_stale'); return
-            if seen is None:
-                if now-self._last_seen >= self.cfg['combat']['target_lost_s']:
-                    self._fail(now, 'target_lost')
-                return
-            self._last_seen = now
-            if now-self._approach_started >= self.cfg['combat']['approach_timeout_s']:
-                self._fail(now, 'approach_timeout'); return
-            # 范围内新鲜怪抢占移动；由宿主先取消并等动作线程松键。
-            inside = next((t for t in self.selector.targets(perception, now) if t.in_range), None)
+            # 攻击优先检查先于旧目标丢失/死亡等待，避免错过贴脸新怪。
+            targets = self.selector.targets(perception, now)
+            inside = next((t for t in targets if t.in_range), None)
             if inside:
+                if inside.track_id == self.target.track_id:
+                    self.approach_times.append(now-self._approach_started)
+                    self.stats.avg_approach_time_s = sum(self.approach_times)/len(self.approach_times)
+                    self.selector.failures.pop(inside.track_id, None)
+                    self._event(now, 'approach_arrived')
                 self.target = inside
                 self._transition(CombatState.ATTACK, now)
                 if self.in_flight:
                     self._action = CombatAction('cancel')
                     return
             else:
-                updated = next((t for t in self.selector.targets(perception, now)
-                                if t.track_id == self.target.track_id), None)
+                seen = next((m for m in perception.get('mobs', []) if m.get('track_id') == self.target.track_id), None)
+                if seen is not None and (not seen.get('fresh') or str(seen.get('action')).startswith('die')):
+                    self._fail(now, 'target_dead_or_stale'); return
+                if seen is None:
+                    if now-self._last_seen >= self.cfg['combat']['target_lost_s']:
+                        self._fail(now, 'target_lost')
+                    return
+                self._last_seen = now
+                if now-self._approach_started >= self.cfg['combat']['approach_timeout_s']:
+                    self._fail(now, 'approach_timeout'); return
+                updated = next((t for t in targets if t.track_id == self.target.track_id), None)
                 if updated is None:
                     self._fail(now, 'target_unreachable'); return
                 if updated.platform_id != self.target.platform_id and self.in_flight:
@@ -144,8 +149,6 @@ class CombatFSM:
         if self.state in (CombatState.ATTACK, CombatState.FAILED):
             return
         if result.get('ok'):
-            self.approach_times.append(now-self._approach_started)
-            self.stats.avg_approach_time_s = sum(self.approach_times)/len(self.approach_times)
-            self._event(now, 'approach_arrived')
+            self._event(now, 'approach_motion_completed')
         else:
             self._fail(now, result.get('reason', 'approach_failed'))

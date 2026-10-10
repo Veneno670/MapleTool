@@ -163,6 +163,17 @@ def test_combat_thread_can_start_after_session_initialization(tmp_path):
         l.shutdown()
 
 
+def test_stopped_session_keeps_its_final_kill_rate(tmp_path, monkeypatch):
+    l, c = loop(tmp_path); l.start_session(True)
+    l.fsm.stats.total_kills = 15
+    start = l._session_started
+    monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: start+60)
+    l.stop_session()
+    assert l.status()['stats']['avg_kills_per_minute'] == 15
+    monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: start+120)
+    assert l.status()['stats']['avg_kills_per_minute'] == 15
+
+
 def test_navigation_cancellation_drains_worker_before_restart(tmp_path):
     l, c = loop(tmp_path)
     entered, leave = threading.Event(), threading.Event()
