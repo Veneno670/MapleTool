@@ -276,9 +276,11 @@ Bootstrap名牌中心(779.5,475.5)、脚底初值(775,461)，偏移(-4.5,-14.5)�
 
 124段后修正任务排序的方向映射：原预设offset描述角色相对怪物，因此left/right、top/bottom分别对应技能框的相反边；bbox探针直接命名技能边，不能统一用标签前缀。修正只影响下一批任务优先级，已有样本、原预设、拟合及验收门限不变。阶段统计使用实际录像几何，不把预设方向作为边界覆盖证据。
 
+170段时导航失败后平台定位为null，采集器自动停止。停止图像显示角色在窄台边缘，Pose为x249.5/y1325.6，P40为x260–350/y1326；只通过已有白名单/actions点按right 100ms恢复x281.6/P40。操作前核对允许控制、前台与精确坐标前提，保存platform-recovery-01.json；无攻击键、不计施法或拟合样本。定位/导航源代码不变。
+
 另增加只读62×7 HUD序列，使用/frame的ROI及同帧metadata，原完整before/after仍保留。只在按键前300ms内最后一个可读MP到按键后0–1000ms出现38–42下降且最大MP相同时确认，保存具体前后HUD图、时间和读数；恢复后的净消耗34不会被放宽接受。首段实机序列确认6152→6112、下降40。附加小ROI取样不运行怪物检测、不发额外键；录像仍单独审计20fps门限。
 
-35段后观察到最近15次失败均为not_still，续录用--still-max-s 1.5增加等待预算；132段后日志显示多个站位在1.5秒内脚底屏幕坐标仍由约614缓移到647px，将等待上限增至3秒。每次session保存effective_acquisition，原manifest的初始配置保持不变。只变等待时长，不变两个独立帧相隔≥100ms/位移<2px及离线300ms/3px要求；新增失败脚底观测序列帮助区分慢检测与真实碰撞。遇帧率不足仍整段排除，不以长等待替代录像质量验收。
+35段后观察到最近15次失败均为not_still，续录用--still-max-s 1.5增加等待预算；133段后日志显示多个站位在1.5秒内脚底屏幕坐标仍由约614缓移到647px，将等待上限增至3秒，也写入新实验的默认配置。每次session保存effective_acquisition，原manifest的初始配置保持不变。只变等待时长，不变两个独立帧相隔≥100ms/位移<2px及离线300ms/3px要求；新增失败脚底观测序列帮助区分慢检测与真实碰撞。遇帧率不足仍整段排除，不以长等待替代录像质量验收。
 
 导航最长15秒，到时发送/stop并等待原请求完成；每目标最多重试一次，连续五个目标导航失败停止。每段录像请求30fps、350ms前窗/1100ms后窗；保存原帧、事件、meta、完整before/after PNG及时间戳。施法后直接进入下一任务，不等在线击杀判定；每批暂停采集，使用--quick统计有效样本及欠覆盖边，再调整下一批任务优先级。上限1200次攻击尝试/40批、连续五批无新增停止；达到320有效例、100贡献施法、3个所选物理站位且四边各有3命中/3未命中才视为采集完成。异常中断complete=false，失败录像和导航轨迹全部保留。
 
@@ -286,9 +288,23 @@ Bootstrap名牌中心(779.5,475.5)、脚底初值(775,461)，偏移(-4.5,-14.5)�
 
 试跑暴露/status遍历约5GB运行文件的延迟：三次实测2.242/2.315/2.314秒，因此不能放进500ms站定循环。状态审计移到窗口之前，窗口内仅用两个相隔至少100ms的独立同帧脚底，位移<2px；宿主现有前台门控仍对每个按键生效。第四次试录5段，保存帧率29.28–29.89，7有效样本、4贡献施法，MP确认2段。前三次无施法试跑均单独保留，不能计入正式样本。
 
-正式数据：`.runtime/datasets/m4/skill-sweep/a7-active-round4`；进度分析：该目录`analysis/`。最终验收结果在实机采集停止后写入本节及M4_VALIDATION.json；当前记录仅为方法与试跑证据，calibrated保持false。
+175段后游戏切换到黑暗倒计时NPC场景，小地图画布消失。采集器自动停止；/status核对active键为空，保存stop-observation-02.png/json，等待用户处理界面并返回103010000，未向该场景继续发键。该停点离线统计：313原始目标、165有效（87命中/78未命中），97贡献施法、52有效所选站位，MP确认132/175=75.43%。暂定四边−169/169/−70/70，测试49/51=96.08%；四边命中/未命中为5/7、6/5、1/3、5/0，左右通过，上边缺2命中、下边缺3未命中。仍差135有效样本、3贡献施法及独立40例盲审，不能更新范围。
+
+175段检查点全量pytest **219 passed / 11.37s**；A5原60帧复评657TP/18FP/71FN、召回90.25%、精确97.33%、UI/重复为0，证据a5-regression.json。感知配置与A5相同（Agent-1新增禁用OpenCL的false字段按等效CPU默认归一化核对）。本停点单独冻结40例20/20盲审及证据hash，manual_hit全部null、已审0、准确率null；不能替代独立人工验收。续采的最终抽查输出到新目录，保留该停点证据。
+
+冻结检查点：`.runtime/m4-work/a7-active-round4-checkpoint175/`，包括casts.json、samples.json、summary.json、review.json、review/00.png至39.png、regression.json、pytest.txt、a5-regression.json、dataset-manifest.json、files.json及detections/。67训练施法/114样本，30测试施法/51样本；仅训练拟合，训练111/114=97.37%、测试49/51=96.08%。保存帧率13.30–29.86fps，10段低于20fps整段排除。analysis_finalized=true表示冻结此停点，collection_complete=false仍保留。该集合未达到A7验收；正式range不变、calibrated=false，main仍为39556ba。提交前状态复核：active键为空，小地图画布对齐分数0.34、Pose仍无效，未恢复采集。
+
+该停点复现命令：
+
+```powershell
+.venv/Scripts/python.exe scripts/analyze_skill_sweep.py --dataset .runtime/datasets/m4/skill-sweep/a7-active-round4 --out .runtime/m4-work/a7-active-round4-checkpoint175 --finalize --verify
+```
+
+待用户处理新游戏场景并恢复原地图后，可执行--resume --still-max-s 3继续同一原始目录；不要把新增数据的分析写入已冻结checkpoint175，以免替换盲审证据。
+
+正式数据：`.runtime/datasets/m4/skill-sweep/a7-active-round4`；进度分析：该目录`analysis/`。最终结果在采集停止并完成冻结分析后补充，当前因新游戏场景等待用户恢复；calibrated保持false。
 
 ```powershell
 .venv/Scripts/python.exe scripts/exp_skill_boundary_active.py --target-samples 320 --positions config/a7_boundary_positions.json --interval-s 0.3 --max-nav-time 15 --output .runtime/datasets/m4/skill-sweep/a7-active-round4
-.venv/Scripts/python.exe scripts/analyze_skill_sweep.py --dataset .runtime/datasets/m4/skill-sweep/a7-active-round4 --out .runtime/m4-work/a7-active-round4 --finalize --verify
+.venv/Scripts/python.exe scripts/analyze_skill_sweep.py --dataset .runtime/datasets/m4/skill-sweep/a7-active-round4 --out .runtime/m4-work/a7-active-round4-final --finalize --verify
 ```

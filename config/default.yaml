@@ -86,7 +86,7 @@ skill_boundary_active:        # 有限主动标定实验，仅scripts使用；�
   nav_tolerance_px: 12        # 与已有M3走位量化一致；保存实际误差
   platform_y_tolerance_px: 12 # 目标脚底到平台表面的最大偏差
   mob_move_tolerance_px: 50   # 导航后目标移动过远则重新扫描
-  still_max_s: 0.5           # 站定等待上限
+  still_max_s: 3.0           # 导航后的画面缓移需要额外等待；站定/离线位移门限不变
   still_window_s: 0.1        # 两个不同截图脚底间隔至少100ms
   still_threshold_px: 2      # 站定脚底位移严格小于2px
   poll_s: 0.05               # 只读检查/导航监视轮询间隔

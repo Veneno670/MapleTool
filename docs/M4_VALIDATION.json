@@ -5,11 +5,11 @@
   "base_commit": "39556ba40a20031bc99ab398cef918c5ed1ba227",
   "acceptance_complete": false,
   "tests": {
-    "passed": 199,
+    "passed": 219,
     "baseline_tests": 172,
-    "new_tests": 27,
-    "elapsed_s": 10.88,
-    "baseline_scope": "A7 complete data summary; 199-test verification in a7-continue-progress/pytest.txt"
+    "new_tests": 47,
+    "elapsed_s": 11.37,
+    "baseline_scope": "M4 baseline 172; round4 starts at 199; 20 active collection tests added; checkpoint175/pytest.txt"
   },
   "player": {
     "new_frames": 1120,
@@ -111,8 +111,8 @@
     "interval_actual_casts": 8,
     "observed_cast_interval_ms": 870,
     "calibrated": false,
-    "exact_boundaries": "not_calibrated; round3 provisional fit failed sample/edge/heldout gates",
-    "hit_agreement": "round3 heldout 11/13=0.8461538461538461; not accepted",
+    "exact_boundaries": "not_calibrated; round4 checkpoint fit [-169,169,-70,70] fails sample/cast/vertical-edge/manual gates",
+    "hit_agreement": "round4 checkpoint175 heldout 49/51=0.9607843137254902; overall acceptance false",
     "supplement": {
       "new_single_casts": 12,
       "first_single": ".runtime/experiments/20261010-111620-857",
@@ -1781,6 +1781,122 @@
       "summary_document": "docs/M4_A7_DATA_SUMMARY.md",
       "calibrated": false,
       "analysis_rule_note": "Frozen labels/exclusions/fit gates unchanged. Only acquisition interval compatibility and selected-station attribution corrected; MP diagnostic not used to refit."
+    },
+    "round4_active": {
+      "recorded_casts": 175,
+      "total_samples": 313,
+      "valid_samples": 165,
+      "excluded_samples": 148,
+      "exclusion_ratio": 0.47284345047923326,
+      "valid_casts": 97,
+      "confirmed_casts": 120,
+      "casts_with_valid_samples": 97,
+      "stations": 52,
+      "mp_confirmed_casts": 132,
+      "mp_confirmation_ratio": 0.7542857142857143,
+      "valid_hits": 87,
+      "valid_misses": 78,
+      "saved_fps": {
+        "min": 13.30300665188416,
+        "max": 29.86433312190594,
+        "rejected_recordings": 10
+      },
+      "box": [
+        -169.0,
+        169.0,
+        -70.0,
+        70.0
+      ],
+      "independent_box": [
+        -168.0,
+        170.0,
+        -70.0,
+        70.0
+      ],
+      "symmetry_difference_px": 2.0,
+      "needs_facing": false,
+      "train_agreement": 0.9736842105263158,
+      "test_agreement": 0.9607843137254902,
+      "delta_curve": [
+        {
+          "delta_ms": 0,
+          "train_samples": 114,
+          "test_samples": 51,
+          "train_agreement": 0.9736842105263158,
+          "box": [
+            -168.0,
+            170.0,
+            -70.0,
+            70.0
+          ],
+          "test_agreement": 0.9607843137254902
+        }
+      ],
+      "edge_coverage": {
+        "left": {
+          "hit": 5,
+          "miss": 7,
+          "inside": 5,
+          "outside": 7
+        },
+        "right": {
+          "hit": 6,
+          "miss": 5,
+          "inside": 6,
+          "outside": 5
+        },
+        "top": {
+          "hit": 1,
+          "miss": 3,
+          "inside": 1,
+          "outside": 3
+        },
+        "bottom": {
+          "hit": 5,
+          "miss": 0,
+          "inside": 5,
+          "outside": 0
+        }
+      },
+      "position_policy": "pre_key_last_frame_delta_0",
+      "collection_complete": false,
+      "analysis_finalized": true,
+      "manual": {
+        "selected": 40,
+        "reviewed": 0,
+        "correct": 0,
+        "balanced": true,
+        "accuracy": null
+      },
+      "acceptance": {
+        "passed": false,
+        "gates": {
+          "sample_count": false,
+          "casts_and_stations": false,
+          "edge_coverage": false,
+          "test_agreement": true,
+          "manual_quality": false,
+          "delta_curve": true,
+          "symmetry": true,
+          "sampling": true,
+          "regression": true
+        },
+        "failed": [
+          "sample_count",
+          "casts_and_stations",
+          "edge_coverage",
+          "manual_quality"
+        ]
+      },
+      "status": "stopped_pending_user_return_to_map",
+      "dataset": ".runtime/datasets/m4/skill-sweep/a7-active-round4",
+      "analysis": ".runtime/m4-work/a7-active-round4-checkpoint175",
+      "train_casts": 67,
+      "test_casts": 30,
+      "stop_evidence": ".runtime/datasets/m4/skill-sweep/a7-active-round4/stop-observation-02.png",
+      "calibrated": false,
+      "a5_regression": ".runtime/m4-work/a7-active-round4-checkpoint175/a5-regression.json",
+      "review_note": "40 balanced blind cases prepared; 0 independently reviewed; manual_hit remains null"
     }
   },
   "performance": {
