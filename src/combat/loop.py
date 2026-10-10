@@ -1,0 +1,320 @@
+"""5Hz 决策与异步 M3 动作；会话独占桥接控制锁，停止后必须等动作退出。"""
+from collections import deque
+from dataclasses import asdict
+from datetime import datetime
+import json
+import logging
+import math
+import threading
+import time
+
+from src.bridge.actions import ExecutorBusy
+from src.combat.cast import CastController
+from src.combat.fsm import CombatFSM, CombatState
+from src.combat.health import HealthReader
+from src.combat.patrol import build_route, PlatformPatrolFSM, PatrolState
+from src.combat.targeting import live_mobs, finite_position
+
+log = logging.getLogger(__name__)
+
+
+class MotionCancellation:
+    """外部急停与单动作中断分开，攻击抢占永不清除外部急停。"""
+    def __init__(self, external, internal):
+        self.external, self.internal = external, internal
+
+    def is_set(self):
+        return self.external.is_set() or self.internal.is_set()
+
+
+class CombatLoop(threading.Thread):
+    def __init__(self, core, map_doc, hp_reader=None):
+        super().__init__(name='CombatLoop', daemon=True)
+        self.core, self.cfg, self.map_doc = core, core.cfg, map_doc
+        fps = float(self.cfg['combat']['fps'])
+        if not math.isfinite(fps) or fps <= 0:
+            raise ValueError('combat.fps 必须为有限正数')
+        self.period = 1/fps
+        self._halt = threading.Event()
+        self._lock = threading.RLock()
+        self._action_cancel = threading.Event()
+        self._motion_cancel = MotionCancellation(core.executor.cancel, self._action_cancel)
+        if core.motion is not None:
+            core.motion.cancel = self._motion_cancel
+        self.caster = CastController(core.driver, self.cfg, wait=self._action_cancel.wait)
+        self.health = HealthReader(self.cfg)
+        self.hp_reader = hp_reader or self._read_hp
+        self.fsm = self.patrol = None
+        self.running = False
+        self.state, self.stop_reason = 'stopped', ''
+        self.hp = None
+        self.hp_warning = False
+        self.worker = None
+        self._result = self._owner = None
+        self._owns_control = False
+        self._cancel_reason = ''
+        self.events = deque(maxlen=int(self.cfg['combat']['event_buffer']))
+        self._log_path = None
+        self.last_tick_ms = self.max_tick_ms = 0.
+
+    def _read_hp(self):
+        snapshot = self.core.perception.latest
+        if snapshot is None or snapshot.brief().get('stale'):
+            return None
+        return self.health.read(snapshot.observation.packet.image)
+
+    def _record(self, event):
+        self.events.append(event)
+        self.core.emit({'type': 'combat', **event})
+        if self._log_path:
+            try:
+                with self._log_path.open('a', encoding='utf-8') as stream:
+                    stream.write(json.dumps(event, ensure_ascii=False)+'\n')
+            except OSError:
+                log.exception('战斗事件写入失败')
+
+    def start_session(self, approved=False):
+        if approved is not True:
+            raise ValueError('必须显式 approved=true')
+        with self._lock:
+            if self.running:
+                return self.status()
+            if self.worker and self.worker.is_alive():
+                raise ExecutorBusy('停止中的战斗动作尚未退出')
+            self._poll_worker(time.perf_counter())
+            ready = self.core.allowed and (self.core._game_foreground() if hasattr(self.core, '_game_foreground')
+                                          else self.core._gate())
+            if not ready or self.core.motion is None or self.core.navigator is None:
+                raise RuntimeError('需允许控制、游戏前台及有效 M3 导航')
+            if not self.core.executor._busy.acquire(blocking=False):
+                raise ExecutorBusy('已有动作在执行')
+            self._owns_control = True
+            try:
+                directory = self.core.runtime/'combat'
+                route = build_route(self.map_doc, self.core.motion.graph, self.cfg,
+                                    directory/self.cfg['patrol']['route_cache'])
+                if not route:
+                    raise RuntimeError('地图没有可用怪物巡逻点')
+                self.fsm = CombatFSM(self.core.motion.graph, self.cfg)
+                self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph)
+                self.fsm.last_cast_time = self.caster.last_cast_time
+                if self.caster.last_cast_time is not None and not self.caster.ready():
+                    self.fsm.state = CombatState.COOLDOWN
+                self.fsm.stats.session_start = time.time()
+                self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
+                self._last_perception_ts = None
+                self._kills = set()
+                self._last_signature = None
+                self.events.clear()
+                self.hp_warning, self.hp = False, None
+                self.stop_reason, self.state, self.running = '', 'running', True
+                self._action_cancel.clear()
+                self.core.executor.cancel.clear()
+                self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
+                self._record({'timestamp': self._session_started, 'kind': 'session_start'})
+                return self.status()
+            except Exception:
+                self._release_control()
+                raise
+
+    def _release_control(self):
+        if self._owns_control and not (self.worker and self.worker.is_alive()):
+            self._action_cancel.clear()
+            self._owns_control = False
+            self.core.executor._busy.release()
+
+    def stop_session(self, reason='user_stop', emergency=False):
+        with self._lock:
+            was_running = self.running
+            self.running, self.stop_reason = False, reason
+            self.state = 'emergency' if emergency else 'stopped'
+            if self._owns_control:
+                self._action_cancel.set()
+                self.core.executor.cancel.set()
+                self.core.driver.release_all()
+            if was_running:
+                self._record({'timestamp': time.perf_counter(), 'kind': 'session_stop', 'reason': reason})
+            self._release_control()
+            return self.status()
+
+    def status(self):
+        with self._lock:
+            stats = asdict(self.fsm.stats) if self.fsm else None
+            if stats:
+                stats['platforms_visited'] = len(self.patrol.visited)
+                elapsed = max(0., time.perf_counter()-self._session_started)
+                stats['avg_kills_per_minute'] = stats['total_kills']*60/elapsed if elapsed > 0 else 0.
+            return {'running': self.running, 'state': self.state, 'stop_reason': self.stop_reason,
+                    'combat_state': self.fsm.state.value if self.fsm else 'idle',
+                    'patrol_state': self.patrol.state.value if self.patrol else 'combat',
+                    'current_target': asdict(self.fsm.target) if self.fsm and self.fsm.target else None,
+                    'current_platform': self.patrol.current.platform_id if self.patrol and self.patrol.current else None,
+                    'stats': stats, 'hp': self.hp, 'hp_warning': self.hp_warning,
+                    'hp_state': 'known' if self.hp is not None else 'unknown',
+                    'action_running': bool(self.worker and self.worker.is_alive()),
+                    'route': [asdict(p) for p in self.patrol.route] if self.patrol else [],
+                    'visited': sorted(self.patrol.visited) if self.patrol else [],
+                    'skipped': sorted(self.patrol.skipped) if self.patrol else [],
+                    'last_tick_ms': round(self.last_tick_ms, 3), 'max_tick_ms': round(self.max_tick_ms, 3),
+                    'event_log': str(self._log_path) if self._log_path else None,
+                    'events': list(self.events)[-20:]}
+
+    def _cancel_action(self, reason):
+        if self.worker and self.worker.is_alive():
+            self._cancel_reason = reason
+            self._action_cancel.set()
+
+    def _submit(self, action, owner, now):
+        if self.worker is not None:
+            raise RuntimeError('动作线程尚未回收')
+        self._owner, self._result, self._cancel_reason = owner, None, ''
+        self._action_started, self._action_timeout = now, action.timeout_s
+        self._action_cancel.clear()
+
+        def execute():
+            result = {'ok': False, 'reason': 'cancelled'}
+            started = time.perf_counter()
+            try:
+                if not self._motion_cancel.is_set() and self.core._gate():
+                    if action.kind == 'cast':
+                        result = self.caster.cast(self.core.perception_status())
+                    else:
+                        ok, reason = True, ''
+                        if action.kind == 'navigate':
+                            nav = self.core.navigator.navigate(action.platform_id)
+                            ok, reason = nav.ok, nav.reason
+                        remaining = action.timeout_s-(time.perf_counter()-started)
+                        if ok and not self._motion_cancel.is_set() and remaining > 0:
+                            platform = self.core.motion.graph.platforms[action.platform_id]
+                            ok = self.core.motion.walk_to_x(action.x, bounds=(platform.x_min, platform.x_max),
+                                                            timeout=remaining)
+                        else:
+                            ok = False
+                        result = {'ok': bool(ok), 'reason': reason or ('' if ok else 'motion_failed')}
+            except Exception as exc:
+                log.exception('战斗动作失败')
+                result = {'ok': False, 'reason': str(exc)}
+            finally:
+                self.core.driver.release_all()
+                with self._lock:
+                    self._result = result
+
+        self.worker = threading.Thread(target=execute, name='CombatAction', daemon=True)
+        self.worker.start()
+
+    def _poll_worker(self, now):
+        if not self.worker or self.worker.is_alive():
+            return
+        result, owner, reason = self._result, self._owner, self._cancel_reason
+        self.worker = self._result = self._owner = None
+        self._action_cancel.clear()
+        if not self.running:
+            self._release_control()
+            return
+        result = result or {'ok': False, 'reason': 'worker_no_result'}
+        if reason:
+            result = {'ok': False, 'reason': reason}
+        self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
+        if owner == 'combat':
+            self.fsm.complete_action(result, now)
+        elif reason == 'priority_attack':
+            self.patrol.in_flight = None
+            self.patrol.last_fresh = now
+            self.patrol._transition(PatrolState.COMBAT, now, reason)
+        else:
+            self.patrol.complete_action(result, now)
+        if result.get('ok'):
+            self._progress = now
+
+    def tick(self, now=None):
+        now = time.perf_counter() if now is None else now
+        started = time.perf_counter()
+        with self._lock:
+            if self.running and (self.core.executor.cancel.is_set() or not self.core._gate()):
+                self.stop_session('external_stop_or_focus_lost')
+            self._poll_worker(now)
+            if not self.running:
+                return
+            try:
+                perception = self.core.perception_status()
+                timestamp = perception.get('timestamp')
+                valid = (isinstance(timestamp, (int, float)) and math.isfinite(timestamp)
+                         and now-timestamp <= self.cfg['perception']['stale_s']
+                         and not perception.get('stale', True) and not perception.get('error')
+                         and perception.get('pose', {}).get('ok')
+                         and finite_position((perception['pose'].get('x'), perception['pose'].get('feet_y'))))
+                if valid and (self._last_perception_ts is None or timestamp > self._last_perception_ts):
+                    self._last_valid, self._last_perception_ts = now, timestamp
+                if now-self._last_valid >= self.cfg['combat']['perception_timeout_s']:
+                    self.stop_session('perception_timeout'); return
+                self.hp = self.hp_reader() if valid else None
+                if self.hp is not None:
+                    self._hp_valid = now
+                    current, maximum = self.hp
+                    self.hp_warning = current/maximum < self.cfg['combat']['hp_stop_ratio']
+                    if self.hp_warning:
+                        self.stop_session('hp_below_threshold', emergency=True); return
+                elif now-self._hp_valid >= self.cfg['combat']['hp_unknown_timeout_s']:
+                    self.stop_session('hp_unavailable'); return
+                if not valid:
+                    self._cancel_action('perception_unavailable')
+                    return
+                for m in perception.get('mobs', []):
+                    if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
+                        self._kills.add(m['track_id'])
+                        self.fsm.stats.total_kills += 1
+                        self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
+                inside = any(m.get('in_range') for m in live_mobs(perception))
+                if self.worker and self._owner == 'patrol' and inside and self.caster.ready(now):
+                    self._cancel_action('priority_attack')
+                if self.worker and now-self._action_started >= self._action_timeout:
+                    self._cancel_action('action_timeout')
+                # 冷却期间不启动新的移动；巡逻清完计时仍用真实帧时间更新。
+                combat_busy = self.fsm.state not in (CombatState.IDLE, CombatState.FAILED, CombatState.SELECT_TARGET)
+                self.patrol.update(perception, now, can_advance=not inside and not combat_busy and self.worker is None)
+                if self.patrol.stop_reason:
+                    self.stop_session(self.patrol.stop_reason); return
+                if self.patrol.state == PatrolState.COMBAT or inside or self.fsm.state == CombatState.COOLDOWN:
+                    self.fsm.update(perception, now)
+                    if self.fsm._action and self.fsm._action.kind == 'cancel':
+                        self.fsm.get_action()
+                        self._cancel_action('combat_interrupt')
+                if self.worker is None:
+                    if self.fsm._action:
+                        self._submit(self.fsm.get_action(), 'combat', now)
+                    elif self.patrol.state == PatrolState.MOVE_NEXT and not combat_busy:
+                        action = self.patrol.get_action()
+                        if action:
+                            self._submit(action, 'patrol', now)
+                signature = (self.fsm.state, self.patrol.state, self.fsm.stats.total_casts, len(self.patrol.visited))
+                if signature != self._last_signature:
+                    self._progress, self._last_signature = now, signature
+                # 有意等待刷怪/空闲不是卡死；活动状态才适用 30 秒门限。
+                active = self.worker is not None or self.fsm.state in (CombatState.APPROACH, CombatState.ATTACK)
+                if active and now-self._progress >= self.cfg['combat']['stuck_timeout_s']:
+                    self.stop_session('possible_stuck')
+                for machine in (self.fsm, self.patrol):
+                    while machine.events:
+                        self._record(asdict(machine.events.popleft()))
+            except Exception as exc:
+                log.exception('战斗循环异常，停止控制')
+                self.stop_session(f'combat_error: {exc}')
+            finally:
+                self.last_tick_ms = (time.perf_counter()-started)*1000
+                self.max_tick_ms = max(self.max_tick_ms, self.last_tick_ms)
+
+    def run(self):
+        while not self._halt.is_set():
+            deadline = time.perf_counter()+self.period
+            self.tick()
+            self._halt.wait(max(0., deadline-time.perf_counter()))
+
+    def shutdown(self):
+        self.stop_session('core_shutdown')
+        self._halt.set()
+        if self.worker:
+            self.worker.join(timeout=1.)
+        if self.is_alive():
+            self.join(timeout=1.)
+        with self._lock:
+            self._poll_worker(time.perf_counter())

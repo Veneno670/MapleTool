@@ -30,3 +30,8 @@
 
 - 基线 d3c2f05：221 passed in 10.32s。
 - 当前 bridge.json 不存在，实机测试尚未启动。
+- Task 1/2 complete: 52bd7e7；34 新测试 RED→GREEN，完整 255 passed in 11.42s。
+- Task 3: 14 接口/线程/HP 测试 RED→GREEN，另 4 个边界回归 RED→GREEN；当前新增 52 项。
+- Ruling: 使用更新后的 M5 计划覆盖旧状态/频率/路线/M6 范围；用户已明确批准，旧设计引用保留用于说明模块接口。
+- Ruling: 原 FINDINGS F63–F76 已被 M4 使用，后续从 F77 编号；重用编号会混淆既有证据。
+- Ruling: 非只读 start 要求 approved=true、允许控制、前台；状态/停止只需原有令牌。

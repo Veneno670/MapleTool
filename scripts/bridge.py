@@ -7,6 +7,9 @@ python scripts/bridge.py screenshot
 python scripts/bridge.py actions '[{"tap":"right","ms":300}]'
 python scripts/bridge.py experiment exp.json      # 文件内容为 /experiment 请求体
 python scripts/bridge.py stop
+python scripts/bridge.py combat-start --approved  # 明确批准启动；仍需控制台允许控制
+python scripts/bridge.py combat-stop
+python scripts/bridge.py combat-status
 """
 
 from __future__ import annotations
@@ -41,6 +44,10 @@ def main(argv=None) -> int:
     sub.add_parser("status")
     sub.add_parser("pose")
     sub.add_parser("perception")
+    cs = sub.add_parser('combat-start')
+    cs.add_argument('--approved', action='store_true', required=True)
+    sub.add_parser('combat-stop')
+    sub.add_parser('combat-status')
     f = sub.add_parser("frame")
     f.add_argument("out")
     f.add_argument("--roi")
@@ -63,6 +70,12 @@ def main(argv=None) -> int:
         code, body, _ = call("GET", "/status")
     elif args.cmd in ("pose", "perception"):
         code, body, _ = call("GET", "/"+args.cmd)
+    elif args.cmd == 'combat-status':
+        code, body, _ = call('GET', '/combat/status')
+    elif args.cmd == 'combat-start':
+        code, body, _ = call('POST', '/combat/start', {'approved': args.approved})
+    elif args.cmd == 'combat-stop':
+        code, body, _ = call('POST', '/combat/stop', {})
     elif args.cmd == "frame":
         query = ([f"roi={args.roi}"] if args.roi else [])
         query += ["overlay=1"] if args.overlay else []
