@@ -5,8 +5,9 @@ from src.combat.targeting import live_mobs, can_attack
 
 
 class CastController:
-    def __init__(self, driver, cfg, clock=time.perf_counter, wait=time.sleep):
+    def __init__(self, driver, cfg, clock=time.perf_counter, wait=time.sleep, ground_guard=None):
         self.driver, self.cfg, self.clock, self.wait = driver, cfg, clock, wait
+        self.ground_guard = ground_guard
         skill = cfg['skills']['thunderbolt']
         self.interval_s = max(870., float(skill['cast_interval_ms']), float(cfg['combat']['cooldown_ms'])) / 1000
         self.last_cast_time = None
@@ -35,6 +36,9 @@ class CastController:
                 finally:
                     self.driver.key_up(facing)
         key = skill['key']
+        # M4 发布的 Pose 可能比 M3 最新定位慢一帧，按键前再次确认落地。
+        if self.ground_guard is not None and not self.ground_guard():
+            return {'ok': False, 'reason': 'player_not_grounded'}
         self.driver.key_down(key)
         self.last_cast_time = self.clock()
         try:

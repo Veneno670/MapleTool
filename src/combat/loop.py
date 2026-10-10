@@ -14,6 +14,7 @@ from src.combat.cast import CastController
 from src.combat.approach import cast_reposition_x
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.health import HealthReader
+from src.combat.grounding import GroundMonitor
 from src.combat.patrol import build_route, PlatformPatrolFSM, PatrolState
 from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform
 
@@ -47,7 +48,12 @@ class CombatLoop(threading.Thread):
                 # M3 已有可注入的等待接口；保持等待时长，增加取消检查。
                 # 避免长 settle/rope 等待拖延 M5 攻击抢占，不修改 M3 实现。
                 core.motion.sleep = self._motion_wait
-        self.caster = CastController(core.driver, self.cfg, wait=self._action_cancel.wait)
+        self.ground = GroundMonitor(self.cfg)
+        self._get_pose = getattr(core.motion, 'get_pose', None)
+        if hasattr(core.driver, 'add_listener'):
+            core.driver.add_listener(self.ground.on_key)
+        self.caster = CastController(core.driver, self.cfg, wait=self._action_cancel.wait,
+                                     ground_guard=self._grounded if self._get_pose else None)
         self.health = HealthReader(self.cfg)
         self.hp_reader = hp_reader or self._read_hp
         self.fsm = self.patrol = None
@@ -62,6 +68,9 @@ class CombatLoop(threading.Thread):
         self.events = deque(maxlen=int(self.cfg['combat']['event_buffer']))
         self._log_path = None
         self.last_tick_ms = self.max_tick_ms = 0.
+
+    def _grounded(self):
+        return self.ground.update(self._get_pose(), time.perf_counter())
 
     def _motion_wait(self, duration):
         deadline = time.perf_counter()+duration
@@ -285,6 +294,8 @@ class CombatLoop(threading.Thread):
                     if self.worker and now-self._action_started >= self._action_timeout:
                         self._cancel_action('action_timeout')
                     return
+                if self._get_pose:
+                    perception = dict(perception, pose=dict(perception['pose'], grounded=self._grounded()))
                 for m in perception.get('mobs', []):
                     if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
                         self._kills.add(m['track_id'])

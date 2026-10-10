@@ -26,7 +26,8 @@ def live_mobs(perception):
 def can_attack(perception):
     # 技能框相交不代表可以施法：挂绳或尚未落台时，游戏会忽略攻击键。
     pose = (perception or {}).get('pose', {})
-    return (pose.get('ok') and isinstance(pose.get('platform'), int)
+    return (pose.get('ok') and pose.get('grounded') is not False
+            and isinstance(pose.get('platform'), int)
             and pose.get('rope') is None
             and finite_position((pose.get('x'), pose.get('feet_y'))))
 
