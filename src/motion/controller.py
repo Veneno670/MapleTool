@@ -48,10 +48,14 @@ class MotionParams:
     release_margin: float
     release_lead_ms: float
     leave_ms: float
+    rope_extreme_distance: float = 50
+    rope_extreme_run_ms: float = 125
+    rope_extreme_retry_run_ms: float = 100
+    rope_short_run_ms: float = 150
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
-        return cls(**{k: float(c[k]) for k in cls.__dataclass_fields__})
+        return cls(**{k: float(c[k]) for k in cls.__dataclass_fields__ if k in c})
 
 
 @dataclass
@@ -81,6 +85,17 @@ class MotionController:
         self.clock = clock
         self.sleep = sleep
         self.samples: list = []
+        self._narrow_retries: dict[int, int] = {}
+        self._narrow_retry_limits: dict[int, int] = {}
+
+    def reset_narrow_retries(self) -> None:
+        """每次导航开始/结束清空；掉到别的平台再回来时保留本次导航的档位。"""
+        self._narrow_retries.clear()
+        self._narrow_retry_limits.clear()
+
+    def narrow_retries_remaining(self, edge: Edge) -> int | None:
+        completed = self._narrow_retries.get(edge.id)
+        return None if completed is None else max(0, self._narrow_retry_limits[edge.id] - completed)
 
     # ---- 基础 ----
     def _tick(self) -> None:
@@ -394,28 +409,50 @@ class MotionController:
         short_starts = dict(sorted(short_starts.items(),
                                    key=lambda item: abs(item[1] - rope.x), reverse=True))
         if short_starts:
+            available_distance = max(abs(start - rope.x) for start in short_starts.values())
+            if available_distance < self.p.rope_extreme_distance:
+                runs = (self.p.rope_extreme_run_ms, self.p.rope_extreme_retry_run_ms)
+            else:
+                # 50~70px 用150ms，不交替使用不足50px的另一侧。
+                runs = (self.p.rope_short_run_ms,)
+                short_starts = {s: start for s, start in short_starts.items()
+                                if abs(start - rope.x) >= self.p.rope_extreme_distance}
             # 在绳附近结束横移，而不是一直走到窄台另一端；给定位误差和落地滑行留余量。
             cross_margin = 2 * self.p.min_tolerance
             cross_bounds = (max(lo, rope.x - cross_margin), min(hi, rope.x + cross_margin))
-            for run_ms in (200, 150, 120):
+            attempts = int(self.p.climb_attempts)
+            self._narrow_retries.setdefault(edge.id, 0)
+            self._narrow_retry_limits[edge.id] = (len(runs) + 1) * attempts
+            for stage, run_ms in enumerate(runs):
+                base = stage * attempts
+                offset = max(0, self._narrow_retries[edge.id] - base)
+                if offset >= attempts:
+                    continue
                 landed, reason = self._climb_up_diagonal(edge, rope, short_starts, run_ms,
-                                                        cross_bounds=cross_bounds)
+                                                        cross_bounds=cross_bounds,
+                                                        attempt_start=offset, retry_base=base)
                 if landed != edge.source or reason != "多次斜跳仍未抓住绳梯":
                     return landed, reason
+            offset = max(0, self._narrow_retries[edge.id] - len(runs) * attempts)
+            return self._climb_up_vertical(edge, rope, attempt_start=offset,
+                                           retry_base=len(runs) * attempts)
         return self._climb_up_vertical(edge, rope)
 
     def _climb_up_diagonal(self, edge: Edge, rope, starts: dict, run_ms: float,
-                           cross_bounds: tuple[float, float] | None = None):
+                           cross_bounds: tuple[float, float] | None = None,
+                           attempt_start: int = 0, retry_base: int | None = None):
         """每档 climb_attempts 次；重试前重新站到安全起点并确认仍在源平台。"""
         sides = list(starts)
         if not sides:
             return edge.source, "没有可用的斜跳起点"
-        for attempt in range(int(self.p.climb_attempts)):
+        for attempt in range(attempt_start, int(self.p.climb_attempts)):
             if self.cancel.is_set():
                 raise MotionAborted("急停")
             pose = self._pose()
             if pose.platform_id != edge.source or pose.rope_id is not None:
                 return pose.platform_id, "抓绳重试时未停留在源平台"
+            if retry_base is not None:
+                self._narrow_retries[edge.id] = retry_base + attempt + 1
             side = sides[attempt % len(sides)]
             start = starts[side]
             if not self.walk_to_x(start, tolerance=12, bounds=self._src_bounds(edge)):
@@ -442,9 +479,12 @@ class MotionController:
                 sign = -side
                 lead = self.walk_speed * self.p.release_lead_ms / 1000
                 while self.clock() - t0 < self.p.rope_cross_ms / 1000:
-                    predicted_x = self._pose().x + sign * lead
-                    if predicted_x <= cross_bounds[0] or predicted_x >= cross_bounds[1]:
-                        break
+                    pose = self._pose()
+                    predicted_x = pose.x + sign * lead
+                    if (predicted_x <= cross_bounds[0] or predicted_x >= cross_bounds[1]
+                            or pose.rope_id == rope.id):
+                        self._release(key)
+                    # 松方向只结束横移；仍按住↑等待完整抓绳窗口，不能立即判失败并松↑。
                     self._tick()
             self._release(key)
             if self._on_rope_steady(rope, 0.3):
@@ -455,11 +495,14 @@ class MotionController:
                 return landed, "抓绳失败并落到其他平台"
         return edge.source, "多次斜跳仍未抓住绳梯"
 
-    def _climb_up_vertical(self, edge: Edge, rope):
+    def _climb_up_vertical(self, edge: Edge, rope, attempt_start: int = 0,
+                           retry_base: int | None = None):
         """短间隔斜跳耗尽或没有安全起点后，重新对准绳下方再垂直起跳。"""
-        for attempt in range(int(self.p.climb_attempts)):
+        for attempt in range(attempt_start, int(self.p.climb_attempts)):
             if self.cancel.is_set():
                 raise MotionAborted("急停")
+            if retry_base is not None:
+                self._narrow_retries[edge.id] = retry_base + attempt + 1
             # 每次失败后都重新对准，避免碰撞或落地漂移累积到下一次尝试。
             if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance,
                                   bounds=self._src_bounds(edge)):

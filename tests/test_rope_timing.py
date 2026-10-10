@@ -6,7 +6,8 @@ from dataclasses import replace
 import pytest
 
 from src.input.input_driver import InputDriver
-from src.motion.controller import MotionController
+from src.motion.controller import MotionAborted, MotionController
+from src.motion.navigator import Navigator
 from src.topology.model import Edge, Foothold, LadderRope, Platform, TopologyGraph
 from tests.test_motion import KEYS, MP, World
 
@@ -51,10 +52,10 @@ def rope_case(monkeypatch, bounds=(0, 116), rope_x=52, success_at=None):
 
 
 @pytest.mark.parametrize("success_at,expected", [
-    (1, [.2]),
-    (4, [.2]*3 + [.15]),
-    (7, [.2]*3 + [.15]*3 + [.12]),
-    (9, [.2]*3 + [.15]*3 + [.12]*3),
+    (1, [.125]),
+    (4, [.125]*3 + [.1]),
+    (5, [.125]*3 + [.1]*2),
+    (6, [.125]*3 + [.1]*3),
 ])
 def test_narrow_stage_order_and_stop_on_success(monkeypatch, success_at, expected):
     world, motion, edge, jumps, walks, _ = rope_case(monkeypatch, success_at=success_at)
@@ -73,16 +74,16 @@ def test_narrow_exhaustion_then_three_vertical_attempts(monkeypatch):
     result = motion.execute(edge)
     assert not result.ok and result.landed == edge.source
     assert result.reason == "多次垂直跳跃仍未抓住绳梯"
-    assert [j["interval"] for j in jumps[:9]] == pytest.approx([.2]*3+[.15]*3+[.12]*3)
-    assert [j["direction"] for j in jumps[9:]] == [None]*3
-    assert len(jumps) == 12 and walks[-3:] == [52]*3
+    assert [j["interval"] for j in jumps[:6]] == pytest.approx([.125]*3+[.1]*3)
+    assert [j["direction"] for j in jumps[6:]] == [None]*3
+    assert len(jumps) == 9 and walks[-3:] == [52]*3
     assert not world.keys and not motion.driver.active
 
 
 def test_vertical_fallback_success_stops_retries(monkeypatch):
-    world, motion, edge, jumps, walks, _ = rope_case(monkeypatch, success_at=10)
+    world, motion, edge, jumps, walks, _ = rope_case(monkeypatch, success_at=7)
     assert motion.execute(edge).ok
-    assert len(jumps) == 10 and jumps[-1]["direction"] is None
+    assert len(jumps) == 7 and jumps[-1]["direction"] is None
     assert walks[-1] == 52
     assert not world.keys
 
@@ -105,6 +106,42 @@ def test_regular_exhaustion_does_not_enable_narrow_policy(monkeypatch):
     assert not motion.execute(edge).ok
     assert [j["interval"] for j in jumps] == pytest.approx([.25]*3)
     assert not world.keys
+
+
+@pytest.mark.parametrize('distance,expected', [(49, .125), (50, .15), (69, .15), (70, .25)])
+def test_distance_band_boundaries(monkeypatch, distance, expected):
+    bounds = (0, 2*distance+40)
+    rope_x = distance+20
+    world, motion, edge, jumps, _, _ = rope_case(monkeypatch, bounds, rope_x, success_at=1)
+    assert motion.execute(edge).ok
+    assert jumps[0]['interval'] == pytest.approx(expected)
+    assert not world.keys
+
+
+def test_short_band_has_three_150ms_attempts_then_vertical(monkeypatch):
+    world, motion, edge, jumps, walks, _ = rope_case(monkeypatch, (0,160), 80)
+    result = motion.execute(edge)
+    assert not result.ok
+    assert [j['interval'] for j in jumps[:3]] == pytest.approx([.15]*3)
+    assert [j['direction'] for j in jumps[3:]] == [None]*3
+    assert len(jumps) == 6 and walks[-3:] == [80]*3
+    assert not world.keys
+
+
+def test_short_band_uses_available_50px_side(monkeypatch):
+    world, motion, edge, jumps, walks, _ = rope_case(monkeypatch, (0,130), 52, success_at=1)
+    assert motion.execute(edge).ok
+    assert walks == [110]  # 左侧仅32px、右侧58px，选右侧150ms。
+    assert jumps[0]['interval'] == pytest.approx(.15)
+    assert not world.keys
+
+
+def test_timing_thresholds_load_from_config():
+    from src.common.config import load_config
+    from src.motion.controller import MotionParams
+    params = MotionParams.from_cfg(load_config()['motion'])
+    assert (params.rope_extreme_distance, params.rope_extreme_run_ms,
+            params.rope_extreme_retry_run_ms, params.rope_short_run_ms) == (50,125,100,150)
 
 
 def test_no_safe_diagonal_start_goes_directly_vertical(monkeypatch):
@@ -139,7 +176,7 @@ def test_cancel_during_run_does_not_press_jump(monkeypatch):
     world, motion, edge, jumps, walks, cancel = rope_case(monkeypatch)
     def sleep(dt):
         world.t += dt
-        if dt == .2:
+        if dt == .125:
             cancel.set()
     motion.sleep = sleep
     result = motion.execute(edge)
@@ -193,5 +230,103 @@ def test_failed_narrow_jumps_land_near_rope_despite_position_bias():
                               clock=lambda: world.t, sleep=world.sleep)
     result = motion.execute(edge)
     assert not result.ok and result.landed == 1
-    assert len(jumps) == 12
+    assert len(jumps) == 9
     assert world.platform.id == 1 and not world.keys and not driver.active
+
+
+def test_releasing_horizontal_keeps_full_up_window(monkeypatch):
+    """提前松横向键后，迟到的真实抓绳仍有完整500ms等待窗口。"""
+    world, motion, edge, jumps, _, _ = rope_case(monkeypatch)
+    released = []
+    motion.driver.add_listener(lambda key, down, ts:
+                               released.append(world.t) if key == 'left' and not down else None)
+    jump_times = []
+    motion.driver.add_listener(lambda key, down, ts:
+                               jump_times.append(world.t) if key == 'jump' and down else None)
+    def delayed_grip(*args):
+        return 'up' in motion.driver.active and world.t-jump_times[-1] >= .58
+    monkeypatch.setattr(motion, '_on_rope_steady', delayed_grip)
+    assert motion.execute(edge).ok
+    assert len(jumps) == 1
+    assert released[-1]-jump_times[0] < .58
+    assert not world.keys
+
+
+def falling_navigation_case(monkeypatch, success_at=None):
+    world, motion, edge, jumps, walks, cancel = rope_case(monkeypatch, success_at=success_at)
+    lower = motion.graph.platforms[edge.source]
+    below = Platform(3, [Foothold(3, 0, 0, -100, 600, 200, 600, 0, 0)])
+    recovery = Edge(2, 3, 1, 'jump', 'left', (0, 116), (0, 116), 1)
+    motion.graph.platforms[3] = below
+    motion.graph.edges.append(recovery)
+    def fall():
+        world.platform = below
+        return below.id
+    def recover(*args):
+        world.platform = lower
+        world.x = 52
+        return lower.id, ''
+    monkeypatch.setattr(motion, 'wait_landing', fall)
+    monkeypatch.setattr(motion, '_jump', recover)
+    return world, motion, edge, jumps, walks, cancel
+
+
+@pytest.mark.parametrize('success_at', [4, 6, 7, None])
+def test_navigation_resumes_narrow_stages_after_falls(monkeypatch, success_at):
+    """每次失败都落到下层，恢复后仍能走完125→100→垂直，最多9次。"""
+    world, motion, edge, jumps, walks, _ = falling_navigation_case(monkeypatch, success_at)
+    result = Navigator(motion).navigate(edge.target)
+    assert result.ok == (success_at is not None)
+    count = success_at or 9
+    assert len(jumps) == count
+    assert [j['interval'] for j in jumps[:6]] == pytest.approx(([.125]*3+[.1]*3)[:min(count,6)])
+    assert all(j['direction'] is None for j in jumps[6:])
+    assert len(result.steps) == 2*count-1
+    if success_at is None:
+        assert result.reason == '极窄平台抓绳重试已耗尽'
+    assert motion.narrow_retries_remaining(edge) is None
+    assert not world.keys and not motion.driver.active
+
+
+def test_narrow_recovery_failures_keep_original_limit(monkeypatch):
+    world, motion, edge, jumps, _, _ = falling_navigation_case(monkeypatch)
+    monkeypatch.setattr(motion, '_jump', lambda e: (3, '恢复失败'))
+    result = Navigator(motion).navigate(edge.target)
+    assert not result.ok and result.reason == '连续失败 4 次'
+    assert len(jumps) == 1 and len(result.steps) == 5
+    assert motion.narrow_retries_remaining(edge) is None
+    assert not world.keys
+
+
+def test_new_navigation_restarts_at_125ms(monkeypatch):
+    world, motion, edge, jumps, _, _ = falling_navigation_case(monkeypatch)
+    navigator = Navigator(motion, max_steps=1)
+    assert not navigator.navigate(edge.target).ok
+    world.platform = motion.graph.platforms[edge.source]
+    world.x = 52
+    assert not navigator.navigate(edge.target).ok
+    assert [j['interval'] for j in jumps] == pytest.approx([.125,.125])
+    assert motion.narrow_retries_remaining(edge) is None
+    assert not world.keys
+
+
+def test_narrow_retries_keep_navigation_step_limit(monkeypatch):
+    world, motion, edge, jumps, _, _ = falling_navigation_case(monkeypatch)
+    result = Navigator(motion, max_steps=5).navigate(edge.target)
+    assert not result.ok and result.reason == '超过最大步数'
+    assert len(result.steps) == 5 and len(jumps) == 3
+    assert motion.narrow_retries_remaining(edge) is None
+    assert not world.keys
+
+
+def test_cancelled_navigation_clears_narrow_progress(monkeypatch):
+    world, motion, edge, jumps, _, cancel = falling_navigation_case(monkeypatch)
+    def cancel_recovery(*args):
+        cancel.set()
+        raise MotionAborted('急停')
+    monkeypatch.setattr(motion, '_jump', cancel_recovery)
+    result = Navigator(motion).navigate(edge.target)
+    assert not result.ok and result.reason == '急停'
+    assert len(jumps) == 1
+    assert motion.narrow_retries_remaining(edge) is None
+    assert not world.keys and not motion.driver.active
