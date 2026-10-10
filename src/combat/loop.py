@@ -11,7 +11,8 @@ import time
 from src.bridge.actions import ExecutorBusy
 from src.motion.controller import MotionAborted
 from src.combat.cast import CastController
-from src.combat.approach import cast_reposition_x
+from src.combat.approach import cast_reposition_x, rope_safe_positions
+from src.combat.models import CombatAction
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.health import HealthReader
 from src.combat.grounding import GroundMonitor
@@ -131,6 +132,7 @@ class CombatLoop(threading.Thread):
                 self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
                 self._session_ended = None
                 self._last_perception_ts = None
+                self._recovery_attempted = False
                 self._kills = set()
                 self._last_signature = None
                 self.events.clear()
@@ -200,6 +202,7 @@ class CombatLoop(threading.Thread):
             raise RuntimeError('动作线程尚未回收')
         self._owner, self._result, self._cancel_reason = owner, None, ''
         self._action_kind = action.kind
+        self._action_platform = action.platform_id
         self._action_started, self._action_timeout = now, action.timeout_s
         self._action_cancel.clear()
 
@@ -249,8 +252,8 @@ class CombatLoop(threading.Thread):
         self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
         if owner == 'combat':
             self.fsm.complete_action(result, now)
-        elif owner == 'scan':
-            # 扫描不代表跨平台到达，不计巡逻失败，不刷新清完计时。
+        elif owner in ('scan', 'recovery'):
+            # 扫描/遮挡横移不代表跨平台到达，不计巡逻失败或刷新清完计时。
             pass
         elif reason == 'priority_attack':
             self.patrol.in_flight = None
@@ -260,6 +263,43 @@ class CombatLoop(threading.Thread):
             self.patrol.complete_action(result, now)
         if result.get('ok'):
             self._progress = now
+
+    def _recover_player(self, perception, now):
+        player = perception.get('player') or {}
+        if (self.worker is not None or self._recovery_attempted or not self._get_pose
+                or now-self._last_valid < self.cfg['combat']['perception_recovery_after_s']
+                or player.get('found') is not False):
+            return
+        pose = self._get_pose()
+        if not self.ground.update(pose, now):
+            return
+        platform = self.core.motion.graph.platforms.get(pose.platform_id)
+        if platform is None:
+            return
+        margin = self.cfg['motion']['edge_margin']
+        lo, hi = platform.x_min+margin, platform.x_max-margin
+        if not lo <= pose.x <= hi:
+            return
+        step = self.cfg['combat']['perception_recovery_px']
+        target = max(lo, pose.x-step) if pose.x-lo > hi-pose.x else min(hi, pose.x+step)
+        targets = rope_safe_positions([target], platform, self.core.motion.graph, self.cfg)
+        tops = [r.x for r in self.core.motion.graph.ropes
+                if platform.surface_y_at(r.x) is not None
+                and abs(platform.surface_y_at(r.x)-r.y1) <= self.cfg['combat']['platform_tolerance_px']]
+        targets = [x for x in targets if lo <= x <= hi and abs(x-pose.x) <= step
+                   and all(abs(x-r) >= self.cfg['motion']['rope_clear_px'] for r in tops)]
+        if not targets:
+            return
+        target = min(targets, key=lambda x: abs(x-target))
+        if abs(target-pose.x) <= self.cfg['motion']['walk_tolerance']:
+            return
+        remaining = self.cfg['combat']['perception_timeout_s']-(now-self._last_valid)-self.period
+        if remaining <= 0:
+            return
+        self._recovery_attempted = True
+        self._record({'timestamp': now, 'kind': 'player_occlusion_recovery',
+                      'platform_id': pose.platform_id, 'x': target})
+        self._submit(CombatAction('walk', pose.platform_id, target, timeout_s=remaining), 'recovery', now)
 
     def tick(self, now=None):
         now = time.perf_counter() if now is None else now
@@ -280,6 +320,7 @@ class CombatLoop(threading.Thread):
                          and finite_position((perception['pose'].get('x'), perception['pose'].get('feet_y'))))
                 if valid and (self._last_perception_ts is None or timestamp > self._last_perception_ts):
                     self._last_valid, self._last_perception_ts = now, timestamp
+                    self._recovery_attempted = False
                 if now-self._last_valid >= self.cfg['combat']['perception_timeout_s']:
                     self.stop_session('perception_timeout'); return
                 self.hp = self.hp_reader() if valid else None
@@ -296,8 +337,14 @@ class CombatLoop(threading.Thread):
                     # 不启动新动作；5 秒保护、M3 定位超时、失焦/急停仍然有效。
                     if self.worker and self._action_kind == 'cast':
                         self._cancel_action('perception_unavailable')
+                    if self.worker and self._owner == 'recovery':
+                        pose = self._get_pose()
+                        if (pose is None or not pose.ok or pose.platform_id != self._action_platform
+                                or pose.rope_id is not None or not 0 <= now-pose.t <= self.cfg['motion']['pose_timeout']):
+                            self._cancel_action('recovery_pose_changed')
                     if self.worker and now-self._action_started >= self._action_timeout:
                         self._cancel_action('action_timeout')
+                    self._recover_player(perception, now)
                     return
                 if self._get_pose:
                     perception = dict(perception, pose=dict(perception['pose'], grounded=self._grounded()))
@@ -309,7 +356,10 @@ class CombatLoop(threading.Thread):
                 inside = can_attack(perception) and any(m.get('in_range') for m in live_mobs(perception))
                 repositioning = (self._owner == 'combat' and self.worker and self._action_kind == 'walk'
                                  and self.fsm.state == CombatState.ATTACK)
-                if (self.worker and (self._owner == 'patrol' or repositioning) and inside and self.caster.ready(now)
+                if (self.worker and self._owner == 'recovery'
+                        and perception['pose'].get('platform') != self._action_platform):
+                    self._cancel_action('recovery_pose_changed')
+                if (self.worker and (self._owner in ('patrol', 'recovery') or repositioning) and inside and self.caster.ready(now)
                         and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None):
                     # 避绳横移一旦离开遮挡区即可施法，不必等 M3 最终停稳等待。
                     self._cancel_action('priority_attack')
