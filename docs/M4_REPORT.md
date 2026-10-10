@@ -172,6 +172,8 @@ Bootstrap名牌中心(779.5,475.5)、脚底初值(775,461)，偏移(-4.5,-14.5)�
 
 ## A7 第三轮：原地连续施法、被动采样（2026-10-10）
 
+本节至“继续补采”之前为22fd05f时点的历史四组结果；当前完整514段总结见后续小节及 `docs/M4_A7_DATA_SUMMARY.md`。
+
 **本轮未达到 A7 验收线，`calibrated=false`。** 335 个原始目标样本中只有 46 个进入拟合，来自 19 次有新受击证据的按键录像、5 个有效站位；测试集一致率 84.62%。四边覆盖和独立人工标注质量也未达。拟合只是诊断结果，不修改技能 `range`、`origin_offset` 或 `needs_facing`。main 保持 `39556ba40a20031bc99ab398cef918c5ed1ba227`。
 
 ### 方法与可复现规则
@@ -236,9 +238,25 @@ Bootstrap名牌中心(779.5,475.5)、脚底初值(775,461)，偏移(-4.5,-14.5)�
 
 采样帧率审计、δ曲线、对称结果和回归证据已提供，但样本量、施法数、四边覆盖、测试一致率和人工质量五项未通过。所有δ共有样本会偏向存活/可跟踪目标，即使消除了不同δ之间的样本选择差异，仍存在整体存活偏差；sprite框也不必等于内部碰撞框。单段无受击可能是未实际施法或没有框内目标，本轮均保守排除，导致负例分布有条件选择偏差。不能把少量数据的高训练分数用于更新正式范围。
 
-数据根目录：`.runtime/datasets/m4/skill-sweep`；最终证据：`.runtime/m4-work/a7-final/{samples,casts,summary,review,regression}.json`、`pytest.txt`、`review/*.png`及检测缓存；A5复跑 `a7-a5-regression.json`。额外保全采样前45组旧实验（约2.113GB）到 `.runtime/evidence-preserved/pre-a7-experiments`，不删除早期失败证据。大数据保持本地ignored，小型摘要进入 `M4_VALIDATION.json/thunderbolt/round3`。
+### A7 第三轮继续补采（本轮数据总结已完成）
 
-复现（当前虚拟环境Python）：
+用户要求继续采样后，保留上述 `22fd05f` 时点的失败结果与原始盲审，不将一批有限实验结束视为任务结束。续采采用8秒间隔，并尝试 P50、P47、P42、P38、P39、P22；导航到 P12 的尝试因途中起跳失败未录到数据。地图出生点计数显示 P19 为0、P39为10、P50为14、P22为4、P12为5，但出生点不保证所选固定位置始终有怪。
+
+用户随后要求先总结现有数据、后续再修改代码验收。已停止实机采样并完成 `.runtime/m4-work/a7-continue-progress` 全部514段的质量核对和464段合格录像逐帧检测。共468个按键轮次、552个原始目标，有效96（命中47、未命中49），排除456（82.61%），58次模板确认施法中48次贡献样本，9个有效主动站位；另26例无法归属所选站位但同帧几何有效，不制造新站位。续采新增50样本/29贡献施法，仍差204样本及52贡献施法。206段合格录像没有检出目标。完整分批产出及可复核方法见 `docs/M4_A7_DATA_SUMMARY.md`。
+
+续采暴露两个采集问题：原地一击清怪后目标密度迅速下降；碰撞推离、落台会破坏所选固定站位。采集器增加 `--interval-s`、`--hold-anchor`，仅在施法间返回原选站位，使用已有导航接口，停稳后再录制；返回最多尝试3次，每次保存导航结果和恢复后的Pose，任一失焦或导航失败立即停止。持续无法回到同平台且距原点小于64px时停止。未修改 motion/topology，也没有追逐怪物或按判定边界走位。P39原续录11轮、再续43轮，P50固定站位57轮，P22为16轮；中断的manifest仍为complete=false，原始失败证据另存 failed-recordings。
+
+站位计数修正为先记录每组主动所选位置，再将漂移超过64px的录制站位记为null；碰撞漂移不能制造额外主动站位。新分析输出与原抽查摘要分开，避免旧名单/证据hash被替换。不同施法间隔可合并分析，但所有感知、标签、排除、拟合及验收门限必须相同，64px旧配置缺省与显式值等价。
+
+采集器额外保存完整 before/after PNG，供独立核对MP。诊断脚本 `.runtime/m4-work/a7_mp_audit.py` 使用原保存HUD的十个数字精确像素模板读取MP，只输出消耗证据，不改变冻结的自动标签或施法计数。221段续采中134对可读、63对有0<消耗≤40的单次施法相符证据，其中61段帧率合格、56段未通过当前新受击施法确认；30个样本仅因cast_not_confirmed被排除。施法后恢复/自动补魔会掩盖消耗，不能把MP未下降断言为未施法。后续需修订独立施法确认及评估所有δ齐全导致的早死样本损耗；新规则单独预注册和报告，旧规则结果不得覆盖。
+
+训练33施法69样本、测试15施法27样本，六个δ训练一致率依次89.86%、89.86%、89.86%、88.41%、88.41%、88.41%；仅按训练选δ=0ms，四边−170/172/−70/66，测试27/27=100%。左右差2px但强制对称使训练分数下降，保留独立四边，未验证needs_facing。四边±20px命中/未命中依次4/1、2/0、3/1、1/1，全部不足各≥3。新质量候选107例，40例20/20盲审已冻结但尚未独立人类判读；旧39例不能当作新集合分数。测试一致率通过不代表A7通过。
+
+完整分析带 `--finalize --verify` 复跑成功，全量pytest为199通过（10.88秒；另一次11.05秒）；A5检测源码、感知配置与正式技能范围未修改，main仍为39556ba，calibrated仍false。样本量、施法数、四边覆盖和人工质量四项未通过。采集状态collection_complete=false保留，analysis_finalized=true仅表示按用户要求冻结已停止数据。后续代码修改建议与完整复现命令见 `docs/M4_A7_DATA_SUMMARY.md`。
+
+数据根目录：`.runtime/datasets/m4/skill-sweep`；当前完整证据：`.runtime/m4-work/a7-continue-progress/{samples,casts,summary,dataset-counts,review,regression}.json`、`pytest.txt`、`review/*.png`及检测缓存。历史四组结果仍存 `.runtime/m4-work/a7-final`，其分析代码为22fd05f，当前站位归属修正后会改变旧review证据hash，因此不要用当前代码覆盖历史输出。A5原复跑 `a7-a5-regression.json` 的检测源码与配置仍相同。额外保全采样前45组旧实验（约2.113GB）到 `.runtime/evidence-preserved/pre-a7-experiments`，不删除早期失败证据。大数据保持本地ignored，小型摘要进入 `M4_VALIDATION.json/thunderbolt/round3_continuation`。
+
+历史四组复现（需使用22fd05f的分析代码；当前完整集合命令见新数据总结）：
 
 ```powershell
 .venv/Scripts/python.exe scripts/analyze_skill_sweep.py --dataset .runtime/datasets/m4/skill-sweep/a7-round3 .runtime/datasets/m4/skill-sweep/a7-round3-p42 .runtime/datasets/m4/skill-sweep/a7-round3-dense .runtime/datasets/m4/skill-sweep/a7-round3-tail --out .runtime/m4-work/a7-final --finalize --verify

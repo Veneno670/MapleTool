@@ -7,6 +7,7 @@ python scripts/analyze_skill_sweep.py --dataset .runtime/datasets/m4/skill-sweep
 from __future__ import annotations
 
 import argparse
+import copy
 from collections import Counter
 import hashlib
 import json
@@ -339,6 +340,19 @@ def physical_station(entry, stations, separation):
     return f'physical-{len(stations)-1:02d}'
 
 
+def selected_station(entry, key, anchors, stations, separation):
+    """Contact knockback may move a stationary player; it cannot manufacture new selected stands."""
+    pose = entry.get('pose_before') or {}
+    if not pose.get('ok') or pose.get('platform') is None:
+        return None, None
+    point = (float(pose['x']), float(pose['feet_y']))
+    if key not in anchors:
+        anchors[key] = (point, physical_station(entry, stations, separation))
+    anchor, station = anchors[key]
+    displacement = math.dist(point, anchor)
+    return (station if displacement < separation else None), displacement
+
+
 def verify_regression(cfg, out):
     """实际运行全量pytest，并与A5已通过提交的感知配置逐项比对。"""
     import yaml
@@ -357,6 +371,14 @@ def verify_regression(cfg, out):
     return result.returncode == 0 and count is not None and evidence['a5_config_unchanged']
 
 
+def analysis_config(cfg):
+    """Only acquisition waiting time may differ; every analysis threshold remains frozen."""
+    normalized = copy.deepcopy(cfg)
+    normalized['skill_sweep'].pop('interval_s', None)
+    normalized['skill_sweep'].setdefault('station_separation_px', 64)
+    return normalized
+
+
 def analyze(datasets, out, redetect=False, review_path=None, verify=False, finalize=False):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -367,7 +389,7 @@ def analyze(datasets, out, redetect=False, review_path=None, verify=False, final
     cfg = manifests[0][1]['config']
     sweep = cfg['skill_sweep']
     for _, manifest in manifests:
-        if manifest['config'] != cfg:
+        if analysis_config(manifest['config']) != analysis_config(cfg):
             raise ValueError('不同预注册配置的数据不能拼接；请分开报告')
     cv2.setNumThreads(cfg['perception']['opencv_threads'])
     map_doc = json.loads((ROOT/'data/maps'/cfg['bot']['map_id']/'map.json').read_text(encoding='utf-8'))
@@ -394,11 +416,11 @@ def analyze(datasets, out, redetect=False, review_path=None, verify=False, final
             quality = recording_quality(meta, sweep['min_saved_fps'])
             events = [e for e in meta['key_events'] if e['key'] == 'attack' and e['down']]
             station_key = (dataset.name, entry['station_id'])
-            if station_map.get(station_key) is None:
-                station_map[station_key] = physical_station(entry, stations, sweep.get('station_separation_px', 64))
-            station = station_map[station_key]
+            station, displacement = selected_station(entry, station_key, station_map, stations,
+                                                       sweep.get('station_separation_px', 64))
             if not quality['accepted'] or len(events) != 1 or (meta.get('result') or {}).get('error'):
                 audits.append({'cast_id': cast_id, 'station_id': station, 'quality': quality,
+                               'station_displacement_px': displacement,
                                'reasons': ['bad_recording_or_key_events']})
                 continue
             digest = hashlib.sha256(json.dumps({'meta': meta, 'cfg': cfg['perception'],
@@ -414,7 +436,8 @@ def analyze(datasets, out, redetect=False, review_path=None, verify=False, final
                 frames = detect_cast(directory, meta, cfg, detector)
                 write_json(cache_path, {'fingerprint': fingerprint, 'frames': frames})
             labelled, audit = annotate_cast(cast_id, station, frames, events[0]['t'], sweep, cfg['skills']['thunderbolt']['mob_count'])
-            audit.update({'quality': quality, 'directory': str(directory.resolve()), 'platform': entry['platform']})
+            audit.update({'quality': quality, 'directory': str(directory.resolve()), 'platform': entry['platform'],
+                          'station_displacement_px': displacement})
             samples.extend(labelled)
             audits.append(audit)
             locations[cast_id] = directory, meta
@@ -426,6 +449,8 @@ def analyze(datasets, out, redetect=False, review_path=None, verify=False, final
     metrics['recorded_casts'] = len(audits)
     metrics['empty_casts'] = sum(a.get('targets') == 0 for a in audits)
     metrics['raw_config_sha256'] = manifests[0][1]['default_config_sha256']
+    metrics['acquisition_intervals_s'] = {d.name: m['config']['skill_sweep']['interval_s']
+                                         for d, m in manifests}
     metrics['assets_sha256'] = assets
     metrics['station_positions'] = stations
     metrics['collection_complete'] = all(m['complete'] for _, m in manifests)

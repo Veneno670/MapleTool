@@ -5,11 +5,11 @@
   "base_commit": "39556ba40a20031bc99ab398cef918c5ed1ba227",
   "acceptance_complete": false,
   "tests": {
-    "passed": 192,
+    "passed": 199,
     "baseline_tests": 172,
-    "new_tests": 20,
-    "elapsed_s": 10.72,
-    "baseline_scope": "A7 round3 plan 834b8a6; earlier fix baseline retained"
+    "new_tests": 27,
+    "elapsed_s": 10.88,
+    "baseline_scope": "A7 complete data summary; 199-test verification in a7-continue-progress/pytest.txt"
   },
   "player": {
     "new_frames": 1120,
@@ -1256,7 +1256,531 @@
       "dataset_root": ".runtime/datasets/m4/skill-sweep",
       "analysis_root": ".runtime/m4-work/a7-final",
       "manifest_config_note": "station_separation_px absent in frozen collection config uses original 64px default; now explicit in default.yaml",
-      "manual_accuracy_status": "not_measured_to_required_40_independent_human_samples"
+      "manual_accuracy_status": "not_measured_to_required_40_independent_human_samples",
+      "historical_analysis_commit": "22fd05f",
+      "historical_reproduction_note": "Old stand provenance differs from current corrected selected-station provenance. Preserve old output and review; reproduce old snapshot using 22fd05f or use new continuation output for current code."
+    },
+    "round3_continuation": {
+      "total_samples": 552,
+      "valid_samples": 96,
+      "excluded_samples": 456,
+      "exclusion_ratio": 0.8260869565217391,
+      "valid_casts": 48,
+      "confirmed_casts": 58,
+      "casts_with_valid_samples": 48,
+      "stations": 9,
+      "valid_recordings": 402,
+      "train_cast_ids": [
+        "a7-continue-anchor-p22/s00-c003-r0",
+        "a7-continue-anchor-p22/s00-c007-r0",
+        "a7-continue-anchor-p50/s00-c001-r0",
+        "a7-continue-anchor-p50/s00-c002-r0",
+        "a7-continue-anchor-p50/s00-c005-r0",
+        "a7-continue-anchor-p50/s00-c013-r0",
+        "a7-continue-anchor-p50/s00-c016-r0",
+        "a7-continue-anchor-p50/s00-c034-r0",
+        "a7-continue-anchor-p50/s00-c035-r0",
+        "a7-continue-anchor-p50/s00-c043-r0",
+        "a7-continue-ground/s00-c000-r0",
+        "a7-continue-ground/s00-c003-r0",
+        "a7-continue-ground/s00-c005-r0",
+        "a7-continue-ground/s00-c009-r0",
+        "a7-continue-ground/s00-c014-r0",
+        "a7-continue-ground/s00-c020-r0",
+        "a7-continue-ground/s00-c026-r0",
+        "a7-continue-p42/s00-c000-r0",
+        "a7-continue-p42/s00-c002-r0",
+        "a7-continue-p42/s00-c006-r0",
+        "a7-continue-p42/s00-c008-r0",
+        "a7-round3-dense/s00-c004-r0",
+        "a7-round3-dense/s00-c014-r2",
+        "a7-round3-dense/s00-c025-r0",
+        "a7-round3-dense/s00-c029-r0",
+        "a7-round3-dense/s02-c005-r0",
+        "a7-round3-p42/s00-c000-r0",
+        "a7-round3-p42/s00-c009-r0",
+        "a7-round3-p42/s00-c012-r0",
+        "a7-round3-p42/s00-c021-r0",
+        "a7-round3-p42/s00-c034-r0",
+        "a7-round3-tail/s00-c005-r1",
+        "a7-round3/s01-c014-r0"
+      ],
+      "test_cast_ids": [
+        "a7-continue-anchor-p39-rest/s00-c009-r0",
+        "a7-continue-anchor-p39-rest/s00-c011-r0",
+        "a7-continue-anchor-p50/s00-c038-r0",
+        "a7-continue-anchor-p50/s00-c042-r0",
+        "a7-continue-anchor-p50/s00-c047-r0",
+        "a7-continue-ground/s00-c006-r0",
+        "a7-continue-ground/s00-c008-r0",
+        "a7-continue-pilot/s00-c002-r0",
+        "a7-round3-dense/s00-c032-r1",
+        "a7-round3-dense/s01-c020-r0",
+        "a7-round3-dense/s02-c003-r0",
+        "a7-round3-p42/s00-c003-r0",
+        "a7-round3-p42/s00-c011-r0",
+        "a7-round3/s01-c011-r0",
+        "a7-round3/s01-c016-r0"
+      ],
+      "delta_curve": [
+        {
+          "delta_ms": 0,
+          "train_samples": 69,
+          "test_samples": 27,
+          "train_agreement": 0.8985507246376812,
+          "box": [
+            -170.0,
+            172.0,
+            -70.0,
+            66.0
+          ],
+          "test_agreement": 1.0
+        },
+        {
+          "delta_ms": 100,
+          "train_samples": 69,
+          "test_samples": 27,
+          "train_agreement": 0.8985507246376812,
+          "box": [
+            -168.0,
+            170.0,
+            -70.0,
+            66.0
+          ],
+          "test_agreement": 1.0
+        },
+        {
+          "delta_ms": 200,
+          "train_samples": 69,
+          "test_samples": 27,
+          "train_agreement": 0.8985507246376812,
+          "box": [
+            -164.0,
+            170.0,
+            -70.0,
+            70.0
+          ],
+          "test_agreement": 1.0
+        },
+        {
+          "delta_ms": 300,
+          "train_samples": 69,
+          "test_samples": 27,
+          "train_agreement": 0.8840579710144928,
+          "box": [
+            -170.0,
+            170.0,
+            -70.0,
+            70.0
+          ],
+          "test_agreement": 0.9629629629629629
+        },
+        {
+          "delta_ms": 400,
+          "train_samples": 69,
+          "test_samples": 27,
+          "train_agreement": 0.8840579710144928,
+          "box": [
+            -170.0,
+            170.0,
+            -70.0,
+            66.0
+          ],
+          "test_agreement": 0.9629629629629629
+        },
+        {
+          "delta_ms": 500,
+          "train_samples": 69,
+          "test_samples": 27,
+          "train_agreement": 0.8840579710144928,
+          "box": [
+            -180.0,
+            170.0,
+            -70.0,
+            66.0
+          ],
+          "test_agreement": 0.9629629629629629
+        }
+      ],
+      "delta_ms": 0,
+      "box": [
+        -170.0,
+        172.0,
+        -70.0,
+        66.0
+      ],
+      "independent_box": [
+        -170.0,
+        172.0,
+        -70.0,
+        66.0
+      ],
+      "symmetry_difference_px": 2.0,
+      "symmetric": false,
+      "needs_facing": null,
+      "train_agreement": 0.8985507246376812,
+      "test_agreement": 1.0,
+      "edge_coverage": {
+        "left": {
+          "hit": 4,
+          "miss": 1,
+          "inside": 4,
+          "outside": 1
+        },
+        "right": {
+          "hit": 2,
+          "miss": 0,
+          "inside": 2,
+          "outside": 0
+        },
+        "top": {
+          "hit": 3,
+          "miss": 1,
+          "inside": 3,
+          "outside": 1
+        },
+        "bottom": {
+          "hit": 1,
+          "miss": 1,
+          "inside": 1,
+          "outside": 1
+        }
+      },
+      "sampling_audited": true,
+      "regression_verified": true,
+      "exclusion_reasons": {
+        "player_not_stationary": 32,
+        "cast_not_confirmed": 415,
+        "pre_missing": 25,
+        "post_missing": 75,
+        "delta_position_missing": 147,
+        "pre_window_short": 57,
+        "post_window_short": 27,
+        "player_pre_missing": 7,
+        "preexisting_hit": 10,
+        "identity_ambiguous": 1
+      },
+      "cast_exclusion_reasons": {
+        "post_window_short": 20,
+        "player_not_stationary": 11,
+        "bad_recording_or_key_events": 50,
+        "player_pre_missing": 5,
+        "pre_window_short": 32
+      },
+      "recorded_casts": 514,
+      "empty_casts": 206,
+      "raw_config_sha256": "51802e320dd82922d27c9c862f7716844acd69214171fc273c15898b7c1fc4c6",
+      "acquisition_intervals_s": {
+        "a7-round3": 1.2,
+        "a7-round3-p42": 1.2,
+        "a7-round3-dense": 1.2,
+        "a7-round3-tail": 1.2,
+        "a7-continue-anchor-p12": 8.0,
+        "a7-continue-anchor-p22": 8.0,
+        "a7-continue-anchor-p38": 8.0,
+        "a7-continue-anchor-p39": 8.0,
+        "a7-continue-anchor-p39-rest": 8.0,
+        "a7-continue-anchor-p50": 8.0,
+        "a7-continue-ground": 8.0,
+        "a7-continue-p42": 8.0,
+        "a7-continue-p47": 8.0,
+        "a7-continue-pilot": 1.2
+      },
+      "assets_sha256": "26668f7fa9b86885e029be5dc06449e09307e8fd01498f8861e75d785811b520",
+      "station_positions": [
+        [
+          281.6,
+          876.0
+        ],
+        [
+          -649.2,
+          1343.2
+        ],
+        [
+          -568.5,
+          1386.0
+        ],
+        [
+          -859.1,
+          1330.0
+        ],
+        [
+          -1488.8,
+          1116.9
+        ],
+        [
+          -1488.8,
+          1296.0
+        ],
+        [
+          -1476.6,
+          1566.0
+        ],
+        [
+          -1852.8,
+          1029.0
+        ],
+        [
+          -1591.6,
+          1195.7
+        ],
+        [
+          -1740.5,
+          1296.0
+        ],
+        [
+          -745.5,
+          1386.0
+        ],
+        [
+          -1788.6,
+          1566.0
+        ],
+        [
+          -1568.0,
+          1504.6
+        ],
+        [
+          -1379.8,
+          1566.0
+        ]
+      ],
+      "collection_complete": false,
+      "analysis_finalized": true,
+      "detector_config_sha256": "1a0dc4cb25ae1fe14c32e16b87108c6ece581ad224913e88d020e1e980bdbdc9",
+      "label_review_pool": 107,
+      "manual": {
+        "selected": 40,
+        "reviewed": 0,
+        "correct": 0,
+        "balanced": true,
+        "accuracy": null
+      },
+      "acceptance": {
+        "passed": false,
+        "gates": {
+          "sample_count": false,
+          "casts_and_stations": false,
+          "edge_coverage": false,
+          "test_agreement": true,
+          "manual_quality": false,
+          "delta_curve": true,
+          "symmetry": true,
+          "sampling": true,
+          "regression": true
+        },
+        "failed": [
+          "sample_count",
+          "casts_and_stations",
+          "edge_coverage",
+          "manual_quality"
+        ]
+      },
+      "status": "collected_data_summary_complete_acceptance_failed",
+      "sampling_active": false,
+      "user_requested_stop_and_summary": true,
+      "historical_report_commit": "22fd05f",
+      "key_ordinals": 468,
+      "recordings_including_retries": 514,
+      "fps_accepted": 464,
+      "fps_excluded": 50,
+      "count_unit": "attack_key_attempts_not_verified_casts",
+      "new_effective_samples_since_old_four_datasets": 50,
+      "new_contributing_casts_since_old_four_datasets": 29,
+      "datasets": {
+        "a7-round3": {
+          "recordings": 120,
+          "fps_accepted": 106,
+          "raw_samples": 38,
+          "effective_samples": 3,
+          "hit": 3,
+          "miss": 0,
+          "confirmed_casts": 3,
+          "contributing_casts": 3,
+          "empty_casts": 81
+        },
+        "a7-round3-p42": {
+          "recordings": 41,
+          "fps_accepted": 36,
+          "raw_samples": 51,
+          "effective_samples": 15,
+          "hit": 7,
+          "miss": 8,
+          "confirmed_casts": 7,
+          "contributing_casts": 7,
+          "empty_casts": 8
+        },
+        "a7-round3-dense": {
+          "recordings": 112,
+          "fps_accepted": 93,
+          "raw_samples": 168,
+          "effective_samples": 23,
+          "hit": 5,
+          "miss": 18,
+          "confirmed_casts": 11,
+          "contributing_casts": 8,
+          "empty_casts": 33
+        },
+        "a7-round3-tail": {
+          "recordings": 20,
+          "fps_accepted": 13,
+          "raw_samples": 78,
+          "effective_samples": 5,
+          "hit": 1,
+          "miss": 4,
+          "confirmed_casts": 1,
+          "contributing_casts": 1,
+          "empty_casts": 0
+        },
+        "a7-continue-anchor-p22": {
+          "recordings": 16,
+          "fps_accepted": 16,
+          "raw_samples": 16,
+          "effective_samples": 2,
+          "hit": 2,
+          "miss": 0,
+          "confirmed_casts": 5,
+          "contributing_casts": 2,
+          "empty_casts": 3
+        },
+        "a7-continue-anchor-p38": {
+          "recordings": 2,
+          "fps_accepted": 2,
+          "raw_samples": 5,
+          "effective_samples": 0,
+          "hit": 0,
+          "miss": 0,
+          "confirmed_casts": 0,
+          "contributing_casts": 0,
+          "empty_casts": 0
+        },
+        "a7-continue-anchor-p39": {
+          "recordings": 15,
+          "fps_accepted": 11,
+          "raw_samples": 1,
+          "effective_samples": 0,
+          "hit": 0,
+          "miss": 0,
+          "confirmed_casts": 0,
+          "contributing_casts": 0,
+          "empty_casts": 10
+        },
+        "a7-continue-anchor-p39-rest": {
+          "recordings": 44,
+          "fps_accepted": 43,
+          "raw_samples": 24,
+          "effective_samples": 4,
+          "hit": 2,
+          "miss": 2,
+          "confirmed_casts": 3,
+          "contributing_casts": 2,
+          "empty_casts": 25
+        },
+        "a7-continue-anchor-p50": {
+          "recordings": 57,
+          "fps_accepted": 57,
+          "raw_samples": 70,
+          "effective_samples": 18,
+          "hit": 12,
+          "miss": 6,
+          "confirmed_casts": 12,
+          "contributing_casts": 11,
+          "empty_casts": 8
+        },
+        "a7-continue-ground": {
+          "recordings": 36,
+          "fps_accepted": 36,
+          "raw_samples": 36,
+          "effective_samples": 14,
+          "hit": 8,
+          "miss": 6,
+          "confirmed_casts": 9,
+          "contributing_casts": 9,
+          "empty_casts": 16
+        },
+        "a7-continue-p42": {
+          "recordings": 36,
+          "fps_accepted": 36,
+          "raw_samples": 46,
+          "effective_samples": 10,
+          "hit": 6,
+          "miss": 4,
+          "confirmed_casts": 5,
+          "contributing_casts": 4,
+          "empty_casts": 13
+        },
+        "a7-continue-p47": {
+          "recordings": 9,
+          "fps_accepted": 9,
+          "raw_samples": 1,
+          "effective_samples": 0,
+          "hit": 0,
+          "miss": 0,
+          "confirmed_casts": 0,
+          "contributing_casts": 0,
+          "empty_casts": 8
+        },
+        "a7-continue-pilot": {
+          "recordings": 6,
+          "fps_accepted": 6,
+          "raw_samples": 18,
+          "effective_samples": 2,
+          "hit": 1,
+          "miss": 1,
+          "confirmed_casts": 2,
+          "contributing_casts": 1,
+          "empty_casts": 1
+        }
+      },
+      "raw_label_counts": {
+        "True": 85,
+        "None": 75,
+        "False": 392
+      },
+      "effective_label_counts": {
+        "hit": 47,
+        "miss": 49
+      },
+      "quality": {
+        "minimum_saved_fps": 5.648162104014241,
+        "maximum_saved_fps": 29.925448226575224,
+        "maximum_gap_ms": 1017.5248999730684,
+        "fps_accepted_maximum_gap_ms": 453.2354000257328
+      },
+      "integrity": {
+        "branch": "m4-perception",
+        "main_commit": "39556ba40a20031bc99ab398cef918c5ed1ba227",
+        "perception_equal_to_834b8a6": true,
+        "skills_equal_to_834b8a6": true,
+        "protected_source_changes": [],
+        "calibrated": false,
+        "pytest": {
+          "passed": 199,
+          "elapsed_s": 11.05
+        },
+        "sampling_active": false
+      },
+      "mp_diagnostic": {
+        "purpose": "Diagnostic only; no relabeling or refitting",
+        "mp_diagnostic_recordings": 221,
+        "readable_pairs": 134,
+        "mana_evidence_recordings": 63,
+        "mana_evidence_fps_accepted": 61,
+        "mana_evidence_not_hit_confirmed": 56,
+        "otherwise_eligible_samples_excluded_only_by_no_hit_confirmation": 30,
+        "review_pool_labels": {
+          "True": 58,
+          "False": 49
+        },
+        "common_station_unassigned": 26,
+        "train_casts": 33,
+        "test_casts": 15
+      },
+      "manual_accuracy_status": "40 blind candidates frozen; zero independent human labels; not accepted",
+      "analysis_root": ".runtime/m4-work/a7-continue-progress",
+      "summary_document": "docs/M4_A7_DATA_SUMMARY.md",
+      "calibrated": false,
+      "analysis_rule_note": "Frozen labels/exclusions/fit gates unchanged. Only acquisition interval compatibility and selected-station attribution corrected; MP diagnostic not used to refit."
     }
   },
   "performance": {

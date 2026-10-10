@@ -228,3 +228,105 @@ def test_label_audit_can_review_hit_with_missing_later_geometry():
     pool = m.label_review_candidates(rows, 500)
     assert [r['sample_id'] for r in pool] == ['early-death']
     assert pool[0]['bbox'] == [30, -10, 20, 20]
+
+
+def test_acquisition_pause_does_not_change_frozen_analysis_rules():
+    import copy
+    m = module('analyze_skill_sweep')
+    original = module('exp_skill_sweep').load_config()
+    explicit = copy.deepcopy(original)
+    original['skill_sweep'].pop('station_separation_px', None)
+    explicit['skill_sweep']['interval_s'] = 8.0
+    assert m.analysis_config(original) == m.analysis_config(explicit)
+    changed = copy.deepcopy(explicit)
+    changed['skill_sweep']['stationary_px'] = 4
+    assert m.analysis_config(original) != m.analysis_config(changed)
+    changed = copy.deepcopy(explicit)
+    changed['skill_sweep']['station_separation_px'] = 80
+    assert m.analysis_config(original) != m.analysis_config(changed)
+
+
+def test_knockback_drift_cannot_count_as_additional_selected_stations():
+    m = module('analyze_skill_sweep')
+    anchors, physical = {}, []
+    def entry(x):
+        return {'pose_before': {'ok': True, 'platform': 50, 'x': x, 'feet_y': 1300}}
+    first, displacement = m.selected_station(entry(300), 'batch/s0', anchors, physical, 64)
+    nearby, displacement = m.selected_station(entry(308), 'batch/s0', anchors, physical, 64)
+    drift, displacement = m.selected_station(entry(700), 'batch/s0', anchors, physical, 64)
+    assert first == nearby and drift is None and displacement == 400
+    assert len(physical) == 1
+    assert m.selected_station({'pose_before': {'ok': False}}, 'batch/s1', anchors, physical, 64) == (None, None)
+
+
+def test_failed_anchor_recovery_stops_before_any_experiment(tmp_path, monkeypatch):
+    import json
+    m = module('exp_skill_sweep')
+    cfg = m.load_config()
+    monkeypatch.setattr(m, 'load_config', lambda: cfg)
+    monkeypatch.setattr(m.time, 'sleep', lambda _: None)
+    def state(x):
+        return {'pose': {'ok': True, 'platform': 47, 'x': x, 'feet_y': 1502}}
+    states = iter([state(300), state(300), state(700), state(700), state(700), state(700)])
+    monkeypatch.setattr(m, 'ready', lambda: next(states))
+    calls = []
+    monkeypatch.setattr(m, 'request', lambda method, path, body, **kwargs: calls.append((path, body)) or {'ok': True})
+    out = tmp_path/'recovery'
+    with pytest.raises(RuntimeError, match='未能返回固定站位'):
+        m.collect([47], 1, out, navigate=False, hold_anchor=True)
+    assert calls == [('/walk_to', {'x': 300})]*3
+    manifest = json.loads((out/'manifest.json').read_text(encoding='utf-8'))
+    assert not manifest['complete'] and not manifest['casts']
+    assert len(manifest['anchor_recoveries']) == 3
+    assert all(r['restored_pose']['x'] == 700 for r in manifest['anchor_recoveries'])
+
+
+def test_anchor_can_recover_after_one_post_navigation_knockback(tmp_path, monkeypatch):
+    m = module('exp_skill_sweep')
+    monkeypatch.setattr(m.time, 'sleep', lambda _: None)
+    def state(x):
+        return {'pose': {'ok': True, 'platform': 47, 'x': x, 'feet_y': 1502}}
+    states = iter([state(300), state(300), state(700), state(700), state(300)])
+    monkeypatch.setattr(m, 'ready', lambda: next(states))
+    calls = []
+    monkeypatch.setattr(m, 'request', lambda method, path, body, **kwargs: calls.append(path) or {'ok': True})
+    def reached_capture():
+        raise AssertionError('Recovered before capture')
+    monkeypatch.setattr(m, 'coherent_frame', reached_capture)
+    with pytest.raises(AssertionError, match='Recovered before capture'):
+        m.collect([47], 1, tmp_path/'eventual', navigate=False, hold_anchor=True)
+    assert calls == ['/walk_to', '/walk_to']
+
+
+def test_focus_loss_keeps_failed_recorder_evidence(tmp_path, monkeypatch):
+    import json
+    m = module('exp_skill_sweep')
+    raw = tmp_path/'raw'; raw.mkdir()
+    (raw/'meta.json').write_text('{"result":{"error":"lost_focus"}}', encoding='utf-8')
+    payload = {'dir': str(raw), 'result': {'error': 'lost_focus'}}
+    monkeypatch.setattr(m, 'call', lambda *args, **kwargs: (200, json.dumps(payload).encode(), 'application/json'))
+    kept = tmp_path/'kept'
+    with pytest.raises(RuntimeError, match='lost_focus'):
+        m.request('POST', '/experiment', {}, error_destination=kept)
+    assert (kept/'raw'/'meta.json').read_bytes() == (raw/'meta.json').read_bytes()
+
+
+@pytest.mark.parametrize('initial_navigation', [True, False])
+def test_failed_navigation_cannot_be_hidden_by_a_good_subsequent_pose(tmp_path, monkeypatch, initial_navigation):
+    m = module('exp_skill_sweep')
+    monkeypatch.setattr(m.time, 'sleep', lambda _: None)
+    def state(x):
+        return {'pose': {'ok': True, 'platform': 47, 'x': x, 'feet_y': 1502}}
+    states = iter([state(300), state(300), state(700), state(300)])
+    monkeypatch.setattr(m, 'ready', lambda: next(states))
+    calls = []
+    def failure(method, path, body, **kwargs):
+        calls.append(path)
+        return {'ok': False, 'reason': 'lost_focus'}
+    monkeypatch.setattr(m, 'request', failure)
+    def forbidden_capture():
+        raise AssertionError('Must stop before capture or attack after failed navigation')
+    monkeypatch.setattr(m, 'coherent_frame', forbidden_capture)
+    with pytest.raises(RuntimeError, match='导航失败|固定站位恢复失败'):
+        m.collect([47], 1, tmp_path/'failed', navigate=initial_navigation, hold_anchor=True)
+    assert '/experiment' not in calls

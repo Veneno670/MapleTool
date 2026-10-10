@@ -9,6 +9,7 @@ import argparse
 from datetime import datetime
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import sys
@@ -30,10 +31,13 @@ def recording_quality(meta, minimum=20):
             and summary['at_least_20fps']}
 
 
-def request(method, path, body=None, timeout=60):
+def request(method, path, body=None, timeout=60, error_destination=None):
     code, raw, _ = call(method, path, body, timeout=timeout)
     value = json.loads(raw)
     if code != 200 or value.get('result', {}).get('error'):
+        if error_destination is not None and value.get('dir'):
+            source = Path(value['dir'])
+            shutil.copytree(source, Path(error_destination)/source.name, dirs_exist_ok=True)
         raise RuntimeError(f'{path} HTTP {code}: {value}')
     return value
 
@@ -56,13 +60,17 @@ def roi_at(feet, size, frame_size):
             int(max(0, min(fh-h, feet[1]-h/2))), w, h]
 
 
-def collect(stations, count, out=None, navigate=True, target_x=None):
+def collect(stations, count, out=None, navigate=True, target_x=None, interval_s=None, hold_anchor=False):
     if not 1 <= count <= 100 or not 1 <= len(stations) <= 8:
         raise ValueError('有限实验：每站1~100次，最多8站')
     if not navigate and len(stations) != 1:
         raise ValueError('--current只能表示一个当前实机站位')
     cfg = load_config()
     sweep = cfg['skill_sweep']
+    if interval_s is not None:
+        if not 1.2 <= interval_s <= 120:
+            raise ValueError('施法间隔须在1.2~120秒内')
+        sweep['interval_s'] = float(interval_s)  # 实际采集参数仍在首键前冻结，不改分析门限。
     out = Path(out or ROOT/'.runtime/datasets/m4/skill-sweep'/datetime.now().strftime('%Y%m%d-%H%M%S'))
     out.mkdir(parents=True, exist_ok=False)
     manifest = {'schema_version': 1, 'created': datetime.now().isoformat(),
@@ -70,6 +78,7 @@ def collect(stations, count, out=None, navigate=True, target_x=None):
                 'config': cfg, 'default_config_sha256': hashlib.sha256(
                     (ROOT/'config/default.yaml').read_bytes()).hexdigest(),
                 'requested_stations': stations, 'count_per_station': count,
+                'requested_x': target_x, 'hold_anchor': hold_anchor, 'anchor_recoveries': [],
                 'cap_policy': 'exclude_all_saturated_cast_negatives_before_fit',
                 'casts': [], 'complete': False}
 
@@ -84,16 +93,50 @@ def collect(stations, count, out=None, navigate=True, target_x=None):
             if navigate:
                 nav = request('POST', '/navigate', {'platform': platform, 'x': target_x}, timeout=300)
                 (out/f'navigation-{station_no}.json').write_text(json.dumps(nav, ensure_ascii=False, indent=2), encoding='utf-8')
+                if nav.get('ok') is not True:
+                    raise RuntimeError(f'导航失败: {nav}')
                 # 接口可能以200返回导航失败，实际平台再核对。
             time.sleep(sweep['settle_s'])
             state = ready()
             if navigate and (state.get('pose') or {}).get('platform') != platform:
                 raise RuntimeError(f'未到指定站位P{platform}')
+            anchor = state.get('pose') or {}
+            if hold_anchor and (not anchor.get('ok') or anchor.get('platform') != platform):
+                raise RuntimeError('固定站位实验需要有效平台Pose')
             for ordinal in range(count):
                 for retry in range(sweep['max_retries']+1):
                     if last_key is not None:
                         time.sleep(max(0, sweep['interval_s']-(time.perf_counter()-last_key)))
                     state = ready()
+                    if hold_anchor:
+                        pose = state.get('pose') or {}
+                        # 成功导航后的碰撞可再次推离；只为返回原站位有限重试。
+                        for recovery_attempt in range(sweep['max_retries']+1):
+                            same_platform = pose.get('ok') and pose.get('platform') == platform
+                            displaced = not pose.get('ok') or math.dist(
+                                (pose['x'], pose['feet_y']), (anchor['x'], anchor['feet_y'])) >= sweep['station_separation_px']
+                            if same_platform and not displaced:
+                                break
+                            endpoint = '/walk_to' if same_platform else '/navigate'
+                            body = {'x': anchor['x']} if same_platform else {'platform': platform, 'x': anchor['x']}
+                            recovery = request('POST', endpoint, body, timeout=300)
+                            manifest['anchor_recoveries'].append({'station_id': f's{station_no:02d}',
+                                'ordinal': ordinal, 'retry': retry, 'recovery_attempt': recovery_attempt,
+                                'before_pose': pose, 'result': recovery})
+                            save()
+                            if recovery.get('ok') is not True:
+                                raise RuntimeError(f'固定站位恢复失败: {recovery}')
+                            time.sleep(sweep['settle_s'])
+                            state = ready()
+                            restored = state.get('pose') or {}
+                            manifest['anchor_recoveries'][-1]['restored_pose'] = restored
+                            save()
+                            if restored.get('ok') and restored.get('platform') == platform and math.dist(
+                                (restored['x'], restored['feet_y']), (anchor['x'], anchor['feet_y'])) < sweep['station_separation_px']:
+                                break
+                            pose = restored
+                        else:
+                            raise RuntimeError('未能返回固定站位，停止采样')
                     # 使用同帧截图直接定位脚底；不依赖过期的/perception快照。
                     png, before = coherent_frame()
                     import cv2
@@ -109,11 +152,14 @@ def collect(stations, count, out=None, navigate=True, target_x=None):
                     result = request('POST', '/experiment', {
                         'steps': [{'tap': 'attack', 'ms': sweep['attack_ms']}],
                         'pre_ms': sweep['pre_ms'], 'post_ms': sweep['post_ms'],
-                        'fps': sweep['fps'], 'roi': roi, 'label': 'a7-sweep-'+cast_id}, timeout=30)
+                        'fps': sweep['fps'], 'roi': roi, 'label': 'a7-sweep-'+cast_id}, timeout=30,
+                        error_destination=out/'failed-recordings')
                     source = Path(result['dir'])
                     destination = out/cast_id
                     shutil.copytree(source, destination)
                     (destination/'before.png').write_bytes(png)
+                    after_png, after = coherent_frame()
+                    (destination/'after.png').write_bytes(after_png)  # 保留完整UI，供独立核对MP与实际施法。
                     meta = json.loads((destination/'meta.json').read_text(encoding='utf-8'))
                     keys = [e['t'] for e in meta['key_events'] if e['key'] == 'attack' and e['down']]
                     if len(keys) != 1:
@@ -122,7 +168,7 @@ def collect(stations, count, out=None, navigate=True, target_x=None):
                     entry = {'cast_id': cast_id, 'station_id': f's{station_no:02d}',
                              'platform': platform, 'ordinal': ordinal, 'retry': retry,
                              'dir': cast_id, 'source_dir': str(source), 'key_t': last_key,
-                             'before': before, 'pose_before': state.get('pose'),
+                             'before': before, 'after': after, 'pose_before': state.get('pose'),
                              'quality': recording_quality(meta, sweep['min_saved_fps'])}
                     manifest['casts'].append(entry)
                     save()
@@ -146,5 +192,7 @@ if __name__ == '__main__':
     parser.add_argument('--out', type=Path)
     parser.add_argument('--current', action='store_true', help='当前站位试录，不导航')
     parser.add_argument('--x', type=float, help='密集区固定世界x；只用于选站位，不用于样本投影')
+    parser.add_argument('--interval-s', type=float, help='等待怪物补充的施法间隔；至少1.2秒，冻结到manifest')
+    parser.add_argument('--hold-anchor', action='store_true', help='被推离所选站位后返回停稳；不按怪物边界走位')
     args = parser.parse_args()
-    print(collect(args.stations, args.count, args.out, not args.current, args.x))
+    print(collect(args.stations, args.count, args.out, not args.current, args.x, args.interval_s, args.hold_anchor))
