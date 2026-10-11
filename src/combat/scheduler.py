@@ -25,6 +25,7 @@ class SiteScheduler:
         self._arrived = None
         self._failure_pending = False
         self._last_decision = None
+        self._dwell_expired = None
 
     def _event(self, kind, now, **fields):
         self.events.append(dict(kind=kind, timestamp=now, **fields))
@@ -55,6 +56,16 @@ class SiteScheduler:
             self.failures[site_id] = 0
             self._arrived = site_id
             self._event('site_arrived', now, site_id=site_id)
+
+    def on_dwell_timeout(self, site_id, now):
+        if site_id not in self.sites:
+            return
+        self._dwell_expired = site_id
+        # 60秒异常上限：未能确认的点移到巡回尾部，债务不清除。
+        if self._tour_active and self.tour and self.tour[0] == site_id:
+            self.tour.append(self.tour.pop(0))
+        self._event('site_dwell_timeout', now, site_id=site_id,
+                    tour=list(self.tour), unresolved=sorted(self.owed))
 
     def _cost(self, costs, pose, site):
         value = costs.predict_leg(pose.get('platform'), pose.get('x'), site.platform_id, site.anchor_x)
@@ -96,6 +107,8 @@ class SiteScheduler:
 
     def select_next(self, memory, costs, pose, current_site, now):
         settings = self.cfg['sched']
+        dwell_expired = self._dwell_expired == current_site and current_site is not None
+        self._dwell_expired = None
         for sid, until in list(self.cooldown_until.items()):
             if now >= until:
                 del self.cooldown_until[sid]
@@ -133,7 +146,18 @@ class SiteScheduler:
         if self.owed:
             if not self._tour_active:
                 self._build_tour(costs, pose, eligible, now)
+                if dwell_expired and self.tour and self.tour[0] == current_site:
+                    self.tour.append(self.tour.pop(0))
+                    self._event('debt_tour_deferred', now, site_id=current_site, tour=list(self.tour))
             if self.tour:
+                # 当前姿态暂时到不了首点时顺延，不能挡住后续可达债务点。
+                for index, candidate in enumerate(self.tour):
+                    if candidate in reachable:
+                        if index:
+                            self.tour = self.tour[index:]+self.tour[:index]
+                            self._event('debt_tour_unreachable_deferred', now,
+                                        deferred=self.tour[-index:], tour=list(self.tour))
+                        break
                 sid = self.tour[0]
                 if sid in reachable:
                     return self._decision(sid, 'debt', now)
@@ -144,7 +168,7 @@ class SiteScheduler:
         candidates = [row for row in rankings if row['site_id'] != current_site]
         best = candidates[0] if candidates else None
         state = memory.site_states.get(current_site)
-        if state and current_site in eligible:
+        if state and current_site in eligible and not dwell_expired:
             # 近期真实击杀才支持持续驻守，期望值不能冒充击杀或施法。
             recent = state.last_kill is not None and 0 <= now-state.last_kill <= settings['stay_horizon_s']
             if recent:

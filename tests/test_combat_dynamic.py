@@ -63,6 +63,98 @@ def test_dynamic_initializes_all_modules_and_truthful_debt_status(tmp_path):
     loop.stop_session()
 
 
+def test_dynamic_dwell_timeout_advances_occluded_debt_site_without_fake_clear(tmp_path):
+    loop, core = scene(tmp_path)
+    t = time.perf_counter()
+    site = arrived(loop, core, t)
+    loop._site_started = t-61.
+    for state in loop.memory.spawn_states.values():
+        state.last_cleared = t-200.
+    loop.memory.observe = lambda *args: None
+    loop.memory.site_states[site.id].visible_fraction = .7448
+    loop.scheduler.tour = [0, 1]
+    loop.scheduler._tour_active = True
+    loop.scheduler._tour_owed = set(loop.memory.spawn_states)
+    frame(core, t, pid=site.platform_id, x=site.anchor_x)
+    loop.tick(t)
+    assert loop._site_id == 1
+    assert loop.site_state == 'travel'
+    assert all(state.clear_count == 0 for state in loop.memory.spawn_states.values())
+    assert any(e['kind'] == 'site_dwell_timeout' for e in loop.events)
+    loop.stop_session()
+
+
+def test_dynamic_no_debt_recent_kill_can_stay_beyond_dwell_limit(tmp_path):
+    loop, core = scene(tmp_path)
+    t = time.perf_counter()
+    site = arrived(loop, core, t)
+    loop._site_started = t-61.
+    loop.memory.observe = lambda *args: None
+    loop.memory.site_states[site.id].last_kill = t-1.
+    frame(core, t, pid=site.platform_id, x=site.anchor_x)
+    loop.tick(t)
+    assert loop._site_id == site.id
+    assert not any(e['kind'] == 'site_dwell_timeout' for e in loop.events)
+    loop.stop_session()
+
+
+def test_dynamic_owed_dwell_limit_advances_even_with_recent_kill(tmp_path):
+    loop, core = scene(tmp_path)
+    t = time.perf_counter()
+    site = arrived(loop, core, t)
+    loop._site_started = t-61.
+    for state in loop.memory.spawn_states.values():
+        state.last_cleared = t-200.
+    loop.memory.observe = lambda *args: None
+    loop.memory.site_states[site.id].last_kill = t-1.
+    loop.scheduler.tour = [0, 1]
+    loop.scheduler._tour_active = True
+    loop.scheduler._tour_owed = set(loop.memory.spawn_states)
+    frame(core, t, pid=site.platform_id, x=site.anchor_x)
+    loop.tick(t)
+    assert loop._site_id == 1
+    assert all(state.clear_count == 0 for state in loop.memory.spawn_states.values())
+    loop.stop_session()
+
+
+def test_dynamic_dwell_timeout_waits_for_active_action_to_finish(tmp_path):
+    loop, core = scene(tmp_path)
+    t = time.perf_counter()
+    site = arrived(loop, core, t)
+    loop._site_started = t-61.
+    for state in loop.memory.spawn_states.values():
+        state.last_cleared = t-200.
+    loop.memory.observe = lambda *args: None
+    loop.scheduler.tour = [0, 1]
+    loop.scheduler._tour_active = True
+    loop.scheduler._tour_owed = set(loop.memory.spawn_states)
+    loop._submit(CombatAction('walk', site.platform_id, site.anchor_x), 'combat', t)
+    frame(core, t, pid=site.platform_id, x=site.anchor_x)
+    loop.tick(t)
+    assert loop._site_id == site.id
+    assert not any(e['kind'] == 'site_dwell_timeout' for e in loop.events)
+    loop.stop_session()
+
+
+def test_dynamic_dwell_limit_does_not_rotate_before_sixty_seconds(tmp_path):
+    loop, core = scene(tmp_path)
+    t = time.perf_counter()
+    site = arrived(loop, core, t)
+    loop._site_started = t-59.999
+    for state in loop.memory.spawn_states.values():
+        state.last_cleared = t-200.
+    loop.memory.observe = lambda *args: None
+    loop.scheduler.tour = [0, 1]
+    loop.scheduler._tour_active = True
+    loop.scheduler._tour_owed = set(loop.memory.spawn_states)
+    frame(core, t, pid=site.platform_id, x=site.anchor_x)
+    loop.tick(t)
+    assert loop._site_id == site.id
+    assert loop.scheduler.tour == [0, 1]
+    assert not any(e['kind'] == 'site_dwell_timeout' for e in loop.events)
+    loop.stop_session()
+
+
 def test_dynamic_clamps_same_layer_chase_to_work_window(tmp_path):
     loop, core = scene(tmp_path)
     t = time.perf_counter()

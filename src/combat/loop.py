@@ -624,6 +624,13 @@ class CombatLoop(threading.Thread):
         elif not cleared:
             self._clear_reported.discard(self._site_id)
         dwell = self._site_started is not None and now-self._site_started >= self.cfg['sites']['max_dwell_s']
+        if dwell and not cleared and self.worker is None and self.site_state != 'travel' and not self._driveby:
+            state = self.memory.site_states[self._site_id]
+            recent = state.last_kill is not None and 0 <= now-state.last_kill <= self.cfg['sched']['stay_horizon_s']
+            if owed or not recent:
+                self.scheduler.on_dwell_timeout(self._site_id, now)
+                # 无其它可去的点时保留债务并开始下一次有界尝试，避免每tick重复超时。
+                self._site_started = now
         if not self._driveby and (self.site_state != 'travel' or owed):
             if self._site_id is None or self.site_state == 'camp' or cleared or dwell or owed:
                 current = self._site_id if self._site_started is not None else None

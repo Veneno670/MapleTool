@@ -141,6 +141,96 @@ def test_successful_arrival_resets_consecutive_nav_failures():
     assert sched.select_next(memory, Costs({2: 1., 3: 100.}), pose, None, 3.).site_id == 1
 
 
+def test_dwell_timeout_rotates_unconfirmed_debt_head_without_erasing_debt():
+    sites, cfg, memory, pose = scene()
+    sched = scheduler(sites, cfg)
+    sched.select_next(memory, Costs({1: 0., 2: 5., 3: 10.}), pose, 0, 111.)
+    assert sched.tour == [0, 1, 2]
+    sched.on_arrived(0, 112.)
+    sched.on_dwell_timeout(0, 172.)
+    assert sched.tour == [1, 2, 0]
+    assert sched.select_next(memory, Costs({1: 0., 2: 5., 3: 10.}), pose, 0, 172.).site_id == 1
+    assert all(st.clear_count == 0 for st in memory.spawn_states.values())
+    assert memory.debt_age(0, 172.) == 172.
+    assert not any(sched.failures.values()) and sched.cooldown_until == {}
+
+
+def test_dwell_timeout_preserves_remaining_debt_order():
+    sites, cfg, memory, pose = scene()
+    sched = scheduler(sites, cfg)
+    sched.select_next(memory, Costs({1: 0., 2: 5., 3: 10.}), pose, 0, 111.)
+    sched.on_dwell_timeout(0, 172.)
+    sched.on_arrived(1, 173.)
+    sched.on_dwell_timeout(1, 233.)
+    assert sched.tour == [2, 0, 1]
+    assert len(set(sched.tour)) == 3
+
+
+def test_dwell_timeout_without_debt_bypasses_stay_hysteresis():
+    sites, cfg, memory, pose = scene()
+    sched = scheduler(sites, cfg)
+    costs = Costs({1: 0., 2: 4., 3: 20.})
+    assert sched.select_next(memory, costs, pose, 0, 10.).site_id == 0
+    sched.on_dwell_timeout(0, 70.)
+    assert sched.select_next(memory, costs, pose, 0, 70.).site_id == 1
+
+
+def test_dwell_timeout_single_debt_site_does_not_claim_clear_or_unreachable():
+    sites, cfg, memory, pose = scene()
+    sched = scheduler(sites, cfg)
+    costs = Costs({1: 0., 2: None, 3: None})
+    sched.select_next(memory, costs, pose, 0, 111.)
+    sched.on_dwell_timeout(0, 172.)
+    decision = sched.select_next(memory, costs, pose, 0, 172.)
+    assert (decision.site_id, decision.reason) == (0, 'debt')
+    assert memory.spawn_states[0].clear_count == 0
+    assert sched.unreachable_since is None
+
+
+def test_dwell_timeout_at_first_debt_build_does_not_reselect_expired_head():
+    sites, cfg, memory, pose = scene()
+    sched = scheduler(sites, cfg)
+    sched.on_arrived(0, 1.)
+    sched.on_dwell_timeout(0, 111.)
+    assert not sched.tour
+    assert sched.select_next(memory, Costs({1: 0., 2: 5., 3: 10.}), pose, 0, 111.).site_id == 1
+    assert sched.tour == [1, 2, 0]
+    assert all(st.clear_count == 0 for st in memory.spawn_states.values())
+
+
+def test_rotated_debt_tour_defers_unreachable_head_without_losing_owed_site():
+    sites, cfg, memory, pose = scene()
+    sched = scheduler(sites, cfg)
+    costs = Costs({1: 0., 2: 5., 3: 10.})
+    sched.select_next(memory, costs, pose, 0, 111.)
+    sched.on_dwell_timeout(0, 172.)
+    costs.times[2] = None
+    assert sched.select_next(memory, costs, pose, 0, 172.).site_id == 2
+    assert sched.tour == [2, 0, 1]
+    assert all(st.clear_count == 0 for st in memory.spawn_states.values())
+    assert sched.failures == {} and sched.cooldown_until == {}
+
+
+def test_debt_tour_all_currently_unreachable_camps_without_dropping_tour():
+    sites, cfg, memory, pose = scene()
+    sched = scheduler(sites, cfg)
+    sched.select_next(memory, Costs({1: 0., 2: 5., 3: 10.}), pose, 0, 111.)
+    sched.on_dwell_timeout(0, 172.)
+    original = list(sched.tour)
+    decision = sched.select_next(memory, Costs({1: None, 2: None, 3: None}), pose, 0, 172.)
+    assert (decision.site_id, decision.reason) == (0, 'camp')
+    assert sched.tour == original
+    assert all(st.clear_count == 0 for st in memory.spawn_states.values())
+
+
+def test_non_debt_dwell_timeout_still_obeys_minimum_utility():
+    sites, cfg, memory, pose = scene()
+    sched = scheduler(sites, cfg)
+    sched.on_dwell_timeout(0, 70.)
+    decision = sched.select_next(memory, Costs({1: 0., 2: 100., 3: 100.}), pose, 0, 70.)
+    assert (decision.site_id, decision.reason) == (0, 'camp')
+
+
 def test_all_sites_in_cooldown_camp_and_do_not_start_unreachable_timer():
     sites, cfg, memory, pose = scene()
     sched = scheduler(sites, cfg)
