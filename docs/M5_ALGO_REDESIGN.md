@@ -478,3 +478,5 @@ costs:
 
 
 - **三锚点挂绳失败恢复（首短测）：** M5 hop超时取消M3 climb_down后留R1、无起点平台使成本预测全不可达，camp不派发Navigator，原M3自动向上离绳能力未被调用。仅three_anchor补一次rope_recovery：新鲜M3/M4同绳、拓扑upper_exit和climb_up上端安全地面候选，原Navigator上端导航后walk避绳；30秒沿用stuck预算，失败或位置未确认即停。不改M3/M4或hop参数，不清债/记主腿。首批补巡允许独立于main_legs真值，追加initial_entry，原true/3日志保留但不能证明已完成圈。启动规划7.225秒等锁及217ms超周期保留，本次不以重置会话时钟掩盖；恢复尚无重载实机证据。详细163.358秒失败尝试见M5_REPORT追加，Phase 0/Phase 1仍未完成。
+
+- **Travel中间导航衔接修订（2026-10-11）：** a3c1887十分钟清债尝试3条motion_failed均包含M3已成功到平台后walk失败，另5条action_timeout含重试/走位等原因。Travel的预测landing_x是下一跳成本规划起点估计，不强制成为实际落点；owner=travel的中间navigate成功后交回实际Pose重规划，最终工作点walk仍完成。没有增加导航预算，不改M3/M4，不把到平台当到锚点/清债；保留真实超时和改道不学习。回收hop即保存事件，避免同tick新Travel.start清队列丢失败记录。静态几何路线仍不保证实际覆盖，本轮15/45和39估算死亡不成为验收证据；详细原始记录/RED与验证见M5_REPORT追加。

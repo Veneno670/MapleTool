@@ -334,13 +334,16 @@ class CombatLoop(threading.Thread):
                             ok, reason = nav.ok, nav.reason
                         remaining = action.timeout_s-(time.perf_counter()-started)
                         if ok and not self._motion_cancel.is_set() and remaining > 0:
-                            platform = self.core.motion.graph.platforms[action.platform_id]
-                            stages['walk_start'] = time.perf_counter()
-                            try:
-                                ok = self.core.motion.walk_to_x(action.x, bounds=(platform.x_min, platform.x_max),
-                                                                timeout=remaining)
-                            finally:
-                                stages['walk_end'] = time.perf_counter()
+                            # Travel中间跳仅到平台；预测落点不是必须抵达的工作坐标。
+                            # 交回实际Pose重规划，终点由单独walk完成。离绳/逼近仍需走位。
+                            if action.kind != 'navigate' or owner != 'travel':
+                                platform = self.core.motion.graph.platforms[action.platform_id]
+                                stages['walk_start'] = time.perf_counter()
+                                try:
+                                    ok = self.core.motion.walk_to_x(action.x, bounds=(platform.x_min, platform.x_max),
+                                                                    timeout=remaining)
+                                finally:
+                                    stages['walk_end'] = time.perf_counter()
                         else:
                             ok = False
                         result = {'ok': bool(ok), 'reason': reason or ('' if ok else 'motion_failed')}
@@ -387,6 +390,8 @@ class CombatLoop(threading.Thread):
             actual = max(0., stages.get('worker_end', now)-stages.get('worker_start', self._action_started))
             self.travel.on_hop_result(dict(result, actual_s=actual,
                 reason='priority_attack' if reason == 'dynamic_departure' else result.get('reason', '')), now)
+            # 同tick换点会调用Travel.start清队列，先保留刚回收的成功/失败跳记录。
+            self._dynamic_events()
         elif owner == 'rope_recovery':
             # 离绳只恢复可规划位置，不记工作点到达/出生清空。
             if not result.get('ok'):
