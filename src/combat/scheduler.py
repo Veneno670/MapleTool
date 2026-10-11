@@ -78,7 +78,7 @@ class SiteScheduler:
         self._tour_owed = set()
         self._tour_active = False
 
-    def _build_tour(self, costs, pose, eligible, now):
+    def _build_tour(self, costs, pose, eligible, now, deferred_site=None):
         left = set(self.owed)
         position = dict(pose)
         tour = []
@@ -93,6 +93,10 @@ class SiteScheduler:
                     candidates.append((cost, -len(site.hittable & left), sid))
             if not candidates:
                 break
+            # 超时点本轮后置；不能先覆盖掉其它工作窗口的全部欠债而又选回自己。
+            alternatives = [row for row in candidates if row[2] != deferred_site]
+            if alternatives:
+                candidates = alternatives
             sid = min(candidates)[2]
             site = self.sites[sid]
             tour.append(sid)
@@ -141,11 +145,17 @@ class SiteScheduler:
                     and memory.site_clear(current_site, now)):
                 # site局部清完只推进巡回，不写入任何出生点last_cleared。
                 self.tour.pop(0)
+            if (dwell_expired and self.tour == [current_site]
+                    and any(sid != current_site and self.sites[sid].hittable & self.owed
+                            for sid in reachable)):
+                # 末点超时结束这轮尝试，出生债务保留；其它可达欠债点应重新获得服务。
+                self._end_tour(now)
             if not self.tour:
                 self._end_tour(now)
         if self.owed:
             if not self._tour_active:
-                self._build_tour(costs, pose, eligible, now)
+                self._build_tour(costs, pose, eligible, now,
+                                 deferred_site=current_site if dwell_expired else None)
                 if dwell_expired and self.tour and self.tour[0] == current_site:
                     self.tour.append(self.tour.pop(0))
                     self._event('debt_tour_deferred', now, site_id=current_site, tour=list(self.tour))

@@ -99,3 +99,8 @@
 97f0518在当前仓库m5-combat运行600.172970秒，未修改生产源码。原始证据191302-phase0-clear-tour包含新增memory/sites源码哈希、555全景/10Hz HUD、冻结事件及逐45点身份分析；所有manifest源码哈希一致。停止后独立post-stop-guard验证running/action_running=false、active=[]。完整清债13/45，外部玩家攻击由用户确认，本轮死亡轨迹不算本角色击杀率或供给标定；详见报告/F141–F142，Phase 1未启动。
 
 诊断脚本首次defaultdict遍历产生45个空键，已修成仅计非空清空原因，并对原始事件/tour-analysis断言13点一致；不改原始记录。首次完整回归582通过/1个HTTP连接WinError10053失败，单项复跑1通过、完整复跑583通过28.33秒，保留全部XML（F143）。本轮无新生产行为，不增加镜像测试。保护配置与13c9e6d一致，M3/M4相对13c9e6d及已验收分支为空；d3旧差异来自先前M3修复。只提交M5文档，不推送、合并或切分支。未改src，无需重复要求重启；下一段供给测试需要无人攻击频道。
+
+- 193210 Phase 0.2b：600.030秒/41施法/25死亡轨迹/12工作点/模型12出生点；用户确认后段外部攻击，完整清债和受控供给仍失败。P27第二次到达后168.014秒驻留，单点巡回每60秒重选自己，F144/F145及报告保存原始证据。
+- 巡回末点修复：test_last_unconfirmed_tour_stop_timeout_revisits_other_owed_sites、test_single_covering_head_timeout_prefers_alternate_owed_work_window、test_last_stop_timeout_debt_rebuild_does_not_apply_utility_threshold三项决策真实RED→GREEN；另外无其它欠债/其它点冷却/不可达债务保留三项补充。只改scheduler；超时后重建全部当前欠债并后置原点，不改记忆/冷却/清空门限。首次GREEN一项新增断言误将零失败计数字典视作空，修正为无非零失败；旧测试AST/断言不改。调度+dynamic专项64通过4.64秒。
+- HTTP复查：两次完整588通过/1失败30.80/30.50秒，WinError10053；单项1通过0.77秒。test_combat_stop_cancels_before_reading_body_and_drains_before_response真实RED（成功响应时请求正文位置0而非2），bridge先停止再消费有界正文后回复，顺序保持停止优先。新增+集成27通过3.11秒，最终完整590通过34.14秒（583+7，4真实RED/3补充）。XML均保留，不改旧断言/不跳过；不扩大为所有网络根因已修复。无新依赖，公开调度接口不变。
+- 当前m5-combat，M3/M4与13c9e6d及已验收M3分支diff为空，physics/motion/topology相同；d3旧差异保留。只暂存本轮指定文件，未推送/合并。停止与按键空检查通过；修改src后须用户重启管理员控制台，末点恢复与新HTTP处理尚待实机验证。

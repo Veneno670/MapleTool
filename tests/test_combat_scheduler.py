@@ -268,3 +268,94 @@ def test_failure_reason_and_status_supply_tour_expected_and_events():
     assert (decision.site_id, decision.reason) == (2, 'failure')
     assert sched.expected_top[0]['site_id'] == 2
     assert any(e['kind'] == 'site_selected' for e in sched.events)
+
+
+def test_last_unconfirmed_tour_stop_timeout_revisits_other_owed_sites():
+    sites, cfg, memory, pose = scene()
+    sched = scheduler(sites, cfg)
+    costs = Costs({1: 5., 2: 10., 3: 15.})
+    assert sched.select_next(memory, costs, pose, None, 111.).site_id == 0
+    # 前两点局部清完，出生身份仍不确定，故出生债务没有清除。
+    for sid, now in [(0, 115.), (1, 119.)]:
+        sched.on_arrived(sid, now-3.)
+        state = memory.site_states[sid]
+        state.last_observed, state.last_empty_since, state.visible_fraction = now, now-3., 1.
+        assert sched.select_next(memory, costs, pose, sid, now).site_id == sid+1
+    assert sched.tour == [2]
+    sched.on_arrived(2, 120.)
+    sched.on_dwell_timeout(2, 180.)
+    decision = sched.select_next(memory, costs, {'platform': 3, 'x': 100.}, 2, 180.)
+    assert (decision.site_id, decision.reason) == (0, 'debt')
+    assert sched.tour == [0, 1, 2]
+    assert sched.owed == {0, 1, 2}
+    assert all(st.clear_count == 0 and st.last_cleared == 0. for st in memory.spawn_states.values())
+    ended = [e for e in sched.events if e['kind'] == 'debt_tour_end']
+    assert ended[-1]['unresolved'] == [0, 1, 2]
+    assert not any(sched.failures.values()) and sched.cooldown_until == {}
+
+
+def test_single_covering_head_timeout_prefers_alternate_owed_work_window():
+    sites, cfg, memory, pose = scene()
+    sites[0] = WorkSite(0, 1, 100., (20., 400.), frozenset({0, 1, 2}))
+    sched = scheduler(sites, cfg)
+    costs = Costs({1: 0., 2: 5., 3: 10.})
+    assert sched.select_next(memory, costs, pose, 0, 111.).site_id == 0
+    assert sched.tour == [0]
+    sched.on_arrived(0, 112.)
+    sched.on_dwell_timeout(0, 172.)
+    decision = sched.select_next(memory, costs, pose, 0, 172.)
+    assert (decision.site_id, decision.reason) == (1, 'debt')
+    assert sched.tour == [1, 2, 0]
+    assert all(st.clear_count == 0 for st in memory.spawn_states.values())
+
+
+def test_last_stop_timeout_debt_rebuild_does_not_apply_utility_threshold():
+    sites, cfg, memory, pose = scene()
+    cfg['sched']['min_utility'] = 1.
+    sites[0] = WorkSite(0, 1, 100., (20., 400.), frozenset({0, 1, 2}))
+    sched = scheduler(sites, cfg)
+    costs = Costs({1: 0., 2: 1000., 3: 2000.})
+    sched.select_next(memory, costs, pose, 0, 111.)
+    sched.on_dwell_timeout(0, 172.)
+    assert sched.select_next(memory, costs, pose, 0, 172.).site_id == 1
+
+
+def test_last_stop_timeout_does_not_visit_other_sites_without_debt():
+    sites, cfg, memory, pose = scene()
+    memory.spawn_states[1].last_cleared = memory.spawn_states[2].last_cleared = 111.
+    sched = scheduler(sites, cfg)
+    costs = Costs({1: 0., 2: 5., 3: 10.})
+    sched.select_next(memory, costs, pose, 0, 111.)
+    memory.spawn_states[1].last_cleared = memory.spawn_states[2].last_cleared = 172.
+    sched.on_dwell_timeout(0, 172.)
+    decision = sched.select_next(memory, costs, pose, 0, 172.)
+    assert (decision.site_id, decision.reason) == (0, 'debt')
+    assert sched.tour == [0] and sched.owed == {0}
+    assert not any(e['kind'] == 'debt_tour_end' for e in sched.events)
+
+
+def test_last_stop_timeout_keeps_tour_when_other_owed_sites_are_in_cooldown():
+    sites, cfg, memory, pose = scene()
+    sites[0] = WorkSite(0, 1, 100., (20., 400.), frozenset({0, 1, 2}))
+    sched = scheduler(sites, cfg)
+    costs = Costs({1: 0., 2: 5., 3: 10.})
+    sched.select_next(memory, costs, pose, 0, 111.)
+    for sid in [1, 2]:
+        for _ in range(3):
+            sched.on_nav_failure(sid, 120.)
+    sched.on_dwell_timeout(0, 172.)
+    assert sched.select_next(memory, costs, pose, 0, 172.).site_id == 0
+    assert sched.tour == [0] and sched.unreachable_since is None
+
+
+def test_last_stop_timeout_rebuild_retains_unreachable_spawn_debt():
+    sites, cfg, memory, pose = scene()
+    sites[0] = WorkSite(0, 1, 100., (20., 400.), frozenset({0, 1, 2}))
+    sched = scheduler(sites, cfg)
+    costs = Costs({1: 0., 2: 5., 3: None})
+    sched.select_next(memory, costs, pose, 0, 111.)
+    sched.on_dwell_timeout(0, 172.)
+    sched.select_next(memory, costs, pose, 0, 172.)
+    assert sched.owed == {0, 1, 2}
+    assert memory.debt_age(2, 172.) == 172.
+    assert all(st.clear_count == 0 for st in memory.spawn_states.values())
