@@ -32,6 +32,18 @@ def audit(directory, graph=None, cfg=None):
     elapsed=summary['elapsed_s']; states=Counter();debt={}; max_drift=0.
     for a,b in zip(rows,rows[1:]):
         s=a['status'];states[f"{s['combat_state']}/{s['patrol_state']}"]+=b['timestamp']-a['timestamp']
+    debt_basis={}
+    def merge_debt(s):
+        debts=s.get('debt') or {}
+        values=debts.get('spawns',debts) if isinstance(debts,dict) else debts
+        if isinstance(values,list): values={str(d.get('id',d.get('spawn_id'))):d for d in values}
+        for sid,v in values.items():
+            historical=isinstance(v,dict) and isinstance(v.get('max_interval_s'),(int,float))
+            age=v.get('max_interval_s') if historical else v.get('debt_age') if isinstance(v,dict) else v
+            if isinstance(age,(int,float)) and str(sid).isdigit():
+                debt[str(sid)]=max(debt.get(str(sid),0.),age)
+                if historical or sid not in debt_basis:
+                    debt_basis[sid]='historical_max' if historical else 'sampled_lower_bound'
     for r in rows:
         s=r['status']; pose=(r.get('perception') or {}).get('pose',{})
         index=s.get('route_index'); window=s.get('site_window')
@@ -40,12 +52,8 @@ def audit(directory, graph=None, cfg=None):
         if window and s.get('site_anchor_x') is not None:anchor=s['site_anchor_x']
         if anchor is not None and pose.get('ok') and s.get('site_state','engage')!='travel' and s.get('patrol_state')!='move_next':
             max_drift=max(max_drift,abs(pose['x']-anchor))
-        debts=s.get('debt') or {}
-        values=debts.get('spawns',debts)
-        if isinstance(values,list): values={str(d['id']):d for d in values}
-        for sid,v in values.items():
-            age=v.get('debt_age') if isinstance(v,dict) else v
-            if isinstance(age,(int,float)) and str(sid).isdigit():debt[str(sid)]=max(debt.get(str(sid),0.),age)
+        merge_debt(s)
+    merge_debt(final)
     casts=[e for e in events if e['kind']=='action_result' and e.get('ok') and 'cast_time' in e]
     kills=[e for e in events if e['kind']=='estimated_kill']
     bins=Counter(int((e['timestamp']-start)//60) for e in kills)
@@ -105,6 +113,8 @@ def audit(directory, graph=None, cfg=None):
         'navigation':{'legs':legs,'hops':hops,'count':len(comparable),'median_actual_predicted':statistics.median(ratios) if ratios else None,
           'mean_absolute_error_s':statistics.mean(errors) if errors else None},
         'max_anchor_deviation_px':max_drift,'max_spawn_uncleared_s':debt,
+        'uncleared_interval_basis':next(iter(set(debt_basis.values()))) if len(set(debt_basis.values()))==1
+            else 'mixed' if debt_basis else 'unknown',
         'driveby_casts':sum(e['kind']=='driveby_cast' for e in events),
         'min_cast_interval_s':min(intervals) if intervals else None,'cooldown_violations':sum(x<.87 for x in intervals),
         'action_timings':[e for e in events if e['kind']=='action_timing'],

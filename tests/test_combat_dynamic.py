@@ -244,3 +244,120 @@ def test_real_p50_recovery_and_chase_requests_never_leave_400px_window(tmp_path)
         assert site.window[0] <= action.x <= site.window[1]
         assert abs(action.x-site.anchor_x) <= 400
     loop.stop_session()
+
+
+def test_camp_without_site_still_casts_in_range_during_failure_cooldown(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter()
+    for site in loop.sites:
+        for _ in range(3): loop.scheduler.on_nav_failure(site.id, t)
+    frame(core, t+.2, [mob(99)])
+    loop.tick(t+.2)
+    assert loop.dispatched[-1][0].kind == 'cast'
+    assert loop.site_state == 'camp' and loop._site_id is None
+    assert len(loop.scheduler.cooldown_until) == len(loop.sites)
+    loop.stop_session()
+
+
+def test_dynamic_valid_recovery_frame_cancels_walk_after_platform_changed(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter()
+    loop._submit(CombatAction('walk', 1, 200), 'recovery', t)
+    frame(core, t+.2, pid=2, x=100)
+    loop.tick(t+.2)
+    assert loop._cancel_reason == 'recovery_pose_changed'
+    loop.stop_session()
+
+
+def test_dynamic_fallen_site_uses_travel_to_return_instead_of_wrong_platform_walk(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter(); site = arrived(loop, core, t)
+    frame(core, t+.2, pid=2, x=100)
+    loop.tick(t+.2)
+    assert loop.dispatched[-1][1] == 'travel'
+    assert loop.dispatched[-1][0].kind == 'navigate'
+    assert loop.travel.site_id == site.id
+    assert loop.site_state == 'travel'
+    loop.stop_session()
+
+
+def test_dynamic_engage_walk_is_cancelled_when_its_source_platform_changes(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter(); arrived(loop, core, t)
+    loop._submit(CombatAction('walk', 1, 200), 'combat', t)
+    frame(core, t+.2, pid=2, x=100)
+    loop.tick(t+.2)
+    assert loop._cancel_reason == 'site_pose_changed'
+    assert not any(a.kind == 'cast' for a, _, _ in loop.dispatched)
+    loop.stop_session()
+
+
+def test_dynamic_low_visibility_returns_to_anchor_inside_window(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter(); site = arrived(loop, core, t)
+    frame(core, t+.2, pid=site.platform_id, x=site.window[1])
+    core.snapshot['player']['feet'] = (1500, 412)
+    loop.tick(t+.2)
+    assert loop.memory.site_states[site.id].visible_fraction < .8
+    assert loop.dispatched[-1][1] == 'site_return'
+    action = loop.dispatched[-1][0]
+    assert action.kind == 'walk' and action.x == site.anchor_x
+    assert site.window[0] <= action.x <= site.window[1]
+    loop.stop_session()
+
+
+def test_dynamic_low_visibility_at_anchor_scans_without_clearing_spawn(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter(); site = arrived(loop, core, t)
+    frame(core, t+.2, pid=site.platform_id, x=site.anchor_x)
+    core.snapshot['player']['feet'] = (1300, 412)
+    loop.tick(t+.2)
+    action, owner, _ = loop.dispatched[-1]
+    assert owner == 'site_return' and action.kind == 'walk'
+    assert site.window[0] <= action.x <= site.window[1] and action.x != site.anchor_x
+    assert loop.status()['spawn_cleared_count'] == 0
+    loop.stop_session()
+
+
+def test_dynamic_observation_walk_is_reclaimed_before_priority_cast(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter(); site = arrived(loop, core, t)
+    loop._submit(CombatAction('walk', site.platform_id, site.window[1]), 'site_return', t)
+    frame(core, t+.2, [mob(99)], pid=site.platform_id, x=site.anchor_x)
+    loop.tick(t+.2)
+    assert loop._cancel_reason == 'priority_attack'
+    assert not any(a.kind == 'cast' for a, _, _ in loop.dispatched)
+    finish(loop, {'ok': False, 'reason': 'cancelled'})
+    frame(core, t+.4, [mob(99)], pid=site.platform_id, x=site.anchor_x)
+    loop.tick(t+.4)
+    assert loop.dispatched[-1][0].kind == 'cast' and loop._owner == 'combat'
+    loop.stop_session()
+
+
+def test_debt_status_preserves_historical_peak_after_clear(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter()
+    loop._status_now = t
+    for s in loop.memory.spawn_states.values(): s.last_cleared = t
+    loop.memory.spawn_states[0].max_interval = 181.
+    assert loop.status()['max_debt_age_s'] == 181.
+    assert loop.status()['current_max_debt_age_s'] == 0.
+    loop.stop_session()
+
+
+def test_dynamic_recovered_player_reclaims_recovery_walk_for_in_range_cast(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter(); site = arrived(loop, core, t)
+    loop._submit(CombatAction('walk', site.platform_id, site.window[1]), 'recovery', t)
+    frame(core, t+.2, [mob(99)], pid=site.platform_id, x=site.anchor_x)
+    loop.tick(t+.2)
+    assert loop._cancel_reason == 'priority_attack'
+    assert not any(a.kind == 'cast' for a, _, _ in loop.dispatched)
+    loop.stop_session()
+
+
+def test_camp_without_site_can_avoid_rope_top_before_casting(tmp_path):
+    loop, core = scene(tmp_path); t = time.perf_counter()
+    core.motion.graph.ropes.append(SimpleNamespace(x=100, y1=100))
+    for site in loop.sites:
+        for _ in range(3): loop.scheduler.on_nav_failure(site.id, t)
+    frame(core, t+.2, [mob(99)], x=100)
+    loop.tick(t+.2)
+    action, owner, _ = loop.dispatched[-1]
+    assert owner == 'combat' and action.kind == 'walk' and action.platform_id == 1
+    assert abs(action.x-100) >= core.cfg['motion']['rope_clear_px']
+    platform = core.motion.graph.platforms[1]
+    assert platform.x_min+core.cfg['motion']['edge_margin'] <= action.x <= platform.x_max-core.cfg['motion']['edge_margin']
+    assert loop._site_id is None and loop.site_state == 'camp'
+    loop.stop_session()

@@ -19,7 +19,7 @@ from src.combat.grounding import GroundMonitor
 from src.combat.patrol import build_route, choose_entry_index, PlatformPatrolFSM, PatrolState, PatrolPoint, patrol_mode
 from src.combat.sites import load_spawns, build_sites
 from src.combat.memory import MobMemory
-from src.combat.view import view_rect
+from src.combat.view import view_rect, visible_fraction
 from src.combat.costs import CostModel
 from src.combat.scheduler import SiteScheduler
 from src.combat.travel import Travel
@@ -361,7 +361,7 @@ class CombatLoop(threading.Thread):
             actual = max(0., stages.get('worker_end', now)-stages.get('worker_start', self._action_started))
             self.travel.on_hop_result(dict(result, actual_s=actual,
                 reason='priority_attack' if reason == 'dynamic_departure' else result.get('reason', '')), now)
-        elif owner in ('scan', 'recovery'):
+        elif owner in ('scan', 'recovery', 'site_return'):
             # 扫描/遮挡横移不代表跨平台到达，不计巡逻失败或刷新清完计时。
             pass
         elif reason == 'priority_attack':
@@ -452,8 +452,8 @@ class CombatLoop(threading.Thread):
     def _stop_in_range_walk(self, perception, now):
         # 斜坡行走不断改变 raw_y；停止行走不必先满足“可以施法”的纵向稳定门控。
         # 仅处理 M5 同平台逼近，不打断 M3 导航、跳跃/爬绳或绳顶避让。
-        if (not self.worker or self._owner != 'combat' or self._action_kind != 'walk'
-                or self.fsm.state != CombatState.APPROACH or not self._get_pose
+        if (not self.worker or self._owner not in ('combat', 'site_return') or self._action_kind != 'walk'
+                or (self._owner == 'combat' and self.fsm.state != CombatState.APPROACH) or not self._get_pose
                 or perception['pose'].get('grounded') is not False
                 or not self.caster.ready(now) or self._action_cancel.is_set()
                 or not self.fsm.allows_range_interrupt(perception)
@@ -489,7 +489,8 @@ class CombatLoop(threading.Thread):
                 'sched_reason': self.sched_reason,
                 'schedule_reason': self.sched_reason,
                 'debt': {str(d['spawn_id']): d for d in debt}, 'debt_tour': list(self.scheduler.tour),
-                'max_debt_age_s': max((d['debt_age'] for d in debt), default=0.),
+                'max_debt_age_s': max((d['max_interval_s'] for d in debt), default=0.),
+                'current_max_debt_age_s': max((d['debt_age'] for d in debt), default=0.),
                 'max_clear_interval_s': max((d['max_interval_s'] for d in debt), default=0.),
                 'spawn_cleared_count': sum(s.clear_count > 0 for s in self.memory.spawn_states.values()),
                 'covered_spawn_count': sum(s.clear_count > 0 for s in self.memory.spawn_states.values()),
@@ -525,13 +526,19 @@ class CombatLoop(threading.Thread):
     def _site_action(self, action, perception):
         if action.kind not in ('walk', 'navigate'):
             return action
-        site = next(s for s in self.sites if s.id == self._site_id)
-        platform = self.core.motion.graph.platforms[site.platform_id]
-        lo, hi = site.window
+        site = next((s for s in self.sites if s.id == self._site_id), None)
+        pid = site.platform_id if site else perception['pose'].get('platform')
+        if perception['pose'].get('platform') != pid:
+            return None  # 掉层由有总预算的Travel回站，不派发错误平台的横移。
+        if site is None and (action.kind != 'walk' or action.platform_id != pid):
+            return None  # 无工作点留守只允许当前安全平台避绳/攻击纠偏，不跨层追逐。
+        platform = self.core.motion.graph.platforms[pid]
+        lo, hi = site.window if site else (platform.x_min+self.cfg['motion']['edge_margin'],
+                                         platform.x_max-self.cfg['motion']['edge_margin'])
         goal = max(lo, min(hi, action.x))
         candidates = [goal, lo, hi]
         # 跨层目标需要在本站窗口内寻找可打站位，不能导航到怪物所在层。
-        if action.platform_id != site.platform_id:
+        if action.platform_id != pid:
             step = self.cfg['sites']['sample_step_px']
             candidates += [lo+i*step for i in range(int((hi-lo)/step)+1)]
         candidates = [x for x in rope_safe_positions(candidates, platform, self.core.motion.graph, self.cfg)
@@ -542,7 +549,34 @@ class CombatLoop(threading.Thread):
         best = min(candidates, key=lambda x: (-coverage_at(mobs, x, platform.surface_y_at(x),
                        self.cfg['skills']['thunderbolt'], self.cfg['combat']['attack_range_margin_px']),
                        abs(x-perception['pose']['x']), abs(x-goal)))
-        return CombatAction('walk', site.platform_id, best, action.track_id, action.timeout_s)
+        return CombatAction('walk', pid, best, action.track_id, action.timeout_s)
+
+    def _site_observation_action(self, site, perception):
+        """局部视野不足时先回锚点，再在安全窗口内补看；移动本身不是清空证据。"""
+        pose = perception['pose']
+        if (pose.get('platform') != site.platform_id or pose.get('grounded') is not True
+                or pose.get('rope') is not None or {'jump', 'up', 'down'} & self.core.driver.active
+                or self.memory.site_states[site.id].visible_fraction >= self.cfg['view']['observe_min_fraction']):
+            return None
+        tolerance = self.cfg['motion']['walk_tolerance']
+        platform = self.core.motion.graph.platforms[site.platform_id]
+        lo, hi = site.window
+        if abs(pose['x']-site.anchor_x) > tolerance:
+            target = site.anchor_x
+        else:
+            candidates = rope_safe_positions([lo, hi], platform, self.core.motion.graph, self.cfg)
+            def fraction(x):
+                shifted = dict(perception, pose=dict(pose, x=x, feet_y=platform.surface_y_at(x)))
+                return visible_fraction(lo, hi, platform.surface_y_at, view_rect(shifted, self.cfg), self.cfg)
+            candidates = [x for x in candidates if lo <= x <= hi and abs(x-pose['x']) > tolerance]
+            if not candidates:
+                return None
+            target = max(candidates, key=lambda x: (fraction(x), -abs(x-pose['x'])))
+            if fraction(target) <= self.memory.site_states[site.id].visible_fraction:
+                return None
+        if not lo <= target <= hi:
+            return None
+        return CombatAction('walk', site.platform_id, target)
 
     def _dynamic_events(self):
         for machine in (self.fsm, self.patrol, self.memory, self.scheduler):
@@ -559,6 +593,20 @@ class CombatLoop(threading.Thread):
         pose = perception['pose']
         inside = (can_attack(perception) and self.fsm.allows_range_interrupt(perception)
                   and any(m.get('in_range') for m in live_mobs(perception)))
+        if (self.worker and self._owner == 'recovery'
+                and pose.get('platform') != self._action_platform):
+            self._cancel_action('recovery_pose_changed')
+            self._dynamic_events()
+            return
+        if (self.worker and self._owner in ('combat', 'site_return') and self._action_kind == 'walk'
+                and pose.get('platform') != self._action_platform):
+            self._cancel_action('site_pose_changed')
+            self._dynamic_events()
+            return
+        if self.site_state != 'travel' and self._site_id is not None:
+            site = next(s for s in self.sites if s.id == self._site_id)
+            if pose.get('platform') != site.platform_id and self.worker is None:
+                self._select_site(self._site_id, pose, now, 'return_to_site')
         if self.worker and now-self._action_started >= self._action_timeout:
             self._cancel_action('action_timeout')
         if self.site_state == 'travel' and self.travel.failure_reason:
@@ -625,28 +673,39 @@ class CombatLoop(threading.Thread):
                     self._submit(action, 'travel', now)
                 elif self.travel.done:
                     self._dynamic_arrived(now)
-        elif self._site_id is not None:
+        else:
             self._stop_in_range_walk(perception, now)
-            if (self.worker and self._owner == 'combat' and self._action_kind == 'walk'
-                    and self.fsm.state == CombatState.ATTACK and inside and self.caster.ready(now)
+            if (self.worker and self._action_kind == 'walk'
+                    and (self._owner in ('site_return', 'recovery') or
+                         (self._owner == 'combat' and self.fsm.state == CombatState.ATTACK))
+                    and inside and self.caster.ready(now) and not {'jump', 'up', 'down'} & self.core.driver.active
                     and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None):
                 self._cancel_action('priority_attack')
-            site = next(s for s in self.sites if s.id == self._site_id)
-            filtered = combat_view(perception, self.fsm, self.core.motion.graph, self.cfg, site=site)
+            site = next((s for s in self.sites if s.id == self._site_id), None)
+            filtered = (combat_view(perception, self.fsm, self.core.motion.graph, self.cfg, site=site)
+                        if site else dict(perception, mobs=[m for m in live_mobs(perception) if m.get('in_range')]))
             # 只给M5站位规划使用本站平台；全图记忆仍保留原帧的真实层归属。
             # 可从本站打到的邻层怪，不要求存在通往怪物层的M3路径。
-            filtered = dict(filtered, mobs=[dict(m, platform_id=site.platform_id)
-                                            if not m.get('in_range') else m for m in filtered['mobs']])
+            if site:
+                filtered = dict(filtered, mobs=[dict(m, platform_id=site.platform_id)
+                                                if not m.get('in_range') else m for m in filtered['mobs']])
             self.fsm.update(filtered, now)
             if self.fsm._action and self.fsm._action.kind == 'cancel':
                 self.fsm.get_action(); self._cancel_action('combat_interrupt')
             if self.worker is None and self.fsm._action:
-                action = self._site_action(self.fsm.get_action(), perception)
+                requested = self.fsm.get_action()
+                action = self._site_action(requested, perception)
                 if action:
                     self.fsm.in_flight = action
                     self._submit(action, 'combat', now)
                 else:
                     self.fsm.in_flight = None
+            if self.worker is None and site and not inside and self.fsm.state == CombatState.IDLE:
+                action = self._site_observation_action(site, perception)
+                if action:
+                    self._record({'timestamp': now, 'kind': 'site_observation_move', 'site_id': site.id,
+                                  'platform_id': site.platform_id, 'x': action.x})
+                    self._submit(action, 'site_return', now)
         signature = (self.fsm.state, self.site_state, self.fsm.stats.total_casts, len(self.patrol.visited))
         if signature != self._last_signature:
             self._progress, self._last_signature = now, signature

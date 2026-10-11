@@ -22,6 +22,40 @@ def setup():
     return Travel(graph, costs, cfg), costs, site, cfg
 
 
+def test_leg_budget_expires_even_when_waiting_on_rope_without_pending_hop():
+    travel, _, site, _ = setup()
+    travel.start(site, pose(), 0)
+    p = pose(); p['rope'] = 1
+    assert travel.next_action(p, travel.leg_budget_s+100) is None
+    assert travel.failure_reason == 'leg_timeout'
+
+
+def test_real_local_navigation_prediction_matches_m3_target_contract():
+    import json
+    from src.topology.cache import from_dict
+    from src.combat.sites import build_sites, load_spawns
+    from src.topology.planner import find_path
+    cfg = load_config()
+    graph = from_dict(json.loads(open('data/maps/103010000/topology.json', encoding='utf8').read())['graph'])
+    doc = json.loads(open('data/maps/103010000/map.json', encoding='utf8').read())
+    sites = build_sites(load_spawns(doc, graph, cfg), graph, cfg)
+    travel = Travel(graph, CostModel(graph, cfg), cfg)
+    p = dict(ok=True, platform=2, x=-1773, feet_y=graph.platforms[2].surface_y_at(-1773), rope=None, grounded=True)
+    travel.start(sites[3], p, 0)
+    action = travel.next_action(p, 0)
+    m3_plan = find_path(graph, p['platform'], p['x'], action.platform_id, cfg['physics']['walk_speed'])
+    assert travel.hop['edge_id'] == m3_plan.steps[0].edge.id
+    assert travel.hop['action'] == m3_plan.steps[0].edge.action
+
+
+def test_different_actual_motion_edge_is_not_learned_as_predicted_edge():
+    travel, costs, site, _ = setup(); travel.start(site, pose(), 0)
+    travel.next_action(pose(), 0)
+    travel.on_hop_result(dict(ok=True, actual_s=10, motion_steps=[dict(edge=2, action='jump', ok=True)]), 10)
+    assert costs.actions == {} and costs.corrections == {}
+    assert travel.events[-1]['learning_skipped'] == 'execution_path_changed'
+
+
 def pose(pid=1, x=0, **kw):
     return dict(ok=True, platform=pid, x=x, feet_y=400-pid*100, rope=None, grounded=True, **kw)
 

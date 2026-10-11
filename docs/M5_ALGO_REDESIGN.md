@@ -461,3 +461,6 @@ costs:
 - **T3耗时校准形式：** record_hop接口不带walk_px，在线EWMA采用完整hop的实际/预测比值；边累计三条样本后替代共享action因子，避免重复相乘。失败使用截尾时间且不降低估计，签名包含图/先验/速度；不将整段导航时间同时重复学习到每条M3边。
 - **保护模块检查基线（2026-10-11）：** 开工 HEAD 为 `6d64741`。指定 `git diff d3c2f05 --stat -- src/motion src/topology src/perception` 在任何新改动前就已有 `controller.py` / `navigator.py` 共153新增、18删除，来自此前独立完成并纳入M5的M3绳梯修复。为保留已验收修复，每次提交继续运行原命令并如实报告既有差异，同时要求相对本轮设计基线 `13c9e6d` 及已验收 `codex/narrow-rope-timing` 的源码 diff 均为空；不回退M3、不把既有差异称为本轮修改。`physics/motion/topology` 配置与13c9e6d逐项比较。
 - **T2显式邻层映射：** `WorkSite` 追加末尾可选 `hittable_platforms`，理由及兼容方式见任务书§5修订。它仅用于限定实时候选，不代表实际命中或清空证据。
+- **审查修复的导航契约：** M3 navigate(next_pid)内部不使用goal_x。M5先找下一平台，再按M3局部目标重预测；M3失败惩罚仍可能改道，motion_steps与预计边/action不匹配或包含多边时不训练预计边，并记录learning_skipped。不修改M3寻路/惩罚。Leg预算包含地面等待/绳上等待但不含suspend施法；安全实际到达先确认，未到达等待仍会超时。
+- **审查修复的留守/补看：** 无site留守只处理同帧范围内目标及当前安全平台的避绳/受击纠偏，不能因此导航追邻层；有site掉层则用Travel回站。低可见窗口先回锚点，再按当前投影估计选择能提高可见比例的安全窗口位置，最终清空证据仍来自后续真实帧。补看不会直接更新出生债务。
+- **审查修复的B6字段：** max_debt_age_s按§5表示会话历史最大未清空间隔，新增current_max_debt_age_s显式表示当前值；每出生max_interval_s合并到审计，summary.final补采样间峰值。旧数据仅有debt_age时标记sampled_lower_bound，不将下界称最大真实间隔或用它宣称通过。

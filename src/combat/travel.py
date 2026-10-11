@@ -83,13 +83,19 @@ class Travel:
 
     def next_action(self, pose: dict, now: float):
         if (self.site is None or self._done or self._stopped or self._suspended
-                or self.failure_reason or self._pending is not None or not self._on_surface(pose)):
+                or self.failure_reason or self._pending is not None):
             return None
-        if (pose['platform'] == self.site.platform_id and pose.get('rope') is None
-                and pose.get('grounded') is not False
+        on_surface = self._on_surface(pose)
+        if (on_surface and pose['platform'] == self.site.platform_id
                 and abs(pose['x']-self.site.anchor_x) <= self.cfg['motion']['walk_tolerance']):
             self._done = True
             self._freeze(now)
+            return None
+        if self.leg_budget_s is not None and self.elapsed_move_s(now) >= self.leg_budget_s:
+            self.failure_reason = 'leg_timeout'
+            self._freeze(now)
+            return None
+        if not on_surface:
             return None
         plan = self._plan(pose)
         if plan is None:
@@ -104,7 +110,15 @@ class Travel:
             self._freeze(now)
             return None
         if plan.steps:
-            step = plan.steps[0]
+            # M3 navigate(next_pid)忽略最终工作点x；按同一局部目标重新预测。
+            next_pid = plan.steps[0].edge.target
+            for _ in self.graph.platforms:
+                local = find_path(self.graph, pose['platform'], pose['x'], next_pid,
+                                  self.cfg['physics']['walk_speed'])
+                step = local.steps[0]
+                if step.edge.target == next_pid:
+                    break
+                next_pid = step.edge.target
             action, edge_id = step.edge.action, step.edge.id
             walk_px = abs(step.walk_to_x-pose['x'])
             kind, pid, x = 'navigate', step.edge.target, landing_x(step.edge, step.walk_to_x)
@@ -148,9 +162,17 @@ class Travel:
         # 失败样本只读到动作预算上界；被攻击取消的跳不参与学习。
         if not ok:
             actual = min(actual, hop['timeout_s'])
-        self.costs.record_hop(hop['action'], hop['edge_id'], hop['predicted_s'], actual, ok)
+        steps = result.get('motion_steps')
+        changed = (hop['edge_id'] is not None and steps is not None and
+                   (len(steps) != 1 or steps[0].get('edge') != hop['edge_id'] or
+                    steps[0].get('action') != hop['action']))
+        # M3可能按失败惩罚改道；不能把未执行的预测边当作学习样本。
+        if not changed:
+            self.costs.record_hop(hop['action'], hop['edge_id'], hop['predicted_s'], actual, ok)
         event = {'timestamp': now, 'kind': 'leg_hop', 'site_id': self.site_id,
                  **hop, 'actual_s': actual, 'ok': ok, 'reason': result.get('reason', '')}
+        if changed:
+            event.update(learning_skipped='execution_path_changed', actual_edges=[s.get('edge') for s in steps])
         self.events.append(event)
         self.hop = dict(hop, actual_s=actual, ok=ok)
         self.hop_index += 1
