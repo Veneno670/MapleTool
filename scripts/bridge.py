@@ -46,6 +46,7 @@ def main(argv=None) -> int:
     sub.add_parser("perception")
     cs = sub.add_parser('combat-start')
     cs.add_argument('--approved', action='store_true', required=True)
+    cs.add_argument('--strategy', choices=('dynamic', 'three_anchor'))
     sub.add_parser('combat-stop')
     sub.add_parser('combat-status')
     f = sub.add_parser("frame")
@@ -73,7 +74,10 @@ def main(argv=None) -> int:
     elif args.cmd == 'combat-status':
         code, body, _ = call('GET', '/combat/status')
     elif args.cmd == 'combat-start':
-        code, body, _ = call('POST', '/combat/start', {'approved': args.approved})
+        body = {'approved': args.approved}
+        if args.strategy is not None:
+            body['strategy'] = args.strategy
+        code, body, _ = call('POST', '/combat/start', body)
     elif args.cmd == 'combat-stop':
         code, body, _ = call('POST', '/combat/stop', {})
     elif args.cmd == "frame":

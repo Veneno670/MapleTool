@@ -164,6 +164,16 @@ class Travel:
 - `WorkSite` 在原五字段之后追加可选 `hittable_platforms: frozenset[int] = frozenset()`。原因：`leash_filter(mobs, site, graph, cfg)` 没有出生点表，拓扑 graph 也没有 life 数据，单凭 `hittable` 的出生 ID 无法判断邻层平台归属。构建/缓存阶段显式填写该集合，实时过滤仍须用实际 `world_bbox` 确认窗口内某站位可打；保持原五参数构造兼容，不使用隐式全局登记、不修改 graph。
 - R1出生身份修订：`SpawnPoint`末尾追加`mob_id: str | None = None`，从life.id保存原七位字符串，旧五参构造兼容、未知类型不缩小候选；site缓存版本升6。`MobMemory.spawn_candidates(platform_id, x, mob_id=None) -> frozenset[int]`为只读候选接口；`on_kill(track_id, world, now, mob_id=None)`末尾追加可选死亡种类，原三参调用兼容，用于拒绝与最近活体/出生种类冲突的死亡。时间仍由调用方注入，身份/歧义事件通过既有events队列由loop记录；没有改loop/scheduler、M3/M4或保护配置。具体连续段/失效/死亡关联规则见M5_SPAWN_DEBT_REVISION.md实施记录。
 
+### 三锚点接口修订（2026-10-11 用户确认）
+
+新模块`src/combat/triangle.py`提供`build_triangle_route(spawns, sites, graph, cfg, costs) -> TriangleRoute`、`build_service_sites(spawns, base_sites, graph, cfg) -> list[WorkSite]`及`ThreeAnchorScheduler(sites, cfg, route)`；仍使用原`select_next(memory,costs,pose,current_site,now)`、`on_arrived(site_id,now)`、`on_nav_failure(site_id,now)`。时间由调用方注入，编号沿用life mob顺序，坐标仍为世界坐标，模块不控制游戏。
+
+`TriangleRoute`为不可变记录：anchor_ids（三个site ID）、covered（静态出生ID集合）、predicted_move_s、legs（RouteLeg）、required_count、spawn_count。RouteLeg保存source/target site ID、covered、predicted_s和edge_count。服务候选可以多于三个，但只有anchor_ids形成固定主环；新增候选仅临时补巡，不增加第四循环锚点。
+
+`ConsoleCore.start_combat(approved=False,strategy=None)`及`CombatLoop.start_session(approved=False,strategy=None)`末尾追加可选参数；桥接仅在正文带strategy时传入，CLI追加`--strategy dynamic|three_anchor`。None保留原模式，three_anchor要求原dynamic执行器，运行中不切策略；批准、允许控制、前台和锁仍遵守旧接口。status追加strategy/three_anchor、真实45点债务仍原字段。selection_serial使同site ID新访问重新获得真实到达回调，不复用上次到达时间。
+
+完整规则/偏离见M5_THREE_ANCHOR_PROPOSAL§7；75%静态覆盖不是B6实机验收，原Phase 0及全部出生清债规则不变。
+
 ## 6. 各任务的离线验收
 
 以设计文档 §6 任务表为准。另外补充以下四条：

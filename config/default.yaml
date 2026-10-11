@@ -115,6 +115,16 @@ costs:
     climb_extra: 2.0         # 爬绳边在原edge.cost上增加的执行秒数
     leg: 1.0                 # 用户确认修订：42段回放MAE1.484s、实际/预测中位1.019；非新架构实测
 
+three_anchor:                # combat-start --strategy three_anchor启用；dynamic保留对照
+  min_coverage: 0.75         # 用户确认：固定三锚点，沿途静态出生坐标覆盖至少75%
+  anchor_dwell_s: 8.0        # 三锚点局部服务预算初值，空窗口可提前走，不强制等满
+  supplement_dwell_s: 8.0    # 补巡窗口服务预算；不足清空证据时保留出生债务
+  max_supplement_s: 45.0     # 预计往返+服务预算；动作安全回收后处理实际超时
+  max_supplement_stops: 2    # 单批补巡访问点上限，防止身份不明导致无限补巡
+  probe_retry_s: 60.0        # 未确认出生的探查重试间隔；不是清空/导航失败冷却
+  main_legs_between_supplements: 3 # 健康主环补巡后走完三段；退化恢复见三锚点方案§7
+  leash_px: 120.0            # 锚点局部追逐半径初值，避免沿平台追回远处怪
+
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms
   post_ms: 1100               # 覆盖按键后0~1000ms，留一帧余量

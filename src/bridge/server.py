@@ -142,7 +142,8 @@ def make_handler(core, token: str):
                     body = self._body()
                     if not core.allowed or body.get('approved') is not True:
                         raise Forbidden('启动自动战斗需「允许控制」及 approved=true 明确批准')
-                    self._json(200, core.start_combat(approved=True))
+                    kwargs = {'strategy': body['strategy']} if 'strategy' in body else {}
+                    self._json(200, core.start_combat(approved=True, **kwargs))
                 elif method == "POST" and url.path == "/combat/stop":
                     result = core.stop_combat()
                     # 先停止，再读取有界正文；未消费正文可能使关闭连接丢失响应。

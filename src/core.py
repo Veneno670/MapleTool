@@ -145,8 +145,8 @@ class ConsoleCore:
         result["error"] = self.perception.last_error
         return result
 
-    def start_combat(self, approved=False) -> dict:
-        return self.combat.start_session(approved)
+    def start_combat(self, approved=False, strategy=None) -> dict:
+        return self.combat.start_session(approved, strategy=strategy)
 
     def stop_combat(self) -> dict:
         return self.combat.stop_session()

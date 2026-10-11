@@ -104,3 +104,12 @@
 - 巡回末点修复：test_last_unconfirmed_tour_stop_timeout_revisits_other_owed_sites、test_single_covering_head_timeout_prefers_alternate_owed_work_window、test_last_stop_timeout_debt_rebuild_does_not_apply_utility_threshold三项决策真实RED→GREEN；另外无其它欠债/其它点冷却/不可达债务保留三项补充。只改scheduler；超时后重建全部当前欠债并后置原点，不改记忆/冷却/清空门限。首次GREEN一项新增断言误将零失败计数字典视作空，修正为无非零失败；旧测试AST/断言不改。调度+dynamic专项64通过4.64秒。
 - HTTP复查：两次完整588通过/1失败30.80/30.50秒，WinError10053；单项1通过0.77秒。test_combat_stop_cancels_before_reading_body_and_drains_before_response真实RED（成功响应时请求正文位置0而非2），bridge先停止再消费有界正文后回复，顺序保持停止优先。新增+集成27通过3.11秒，最终完整590通过34.14秒（583+7，4真实RED/3补充）。XML均保留，不改旧断言/不跳过；不扩大为所有网络根因已修复。无新依赖，公开调度接口不变。
 - 当前m5-combat，M3/M4与13c9e6d及已验收M3分支diff为空，physics/motion/topology相同；d3旧差异保留。只暂存本轮指定文件，未推送/合并。停止与按键空检查通过；修改src后须用户重启管理员控制台，末点恢复与新HTTP处理尚待实机验证。
+
+
+## 2026-10-11 三锚点主环与有界临时补巡
+
+用户确认后在当前m5-combat增加独立triangle模块并接入已有dynamic执行器；主环恰好三点，补巡候选不扩主环。POST start追加可选strategy，CLI使用`combat-start --approved --strategy three_anchor`；运行会话不能改策略。未设置参数的旧调用保持旧执行模式及动态调度，默认配置未切新策略。
+
+先失败测试，再实现固定方向、真实到达/三腿进度、服务与往返预算、严格保留出生债务、异常失败/冷却、同ID重新到达、补巡探查公平性及安全地面服务。真实地图静态34/45覆盖；8/45/2/60/120为试验初值，未改清空门限/安全阈值。主环退化恢复从实际回环到达计时，健康主环不会因慢返回跳过B/C；不能靠假到达推进。
+
+最终新增36项（590→626），完整626 passed in50.54s，独立只读审查无剩余Important；原测试AST及保护模块/配置保持。接口约定见M5_REDESIGN_BRIEF新增修订，预算/未实施事项见M5_THREE_ANCHOR_PROPOSAL§7，TDD证据见M5_REPORT本次追加。无新实机效率/清债结论，修改src后按任务书§7由用户重启管理员控制台，再继续Phase 0。

@@ -1,6 +1,6 @@
 """5Hz 决策与异步 M3 动作；会话独占桥接控制锁，停止后必须等动作退出。"""
 from collections import deque
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 import json
 import logging
@@ -22,6 +22,7 @@ from src.combat.memory import MobMemory
 from src.combat.view import view_rect, visible_fraction
 from src.combat.costs import CostModel
 from src.combat.scheduler import SiteScheduler
+from src.combat.triangle import build_triangle_route, build_service_sites, ThreeAnchorScheduler
 from src.combat.travel import Travel
 from src.combat.scanning import PlatformScanner
 from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform, coverage_at
@@ -81,6 +82,8 @@ class CombatLoop(threading.Thread):
         self.hp_reader = hp_reader or self._read_hp
         self.fsm = self.patrol = None
         self.mode = patrol_mode(self.cfg)
+        self.strategy = 'dynamic'
+        self._scheduler_selection_serial = None
         self.sites = []
         self.memory = self.scheduler = self.costs = self.travel = None
         self._site_id = None
@@ -133,12 +136,18 @@ class CombatLoop(threading.Thread):
             except OSError:
                 log.exception('战斗事件写入失败')
 
-    def start_session(self, approved=False):
+    def start_session(self, approved=False, strategy=None):
         if approved is not True:
             raise ValueError('必须显式 approved=true')
         with self._lock:
             if self.running:
+                if strategy is not None and strategy != self.strategy:
+                    raise ExecutorBusy('运行中的会话不能切换strategy')
                 return self.status()
+            if strategy not in (None, 'dynamic', 'three_anchor'):
+                raise ValueError('未知combat strategy')
+            if strategy == 'three_anchor' and patrol_mode(self.cfg) != 'dynamic':
+                raise ValueError('three_anchor strategy需要dynamic执行模式')
             if self.worker and self.worker.is_alive():
                 raise ExecutorBusy('停止中的战斗动作尚未退出')
             self._poll_worker(time.perf_counter())
@@ -152,6 +161,7 @@ class CombatLoop(threading.Thread):
             try:
                 directory = self.core.runtime/'combat'
                 self.mode = patrol_mode(self.cfg)
+                self.strategy = strategy or 'dynamic'
                 route_cfg = dict(self.cfg, patrol=dict(self.cfg['patrol'], full_spawn_route=self.mode == 'full_spawn'))
                 if self.mode == 'dynamic':
                     graph = self.core.motion.graph
@@ -179,11 +189,23 @@ class CombatLoop(threading.Thread):
                 self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
                 self._status_now = self._session_started
                 if self.mode == 'dynamic':
-                    self.memory = MobMemory(self.spawns, self.sites, self.core.motion.graph, self.cfg, self._session_started)
                     self.costs = CostModel(self.core.motion.graph, self.cfg, directory/self.cfg['costs']['file'])
                     self.scheduler = SiteScheduler(self.sites, self.cfg)
+                    if self.strategy == 'three_anchor':
+                        triangle = build_triangle_route(self.spawns, self.sites, self.core.motion.graph,
+                                                        self.cfg, self.costs)
+                        self.sites = build_service_sites(self.spawns, self.sites, self.core.motion.graph, self.cfg)
+                        route = [PatrolPoint(s.platform_id, s.anchor_x, len(s.hittable)) for s in self.sites]
+                        self.patrol = PlatformPatrolFSM(route, route_cfg, self.core.motion.graph)
+                        self.scheduler = ThreeAnchorScheduler(self.sites, self.cfg, triangle)
+                        # 固定主环规划在会话计时外完成，不混入供给/击杀率或感知超时。
+                        self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
+                        self._status_now = self._session_started
+                        self.fsm.stats.session_start = time.time()
+                    self.memory = MobMemory(self.spawns, self.sites, self.core.motion.graph, self.cfg, self._session_started)
                     self.travel = Travel(self.core.motion.graph, self.costs, self.cfg)
                     self._site_id = self._site_started = None
+                    self._scheduler_selection_serial = None
                     self.site_state, self.sched_reason = 'camp', 'camp'
                     self._driveby = False
                     self._clear_reported = set()
@@ -201,7 +223,10 @@ class CombatLoop(threading.Thread):
                 self._action_cancel.clear()
                 self.core.executor.cancel.clear()
                 self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
-                self._record({'timestamp': self._session_started, 'kind': 'session_start'})
+                self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
+                if self.strategy == 'three_anchor':
+                    self._record({'timestamp': self._session_started, 'kind': 'triangle_route_selected',
+                                  **self.scheduler.status()})
                 return self.status()
             except Exception:
                 self._release_control()
@@ -266,7 +291,7 @@ class CombatLoop(threading.Thread):
                     'max_tick_phases_ms': self.max_tick_phases_ms,
                     'last_motion_progress': self.last_motion_progress,
                     'event_log': str(self._log_path) if self._log_path else None,
-                    'events': list(self.events)[-20:], 'mode': self.mode,
+                    'events': list(self.events)[-20:], 'mode': self.mode, 'strategy': self.strategy,
                     **(self._dynamic_status() if self.mode == 'dynamic' and self.memory else {})}
 
     def _cancel_action(self, reason):
@@ -484,6 +509,7 @@ class CombatLoop(threading.Thread):
                  'max_interval_s': max(s.max_interval, self.memory.debt_age(i, now)),
                  'clear_count': s.clear_count} for i, s in self.memory.spawn_states.items()]
         site = next((s for s in self.sites if s.id == self._site_id), None)
+        site = self._execution_site(site)
         return {'site_id': self._site_id, 'site_state': self.site_state,
                 'site_window': site.window if site else None, 'site_anchor_x': site.anchor_x if site else None,
                 'sched_reason': self.sched_reason,
@@ -501,11 +527,20 @@ class CombatLoop(threading.Thread):
                         'hop_index': self.travel.hop_index, 'budget_s': self.travel.leg_budget_s,
                         'elapsed_move_s': self.travel.elapsed_move_s(now),
                         'driveby_casts': self.travel.driveby_casts, 'failure_reason': self.travel.failure_reason},
-                'failure_cooldown_until': dict(self.scheduler.cooldown_until)}
+                'failure_cooldown_until': dict(self.scheduler.cooldown_until),
+                **({'three_anchor': self.scheduler.status()} if self.strategy == 'three_anchor' else {})}
+
+    def _execution_site(self, site):
+        if self.strategy != 'three_anchor' or site is None:
+            return site
+        radius = self.cfg['three_anchor']['leash_px']
+        return replace(site, window=(max(site.window[0], site.anchor_x-radius),
+                                     min(site.window[1], site.anchor_x+radius)))
 
     def _select_site(self, site_id, pose, now, reason):
         site = next(s for s in self.sites if s.id == site_id)
         self._site_id, self._site_started = site_id, None
+        self._scheduler_selection_serial = getattr(self.scheduler, 'selection_serial', None)
         self.site_state, self.sched_reason = 'travel', reason
         self.patrol.index = self.sites.index(site)
         self.patrol._transition(PatrolState.MOVE_NEXT, now, reason)
@@ -527,6 +562,7 @@ class CombatLoop(threading.Thread):
         if action.kind not in ('walk', 'navigate'):
             return action
         site = next((s for s in self.sites if s.id == self._site_id), None)
+        site = self._execution_site(site)
         pid = site.platform_id if site else perception['pose'].get('platform')
         if perception['pose'].get('platform') != pid:
             return None  # 掉层由有总预算的Travel回站，不派发错误平台的横移。
@@ -553,6 +589,8 @@ class CombatLoop(threading.Thread):
 
     def _site_observation_action(self, site, perception):
         """局部视野不足时先回锚点，再在安全窗口内补看；移动本身不是清空证据。"""
+        if self.strategy == 'three_anchor':
+            return None  # 三点主环不为局部视野不足反复横移，清债不足如实保留。
         pose = perception['pose']
         if (pose.get('platform') != site.platform_id or pose.get('grounded') is not True
                 or pose.get('rope') is not None or {'jump', 'up', 'down'} & self.core.driver.active
@@ -624,21 +662,26 @@ class CombatLoop(threading.Thread):
         elif not cleared:
             self._clear_reported.discard(self._site_id)
         dwell = self._site_started is not None and now-self._site_started >= self.cfg['sites']['max_dwell_s']
-        if dwell and not cleared and self.worker is None and self.site_state != 'travel' and not self._driveby:
+        triangle = self.strategy == 'three_anchor'
+        if not triangle and dwell and not cleared and self.worker is None and self.site_state != 'travel' and not self._driveby:
             state = self.memory.site_states[self._site_id]
             recent = state.last_kill is not None and 0 <= now-state.last_kill <= self.cfg['sched']['stay_horizon_s']
             if owed or not recent:
                 self.scheduler.on_dwell_timeout(self._site_id, now)
                 # 无其它可去的点时保留债务并开始下一次有界尝试，避免每tick重复超时。
                 self._site_started = now
-        if not self._driveby and (self.site_state != 'travel' or owed):
-            if self._site_id is None or self.site_state == 'camp' or cleared or dwell or owed:
+        if not self._driveby and ((triangle and self.worker is None and self.site_state != 'travel')
+                                  or (not triangle and (self.site_state != 'travel' or owed))):
+            if triangle or self._site_id is None or self.site_state == 'camp' or cleared or dwell or owed:
                 current = self._site_id if self._site_started is not None else None
                 decision = self.scheduler.select_next(self.memory, self.costs, pose, current, now)
+                phase_changed = (triangle and decision.reason in ('main_ring', 'supplement')
+                                 and decision.reason != self.sched_reason)
+                visit_changed = triangle and getattr(self.scheduler, 'selection_serial', None) != self._scheduler_selection_serial
                 self.sched_reason = decision.reason
                 if decision.reason == 'all_sites_unreachable':
                     self.stop_session(decision.reason); return
-                if decision.site_id is not None and decision.site_id != self._site_id:
+                if decision.site_id is not None and (decision.site_id != self._site_id or phase_changed or visit_changed):
                     if self.worker is None:
                         self._select_site(decision.site_id, pose, now, decision.reason)
                     elif self._action_kind != 'cast' and self.travel.can_interrupt(pose, self.core.driver.active):
@@ -689,6 +732,7 @@ class CombatLoop(threading.Thread):
                     and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None):
                 self._cancel_action('priority_attack')
             site = next((s for s in self.sites if s.id == self._site_id), None)
+            site = self._execution_site(site)
             filtered = (combat_view(perception, self.fsm, self.core.motion.graph, self.cfg, site=site)
                         if site else dict(perception, mobs=[m for m in live_mobs(perception) if m.get('in_range')]))
             # 只给M5站位规划使用本站平台；全图记忆仍保留原帧的真实层归属。
