@@ -48,6 +48,9 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   max_retries: 3              # 同一目标逼近失败次数上限
   unreachable_s: 60.0         # 三次失败目标忽略时限（秒）
   recent_attack_s: 0.5        # 刚施法候选暂不重选；die 动画立即排除（F55）
+  hit_feedback_s: 1.0        # 施法后只读 hit/die 动作观察窗口，沿用现有一秒受击证据范围
+  hit_feedback_min_frames: 3 # 至少三个不同新鲜帧仍为活怪，才可记一次无受击；稀疏/重复帧为未知
+  no_hit_reposition_casts: 3 # 连续无受击且仅技能框边缘相交时重新逼近，避免反复空打
   selection_retry_s: 2.0      # 没有目标时重试间隔（秒）
   attack_ms: 50               # 攻击逻辑键按住时长（毫秒）
   facing_tap_ms: 30           # needs_facing=true 时方向键点按时长（毫秒）

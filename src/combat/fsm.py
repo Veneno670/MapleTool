@@ -4,7 +4,8 @@ from enum import Enum
 
 from src.combat.approach import plan_approach, cast_reposition_x
 from src.combat.models import CombatAction, CombatEvent, CombatStats
-from src.combat.targeting import TargetSelector, can_attack
+from src.combat.targeting import TargetSelector, can_attack, live_mobs, coverage_at
+from src.combat.feedback import HitFeedback
 
 
 class CombatState(Enum):
@@ -20,6 +21,8 @@ class CombatFSM:
     def __init__(self, graph, cfg):
         self.cfg, self.graph = cfg, graph
         self.selector = TargetSelector(graph, cfg)
+        self.feedback = HitFeedback(cfg)
+        self.range_recovery = False
         self.state = CombatState.IDLE
         self.target = None
         self.events = deque(maxlen=int(cfg['combat']['event_buffer']))
@@ -58,7 +61,17 @@ class CombatFSM:
         if self.in_flight:
             self._action = CombatAction('cancel')
 
+    def _within_margin(self, mob, perception):
+        pose = perception.get('pose', {})
+        return coverage_at([mob], pose['x'], pose['feet_y'], self.cfg['skills']['thunderbolt'],
+                           self.cfg['combat']['attack_range_margin_px']) > 0
+
+    def allows_range_interrupt(self, perception):
+        return not self.range_recovery or any(m.get('in_range') and self._within_margin(m, perception)
+                                              for m in live_mobs(perception))
+
     def update(self, perception, now):
+        self.feedback.observe(perception, now)
         if self.last_transition is None:
             self.last_transition = now
         if self.state == CombatState.COOLDOWN:
@@ -75,6 +88,7 @@ class CombatFSM:
                 return
             self._transition(CombatState.SELECT_TARGET, now)
         if self.state == CombatState.SELECT_TARGET:
+            self.range_recovery = False
             self.target = self.selector.select(perception, now)
             if self.target is None:
                 self._retry_at = now + self.cfg['combat']['selection_retry_s']
@@ -87,7 +101,9 @@ class CombatFSM:
         if self.state == CombatState.APPROACH:
             # 攻击优先检查先于旧目标丢失/死亡等待，避免错过贴脸新怪。
             targets = self.selector.targets(perception, now)
-            inside = next((t for t in targets if t.in_range), None)
+            by_id = {m['track_id']: m for m in live_mobs(perception)}
+            inside = next((t for t in targets if t.in_range and (not self.range_recovery
+                           or self._within_margin(by_id[t.track_id], perception))), None)
             if cast_reposition_x(perception, self.graph, self.cfg) is not None:
                 inside = None
             if inside:
@@ -97,6 +113,8 @@ class CombatFSM:
                     self.selector.failures.pop(inside.track_id, None)
                     self._event(now, 'approach_arrived')
                 self.target = inside
+                self.range_recovery = False
+                self.feedback.misses.pop(inside.track_id, None)
                 self._transition(CombatState.ATTACK, now)
                 if self.in_flight:
                     self._action = CombatAction('cancel')
@@ -132,6 +150,16 @@ class CombatFSM:
                 self._transition(CombatState.SELECT_TARGET, now, 'target_left_range')
                 return
             self.target = target
+            observed = next(m for m in live_mobs(perception) if m['track_id'] == target.track_id)
+            if (self.feedback.misses.get(target.track_id, 0) >= self.cfg['combat']['no_hit_reposition_casts']
+                    and target.platform_id in self.graph.platforms and not self._within_margin(observed, perception)):
+                self.range_recovery = True
+                self._approach_started = self._last_seen = now
+                self.stats.total_approaches += 1
+                self._transition(CombatState.APPROACH, now, 'attack_no_hit')
+                self._event(now, 'attack_no_hit_reposition')
+                self._action = plan_approach(perception, target, self.graph, self.cfg)
+                return
             reposition = cast_reposition_x(perception, self.graph, self.cfg)
             if reposition is not None:
                 self._action = CombatAction('walk', perception['pose']['platform'], reposition,
@@ -148,6 +176,7 @@ class CombatFSM:
             if result.get('ok'):
                 self.last_cast_time = result['cast_time']
                 self.selector.mark_attacked(result['track_ids'], self.last_cast_time)
+                self.feedback.cast(result['track_ids'], self.last_cast_time)
                 self.stats.total_casts += 1
                 self._event(now, 'cast')
                 self._transition(CombatState.COOLDOWN, now)

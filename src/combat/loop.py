@@ -70,6 +70,8 @@ class CombatLoop(threading.Thread):
         self.events = deque(maxlen=int(self.cfg['combat']['event_buffer']))
         self._log_path = None
         self.last_tick_ms = self.max_tick_ms = 0.
+        self.last_tick_phases_ms = {}
+        self.max_tick_phases_ms = {}
 
     def _grounded(self):
         return self.ground.update(self._get_pose(), time.perf_counter())
@@ -189,6 +191,8 @@ class CombatLoop(threading.Thread):
                     'visited': sorted(self.patrol.visited) if self.patrol else [],
                     'skipped': sorted(self.patrol.skipped) if self.patrol else [],
                     'last_tick_ms': round(self.last_tick_ms, 3), 'max_tick_ms': round(self.max_tick_ms, 3),
+                    'last_tick_phases_ms': self.last_tick_phases_ms,
+                    'max_tick_phases_ms': self.max_tick_phases_ms,
                     'event_log': str(self._log_path) if self._log_path else None,
                     'events': list(self.events)[-20:]}
 
@@ -312,6 +316,7 @@ class CombatLoop(threading.Thread):
                 or self.fsm.state != CombatState.APPROACH or not self._get_pose
                 or perception['pose'].get('grounded') is not False
                 or not self.caster.ready(now) or self._action_cancel.is_set()
+                or not self.fsm.allows_range_interrupt(perception)
                 or {'jump', 'up', 'down'} & self.core.driver.active
                 or not any(m.get('in_range') for m in live_mobs(perception))):
             return
@@ -336,10 +341,20 @@ class CombatLoop(threading.Thread):
     def tick(self, now=None):
         now = time.perf_counter() if now is None else now
         started = time.perf_counter()
+        phase_started, phases = started, {}
+
+        def checkpoint(name):
+            nonlocal phase_started
+            end = time.perf_counter()
+            phases[name] = round((end-phase_started)*1000, 3)
+            phase_started = end
+
         with self._lock:
+            checkpoint('lock')
             if self.running and (self.core.executor.cancel.is_set() or not self.core._gate()):
                 self.stop_session('external_stop_or_focus_lost')
             self._poll_worker(now)
+            checkpoint('gate_and_worker')
             if not self.running:
                 return
             try:
@@ -364,6 +379,7 @@ class CombatLoop(threading.Thread):
                         self.stop_session('hp_below_threshold', emergency=True); return
                 elif now-self._hp_valid >= self.cfg['combat']['hp_unknown_timeout_s']:
                     self.stop_session('hp_unavailable'); return
+                checkpoint('perception_and_health')
                 if not valid:
                     # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
                     # 新动作仅允许下方受限横移恢复；5 秒保护、定位超时和急停仍有效。
@@ -385,7 +401,9 @@ class CombatLoop(threading.Thread):
                         self._kills.add(m['track_id'])
                         self.fsm.stats.total_kills += 1
                         self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
-                inside = can_attack(perception) and any(m.get('in_range') for m in live_mobs(perception))
+                checkpoint('ground_and_kills')
+                inside = (can_attack(perception) and self.fsm.allows_range_interrupt(perception)
+                          and any(m.get('in_range') for m in live_mobs(perception)))
                 self._stop_in_range_walk(perception, now)
                 repositioning = (self._owner == 'combat' and self.worker and self._action_kind == 'walk'
                                  and self.fsm.state == CombatState.ATTACK)
@@ -410,18 +428,22 @@ class CombatLoop(threading.Thread):
                 # 冷却期间不启动新的移动；巡逻清完计时仍用真实帧时间更新。
                 combat_busy = self.fsm.state not in (CombatState.IDLE, CombatState.FAILED, CombatState.SELECT_TARGET)
                 self.patrol.update(perception, now, can_advance=not inside and not combat_busy and self.worker is None)
+                checkpoint('patrol_and_preempt')
                 if self.patrol.stop_reason:
                     self.stop_session(self.patrol.stop_reason); return
-                if self.patrol.state == PatrolState.COMBAT or inside or self.fsm.state == CombatState.COOLDOWN:
+                if (self.patrol.state == PatrolState.COMBAT or inside or self.fsm.state == CombatState.COOLDOWN
+                        or self.fsm.range_recovery):
                     # 静态巡逻点负责范围外追逐；沿路范围内怪仍可立即攻击。
                     # 否则追其它平台的新怪会永久阻止当前点清完和路线覆盖。
                     combat_view = dict(perception, mobs=[m for m in perception.get('mobs', [])
-                        if m.get('in_range') or mob_platform(m, self.core.motion.graph,
+                        if m.get('in_range') or (self.fsm.range_recovery and self.fsm.target
+                            and m.get('track_id') == self.fsm.target.track_id) or mob_platform(m, self.core.motion.graph,
                             self.cfg['combat']['platform_tolerance_px']) == self.patrol.current.platform_id])
                     self.fsm.update(combat_view, now)
                     if self.fsm._action and self.fsm._action.kind == 'cancel':
                         self.fsm.get_action()
                         self._cancel_action('combat_interrupt')
+                checkpoint('combat_fsm')
                 if self.worker is None:
                     if self.fsm._action:
                         self._submit(self.fsm.get_action(), 'combat', now)
@@ -435,6 +457,7 @@ class CombatLoop(threading.Thread):
                             self._record({'timestamp': now, 'kind': 'platform_scan',
                                           'platform_id': action.platform_id, 'x': action.x})
                             self._submit(action, 'scan', now)
+                checkpoint('dispatch')
                 signature = (self.fsm.state, self.patrol.state, self.fsm.stats.total_casts, len(self.patrol.visited))
                 if signature != self._last_signature:
                     self._progress, self._last_signature = now, signature
@@ -445,12 +468,20 @@ class CombatLoop(threading.Thread):
                 for machine in (self.fsm, self.patrol):
                     while machine.events:
                         self._record(asdict(machine.events.popleft()))
+                checkpoint('events')
             except Exception as exc:
                 log.exception('战斗循环异常，停止控制')
                 self.stop_session(f'combat_error: {exc}')
             finally:
+                checkpoint('tail')
                 self.last_tick_ms = (time.perf_counter()-started)*1000
-                self.max_tick_ms = max(self.max_tick_ms, self.last_tick_ms)
+                self.last_tick_phases_ms = phases
+                if self.last_tick_ms > self.max_tick_ms:
+                    self.max_tick_ms, self.max_tick_phases_ms = self.last_tick_ms, phases
+                if self.last_tick_ms > self.period*1000:
+                    # 仅记录超时证据，不把偶发长迭代从性能统计中排除。
+                    self._record({'timestamp': now, 'kind': 'tick_overrun',
+                                  'duration_ms': round(self.last_tick_ms, 3), 'phases_ms': phases})
 
     def run(self):
         while not self._halt.is_set():
