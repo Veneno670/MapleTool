@@ -311,3 +311,36 @@ def test_tower_point_navigation_failures_skip_point_instead_of_stopping(tmp_path
         assert l.running and l.sweep.tower_index == 1 and l.sweep.skipped == 1
     finally:
         l.stop_session()
+
+
+def test_m3_walk_success_counts_as_arrival_even_when_player_is_occluded(tmp_path):
+    # E3：P16 x=-2018 名牌被遮挡，M4失效触发遮挡恢复横移，回到原点又失效，形成250秒循环。
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        action, owner = l.dispatched[-1]
+        assert action.kind == 'walk' and l._sweep_kind == 'walk'
+        before = (l.sweep.phase, l.sweep.index, l.sweep.arrivals)
+        finish(l, True)
+        frame(c, t+1.); c.snapshot['player'] = dict(found=False); c.snapshot['pose']['ok'] = False
+        l.tick(t+1.)
+        assert l.sweep.arrivals == before[2]+1 and l.sweep.index != before[1]
+        assert any(e.get('kind') == 'sweep_waypoint' and e.get('source') == 'm3_walk' for e in l.events)
+    finally:
+        l.stop_session()
+
+
+def test_prewalk_success_is_not_an_arrival(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        target = next(p for p in l.sweep.points if p.platform_id == 2)
+        l.sweep.index = l.sweep.points.index(target)
+        frame(c, t, pid=1, x=900.); l.worker = None; l.tick(t)
+        assert l._sweep_kind == 'prewalk'
+        finish(l, True)
+        frame(c, t+1., pid=1, x=160.); l.tick(t+1.)
+        assert l.sweep.arrivals == 0 and l.sweep.current == target
+    finally:
+        l.stop_session()

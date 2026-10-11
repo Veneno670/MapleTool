@@ -870,8 +870,24 @@ class CombatLoop(threading.Thread):
                       'x': point.x, 'reason': reason})
         return True
 
+    def _sweep_arrived(self, now, source):
+        point = self.sweep.last_point
+        self.patrol.visited.add(point.platform_id)
+        if point in self.sweep.main:  # 巡逻状态只登记主环点；塔楼点另由sweep状态统计
+            self.patrol.visited_points.add(self.sweep.main.index(point))
+        self.patrol.index = self.sweep.index
+        self._sweep_failures = 0
+        self._record({'timestamp': now, 'kind': 'sweep_waypoint', 'platform_id': point.platform_id,
+                      'x': point.x, 'phase': self.sweep.phase, 'next_index': self.sweep.index,
+                      'tower_index': self.sweep.tower_index, 'laps': self.sweep.laps,
+                      'tower_runs': self.sweep.tower_runs, 'source': source})
+
     def _sweep_result(self, result, now):
         """只有导航失败计数；停下施法、行走超时只是从实际位置继续扫荡。"""
+        if self._sweep_kind == 'walk' and result.get('ok'):
+            # M3 walk_to_x按小地图定位确认到点；名牌遮挡使M4失效时也不能原地反复回走。
+            self.sweep.advance()
+            self._sweep_arrived(now, 'm3_walk')
         if self._sweep_kind == 'navigate':
             if result.get('ok'):
                 self._sweep_failures = 0
@@ -927,16 +943,7 @@ class CombatLoop(threading.Thread):
         if self.worker is None and self._sweep_hold_until is None:
             action, kind = self.sweep.next_action(pose)
             if kind == 'arrived':
-                point = self.sweep.last_point
-                self.patrol.visited.add(point.platform_id)
-                if point in self.sweep.main:  # 巡逻状态只登记主环点；塔楼点另由sweep状态统计
-                    self.patrol.visited_points.add(self.sweep.main.index(point))
-                self.patrol.index = self.sweep.index
-                self._sweep_failures = 0
-                self._record({'timestamp': now, 'kind': 'sweep_waypoint', 'platform_id': point.platform_id,
-                              'x': point.x, 'phase': self.sweep.phase, 'next_index': self.sweep.index,
-                              'tower_index': self.sweep.tower_index, 'laps': self.sweep.laps,
-                              'tower_runs': self.sweep.tower_runs})
+                self._sweep_arrived(now, 'pose')
                 action, kind = self.sweep.next_action(pose)
             if action:
                 self._sweep_kind = kind
