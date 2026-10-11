@@ -12,6 +12,15 @@ from src.combat.approach import rope_safe_positions
 from src.topology.planner import find_path, landing_x
 
 
+def patrol_mode(cfg):
+    mode = cfg['patrol'].get('mode')
+    if mode is None:
+        return 'full_spawn' if cfg['patrol']['full_spawn_route'] else 'platform'
+    if mode not in ('dynamic', 'full_spawn', 'platform'):
+        raise ValueError('未知patrol.mode')
+    return mode
+
+
 @dataclass(frozen=True)
 class PatrolPoint:
     platform_id: int

@@ -16,9 +16,15 @@ from src.combat.models import CombatAction
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.health import HealthReader
 from src.combat.grounding import GroundMonitor
-from src.combat.patrol import build_route, choose_entry_index, PlatformPatrolFSM, PatrolState
+from src.combat.patrol import build_route, choose_entry_index, PlatformPatrolFSM, PatrolState, PatrolPoint, patrol_mode
+from src.combat.sites import load_spawns, build_sites
+from src.combat.memory import MobMemory
+from src.combat.view import view_rect
+from src.combat.costs import CostModel
+from src.combat.scheduler import SiteScheduler
+from src.combat.travel import Travel
 from src.combat.scanning import PlatformScanner
-from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform
+from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform, coverage_at
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +80,14 @@ class CombatLoop(threading.Thread):
         self.health = HealthReader(self.cfg)
         self.hp_reader = hp_reader or self._read_hp
         self.fsm = self.patrol = None
+        self.mode = patrol_mode(self.cfg)
+        self.sites = []
+        self.memory = self.scheduler = self.costs = self.travel = None
+        self._site_id = None
+        self.site_state, self.sched_reason = 'camp', 'camp'
+        self._site_started = None
+        self._driveby = False
+        self._status_now = None
         self.running = False
         self.state, self.stop_reason = 'stopped', ''
         self.hp = None
@@ -137,24 +151,43 @@ class CombatLoop(threading.Thread):
             self._owns_control = True
             try:
                 directory = self.core.runtime/'combat'
-                route = build_route(self.map_doc, self.core.motion.graph, self.cfg,
-                                    directory/self.cfg['patrol']['route_cache'])
+                self.mode = patrol_mode(self.cfg)
+                route_cfg = dict(self.cfg, patrol=dict(self.cfg['patrol'], full_spawn_route=self.mode == 'full_spawn'))
+                if self.mode == 'dynamic':
+                    graph = self.core.motion.graph
+                    self.spawns = load_spawns(self.map_doc, graph, self.cfg)
+                    self.sites = build_sites(self.spawns, graph, self.cfg, directory/'sites.json')
+                    route = [PatrolPoint(s.platform_id, s.anchor_x, len(s.hittable)) for s in self.sites]
+                else:
+                    route = build_route(self.map_doc, self.core.motion.graph, route_cfg,
+                                        directory/self.cfg['patrol']['route_cache'])
                 if not route:
                     raise RuntimeError('地图没有可用怪物巡逻点')
                 self.fsm = CombatFSM(self.core.motion.graph, self.cfg)
                 entry = 0
                 initial = self.core.perception_status()
-                if (self.cfg['patrol']['full_spawn_route'] and not initial.get('stale',True)
+                if (self.mode == 'full_spawn' and not initial.get('stale',True)
                         and not initial.get('error') and can_attack(initial)):
                     # 从当前定位最近可达出生区接入预生成的环；随后完全按静态顺序走。
                     entry = choose_entry_index(route,self.core.motion.graph,self.cfg,initial['pose'])
-                self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph, start_index=entry)
+                self.patrol = PlatformPatrolFSM(route, route_cfg, self.core.motion.graph, start_index=entry)
                 self.scanner = PlatformScanner(self.map_doc, self.core.motion.graph, self.cfg)
                 self.fsm.last_cast_time = self.caster.last_cast_time
                 if self.caster.last_cast_time is not None and not self.caster.ready():
                     self.fsm.state = CombatState.COOLDOWN
                 self.fsm.stats.session_start = time.time()
                 self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
+                self._status_now = self._session_started
+                if self.mode == 'dynamic':
+                    self.memory = MobMemory(self.spawns, self.sites, self.core.motion.graph, self.cfg, self._session_started)
+                    self.costs = CostModel(self.core.motion.graph, self.cfg, directory/self.cfg['costs']['file'])
+                    self.scheduler = SiteScheduler(self.sites, self.cfg)
+                    self.travel = Travel(self.core.motion.graph, self.costs, self.cfg)
+                    self._site_id = self._site_started = None
+                    self.site_state, self.sched_reason = 'camp', 'camp'
+                    self._driveby = False
+                    self._clear_reported = set()
+                    self._leg_prediction = None
                 self._session_ended = None
                 self._last_perception_ts = None
                 self._recovery_attempted = False
@@ -185,6 +218,12 @@ class CombatLoop(threading.Thread):
             was_running = self.running
             if was_running:
                 self._session_ended = time.perf_counter()
+                if self.mode == 'dynamic' and self.travel:
+                    self.travel.stop(self._session_ended)
+                    try:
+                        self.costs.save()
+                    except OSError:
+                        log.exception('M5成本保存失败')
             self.running, self.stop_reason = False, reason
             self.state = 'emergency' if emergency else 'stopped'
             if self._owns_control:
@@ -227,7 +266,8 @@ class CombatLoop(threading.Thread):
                     'max_tick_phases_ms': self.max_tick_phases_ms,
                     'last_motion_progress': self.last_motion_progress,
                     'event_log': str(self._log_path) if self._log_path else None,
-                    'events': list(self.events)[-20:]}
+                    'events': list(self.events)[-20:], 'mode': self.mode,
+                    **(self._dynamic_status() if self.mode == 'dynamic' and self.memory else {})}
 
     def _cancel_action(self, reason):
         if self.worker and self.worker.is_alive():
@@ -311,11 +351,16 @@ class CombatLoop(threading.Thread):
             result = dict(result,ok=False,reason=reason)
         self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
         if owner == 'combat':
-            if reason in ('range_wait_ground', 'patrol_departure'):
+            if reason in ('range_wait_ground', 'patrol_departure', 'dynamic_departure'):
                 # 入范围停横移/定时交还巡逻均不虚报逼近到达或失败。
                 self.fsm.in_flight = None
             else:
                 self.fsm.complete_action(result, now)
+        elif owner == 'travel':
+            stages = result.get('timing', {})
+            actual = max(0., stages.get('worker_end', now)-stages.get('worker_start', self._action_started))
+            self.travel.on_hop_result(dict(result, actual_s=actual,
+                reason='priority_attack' if reason == 'dynamic_departure' else result.get('reason', '')), now)
         elif owner in ('scan', 'recovery'):
             # 扫描/遮挡横移不代表跨平台到达，不计巡逻失败或刷新清完计时。
             pass
@@ -327,6 +372,14 @@ class CombatLoop(threading.Thread):
             self.patrol.complete_action(result, now)
         if result.get('ok'):
             self._progress = now
+
+        if self.mode == 'dynamic' and self._driveby and owner == 'combat':
+            # 顺路施法完成或目标已离开都恢复原腿，真实冷却继续约束下一次攻击。
+            self._driveby = False
+            if result.get('ok') and 'cast_time' in result:
+                self._record({'timestamp': now, 'kind': 'driveby_cast', 'site_id': self._site_id,
+                              'cast_time': result['cast_time'], 'track_ids': result.get('track_ids', [])})
+            self.travel.resume(self.core.perception_status().get('pose', {}), now)
 
     def _note_motion_progress(self, now):
         # 只读新鲜M3位置；用朝固定动作目标的最好距离识别净进展，摆动不能续命。
@@ -369,6 +422,10 @@ class CombatLoop(threading.Thread):
             return
         margin = self.cfg['motion']['edge_margin']
         lo, hi = platform.x_min+margin, platform.x_max-margin
+        if self.mode == 'dynamic' and self._site_id is not None and self.site_state != 'travel':
+            site = next(s for s in self.sites if s.id == self._site_id)
+            if site.platform_id == pose.platform_id:
+                lo, hi = max(lo, site.window[0]), min(hi, site.window[1])
         if not lo <= pose.x <= hi:
             return
         step = self.cfg['combat']['perception_recovery_px']
@@ -421,6 +478,184 @@ class CombatLoop(threading.Thread):
         self._record({'timestamp': now, 'kind': 'walk_range_stop', 'platform_id': pose.platform_id})
         self._cancel_action('range_wait_ground')
 
+    def _dynamic_status(self):
+        now = self._status_now
+        debt = [{'spawn_id': i, 'debt_age': self.memory.debt_age(i, now),
+                 'max_interval_s': max(s.max_interval, self.memory.debt_age(i, now)),
+                 'clear_count': s.clear_count} for i, s in self.memory.spawn_states.items()]
+        site = next((s for s in self.sites if s.id == self._site_id), None)
+        return {'site_id': self._site_id, 'site_state': self.site_state,
+                'site_window': site.window if site else None, 'site_anchor_x': site.anchor_x if site else None,
+                'sched_reason': self.sched_reason,
+                'schedule_reason': self.sched_reason,
+                'debt': {str(d['spawn_id']): d for d in debt}, 'debt_tour': list(self.scheduler.tour),
+                'max_debt_age_s': max((d['debt_age'] for d in debt), default=0.),
+                'max_clear_interval_s': max((d['max_interval_s'] for d in debt), default=0.),
+                'spawn_cleared_count': sum(s.clear_count > 0 for s in self.memory.spawn_states.values()),
+                'covered_spawn_count': sum(s.clear_count > 0 for s in self.memory.spawn_states.values()),
+                'planned_spawn_count': len(self.spawns), 'expected_top': self.scheduler.expected_top,
+                'planned_spawn_points': len(self.sites), 'visited_spawn_points': len(self.patrol.visited_points),
+                'leg': {'site_id': self.travel.site_id, 'hop': self.travel.hop,
+                        'predicted_s': self._leg_prediction,
+                        'hop_index': self.travel.hop_index, 'budget_s': self.travel.leg_budget_s,
+                        'elapsed_move_s': self.travel.elapsed_move_s(now),
+                        'driveby_casts': self.travel.driveby_casts, 'failure_reason': self.travel.failure_reason},
+                'failure_cooldown_until': dict(self.scheduler.cooldown_until)}
+
+    def _select_site(self, site_id, pose, now, reason):
+        site = next(s for s in self.sites if s.id == site_id)
+        self._site_id, self._site_started = site_id, None
+        self.site_state, self.sched_reason = 'travel', reason
+        self.patrol.index = self.sites.index(site)
+        self.patrol._transition(PatrolState.MOVE_NEXT, now, reason)
+        self.fsm.yield_to_patrol(now)
+        if self.fsm.last_cast_time is not None and now-self.fsm.last_cast_time < self.fsm.interval_s:
+            self.fsm.state = CombatState.COOLDOWN
+        self.travel.start(site, pose, now)
+        self._leg_prediction = self.costs.predict_leg(pose.get('platform'), pose.get('x'),
+                                                     site.platform_id, site.anchor_x)
+
+    def _dynamic_arrived(self, now):
+        self.site_state, self._site_started = 'engage', now
+        self.patrol.visited.add(self.travel.site.platform_id)
+        self.patrol.visited_points.add(self.patrol.index)
+        self.patrol._transition(PatrolState.COMBAT, now, 'site_arrived')
+        self.scheduler.on_arrived(self._site_id, now)
+
+    def _site_action(self, action, perception):
+        if action.kind not in ('walk', 'navigate'):
+            return action
+        site = next(s for s in self.sites if s.id == self._site_id)
+        platform = self.core.motion.graph.platforms[site.platform_id]
+        lo, hi = site.window
+        goal = max(lo, min(hi, action.x))
+        candidates = [goal, lo, hi]
+        # 跨层目标需要在本站窗口内寻找可打站位，不能导航到怪物所在层。
+        if action.platform_id != site.platform_id:
+            step = self.cfg['sites']['sample_step_px']
+            candidates += [lo+i*step for i in range(int((hi-lo)/step)+1)]
+        candidates = [x for x in rope_safe_positions(candidates, platform, self.core.motion.graph, self.cfg)
+                      if lo <= x <= hi]
+        if not candidates:
+            return None
+        mobs = live_mobs(perception)
+        best = min(candidates, key=lambda x: (-coverage_at(mobs, x, platform.surface_y_at(x),
+                       self.cfg['skills']['thunderbolt'], self.cfg['combat']['attack_range_margin_px']),
+                       abs(x-perception['pose']['x']), abs(x-goal)))
+        return CombatAction('walk', site.platform_id, best, action.track_id, action.timeout_s)
+
+    def _dynamic_events(self):
+        for machine in (self.fsm, self.patrol, self.memory, self.scheduler):
+            while machine.events:
+                event = machine.events.popleft()
+                self._record(event if isinstance(event, dict) else asdict(event))
+        for event in self.travel.events:
+            self._record(event)
+        self.travel.events.clear()
+
+    def _dynamic_tick(self, perception, now):
+        self._status_now = now
+        self.memory.observe(perception, view_rect(perception, self.cfg), now)
+        pose = perception['pose']
+        inside = (can_attack(perception) and self.fsm.allows_range_interrupt(perception)
+                  and any(m.get('in_range') for m in live_mobs(perception)))
+        if self.worker and now-self._action_started >= self._action_timeout:
+            self._cancel_action('action_timeout')
+        if self.site_state == 'travel' and self.travel.failure_reason:
+            self.scheduler.on_nav_failure(self._site_id, now)
+            self._site_id = None
+            self.site_state, self._site_started = 'camp', None
+            self.fsm.yield_to_patrol(now)
+        owed = any(self.memory.debt_age(i, now) > self.cfg['sched']['max_uncleared_s']-
+                   self.cfg['sched']['debt_lead_s'] for i in self.memory.spawn_states)
+        cleared = self._site_id is not None and self.memory.site_clear(self._site_id, now)
+        if cleared and self._site_id not in self._clear_reported:
+            self._clear_reported.add(self._site_id)
+            self._record({'timestamp': now, 'kind': 'site_cleared', 'site_id': self._site_id,
+                          'reason': 'local_empty_window'})
+        elif not cleared:
+            self._clear_reported.discard(self._site_id)
+        dwell = self._site_started is not None and now-self._site_started >= self.cfg['sites']['max_dwell_s']
+        if not self._driveby and (self.site_state != 'travel' or owed):
+            if self._site_id is None or self.site_state == 'camp' or cleared or dwell or owed:
+                current = self._site_id if self._site_started is not None else None
+                decision = self.scheduler.select_next(self.memory, self.costs, pose, current, now)
+                self.sched_reason = decision.reason
+                if decision.reason == 'all_sites_unreachable':
+                    self.stop_session(decision.reason); return
+                if decision.site_id is not None and decision.site_id != self._site_id:
+                    if self.worker is None:
+                        self._select_site(decision.site_id, pose, now, decision.reason)
+                    elif self._action_kind != 'cast' and self.travel.can_interrupt(pose, self.core.driver.active):
+                        self._cancel_action('dynamic_departure')
+                elif decision.reason == 'camp' and self.site_state != 'travel':
+                    self.site_state = 'camp'
+                    self.patrol._transition(PatrolState.WAIT_SPAWN, now, 'camp')
+                elif cleared and self.site_state != 'travel':
+                    self.site_state = 'clear'
+        if self.site_state == 'travel':
+            cooldown_ready = self.fsm.last_cast_time is None or now-self.fsm.last_cast_time >= self.fsm.interval_s
+            if (not self._driveby and inside and self.caster.ready(now) and cooldown_ready
+                    and self.travel.can_interrupt(pose, self.core.driver.active)):
+                self.travel.suspend(now)
+                self._driveby = True
+                self._record({'timestamp': now, 'kind': 'driveby_requested', 'site_id': self._site_id,
+                              'phase': 'requested', 'hop_index': self.travel.hop_index})
+                if self.worker:
+                    self._cancel_action('priority_attack')
+                else:
+                    self.fsm.yield_to_patrol(now)
+            if self._driveby:
+                if self.worker is None:
+                    filtered = dict(perception, mobs=[m for m in live_mobs(perception) if m.get('in_range')])
+                    self.fsm.update(filtered, now)
+                    action = self.fsm.get_action()
+                    if action and action.kind == 'cast':
+                        self._submit(action, 'combat', now)
+                    else:
+                        self.fsm.yield_to_patrol(now)
+                        self._driveby = False
+                        self.travel.resume(pose, now)
+            elif self.worker is None:
+                # 冷却中可恢复移动；FSM仍持有真实施法时间，攻击不能提前。
+                if self.fsm.state == CombatState.COOLDOWN:
+                    self.fsm.update(dict(perception, mobs=[]), now)
+                action = self.travel.next_action(pose, now)
+                if action:
+                    self._submit(action, 'travel', now)
+                elif self.travel.done:
+                    self._dynamic_arrived(now)
+        elif self._site_id is not None:
+            self._stop_in_range_walk(perception, now)
+            if (self.worker and self._owner == 'combat' and self._action_kind == 'walk'
+                    and self.fsm.state == CombatState.ATTACK and inside and self.caster.ready(now)
+                    and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None):
+                self._cancel_action('priority_attack')
+            site = next(s for s in self.sites if s.id == self._site_id)
+            filtered = combat_view(perception, self.fsm, self.core.motion.graph, self.cfg, site=site)
+            # 只给M5站位规划使用本站平台；全图记忆仍保留原帧的真实层归属。
+            # 可从本站打到的邻层怪，不要求存在通往怪物层的M3路径。
+            filtered = dict(filtered, mobs=[dict(m, platform_id=site.platform_id)
+                                            if not m.get('in_range') else m for m in filtered['mobs']])
+            self.fsm.update(filtered, now)
+            if self.fsm._action and self.fsm._action.kind == 'cancel':
+                self.fsm.get_action(); self._cancel_action('combat_interrupt')
+            if self.worker is None and self.fsm._action:
+                action = self._site_action(self.fsm.get_action(), perception)
+                if action:
+                    self.fsm.in_flight = action
+                    self._submit(action, 'combat', now)
+                else:
+                    self.fsm.in_flight = None
+        signature = (self.fsm.state, self.site_state, self.fsm.stats.total_casts, len(self.patrol.visited))
+        if signature != self._last_signature:
+            self._progress, self._last_signature = now, signature
+        self._note_motion_progress(now)
+        active = self.worker is not None or self.fsm.state in (CombatState.APPROACH, CombatState.ATTACK)
+        if active and now-self._progress >= self.cfg['combat']['stuck_timeout_s']:
+            self.stop_session('possible_stuck')
+        self._dynamic_events()
+
     def tick(self, now=None):
         now = time.perf_counter() if now is None else now
         started = time.perf_counter()
@@ -434,6 +669,8 @@ class CombatLoop(threading.Thread):
 
         with self._lock:
             checkpoint('lock')
+            if self.running:
+                self._status_now = now
             if self.running and (self.core.executor.cancel.is_set() or not self.core._gate()):
                 self.stop_session('external_stop_or_focus_lost')
             self._poll_worker(now)
@@ -464,6 +701,8 @@ class CombatLoop(threading.Thread):
                     self.stop_session('hp_unavailable'); return
                 checkpoint('perception_and_health')
                 if not valid:
+                    if self.mode == 'dynamic':
+                        self.memory.observe(perception, None, now)
                     # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
                     # 新动作仅允许下方受限横移恢复；5 秒保护、定位超时和急停仍有效。
                     if self.worker and self._action_kind == 'cast':
@@ -485,6 +724,10 @@ class CombatLoop(threading.Thread):
                         self.fsm.stats.total_kills += 1
                         self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
                 checkpoint('ground_and_kills')
+                if self.mode == 'dynamic':
+                    self._dynamic_tick(perception, now)
+                    checkpoint('dynamic_dispatch_and_events')
+                    return
                 inside = (can_attack(perception) and self.fsm.allows_range_interrupt(perception)
                           and any(m.get('in_range') for m in live_mobs(perception)))
                 self._stop_in_range_walk(perception, now)

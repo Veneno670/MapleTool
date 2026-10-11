@@ -159,6 +159,7 @@ class Travel:
 
 ### §5 接口修订（实施记录，2026-10-11）
 
+- `Travel` 增加 `stop(now)`（停止后不可resume）、`elapsed_move_s(now)` 和只读hop/预算/失败字段用于主循环及遥测。suspend/resume只用于可恢复的顺路施法，急停不能借此恢复。
 - `ViewRect` 在四必需字段后追加可选 `occlusions: tuple = ()`，承载同帧世界坐标 UI/身体遮挡；原四参构造兼容。完整空区观测须扣掉盲区。
 - `WorkSite` 在原五字段之后追加可选 `hittable_platforms: frozenset[int] = frozenset()`。原因：`leash_filter(mobs, site, graph, cfg)` 没有出生点表，拓扑 graph 也没有 life 数据，单凭 `hittable` 的出生 ID 无法判断邻层平台归属。构建/缓存阶段显式填写该集合，实时过滤仍须用实际 `world_bbox` 确认窗口内某站位可打；保持原五参数构造兼容，不使用隐式全局登记、不修改 graph。
 
