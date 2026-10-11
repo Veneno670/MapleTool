@@ -66,3 +66,4 @@
 - 算法新缺口：出生区锚点任务与整个平台级目标/清完过滤不一致，P50战斗可偏离锚点1500px以上，推进后回走；600秒巡逻移动297秒、空闲等待155秒。见F119和patrol-timing-audit.json，尚未修复；下一步优先统一区域追逐/清完范围，再评估路径成本，保持静态密度顺序、五秒规则、冷却与M3/M4接口边界。
 - 动态重设计S0：124b5a9，仅加配置，mode=full_spawn保持原行为。`.runtime/combat/test_redesign_scaffold.py::test_redesign_scaffold_keeps_old_mode_and_adds_all_priors`真实RED→GREEN，完整402项通过14.70秒。保护配置未改，M3/M4相对13c9e6d/已验收M3分支diff为空；旧d3基线差异记录于设计§10。
 - 动态重设计T0：动作阶段埋点/统一审计/监控汇总，新增`test_motion_action_timing_records_dispatch_execution_and_poll`、`test_audit_uses_observed_minutes_and_reports_debt_and_driveby`真实RED→GREEN；第十一轮表格误差<1%，42腿旧比值1.77665。工作目录完整461项通过16.34秒（含T1–T3并行未提交测试），基线402不减不跳过；dynamic尚未启用，旧清空证据不伪造，新埋点待最终集成重启实测。
+- T0提交417a228。T1新增25项，首轮19项缺模块RED，其后重叠窗口/重复die/观测中断/身体遮挡回归RED→GREEN；25 passed，最新完整504 passed（含其它并行模块）。T1真实回放12/45确认，几何不可观测缺口/F122保留。T2新增17项，包含`test_combat_view_extract_preserves_legacy_and_applies_dynamic_leash`真实缺函数RED→GREEN。T3新增20项，用户批准leg=1.0，42腿实录门限失败→通过。详见重设计报告和偏离记录；提交逐项登记在后续行。
