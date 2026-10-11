@@ -96,6 +96,7 @@ class CombatLoop(threading.Thread):
         self._sweep_hold_until = self._sweep_no_stop_until = None
         self._sweep_failures = 0
         self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
+        self._sweep_still = self._sweep_jump_at = None
         self._status_now = None
         self.running = False
         self.state, self.stop_reason = 'stopped', ''
@@ -209,6 +210,7 @@ class CombatLoop(threading.Thread):
                     self._sweep_hold_until = self._sweep_no_stop_until = None
                     self._sweep_failures = 0
                     self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
+                    self._sweep_still = self._sweep_jump_at = None
                 elif self.mode == 'dynamic':
                     self.costs = CostModel(self.core.motion.graph, self.cfg, directory/self.cfg['costs']['file'])
                     self.scheduler = SiteScheduler(self.sites, self.cfg)
@@ -910,6 +912,32 @@ class CombatLoop(threading.Thread):
                       'track_ids': result['track_ids'], 'action_kind': self._action_kind if self.worker else None})
         return True
 
+    def _sweep_unstick(self, now):
+        """按住方向键而M3定位不动：小台阶竖直墙需要跳跃，地图拓扑未建模此障碍（E4）。"""
+        cfg = self.cfg['sweep']
+        held = {'left', 'right'} & self.core.driver.active
+        pose = self._get_pose() if self._get_pose else None
+        walking = bool(self.worker) and self._owner == 'sweep' and self._action_kind == 'walk'
+        if (not walking or not held or {'jump', 'up', 'down'} & self.core.driver.active
+                or pose is None or not pose.ok or pose.rope_id is not None):
+            self._sweep_still = None
+            return
+        if self._sweep_still is None or abs(pose.x-self._sweep_still[1]) > cfg['unstick_px']:
+            self._sweep_still = (now, pose.x)
+            return
+        if (now-self._sweep_still[0] < cfg['unstick_after_s']
+                or (self._sweep_jump_at is not None and now-self._sweep_jump_at < cfg['unstick_cooldown_s'])):
+            return
+        self._sweep_jump_at = now
+        self._sweep_still = (now, pose.x)
+        self._record({'timestamp': now, 'kind': 'sweep_unstick_jump', 'platform_id': pose.platform_id,
+                      'x': pose.x, 'direction': sorted(held)})
+        self.core.driver.key_down('jump')
+        try:
+            self._action_cancel.wait(cfg['unstick_jump_ms']/1000)
+        finally:
+            self.core.driver.key_up('jump')
+
     def _sweep_tick(self, perception, now):
         """蛇形扫荡：范围外怪只记录不追；平地行走中直接施法，不取消移动、不设额度。"""
         pose, cfg = perception['pose'], self.cfg['sweep']
@@ -917,6 +945,7 @@ class CombatLoop(threading.Thread):
             self._cancel_action('action_timeout')
         if self._triangle_rope_recovery(perception, now):
             return
+        self._sweep_unstick(now)
         vertical = bool({'jump', 'up', 'down'} & self.core.driver.active)
         in_range = [m for m in live_mobs(perception) if m.get('in_range')]
         walking = bool(self.worker) and self._owner == 'sweep' and self._action_kind == 'walk'

@@ -12,7 +12,8 @@ from tests.test_combat_integration import TestCore
 def sweep_cfg(cfg):
     cfg['sweep'] = dict(prewalk_min_px=200., prewalk_stop_px=60., max_stop_s=2.,
                         max_nav_failures=3, nav_timeout_k=2., nav_timeout_margin_s=5.,
-                        nav_timeout_min_s=8.)
+                        nav_timeout_min_s=8., unstick_after_s=1.5, unstick_px=4., unstick_cooldown_s=2.,
+                        unstick_jump_ms=80.)
     return cfg
 
 
@@ -342,5 +343,43 @@ def test_prewalk_success_is_not_an_arrival(tmp_path):
         finish(l, True)
         frame(c, t+1., pid=1, x=160.); l.tick(t+1.)
         assert l.sweep.arrivals == 0 and l.sweep.current == target
+    finally:
+        l.stop_session()
+
+
+def test_blocked_walk_taps_jump_once_per_cooldown(tmp_path):
+    # E4：从P22走出后落在P39上方小台阶，按住左键被21px墙挡住约40秒，最终possible_stuck。
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        c.driver.active.add('left')
+        for i in range(11):
+            frame(c, t+0.2*i)
+            l.tick(t+0.2*i)
+        assert c.driver.downs.count('jump') == 1
+        assert any(e.get('kind') == 'sweep_unstick_jump' for e in l.events)
+        for i in range(11, 16):
+            frame(c, t+0.2*i); l.tick(t+0.2*i)
+        assert c.driver.downs.count('jump') == 1  # 冷却内不重复
+    finally:
+        l.stop_session()
+
+
+def test_moving_walk_or_released_keys_never_jump(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        for i in range(15):  # 方向键未按住：M3点按/刹车阶段不算受阻
+            frame(c, t+0.2*i); l.tick(t+0.2*i)
+        c.driver.active.add('left')
+        xs = iter(range(100, 0, -5))
+        c.motion.get_pose = lambda: SimpleNamespace(ok=True, t=time.perf_counter(), x=float(next(xs)), raw_y=100.,
+                                                    feet_y=100., platform_id=1, rope_id=None)
+        l._get_pose = c.motion.get_pose
+        for i in range(15, 30):
+            frame(c, t+0.2*i); l.tick(t+0.2*i)
+        assert 'jump' not in c.driver.downs
     finally:
         l.stop_session()
