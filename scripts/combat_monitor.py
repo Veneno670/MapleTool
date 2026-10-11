@@ -57,6 +57,7 @@ def monitor(duration=0., out=None):
                   f'{status["combat_state"]}/{status["patrol_state"]} '
                   f'P{status.get("current_platform")} casts={stats.get("total_casts", 0)} '
                   f'kills~{stats.get("total_kills", 0)} hp={status.get("hp")} '
+                  f'birth_areas={status.get("visited_spawn_points", 0)}/{status.get("planned_spawn_points", 0)} '
                   f'reason={status.get("stop_reason", "")}', flush=True)
             if time.perf_counter()-flushed >= 10.:
                 flush(); flushed = time.perf_counter()

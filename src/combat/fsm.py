@@ -52,6 +52,13 @@ class CombatFSM:
             self.in_flight = action
         return action
 
+    def yield_to_patrol(self, now):
+        # 动作回收后让出控制；保留统计、失败历史和真实施法时间，不绕过冷却。
+        self._action = self.in_flight = self.target = None
+        self._replan = self.range_recovery = False
+        self._retry_at = now
+        self._transition(CombatState.IDLE, now, 'patrol_departure')
+
     def _fail(self, now, reason):
         if self.target:
             self.selector.mark_failed(self.target.track_id, now)

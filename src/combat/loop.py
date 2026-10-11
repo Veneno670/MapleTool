@@ -125,7 +125,15 @@ class CombatLoop(threading.Thread):
                 if not route:
                     raise RuntimeError('地图没有可用怪物巡逻点')
                 self.fsm = CombatFSM(self.core.motion.graph, self.cfg)
-                self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph)
+                entry = 0
+                initial = self.core.perception_status()
+                if (self.cfg['patrol']['full_spawn_route'] and not initial.get('stale',True)
+                        and not initial.get('error') and can_attack(initial)):
+                    # 从当前平台最近出生区域接入预生成的环；随后完全按静态顺序走。
+                    same = [i for i,p in enumerate(route) if p.spawn_xs and p.platform_id == initial['pose']['platform']]
+                    if same:
+                        entry = min(same,key=lambda i:abs(route[i].x-initial['pose']['x']))
+                self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph, start_index=entry)
                 self.scanner = PlatformScanner(self.map_doc, self.core.motion.graph, self.cfg)
                 self.fsm.last_cast_time = self.caster.last_cast_time
                 if self.caster.last_cast_time is not None and not self.caster.ready():
@@ -190,6 +198,13 @@ class CombatLoop(threading.Thread):
                     'route': [asdict(p) for p in self.patrol.route] if self.patrol else [],
                     'visited': sorted(self.patrol.visited) if self.patrol else [],
                     'skipped': sorted(self.patrol.skipped) if self.patrol else [],
+                    'route_index': self.patrol.index if self.patrol else None,
+                    'visited_points': sorted(self.patrol.visited_points) if self.patrol else [],
+                    'skipped_points': sorted(self.patrol.skipped_points) if self.patrol else [],
+                    'covered_spawn_count': self.patrol.covered_spawn_count if self.patrol else 0,
+                    'planned_spawn_count': sum(len(p.spawn_xs) for p in self.patrol.route) if self.patrol else 0,
+                    'planned_spawn_points': sum(bool(p.spawn_xs) for p in self.patrol.route) if self.patrol else 0,
+                    'visited_spawn_points': sum(bool(self.patrol.route[i].spawn_xs) for i in self.patrol.visited_points) if self.patrol else 0,
                     'last_tick_ms': round(self.last_tick_ms, 3), 'max_tick_ms': round(self.max_tick_ms, 3),
                     'last_tick_phases_ms': self.last_tick_phases_ms,
                     'max_tick_phases_ms': self.max_tick_phases_ms,
@@ -255,8 +270,8 @@ class CombatLoop(threading.Thread):
             result = {'ok': False, 'reason': reason}
         self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
         if owner == 'combat':
-            if reason == 'range_wait_ground':
-                # 入范围先停横移，仍留在 APPROACH 等原落地门控；不虚报到达或失败。
+            if reason in ('range_wait_ground', 'patrol_departure'):
+                # 入范围停横移/定时交还巡逻均不虚报逼近到达或失败。
                 self.fsm.in_flight = None
             else:
                 self.fsm.complete_action(result, now)
@@ -410,7 +425,8 @@ class CombatLoop(threading.Thread):
                 if (self.worker and self._owner == 'recovery'
                         and perception['pose'].get('platform') != self._action_platform):
                     self._cancel_action('recovery_pose_changed')
-                if (self.worker and (self._owner in ('patrol', 'recovery') or repositioning) and inside and self.caster.ready(now)
+                if (self.worker and (self._owner == 'recovery' or repositioning
+                        or (self._owner == 'patrol' and not self.patrol.full_sweep)) and inside and self.caster.ready(now)
                         and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None):
                     # 避绳横移一旦离开遮挡区即可施法，不必等 M3 最终停稳等待。
                     self._cancel_action('priority_attack')
@@ -428,10 +444,22 @@ class CombatLoop(threading.Thread):
                 # 冷却期间不启动新的移动；巡逻清完计时仍用真实帧时间更新。
                 combat_busy = self.fsm.state not in (CombatState.IDLE, CombatState.FAILED, CombatState.SELECT_TARGET)
                 self.patrol.update(perception, now, can_advance=not inside and not combat_busy and self.worker is None)
+                travelling = self.patrol.full_sweep and self.patrol.state == PatrolState.MOVE_NEXT
+                if travelling:
+                    if self.worker and self._owner != 'patrol' and self._action_kind != 'cast':
+                        # 不在绳上或纵向输入时打断移动；纵向动作仍受原15秒超时保护。
+                        pose = perception['pose']
+                        if isinstance(pose.get('platform'), int) and pose.get('rope') is None and not {'jump','up','down'} & self.core.driver.active:
+                            self._cancel_action('patrol_departure')
+                    if self.worker is None and self.caster.ready(now):
+                        self.fsm.yield_to_patrol(now)
+                        combat_busy = False
+                    elif self.worker is None:
+                        combat_busy = True  # 交还巡逻同样等真实870ms冷却，不在冷却中启动移动。
                 checkpoint('patrol_and_preempt')
                 if self.patrol.stop_reason:
                     self.stop_session(self.patrol.stop_reason); return
-                if (self.patrol.state == PatrolState.COMBAT or inside or self.fsm.state == CombatState.COOLDOWN
+                if not travelling and (self.patrol.state == PatrolState.COMBAT or inside or self.fsm.state == CombatState.COOLDOWN
                         or self.fsm.range_recovery):
                     # 静态巡逻点负责范围外追逐；沿路范围内怪仍可立即攻击。
                     # 否则追其它平台的新怪会永久阻止当前点清完和路线覆盖。
@@ -445,13 +473,13 @@ class CombatLoop(threading.Thread):
                         self._cancel_action('combat_interrupt')
                 checkpoint('combat_fsm')
                 if self.worker is None:
-                    if self.fsm._action:
+                    if self.fsm._action and not travelling:
                         self._submit(self.fsm.get_action(), 'combat', now)
                     elif self.patrol.state == PatrolState.MOVE_NEXT and not combat_busy:
                         action = self.patrol.get_action()
                         if action:
                             self._submit(action, 'patrol', now)
-                    elif self.fsm.state == CombatState.IDLE:
+                    elif self.fsm.state == CombatState.IDLE and not self.patrol.full_sweep:
                         action = self.scanner.next_action(perception, self.patrol, now)
                         if action:
                             self._record({'timestamp': now, 'kind': 'platform_scan',

@@ -40,6 +40,7 @@ class TestCore:
     __test__ = False
     def __init__(self, tmp_path):
         self.cfg = load_config(); self.runtime = tmp_path
+        self.cfg['patrol']['full_spawn_route'] = False  # 既有平台中心模式回归；全出生区试验另有集成回放。
         self.allowed = True; self.foreground = True
         self.executor = SimpleNamespace(_busy=threading.Lock(), cancel=threading.Event())
         self.driver = Driver(); self.map_error = ''
