@@ -41,7 +41,7 @@ def evaluate(mid, cfg, args, assets=None):
         directory = args.maps_dir / mid
         doc = json.loads((directory / 'map.json').read_text(encoding='utf-8'))
     graph = load_or_build(directory, Physics.from_cfg(cfg['physics']), BuildParams.from_cfg(cfg['topology']))
-    costs = None if args.static_costs else CostModel(
+    costs = None if args.static_costs or not cfg['sweep'].get('online_costs', False) else CostModel(
         graph, cfg, ROOT / '.runtime/combat' / cfg['costs']['file'], signature=mid)
     start = time.perf_counter()
     route = load_or_build_route(doc, graph, cfg, costs, args.cache_dir, rebuild=args.rebuild)

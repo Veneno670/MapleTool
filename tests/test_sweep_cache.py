@@ -82,3 +82,24 @@ def test_semantically_corrupted_metadata_rebuilds(tmp_path, key, value):
     path.write_text(json.dumps(data), encoding='utf-8')
     second = load_or_build_route(doc, graph, cfg, directory=tmp_path)
     assert not second.cache_hit and second.status()['points'] == first.status()['points']
+
+
+def test_cache_limit_keeps_current_plan_and_unrelated_files(tmp_path):
+    import os
+    doc, graph, cfg = real_map()
+    cfg['sweep']['cache_max_files'] = 2
+    first = load_or_build_route(doc, graph, cfg, directory=tmp_path)
+    current = next(tmp_path.glob('*.json'))
+    os.utime(current, (1, 1))
+    for i in range(4):
+        (tmp_path/f'other-{i:012x}.json').write_text('{}', encoding='utf-8')
+    unrelated = tmp_path/'notes.json'
+    unrelated.write_text('keep', encoding='utf-8')
+    nested = tmp_path/'nested'
+    nested.mkdir()
+    (nested/'other-000000000000.json').write_text('keep', encoding='utf-8')
+    second = load_or_build_route(doc, graph, cfg, directory=tmp_path)
+    assert second.cache_hit and second.signature == first.signature
+    assert current.is_file() and unrelated.read_text(encoding='utf-8') == 'keep'
+    assert len(list(tmp_path.glob('*-*.json'))) == 2
+    assert (nested/'other-000000000000.json').is_file()

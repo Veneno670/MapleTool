@@ -71,9 +71,9 @@ G2历史证据：`.runtime/combat/g2-history-replay.json`记录第十一轮42段
 
 本机采集脚本`.runtime/combat/sweep_live_trial.py`已加入R2_main_only、R2_tower_every_lap、R3_round_A/B、R6_recovery、R9_calibration/trial。R2强制300秒、R3强制600秒、R9校准120秒/试跑600秒；manifest记录全部新增模块、实际扫荡/刷新配置和技能，local配置存在时也冻结哈希。仍需录像复核无人干扰、归属死亡和MP，不能凭启动成功判定验收。
 
-准备的配置片段位于`.runtime/combat/generalization-profiles/`，只覆盖sweep参数，不改变保护配置。R2段内关闭路线重建以便受控比较，成本继续学习；第二段须核对实际主环与第一段一致，否则路线变化是混杂因素，需固定路线重新对照。每次应用配置后均由用户重启管理员控制台，不能只改磁盘配置就假定旧进程已加载。
+R2配对配置正式位于`config/experiments/r2_main_only.yaml`和`r2_tower_every_lap.yaml`，本机runtime保留同步副本。两段均关闭online_costs、hazard_enabled和路线重建，仅tower_every_laps分别为0/1；不读取变化的成本表或风险文件，主环与补环点序固定。CLI也遵守online_costs开关，预生成与线上准备使用相同成本。每次应用配置后均由用户重启管理员控制台，不能只改磁盘配置就假定旧进程已加载。R2不作为G2在线校准或G5实机验收。
 
-最终默认配置回归与七图评估完成后，本机`config/local.yaml`应用了R2_main_only片段（此前没有local文件），并预生成本图对应缓存。该文件不提交；`config/default.yaml`仍为ratio/online_costs/adaptive。启动新管理员控制台会加载R2主环对照配置，不能把本地当前配置误认为默认自适应运行。R2第二段和R3配置尚未应用。
+本机`config/local.yaml`已同步修订后的R2_main_only片段并预生成缓存。该文件不提交；仓库default.yaml仍为ratio/online_costs/adaptive。默认配置下本图主环预测58.14秒；R2固定离线成本下预测55.66秒，两段一致。R2第二段和R3配置尚未应用；R3恢复online_costs/hazard_enabled后需重启，且清楚记录参数是否真正标定。
 
 ```powershell
 # R2第一段配置：laps、tower_every_laps=0、rebuild_threshold=0。
@@ -86,3 +86,11 @@ G2历史证据：`.runtime/combat/g2-history-replay.json`记录第十一轮42段
 ```
 
 R2尚无新数据，不能产生phase0-supply拟合结论；R3/B8仍未达标（此前E5为10.1只/分钟），R4响应、R5清空间隔、R6补测、R7性能、R9第二图和R10最终验收均待后续实机/用户确认。G4/G5只完成离线部分。2-opt为文档可选项，本轮未实现。
+
+## 审查后修订：控制变量与测试配置
+
+此前763通过是在应用local.yaml之前测得；用户复测762通过/1失败，本轮已直接复现`test_calibration_and_rebuild_require_boundary_and_samples`被本地rebuild_threshold=0污染。新增tests/conftest.py，在测试收集前给默认load_config使用仅含仓库default.yaml的临时目录；显式指定目录仍测试真实local覆盖。生产加载行为不改，本机local保留。修订后完整回归769 passed in98.54s，较此前新增6项；XML为.runtime/combat/r2-review-fixes-full.xml。独立只读针对性回归11 passed/6.71s。
+
+R2参数扫描（固定离线成本）：下限0.5、τ=10/20/40时均为P39/P50/P25，55.660秒；下限0.7时三种τ均为9个平台主环、115.012秒、补环为空。原始结果保存在.runtime/map-eval/r2-parameter-sensitivity.json。这段参数区间主要由覆盖下限决定路线；不把“非递减”测试解释为τ必须改变主环。两段频率对照不足以标定覆盖下限，也不能验证τ对路线的影响；若R3前不加不同覆盖比例对照，报告须明确下限仍是假设，backbone_calibrated保持false。
+
+crowd观测按最近一圈主环耗时过期，保留原观测/年龄/fresh诊断，过期不关闭age/gain后备。缓存新增默认32份上限，保留当前计划和最近缓存；只清理当前目录匹配命名的JSON，不递归、不处理符号链接和其它文件。

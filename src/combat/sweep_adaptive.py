@@ -11,6 +11,7 @@ class SweepAdaptive:
     def __init__(self, cfg, tower_spawns, start, cold=False):
         self.cfg, self.tower_spawns = cfg, set(tower_spawns)
         self.cold, self.crowd = cold, 0
+        self.crowd_observed_at = None
         self.laps = deque(maxlen=max(1, cfg['sweep'].get('rate_window_laps', 2)))
         self.started, self.kills = start, 0
         self.pending = []
@@ -21,6 +22,9 @@ class SweepAdaptive:
     def rate(laps):
         seconds = sum(t for t, k in laps)
         return sum(k for t, k in laps)/seconds if seconds > 0 else 0.
+
+    def observe_crowd(self, count, now):
+        self.crowd, self.crowd_observed_at = count, now
 
     def main_lap(self, now, kills):
         lap = (max(0., now-self.started), max(0, kills-self.kills))
@@ -57,14 +61,21 @@ class SweepAdaptive:
         expected = sum(-math.expm1(-age/tau) for age in ages)
         rate = self.rate(self.laps)
         gain = expected-rate*tower_seconds
-        reason = ('crowd' if self.crowd >= cfg.get('tower_crowd_trigger', 5) else
+        age = None if self.crowd_observed_at is None else now-self.crowd_observed_at
+        lap_seconds = self.laps[-1][0] if self.laps else cfg.get('holding_lap_s', 10.)
+        ttl_laps = cfg.get('tower_crowd_ttl_laps', 1.)
+        ttl = max(cfg.get('min_loop_s', 5.), lap_seconds)*ttl_laps
+        fresh = age is not None and age >= 0 and (ttl_laps <= 0 or age <= ttl)
+        crowd = self.crowd if fresh else 0
+        reason = ('crowd' if crowd >= cfg.get('tower_crowd_trigger', 5) else
                   'age' if max(ages, default=0.) >= cfg.get('tower_max_age_s', 300.) else
                   'gain' if gain > 0 else 'main_more_profitable')
         if self.cold and laps < cfg.get('calibration_laps', 1):
             reason = 'calibration'
         self.last_decision = dict(trigger=bool(ages) and reason in ('crowd', 'age', 'gain'),
                                   reason=reason, expected=expected, main_rate=rate, gain=gain,
-                                  crowd=self.crowd, max_age_s=max(ages, default=0.),
+                                  crowd=crowd, crowd_observed=self.crowd, crowd_age_s=age,
+                                  crowd_fresh=fresh, max_age_s=max(ages, default=0.),
                                   T_tower=tower_seconds, tau_calibrated=self.cfg['spawn'].get('tau_calibrated', False))
         return self.last_decision
 

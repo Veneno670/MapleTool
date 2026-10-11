@@ -34,3 +34,18 @@ def test_markdown_report_labels_static_and_effective_counts(tmp_path, monkeypatc
     report = (tmp_path/'summary.md').read_text(encoding='utf-8')
     assert '静态' in report and '有效E' in report and 'E_max' in report
     assert '37.6' in report
+
+
+def test_cli_respects_offline_cost_profile(tmp_path, monkeypatch):
+    from tests.test_combat_sites import real_map
+    doc, graph, cfg = real_map()
+    directory = tmp_path/doc['map_id']
+    directory.mkdir()
+    (directory/'map.json').write_text(json.dumps(doc), encoding='utf-8')
+    cfg['sweep']['online_costs'] = False
+    def forbidden(*args, **kwargs):
+        raise AssertionError('离线R2预生成不能加载在线成本')
+    monkeypatch.setattr(sweep_plan, 'CostModel', forbidden)
+    args = SimpleNamespace(maps_dir=tmp_path, static_costs=False,
+                           cache_dir=tmp_path/'cache', rebuild=True)
+    assert sweep_plan.evaluate(doc['map_id'], cfg, args)['static_coverage_met']

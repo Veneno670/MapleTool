@@ -137,11 +137,13 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   holding_lap_s: 10.0         # 单点守点的补环/校准判定周期，避免每tick虚增圈数
   backbone_calibrated: false # 刷新/施法耗时/覆盖比例是否已有R2受控标定
   online_costs: true          # 使用并校准CostModel；false沿用edge_overhead_s对照
+  cache_max_files: 32         # 路线缓存全目录保留最近32份（含当前使用）；0关闭清理
   rebuild_threshold: 0.15     # 圈成本变化超过此比例时后台重建；0关闭
   calibration_laps: 1         # 新图前N圈仅走主环积累成本样本；0关闭
   tower_trigger: adaptive     # adaptive=积怪收益/拥挤/债务；laps=固定圈数对照
   rate_window_laps: 2         # 主环击杀率统计最近圈数
   tower_crowd_trigger: 5       # 补环最近可见活怪达到阈值，在圈边界触发
+  tower_crowd_ttl_laps: 1.0    # 拥挤观测最多保留最近一圈主环耗时；0关闭时效对照
   tower_max_age_s: 300.0      # 补环出生点最长未清时间兜底
   hazard_enabled: true       # 风险点记录与路线规避；false关闭
   hazard_clear_px: 60         # 路线点避开风险簇的安全距离

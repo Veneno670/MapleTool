@@ -249,8 +249,8 @@ def test_single_point_ring_has_timed_boundaries_for_adaptive_tower(tmp_path):
         loop._enable_sweep_adaptive(False)
         loop.cfg['sweep']['tower_trigger'] = 'adaptive'
         loop.cfg['sweep']['holding_lap_s'] = 10.
-        loop._sweep_adaptive.crowd = 5
         t = time.perf_counter()
+        loop._sweep_adaptive.observe_crowd(5, t+1.)
         frame(core, t); loop.tick(t)
         assert loop.sweep.laps == 0
         frame(core, t+9); loop.tick(t+9)

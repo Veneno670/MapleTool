@@ -979,10 +979,11 @@ class CombatLoop(threading.Thread):
                    and visible_fraction(*s.zone, self.core.motion.graph.platforms[s.platform_id].surface_y_at,
                                         rect, self.cfg) > 0}
         if visible:
-            self._sweep_adaptive.crowd = sum(bool(self.memory.tracks.get(m['track_id'], {}).get(
+            crowd = sum(bool(self.memory.tracks.get(m['track_id'], {}).get(
                 'spawn_candidates', self.memory.spawn_candidates(
                     mob_platform(m, self.core.motion.graph, self.cfg['combat']['platform_tolerance_px']),
                     m['world'][0], m.get('mob_id'))) & visible) for m in live_mobs(perception))
+            self._sweep_adaptive.observe_crowd(crowd, now)
 
     def _sweep_boundary(self, now):
         route, adaptive = self.sweep, self._sweep_adaptive

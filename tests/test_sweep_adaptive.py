@@ -28,15 +28,15 @@ def test_gain_compares_expected_tower_mobs_to_recent_main_rate():
 def test_crowd_and_age_override_negative_gain():
     p = policy()
     p.main_lap(10., 100)
-    p.crowd = 5
+    p.observe_crowd(5, 10.)
     assert p.decide(memory(.1), 10., 100., 1)['reason'] == 'crowd'
-    p.crowd = 0
+    p.observe_crowd(0, 10.)
     assert p.decide(memory(300), 10., 100., 1)['reason'] == 'age'
 
 
 def test_calibration_lap_blocks_all_triggers():
     p = policy(cold=True)
-    p.crowd = 9
+    p.observe_crowd(9, 30.)
     assert not p.decide(memory(400), 30., 1., 0)['trigger']
     assert p.decide(memory(400), 60., 1., 1)['trigger']
 
@@ -60,3 +60,23 @@ def test_only_cast_associated_deaths_contribute_to_rate():
     assert not attributed_death(10., 7.49)
     assert not attributed_death(10., None)
     assert not attributed_death(10., 11.)
+
+
+def test_crowd_expires_after_one_completed_main_lap_and_can_refresh():
+    p = policy()
+    p.main_lap(10., 100)
+    p.crowd, p.crowd_observed_at = 5, 9.
+    assert p.decide(memory(.1), 10., 100., 1)['reason'] == 'crowd'
+    p.main_lap(20., 200)
+    decision = p.decide(memory(.1), 20., 100., 2)
+    assert not decision['trigger']
+    assert decision['crowd'] == 0 and decision['crowd_observed'] == 5
+    p.observe_crowd(5, 20.)
+    assert p.decide(memory(.1), 20., 100., 2)['reason'] == 'crowd'
+
+
+def test_expired_crowd_does_not_disable_age_fallback():
+    p = policy()
+    p.main_lap(20., 100)
+    p.crowd, p.crowd_observed_at = 8, 0.
+    assert p.decide(memory(300.), 21., 100., 1)['reason'] == 'age'

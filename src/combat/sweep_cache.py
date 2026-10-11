@@ -4,14 +4,17 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import tempfile
+import threading
 
 from src.combat.sites import load_spawns
 from src.combat.sweep import SweepPlan, SweepPoint, build_sweep_plan, build_sweep_route
 
 CACHE_VERSION = 1
 ROOT = Path(__file__).resolve().parents[2]
+_PRUNE_LOCK = threading.Lock()
 
 
 def _digest(value):
@@ -80,6 +83,33 @@ def _save_plan(path, signature, plan):
             os.unlink(name)
 
 
+def _prune_cache(directory, current, limit):
+    """仅清理当前目录内本模块命名的旧计划，保留本次使用的计划；0关闭。"""
+    if limit <= 0:
+        return
+    with _PRUNE_LOCK:
+        root, current = directory.resolve(), current.resolve()
+        candidates = []
+        for path in directory.glob('*.json'):
+            try:
+                if (not path.is_symlink() and path.resolve().parent == root
+                        and re.fullmatch(r'[\w-]+-[0-9a-f]{12}\.json', path.name)):
+                    candidates.append((path.stat().st_mtime_ns, path.name, path))
+            except OSError:
+                continue
+        keep = {current}
+        for _, _, path in sorted(candidates, reverse=True):
+            if path.resolve() in keep:
+                continue
+            if len(keep) < limit:
+                keep.add(path.resolve())
+                continue
+            try:
+                path.unlink()
+            except OSError:
+                pass  # 其它生成线程或外部清理已移除，不影响内存里的执行计划。
+
+
 def load_or_build_route(map_doc, graph, cfg, costs=None, directory=None, *,
                         rebuild=False, hazards_digest=''):
     """读取或生成路线，始终返回新的执行状态；rebuild 强制刷新静态计划。"""
@@ -114,4 +144,5 @@ def load_or_build_route(map_doc, graph, cfg, costs=None, directory=None, *,
     route.tower_spawn_ids = _static_spawn_ids(spawns, {p.platform_id for p in route.tower}, graph, cfg)-main
     route.cache_hit, route.signature = hit, signature
     route.hazard_store = store
+    _prune_cache(directory, path, int(cfg['sweep'].get('cache_max_files', 32)))
     return route
