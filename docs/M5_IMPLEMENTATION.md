@@ -92,3 +92,10 @@
 - RED→GREEN用例包括test_identity_known_type_uniquely_clears_overlapping_birth、test_identity_candidates_intersect_continuous_track_history、test_identity_conflict_cannot_rebind_and_clear_another_birth(type/zone/platform)、test_identity_gap_cannot_reuse_pre_gap_unique_origin(invalid/stale_time)、test_identity_death_type_conflict_cannot_clear_known_live_origin、test_identity_death_known_type_must_match_origin_even_if_live_type_unknown、test_identity_death_location_contradiction_cannot_clear_origin，以及种类保存/未知类型/缓存/真实地图共享组候选检查。两份目标测试最终69 passed；完整最终583 passed/23.59s，原550不减、基线402保留；原两份测试所有函数AST/断言相对a0accfe逐项相同。
 - 两轮历史同输入只读回放：2875/2865帧旧4→R1 5点，2921/2836帧旧13→R1 14点，第二轮新增6/24但因映射冲突拒绝旧12，第一轮旧20死亡关联也拒绝但仍有空区确认。逐45点完整输出与身份事件在r1-replay；原始实机结果不覆盖，不把净增加当实机达标，不裁定M4或旧清债错。共享同类组仍欠债，Phase 0不完整，不执行后驻守/参数标定/Phase 1。
 - 最终主会话源码检查及完整回归通过，未声称新的独立复审。保护源码相对13c9e6d/已验收M3分支diff为空，physics/motion/topology配置一致；d3既有153新增/18删除保留。只显式暂存两源码、两测试、六文档，无切分支/推送/合并。当前bridge.json不存在，须用户启动管理员控制台重载R1后才能开始新的实机取证。
+
+
+## R1用户重载后的Phase 0取证（2026-10-11）
+
+97f0518在当前仓库m5-combat运行600.172970秒，未修改生产源码。原始证据191302-phase0-clear-tour包含新增memory/sites源码哈希、555全景/10Hz HUD、冻结事件及逐45点身份分析；所有manifest源码哈希一致。停止后独立post-stop-guard验证running/action_running=false、active=[]。完整清债13/45，外部玩家攻击由用户确认，本轮死亡轨迹不算本角色击杀率或供给标定；详见报告/F141–F142，Phase 1未启动。
+
+诊断脚本首次defaultdict遍历产生45个空键，已修成仅计非空清空原因，并对原始事件/tour-analysis断言13点一致；不改原始记录。首次完整回归582通过/1个HTTP连接WinError10053失败，单项复跑1通过、完整复跑583通过28.33秒，保留全部XML（F143）。本轮无新生产行为，不增加镜像测试。保护配置与13c9e6d一致，M3/M4相对13c9e6d及已验收分支为空；d3旧差异来自先前M3修复。只提交M5文档，不推送、合并或切分支。未改src，无需重复要求重启；下一段供给测试需要无人攻击频道。
