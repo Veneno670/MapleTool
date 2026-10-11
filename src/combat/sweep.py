@@ -1,6 +1,6 @@
 """长平台蛇形扫荡路线：主环+低成本支线+定期塔楼补环；只生成M3行走/导航请求，边走边打由 loop 门控。"""
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 from src.combat.approach import rope_safe_positions
@@ -30,16 +30,18 @@ def _ends(spawns, pid, graph, cfg):
 def _platform_points(spawns, pid, graph, cfg):
     # 出生坐标跨度不超过point_span_px的小平台只站一个点，否则两端横扫。
     a, b = _ends(spawns, pid, graph, cfg)
-    if abs(b-a) <= cfg['sweep']['point_span_px']:
+    if abs(b-a) <= cfg['sweep'].get('point_span_px', 160.):
         mid = (a+b)/2
         return [SweepPoint(pid, min(rope_safe_positions([mid], graph.platforms[pid], graph, cfg),
                                     key=lambda c: abs(c-mid)))]
     return [SweepPoint(pid, a), SweepPoint(pid, b)]
 
 
-def _static_spawns(spawns, pids, graph, cfg):
+def _static_spawn_ids(spawns, pids, graph, cfg):
     # 只统计扫荡平台安全地面上技能框可打的出生坐标；不是实际清空。
-    skill = dict(cfg['skills']['thunderbolt'], mob_count=len(spawns) or 1)
+    skill = dict(cfg['skills'][cfg['combat'].get('skill', 'thunderbolt')], mob_count=len(spawns) or 1)
+    from src.combat.sweep_skills import facing_skill
+    boxes = [facing_skill(skill, d) for d in ('left', 'right')]
     inset = cfg['combat']['attack_range_margin_px']
     hit = set()
     for pid in pids:
@@ -49,10 +51,15 @@ def _static_spawns(spawns, pids, graph, cfg):
             y = platform.surface_y_at(x)
             if y is not None:
                 for s in spawns:
-                    if s.id not in hit and coverage_at([{'world_bbox': (s.x-31, s.cy-51, 62, 51)}], x, y, skill, inset):
+                    if s.id not in hit and any(coverage_at([{'world_bbox': (s.x-31, s.cy-51, 62, 51)}],
+                                                          x, y, box, inset) for box in boxes):
                         hit.add(s.id)
             x += cfg['sites']['sample_step_px']
-    return len(hit)
+    return hit
+
+
+def _static_spawns(spawns, pids, graph, cfg):
+    return len(_static_spawn_ids(spawns, pids, graph, cfg))
 
 
 class SweepRoute:
@@ -65,6 +72,9 @@ class SweepRoute:
         self.index = self.tower_index = 0
         self.laps = self.arrivals = self.tower_runs = self.skipped = 0
         self.last_point = None
+        self.plan = None
+        self.costs = None
+        self._main_progress = 0
 
     @property
     def points(self):
@@ -86,9 +96,12 @@ class SweepRoute:
         for i, p in enumerate(self.main):
             plan = self._plan(pid, x, p)
             if plan is not None:
-                costs.append((plan.total_time, i))
+                estimate = (self.costs.predict_leg(pid, x, p.platform_id, p.x)
+                            if self.costs else plan.total_time)
+                costs.append((estimate, i))
         if costs:
             self.index = min(costs)[1]
+            self._main_progress = 0
 
     def _next(self):
         if self.phase == 'tower':
@@ -99,10 +112,13 @@ class SweepRoute:
                 self.tower_runs += 1
             return
         self.index = (self.index+1) % len(self.main)
-        if self.index == 0:
+        self._main_progress += 1
+        if self.index == 0 and self._main_progress >= len(self.main):
+            self._main_progress = 0
             self.laps += 1
             every = self.cfg['sweep'].get('tower_every_laps', 0)
-            if self.tower and every and self.laps % every == 0:
+            if (self.tower and every and self.laps % every == 0
+                    and self.cfg['sweep'].get('tower_trigger', 'laps') == 'laps'):
                 self.phase, self.tower_index = 'tower', 0
 
     def advance(self):
@@ -123,6 +139,8 @@ class SweepRoute:
         sweep, speed = self.cfg['sweep'], self.cfg['physics']['walk_speed']
         point = self.current
         if pid == point.platform_id and abs(x-point.x) <= self.cfg['motion']['walk_tolerance']:
+            if len(self.main) == 1 and self.phase == 'main':
+                return None, 'holding'
             self.advance()
             return None, 'arrived'
         if pid == point.platform_id:
@@ -135,7 +153,9 @@ class SweepRoute:
             # 预走停在起跳点前，保留M3助跑距离；navigate内部移动期间不施法。
             stop = takeoff-math.copysign(sweep['prewalk_stop_px'], takeoff-x)
             return CombatAction('walk', pid, stop, timeout_s=abs(stop-x)/speed*2.+5.), 'prewalk'
-        timeout = max(sweep['nav_timeout_min_s'], sweep['nav_timeout_k']*plan.total_time+sweep['nav_timeout_margin_s'])
+        estimate = (self.costs.predict_leg(pid, x, point.platform_id, point.x)
+                    if self.costs else plan.total_time)
+        timeout = max(sweep['nav_timeout_min_s'], sweep['nav_timeout_k']*estimate+sweep['nav_timeout_margin_s'])
         return CombatAction('navigate', point.platform_id, point.x, timeout_s=timeout), 'navigate'
 
     def status(self):
@@ -144,7 +164,29 @@ class SweepRoute:
                 'phase': self.phase, 'index': self.index, 'tower_index': self.tower_index,
                 'laps': self.laps, 'arrivals': self.arrivals, 'tower_runs': self.tower_runs,
                 'skipped': self.skipped, 'transition_s': self.transition_s,
-                'static_spawns': self.static_spawns, 'total_static_spawns': self.total_static_spawns}
+                'static_spawns': self.static_spawns, 'total_static_spawns': self.total_static_spawns,
+                'unreachable_groups': self.plan.unreachable_groups if self.plan else [],
+                'dropped': self.plan.dropped if self.plan else [],
+                'T_main': self.plan.T_main if self.plan else None,
+                'T_tower': self.plan.T_tower if self.plan else None,
+                'e_main': self.plan.e_main if self.plan else None,
+                'e_total': self.plan.e_total if self.plan else None,
+                'e_reachable': self.plan.e_reachable if self.plan else None,
+                'e_max': self.plan.e_max if self.plan else None,
+                'e_max_retained': self.plan.e_max_retained if self.plan else None,
+                'static_coverage_met': self.plan.static_coverage_met if self.plan else None,
+                'effective_coverage_met': self.plan.effective_coverage_met if self.plan else None,
+                'covered_spawn_ids': self.plan.covered_spawn_ids if self.plan else [],
+                'required_spawn_ids': self.plan.required_spawn_ids if self.plan else [],
+                'uncovered_spawn_ids': self.plan.uncovered_spawn_ids if self.plan else [],
+                'excluded_spawns': self.plan.excluded_spawns if self.plan else [],
+                'main_coverage_met': self.plan.main_coverage_met if self.plan else None,
+                'main_rate': self.plan.main_rate if self.plan else None,
+                'backbone_calibrated': self.plan.backbone_calibrated if self.plan else False,
+                'signature': self.plan.signature if self.plan else '',
+                'hazards': self.plan.hazards[:10] if self.plan else [],
+                'hazard_unavoidable': self.plan.hazard_unavoidable if self.plan else [],
+                'jump_segments': self.plan.jump_segments if self.plan else []}
 
 
 def _cost(graph, cfg, a, b):
@@ -213,7 +255,7 @@ def _tower_order(start, end, others, spawns, graph, cfg):
     return [p for _, seq in blocks for p in seq]
 
 
-def build_sweep_route(spawns, graph, cfg):
+def _build_legacy_route(spawns, graph, cfg):
     """选出生点最多的两条平台枚举横扫方向，插入低成本支线，剩余出生平台组成塔楼补环。"""
     counts = Counter(s.platform_id for s in spawns)
     ranked = [pid for pid, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
@@ -244,3 +286,323 @@ def build_sweep_route(spawns, graph, cfg):
     all_pids = main_pids | {p.platform_id for p in tower}
     return SweepRoute(ring, graph, cfg, transition, _static_spawns(spawns, main_pids, graph, cfg), tower,
                       _static_spawns(spawns, all_pids, graph, cfg))
+
+
+@dataclass
+class SweepPlan:
+    main: list
+    tower: list
+    w_main: int
+    w_total: int
+    T_main: float
+    T_tower: float
+    unreachable_groups: list
+    dropped: list
+    signature: str = ''
+    hazards: list = field(default_factory=list)
+    hazard_unavoidable: list = field(default_factory=list)
+    jump_segments: list = field(default_factory=list)
+    effective_main: float = 0.
+    effective_total: float = 0.
+    effective_reachable: float = 0.
+    main_coverage_met: bool = True
+    main_rate: float = 0.
+    backbone_calibrated: bool = False
+    e_max_retained: float = 0.
+    static_coverage_met: bool = False
+    effective_coverage_met: bool = False
+    covered_spawn_ids: list = field(default_factory=list)
+    required_spawn_ids: list = field(default_factory=list)
+    uncovered_spawn_ids: list = field(default_factory=list)
+    excluded_spawns: list = field(default_factory=list)
+
+    @property
+    def e_main(self):
+        return self.effective_main
+
+    @property
+    def e_total(self):
+        return self.effective_total
+
+    @property
+    def e_reachable(self):
+        return self.effective_reachable
+
+    @property
+    def e_max(self):
+        return self.effective_reachable
+
+
+def effective_coverage(spawns, units, graph, cfg, *, bidirectional=True):
+    """按扫荡区间可打的游走区比例计算收益；跨单元同一出生点只取最大比例。"""
+    skill = cfg['skills'][cfg['combat'].get('skill', 'thunderbolt')]
+    lt, rb = skill['range']['lt'], skill['range']['rb']
+    ox, oy = skill['origin_offset']
+    inset = cfg['combat']['attack_range_margin_px']
+    result = {s.id: 0. for s in spawns}
+    for points in units:
+        if not points:
+            continue
+        platform = graph.platforms[points[0].platform_id]
+        lo, hi = min(p.x for p in points), max(p.x for p in points)
+        count = max(1, math.ceil((hi-lo)/cfg['sites']['sample_step_px']))
+        xs = [lo+(hi-lo)*i/count for i in range(count+1)]
+        from src.combat.sweep_skills import facing_skill
+        directions = ('left', 'right') if bidirectional or len(points) == 1 else (
+            'right' if points[-1].x > points[0].x else 'left',)
+        boxes = [facing_skill(skill, d) for d in directions]
+        left = min(b['range']['lt'][0]+b['origin_offset'][0]+inset for b in boxes)
+        right = max(b['range']['rb'][0]+b['origin_offset'][0]-inset for b in boxes)
+        for spawn in spawns:
+            target = graph.platforms[spawn.platform_id]
+            zone = getattr(spawn, 'zone', (spawn.x, spawn.x))
+            zlo, zhi = max(target.x_min, min(zone)), min(target.x_max, max(zone))
+            if zhi < zlo:
+                continue
+            vertical = False
+            for x in xs:
+                y = platform.surface_y_at(x)
+                if (y is not None and spawn.cy-51 < y+oy+rb[1]-inset
+                        and spawn.cy > y+oy+lt[1]+inset):
+                    vertical = True
+                    break
+            a, b = max(zlo, lo+left), min(zhi, hi+right)
+            value = (max(0., b-a)/(zhi-zlo) if zhi > zlo else float(a <= b)) if vertical else 0.
+            result[spawn.id] = max(result[spawn.id], min(1., value))
+    return result
+
+
+def saturated_rate(effective, seconds, tau, kill_seconds):
+    """每出生点每刷新周期最多一只；使用极限值消除零圈时无限收益。"""
+    if seconds <= 0:
+        return effective/tau
+    kills = effective*(-math.expm1(-seconds/tau))
+    return kills/(seconds+kills*kill_seconds)
+
+
+def point_units(points):
+    """主环可能在单元两端之间插入其它单元，收益仍按每平台的完整单元去重。"""
+    units = {}
+    for point in points:
+        units.setdefault(point.platform_id, []).append(point)
+    return list(units.values())
+
+
+def refresh_plan_metrics(plan, spawns, graph, cfg, cost=None):
+    """风险避让后重新计算预测圈时与去重收益，避免状态保留旧端点的覆盖值。"""
+    predict = _cost_function(graph, cfg, cost)
+    plan.T_main = max(cfg['sweep'].get('min_loop_s', 5.), sum(predict(a,b)
+        for a,b in zip(plan.main, plan.main[1:]+plan.main[:1])))
+    plan.T_tower = sum(predict(a,b) for a,b in zip(
+        [plan.main[-1]]+plan.tower, plan.tower+[plan.main[0]])) if plan.tower else 0.
+    main = effective_coverage(spawns, point_units(plan.main), graph, cfg)
+    tower = effective_coverage(spawns, point_units(plan.tower), graph, cfg, bidirectional=False)
+    plan.effective_main = sum(main.values())
+    plan.effective_total = sum(max(main[s.id], tower[s.id]) for s in spawns)
+    plan.main_coverage_met = plan.effective_main+1e-9 >= cfg['sweep'].get('main_min_coverage', .5)*plan.effective_reachable
+    plan.main_rate = saturated_rate(plan.effective_main, plan.T_main, cfg['spawn']['respawn_tau_s'],
+                                    cfg['sweep'].get('kill_cost_s', 1.))
+    _coverage_audit(plan, spawns, graph, cfg)
+
+
+def _coverage_audit(plan, spawns, graph, cfg):
+    """静态出生坐标完整性与有效游走区收益分开审计；剔除逐出生点列出。"""
+    pids = sorted({s.platform_id for s in spawns if s.platform_id in graph.platforms})
+    groups, _ = _spawn_groups(graph, pids)
+    work = set(next(g for g in groups if plan.main[0].platform_id in g))
+    retained = {p.platform_id for p in plan.main+plan.tower}
+    dropped = work-retained
+    units = [_platform_points(spawns, p, graph, cfg) for p in sorted(work & retained)]
+    plan.e_max_retained = sum(effective_coverage(spawns, units, graph, cfg).values())
+    covered = _static_spawn_ids(spawns, retained, graph, cfg)
+    plan.covered_spawn_ids = sorted(covered)
+    plan.excluded_spawns = [dict(spawn_id=s.id, platform_id=s.platform_id,
+        reason='unreachable' if s.platform_id not in work else 'dropped', covered=s.id in covered)
+        for s in spawns if s.platform_id not in work or s.platform_id in dropped]
+    # 冗余单元被剔除不等于出生点丢失，仍可打的出生点继续参与静态完整性要求。
+    plan.required_spawn_ids = sorted(s.id for s in spawns if s.platform_id in work
+                                     and (s.platform_id not in dropped or s.id in covered))
+    plan.uncovered_spawn_ids = sorted(set(plan.required_spawn_ids)-covered)
+    plan.static_coverage_met = not plan.uncovered_spawn_ids
+    plan.effective_coverage_met = plan.e_total+1e-9 >= .95*plan.e_max_retained
+    for entry in plan.dropped:
+        entry['spawn_ids'] = [s.id for s in spawns if s.platform_id == entry['platform_id']]
+    for entry in plan.unreachable_groups:
+        entry['spawn_ids'] = [s.id for s in spawns if s.platform_id in entry['platforms']]
+
+
+def plan_signature(*args, **kwargs):
+    """缓存签名独立存放，避免规划模块依赖磁盘读写。"""
+    from src.combat.sweep_cache import plan_signature as signature
+    return signature(*args, **kwargs)
+
+
+def _cost_function(graph, cfg, cost):
+    cache = {}
+    def predict(a, b):
+        key = (a, b)
+        if key not in cache:
+            value = (cost.predict_leg(a.platform_id, a.x, b.platform_id, b.x)
+                     if hasattr(cost, 'predict_leg') else cost(a, b) if cost else _cost(graph, cfg, a, b))
+            cache[key] = float(value) if value is not None else math.inf
+        return cache[key]
+    return predict
+
+
+def _spawn_groups(graph, pids):
+    # 遍历全部平台，允许出生平台经无出生点的平台互相连通；迭代遍历不受递归深度限制。
+    adjacency = {pid: [] for pid in graph.platforms}
+    for edge in graph.edges:
+        adjacency[edge.source].append(edge.target)
+    reachable = {}
+    for pid in pids:
+        seen, pending = set(), [pid]
+        while pending:
+            here = pending.pop()
+            if here in seen:
+                continue
+            seen.add(here)
+            pending.extend(adjacency.get(here, ()))
+        reachable[pid] = seen
+    remaining, groups = set(pids), []
+    while remaining:
+        first = min(remaining)
+        group = sorted(p for p in remaining if p in reachable[first] and first in reachable[p])
+        groups.append(group)
+        remaining.difference_update(group)
+    return groups, reachable
+
+
+def build_sweep_plan(spawns, graph, cfg, cost=None):
+    """按强连通分组和边际收益生成主环；无法往返的平台仅报告，不终止会话。"""
+    predict = _cost_function(graph, cfg, cost)
+    def chain(points):
+        return sum(predict(a, b) for a, b in zip(points, points[1:]))
+    skill = cfg['skills'][cfg['combat'].get('skill', 'thunderbolt')]
+    # 每个单元至少需要一次施法服务，避免单点内部成本为零时产生无限密度。
+    service = max(float(cfg['sweep'].get('min_loop_s', 5.)), 1e-9)
+    def closed(points):
+        return max(chain(points+[points[0]]), service)
+    if cfg['sweep'].get('backbone', 'legacy') == 'legacy':
+        route = _build_legacy_route(spawns, graph, cfg)
+        plan = SweepPlan(route.main, route.tower, route.static_spawns, route.total_static_spawns,
+                         closed(route.main), chain([route.main[-1]]+route.tower+[route.main[0]]) if route.tower else 0., [], [])
+        # 对照模式保留旧点序，但报告仍使用同一游走区公式，不能输出零分母。
+        pids = sorted({s.platform_id for s in spawns if s.platform_id in graph.platforms})
+        groups, _ = _spawn_groups(graph, pids)
+        work = next(g for g in groups if route.main[0].platform_id in g)
+        units = [_platform_points(spawns, pid, graph, cfg) for pid in work]
+        plan.effective_reachable = sum(effective_coverage(spawns, units, graph, cfg).values())
+        refresh_plan_metrics(plan, spawns, graph, cfg, cost)
+        return plan
+    counts = Counter(s.platform_id for s in spawns if s.platform_id in graph.platforms)
+    if not counts:
+        raise RuntimeError('no_reachable_spawn_group')
+    units = {pid: _platform_points(spawns, pid, graph, cfg) for pid in sorted(counts)}
+    fractions = {pid: effective_coverage(spawns, [seq], graph, cfg) for pid, seq in units.items()}
+    weights = {pid: sum(values.values()) for pid, values in fractions.items()}
+    def benefit(pids):
+        return sum(max((fractions[p][s.id] for p in pids), default=0.) for s in spawns)
+    groups, reachable = _spawn_groups(graph, units)
+    work = min(groups, key=lambda group: (-benefit(group), group))
+    unreachable = []
+    for group in groups:
+        if group == work:
+            continue
+        missing = [{'from': a, 'to': b} for a in work for b in group if b not in reachable[a]]
+        missing += [{'from': b, 'to': a} for a in work for b in group if a not in reachable[b]]
+        unreachable.append({'platforms': group, 'spawn_count': sum(counts[p] for p in group),
+                            'missing_directions': missing})
+    first = min(work, key=lambda p: (-weights[p], closed(units[p]), p))
+    tau = float(cfg['spawn']['respawn_tau_s'])
+    floor = float(cfg['sweep'].get('main_min_coverage', .5))
+    kill_seconds = float(cfg['sweep'].get('kill_cost_s', 1.))
+    if not math.isfinite(tau) or tau <= 0 or not 0 <= floor <= 1 or kill_seconds < 0:
+        raise ValueError('扫荡刷新时间、覆盖下限或施法耗时无效')
+    reachable_benefit = benefit(work)
+    ring, selected, pending = list(units[first]), [first], set(work)-{first}
+    while pending:
+        current_benefit = benefit(selected)
+        rate = saturated_rate(current_benefit, closed(ring), tau, kill_seconds)
+        best = None
+        below_floor = current_benefit+1e-9 < floor*reachable_benefit
+        for pid in sorted(pending):
+            added_benefit = benefit(selected+[pid])-current_benefit
+            if added_benefit <= 1e-9:
+                continue
+            for seq in (units[pid], units[pid][::-1]):
+                for i, previous in enumerate(ring):
+                    following = ring[(i+1) % len(ring)]
+                    # 两端单元必须保留一次真实横扫，不能把最后一条横扫弧拆成跨平台导航。
+                    if (previous.platform_id == following.platform_id and len(units[previous.platform_id]) == 2
+                            and sum(a.platform_id == b.platform_id == previous.platform_id
+                                    for a,b in zip(ring, ring[1:]+ring[:1])) <= 1):
+                        continue
+                    extra = predict(previous, seq[0])+chain(seq)+predict(seq[-1], following)-predict(previous, following)
+                    candidate_time = max(chain(ring+[ring[0]])+extra, service)
+                    new_rate = saturated_rate(current_benefit+added_benefit, candidate_time, tau, kill_seconds)
+                    score = added_benefit/max(extra, 1e-9) if below_floor else new_rate
+                    if math.isfinite(extra) and (best is None or score > best[0]):
+                        best = (score, pid, i, seq)
+        if best is None or (not below_floor and best[0] <= rate*(1+cfg['sweep'].get('main_insert_gain', .01))+1e-12):
+            break
+        _, pid, i, seq = best
+        ring[i+1:i+1] = seq
+        selected.append(pid)
+        pending.remove(pid)
+    main = ring
+    towers, here = [], main[-1]
+    while pending:
+        _, pid, seq = min(( (predict(here, seq[0]), pid, seq) for pid in sorted(pending)
+                          for seq in (units[pid], units[pid][::-1]) ), key=lambda item: (item[0], item[1]))
+        towers.append((pid, seq))
+        here = seq[-1]
+        pending.remove(pid)
+    dropped = []
+    while towers:
+        candidates = []
+        all_pids = selected+[p for p, _ in towers]
+        total_benefit = benefit(all_pids)
+        for i, (pid, seq) in enumerate(towers):
+            prev = towers[i-1][1][-1] if i else main[-1]
+            nxt = towers[i+1][1][0] if i+1 < len(towers) else main[0]
+            extra = predict(prev, seq[0])+chain(seq)+predict(seq[-1], nxt)-predict(prev, nxt)
+            marginal = total_benefit-benefit([p for p in all_pids if p != pid])
+            candidates.append((extra/marginal if marginal > 1e-9 else math.inf, i, pid))
+        per, i, pid = max(candidates)
+        if math.isfinite(per) and per <= cfg['sweep'].get('tower_max_s_per_spawn', math.inf):
+            break
+        dropped.append({'platform_id': pid, 'spawn_count': counts[pid],
+                        's_per_spawn': per if math.isfinite(per) else None,
+                        'effective_loss': total_benefit-benefit([p for p in all_pids if p != pid])})
+        del towers[i]
+    tower = [p for _, seq in towers for p in seq]
+    main_pids, tower_pids = {p.platform_id for p in main}, {p.platform_id for p in tower}
+    plan = SweepPlan(main, tower, _static_spawns(spawns, main_pids, graph, cfg),
+                     _static_spawns(spawns, main_pids | tower_pids, graph, cfg), closed(main),
+                     chain([main[-1]]+tower+[main[0]]) if tower else 0., unreachable, dropped)
+    plan.effective_main = benefit(main_pids)
+    tower_fractions = effective_coverage(spawns, [seq for _, seq in towers], graph, cfg, bidirectional=False)
+    main_fractions = effective_coverage(spawns, [units[p] for p in selected], graph, cfg)
+    plan.effective_total = sum(max(main_fractions[s.id], tower_fractions[s.id]) for s in spawns)
+    plan.effective_reachable = reachable_benefit
+    plan.main_coverage_met = plan.effective_main+1e-9 >= floor*reachable_benefit
+    plan.main_rate = saturated_rate(plan.effective_main, plan.T_main, tau, kill_seconds)
+    plan.backbone_calibrated = bool(cfg['sweep'].get('backbone_calibrated', False))
+    _coverage_audit(plan, spawns, graph, cfg)
+    return plan
+
+
+def build_sweep_route(spawns, graph, cfg, cost=None, plan=None):
+    """旧配置保持对照路线；显式ratio或预生成计划使用通用规划结果。"""
+    if plan is None and cfg['sweep'].get('backbone', 'legacy') == 'legacy':
+        route = _build_legacy_route(spawns, graph, cfg)
+        return route
+    plan = plan or build_sweep_plan(spawns, graph, cfg, cost)
+    predict = _cost_function(graph, cfg, cost)
+    transition = sum(predict(a, b) for a, b in zip(plan.main, plan.main[1:]+plan.main[:1])
+                     if a.platform_id != b.platform_id)
+    route = SweepRoute(plan.main, graph, cfg, transition, plan.w_main, plan.tower, plan.w_total)
+    route.plan = plan
+    route.costs = cost if hasattr(cost, 'predict_leg') else None
+    return route

@@ -25,6 +25,7 @@ from src.combat.scheduler import SiteScheduler
 from src.combat.triangle import build_triangle_route, build_service_sites, ThreeAnchorScheduler
 from src.combat.travel import Travel
 from src.combat.sweep import build_sweep_route
+from src.combat.sweep_adaptive import SweepAdaptive, attributed_death
 from src.combat.scanning import PlatformScanner
 from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform, coverage_at
 
@@ -92,6 +93,16 @@ class CombatLoop(threading.Thread):
         self._site_started = None
         self._driveby = False
         self.sweep = None
+        self._start_generation = 0
+        self._sweep_adaptive = self._sweep_learning = None
+        self._sweep_rebuild = self._sweep_rebuilt = None
+        self._sweep_attributed_kills = 0
+        self._sweep_start_pose = {}
+        self.sweep_hazards = None
+        self._sweep_occluded_since = None
+        self._sweep_occlusion_reported = False
+        self._sweep_holding_since = None
+        self._sweep_tower_returning = False
         self._sweep_kind = None
         self._sweep_hold_until = self._sweep_no_stop_until = None
         self._sweep_failures = 0
@@ -134,6 +145,11 @@ class CombatLoop(threading.Thread):
         return self.health.read(snapshot.observation.packet.image)
 
     def _record(self, event):
+        if self.strategy == 'sweep' and self.sweep_hazards and event.get('kind') in (
+                'player_occlusion_recovery', 'sweep_unstick_jump', 'sweep_perception_failure', 'perception_timeout'):
+            pose = self._get_pose() if self._get_pose else None
+            self.sweep_hazards.record(event.get('platform_id', getattr(pose, 'platform_id', None)),
+                event.get('x', getattr(pose, 'x', None)), event['kind'], event['timestamp'])
         self.events.append(event)
         self.core.emit({'type': 'combat', **event})
         if self._log_path:
@@ -146,7 +162,19 @@ class CombatLoop(threading.Thread):
     def start_session(self, approved=False, strategy=None):
         if approved is not True:
             raise ValueError('必须显式 approved=true')
+        prepared = None
+        if strategy == 'sweep':
+            with self._lock:
+                if self.running:
+                    if self.strategy != strategy:
+                        raise ExecutorBusy('运行中的会话不能切换strategy')
+                    return self.status()
+                generation = self._start_generation
+            # 首次规划和磁盘缓存不持会话锁；期间tick/status/stop仍可正常响应。
+            prepared = self._prepare_sweep()
         with self._lock:
+            if prepared is not None and generation != self._start_generation:
+                raise ExecutorBusy('路线准备期间会话已停止或重新启动')
             if self.running:
                 if strategy is not None and strategy != self.strategy:
                     raise ExecutorBusy('运行中的会话不能切换strategy')
@@ -167,15 +195,19 @@ class CombatLoop(threading.Thread):
             self._owns_control = True
             try:
                 directory = self.core.runtime/'combat'
+                directory.mkdir(parents=True, exist_ok=True)
                 self.mode = patrol_mode(self.cfg)
                 self.strategy = strategy or 'dynamic'
+                if self.strategy != 'sweep':
+                    self.caster.skill_name = 'thunderbolt'
+                    self.caster.interval_s = max(870., float(self.cfg['skills']['thunderbolt']['cast_interval_ms']),
+                                                float(self.cfg['combat']['cooldown_ms']))/1000
                 route_cfg = dict(self.cfg, patrol=dict(self.cfg['patrol'], full_spawn_route=self.mode == 'full_spawn'))
                 self.sweep = None
                 if self.strategy == 'sweep':
                     # 扫荡策略独立于patrol.mode；不加载动态工作点/清债调度。
                     graph = self.core.motion.graph
-                    self.spawns = load_spawns(self.map_doc, graph, self.cfg)
-                    self.sweep = build_sweep_route(self.spawns, graph, self.cfg)
+                    self.spawns, self.sweep, prepared_costs = prepared
                     route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.points]
                 elif self.mode == 'dynamic':
                     graph = self.core.motion.graph
@@ -203,7 +235,27 @@ class CombatLoop(threading.Thread):
                 self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
                 self._status_now = self._session_started
                 if self.strategy == 'sweep':
+                    # B11按本次会话计量，旧会话的启动峰值不能污染新一轮实测。
+                    self.last_tick_ms = self.max_tick_ms = 0.
+                    self.max_tick_phases_ms = {}
                     self.memory = self.scheduler = self.costs = self.travel = None
+                    self.costs = prepared_costs
+                    self._sweep_learning = None
+                    if self.costs:
+                        from src.combat.sweep_learning import SweepLearning
+                        self._sweep_learning = SweepLearning(self.costs, self.cfg)
+                    self._sweep_rebuild = self._sweep_rebuilt = None
+                    self._sweep_adaptive = None
+                    self._sweep_attributed_kills = 0
+                    self._sweep_seen_laps = self._sweep_seen_towers = 0
+                    self._select_sweep_skill()
+                    self.sweep_hazards = getattr(self.sweep, 'hazard_store', None)
+                    self._sweep_occluded_since = None
+                    self._sweep_occlusion_reported = False
+                    self._sweep_holding_since = None
+                    self._sweep_tower_returning = False
+                    if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive':
+                        self._enable_sweep_adaptive(bool(self.costs and not self.costs.cache_loaded))
                     if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
                         self.sweep.start(initial['pose'])
                     self._sweep_kind = None
@@ -246,6 +298,7 @@ class CombatLoop(threading.Thread):
                 self.events.clear()
                 self.hp_warning, self.hp = False, None
                 self.stop_reason, self.state, self.running = '', 'running', True
+                self._start_generation += 1
                 self._action_cancel.clear()
                 self.core.executor.cancel.clear()
                 self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
@@ -253,6 +306,8 @@ class CombatLoop(threading.Thread):
                 if self.strategy == 'sweep':
                     self._record({'timestamp': self._session_started, 'kind': 'sweep_route_selected',
                                   **self.sweep.status()})
+                    for group in self.sweep.status().get('unreachable_groups', []):
+                        self._record({'timestamp': self._session_started, 'kind': 'sweep_unreachable_group', **group})
                 if self.strategy == 'three_anchor':
                     self._record({'timestamp': self._session_started, 'kind': 'triangle_route_selected',
                                   **self.scheduler.status()})
@@ -269,11 +324,20 @@ class CombatLoop(threading.Thread):
 
     def stop_session(self, reason='user_stop', emergency=False):
         with self._lock:
+            self._start_generation += 1
             was_running = self.running
             if was_running:
                 self._session_ended = time.perf_counter()
+                if self.strategy == 'sweep' and reason == 'perception_timeout':
+                    self._record({'timestamp': self._session_ended, 'kind': 'perception_timeout'})
+                if self.strategy == 'sweep' and self.sweep_hazards:
+                    try:
+                        self.sweep_hazards.save()
+                    except OSError:
+                        log.exception('扫荡地图风险保存失败')
                 if self.mode == 'dynamic' and self.travel:
                     self.travel.stop(self._session_ended)
+                if self.costs:
                     try:
                         self.costs.save()
                     except OSError:
@@ -321,8 +385,9 @@ class CombatLoop(threading.Thread):
                     'last_motion_progress': self.last_motion_progress,
                     'event_log': str(self._log_path) if self._log_path else None,
                     'events': list(self.events)[-20:], 'mode': self.mode, 'strategy': self.strategy,
-                    **(self._dynamic_status() if self.mode == 'dynamic' and self.memory else {}),
+                    **(self._dynamic_status() if self.mode == 'dynamic' and self.memory and self.strategy != 'sweep' else {}),
                     **({'sweep': dict(self.sweep.status(), **self._sweep_counts,
+                                      **self._sweep_extra_status(),
                                       holding=self._sweep_hold_until is not None)}
                        if self.strategy == 'sweep' and self.sweep else {})}
 
@@ -339,6 +404,8 @@ class CombatLoop(threading.Thread):
         self._action_platform = action.platform_id
         self._action_x = action.x
         self._action_started, self._action_timeout = now, action.timeout_s
+        if owner == 'sweep':
+            self._sweep_start_pose = dict(self.core.perception_status().get('pose', {}))
         self._action_cancel.clear()
         stages = {'dispatch':time.perf_counter(), 'transition':
                   getattr(self.patrol,'last_transition',None) if owner=='patrol' else now}
@@ -409,6 +476,10 @@ class CombatLoop(threading.Thread):
                           'x':self._action_x,'stages':dict(result['timing'],poll=now)})
         if reason:
             result = dict(result,ok=False,reason=reason)
+        if owner == 'sweep':
+            # 历史E系列缺少实际起终点；后续成本回放必须保留派发时的位置。
+            result = dict(result, action=self._action_kind, start_pose=dict(self._sweep_start_pose),
+                          goal_pose={'platform': self._action_platform, 'x': self._action_x})
         self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
         if owner == 'combat':
             if reason in ('range_wait_ground', 'patrol_departure', 'dynamic_departure'):
@@ -861,6 +932,122 @@ class CombatLoop(threading.Thread):
             self.stop_session('possible_stuck')
         self._dynamic_events()
 
+    def _prepare_sweep(self):
+        from src.combat.sweep_cache import load_or_build_route
+        graph = self.core.motion.graph
+        spawns = load_spawns(self.map_doc, graph, self.cfg)
+        costs = None
+        if self.cfg['sweep'].get('online_costs', False):
+            costs = CostModel(graph, self.cfg, self.core.runtime/'combat'/self.cfg['costs']['file'],
+                              signature=str(self.map_doc.get('map_id', 'unknown')))
+        route = load_or_build_route(self.map_doc, graph, self.cfg, costs,
+                                   self.core.runtime/'combat'/'sweep_plans')
+        return spawns, route, costs
+
+    def _select_sweep_skill(self):
+        name = self.cfg['combat'].get('skill', 'thunderbolt')
+        skill = self.cfg['skills'][name]
+        self.caster.skill_name = name
+        self.caster.interval_s = max(870., float(skill['cast_interval_ms']),
+                                    float(self.cfg['combat']['cooldown_ms']))/1000
+
+    def _enable_sweep_adaptive(self, cold):
+        graph = self.core.motion.graph
+        tower = self.sweep.tower_spawn_ids
+        self.memory = MobMemory(self.spawns, [], graph, self.cfg, self._session_started)
+        self._sweep_adaptive = SweepAdaptive(self.cfg, tower, self._session_started, cold)
+        self._sweep_seen_laps, self._sweep_seen_towers = self.sweep.laps, self.sweep.tower_runs
+
+    def _sweep_extra_status(self):
+        result = {'attributed_kills': self._sweep_attributed_kills}
+        if self._sweep_adaptive:
+            result.update(self._sweep_adaptive.status())
+            result['attributed_kills'] = self._sweep_attributed_kills
+            result['debt'] = {str(i): {'debt_age': self.memory.debt_age(i, self._status_now),
+                'max_interval_s': max(s.max_interval, self.memory.debt_age(i, self._status_now)),
+                'clear_count': s.clear_count} for i, s in self.memory.spawn_states.items()}
+        return result
+
+    def _sweep_observe(self, perception, now):
+        if not self._sweep_adaptive:
+            return
+        rect = view_rect(perception, self.cfg)
+        self.memory.observe(perception, rect, now)
+        while self.memory.events:
+            self._record(self.memory.events.popleft())
+        visible = {s.id for s in self.spawns if s.id in self._sweep_adaptive.tower_spawns and rect
+                   and visible_fraction(*s.zone, self.core.motion.graph.platforms[s.platform_id].surface_y_at,
+                                        rect, self.cfg) > 0}
+        if visible:
+            self._sweep_adaptive.crowd = sum(bool(self.memory.tracks.get(m['track_id'], {}).get(
+                'spawn_candidates', self.memory.spawn_candidates(
+                    mob_platform(m, self.core.motion.graph, self.cfg['combat']['platform_tolerance_px']),
+                    m['world'][0], m.get('mob_id'))) & visible) for m in live_mobs(perception))
+
+    def _sweep_boundary(self, now):
+        route, adaptive = self.sweep, self._sweep_adaptive
+        if route.tower_runs != self._sweep_seen_towers:
+            self._sweep_seen_towers = route.tower_runs
+            if adaptive:
+                self._sweep_tower_returning = True
+        if route.laps == self._sweep_seen_laps:
+            return
+        self._sweep_seen_laps = route.laps
+        if adaptive:
+            effect = adaptive.main_lap(now, self._sweep_attributed_kills)
+            if effect:
+                self._record(effect)
+        self._sweep_rebuild_boundary(now)
+        route = self.sweep
+        if adaptive:
+            plan = getattr(route, 'plan', None)
+            seconds = plan.T_tower if plan else 0.
+            decision = adaptive.decide(self.memory, now, seconds, route.laps)
+            self._record({'timestamp': now, 'kind': 'sweep_tower_decision', **decision})
+            if route.tower and decision['trigger']:
+                route.phase, route.tower_index = 'tower', 0
+                adaptive.begin_tower(now, self._sweep_attributed_kills)
+        elif self._sweep_learning and self._sweep_learning.calibrating(route.laps):
+            route.phase, route.tower_index = 'main', 0
+
+    def _sweep_rebuild_boundary(self, now):
+        if not self._sweep_learning:
+            return
+        if self._sweep_rebuilt is not None:
+            new, self._sweep_rebuilt = self._sweep_rebuilt, None
+            old = self.sweep
+            # 后台快照仅用于规划，执行超时应继续使用会话里的实时成本。
+            new.costs = self.costs
+            new.laps, new.arrivals, new.tower_runs, new.skipped = old.laps, old.arrivals, old.tower_runs, old.skipped
+            self.sweep = new
+            self.patrol.route = [PatrolPoint(p.platform_id, p.x, 0) for p in new.main]
+            self.patrol.index = 0
+            self.patrol.visited_points.clear()
+            self._record({'timestamp': now, 'kind': 'sweep_route_rebuilt',
+                          'old_T_main': old.plan.T_main, 'new_T_main': new.plan.T_main})
+            if self._sweep_adaptive:
+                self._sweep_adaptive.tower_spawns = set(new.tower_spawn_ids)
+            return
+        if self._sweep_rebuild and self._sweep_rebuild.is_alive():
+            return
+        plan = getattr(self.sweep, 'plan', None)
+        if not plan or not self._sweep_learning.should_rebuild(self.sweep.main, plan.T_main, at_boundary=True):
+            return
+        snapshot, generation = self.costs.snapshot(), self._start_generation
+
+        def rebuild():
+            from src.combat.sweep_cache import load_or_build_route
+            try:
+                new = load_or_build_route(self.map_doc, self.core.motion.graph, self.cfg, snapshot,
+                    self.core.runtime/'combat'/'sweep_plans', rebuild=True)
+                with self._lock:
+                    if self.running and self._start_generation == generation:
+                        self._sweep_rebuilt = new
+            except Exception:
+                log.exception('扫荡后台路线重建失败，保留现有路线')
+        self._sweep_rebuild = threading.Thread(target=rebuild, name='SweepPlan', daemon=True)
+        self._sweep_rebuild.start()
+
     def _sweep_skip_tower(self, now, reason):
         """塔楼补环点反复不可达只跳过该点；主环失败返回False由调用方停止。"""
         if self.sweep.phase != 'tower':
@@ -870,10 +1057,14 @@ class CombatLoop(threading.Thread):
         self._sweep_failures = 0
         self._record({'timestamp': now, 'kind': 'sweep_tower_skip', 'platform_id': point.platform_id,
                       'x': point.x, 'reason': reason})
+        self._sweep_boundary(now)
         return True
 
     def _sweep_arrived(self, now, source):
         point = self.sweep.last_point
+        if self._sweep_tower_returning and point == self.sweep.main[0]:
+            self._sweep_tower_returning = False
+            self._sweep_adaptive.end_tower(now, self._sweep_attributed_kills)
         self.patrol.visited.add(point.platform_id)
         if point in self.sweep.main:  # 巡逻状态只登记主环点；塔楼点另由sweep状态统计
             self.patrol.visited_points.add(self.sweep.main.index(point))
@@ -883,12 +1074,22 @@ class CombatLoop(threading.Thread):
                       'x': point.x, 'phase': self.sweep.phase, 'next_index': self.sweep.index,
                       'tower_index': self.sweep.tower_index, 'laps': self.sweep.laps,
                       'tower_runs': self.sweep.tower_runs, 'source': source})
+        self._sweep_boundary(now)
 
     def _sweep_result(self, result, now):
         """只有导航失败计数；停下施法、行走超时只是从实际位置继续扫荡。"""
+        if self.costs:
+            from src.combat.sweep_learning import record_sweep_result
+            record_sweep_result(self.costs, result, kind=self._action_kind,
+                start_x=self._sweep_start_pose.get('x'), start_pid=self._sweep_start_pose.get('platform'),
+                goal_x=self._action_x)
         if self._sweep_kind == 'walk' and result.get('ok'):
             # M3 walk_to_x按小地图定位确认到点；名牌遮挡使M4失效时也不能原地反复回走。
-            self.sweep.advance()
+            if len(self.sweep.main) == 1 and self.sweep.phase == 'main':
+                self.sweep.last_point = self.sweep.current
+                self.sweep.arrivals += 1
+            else:
+                self.sweep.advance()
             self._sweep_arrived(now, 'm3_walk')
         if self._sweep_kind == 'navigate':
             if result.get('ok'):
@@ -902,7 +1103,11 @@ class CombatLoop(threading.Thread):
         return True
 
     def _sweep_cast(self, perception, now, mode):
-        result = self.caster.cast(perception)
+        held = {'left', 'right'} & self.core.driver.active
+        direction = next(iter(held)) if mode == 'walking' and len(held) == 1 else None
+        if mode == 'walking' and self.cfg['skills'][self.caster.skill_name]['needs_facing'] and not direction:
+            return False
+        result = self.caster.cast(perception, direction=direction)
         if not result.get('ok'):
             return False
         self.fsm.last_cast_time = result['cast_time']
@@ -925,7 +1130,11 @@ class CombatLoop(threading.Thread):
         if self._sweep_still is None or abs(pose.x-self._sweep_still[1]) > cfg['unstick_px']:
             self._sweep_still = (now, pose.x)
             return
-        if (now-self._sweep_still[0] < cfg['unstick_after_s']
+        direction = 1 if held == {'right'} else -1 if held == {'left'} else 0
+        known = self.sweep_hazards and self.sweep_hazards.ahead(pose.platform_id, pose.x, direction,
+                                                               cfg.get('hazard_jump_ahead_px', 30.))
+        threshold = cfg.get('hazard_stall_s', .3) if known else cfg['unstick_after_s']
+        if (now-self._sweep_still[0] < threshold
                 or (self._sweep_jump_at is not None and now-self._sweep_jump_at < cfg['unstick_cooldown_s'])):
             return
         self._sweep_jump_at = now
@@ -940,7 +1149,36 @@ class CombatLoop(threading.Thread):
 
     def _sweep_tick(self, perception, now):
         """蛇形扫荡：范围外怪只记录不追；平地行走中直接施法，不取消移动、不设额度。"""
+        self._sweep_observe(perception, now)
+        skill = self.cfg['skills'][self.caster.skill_name]
+        if self.cfg['sweep'].get('skill_generalization', False) or self.caster.skill_name != 'thunderbolt':
+            from src.combat.sweep_skills import sweep_cast_view
+            held = {'left', 'right'} & self.core.driver.active
+            moving = bool(self.worker) and self._owner == 'sweep' and self._action_kind == 'walk'
+            direction = next(iter(held)) if moving and len(held) == 1 else None
+            perception = sweep_cast_view(perception, self.cfg, direction)
         pose, cfg = perception['pose'], self.cfg['sweep']
+        point = self.sweep.current
+        holding = (len(self.sweep.main) == 1 and self.sweep.phase == 'main' and self.worker is None
+                   and pose.get('platform') == point.platform_id
+                   and abs(pose['x']-point.x) <= self.cfg['motion']['walk_tolerance'])
+        if holding and self._sweep_tower_returning:
+            # 单点守点不会推进waypoint；实际返回的位置也必须结束补环统计。
+            self._sweep_tower_returning = False
+            self._sweep_adaptive.end_tower(now, self._sweep_attributed_kills)
+            self._sweep_holding_since = now
+        if holding:
+            if self._sweep_holding_since is None:
+                self._sweep_holding_since = now
+            seconds = max(cfg.get('holding_lap_s', self.cfg['spawn']['respawn_tau_s']),
+                          cfg.get('min_loop_s', 5.))
+            if now-self._sweep_holding_since >= seconds:
+                self._sweep_holding_since = now
+                self.sweep.laps += 1
+                self._record({'timestamp': now, 'kind': 'sweep_holding_lap', 'laps': self.sweep.laps})
+                self._sweep_boundary(now)
+        else:
+            self._sweep_holding_since = None
         if self.worker and now-self._action_started >= self._action_timeout:
             self._cancel_action('action_timeout')
         if self._triangle_rope_recovery(perception, now):
@@ -1011,6 +1249,19 @@ class CombatLoop(threading.Thread):
                 return
             try:
                 perception = self.core.perception_status()
+                if self.strategy == 'sweep' and self.sweep_hazards:
+                    occluded = perception.get('player', {}).get('found') is False
+                    pose = self._get_pose() if self._get_pose else None
+                    if occluded and pose and pose.ok:
+                        if self._sweep_occluded_since is None:
+                            self._sweep_occluded_since = now
+                        if now-self._sweep_occluded_since > 1. and not self._sweep_occlusion_reported:
+                            self._sweep_occlusion_reported = True
+                            self._record({'timestamp': now, 'kind': 'sweep_perception_failure',
+                                          'platform_id': pose.platform_id, 'x': pose.x})
+                    else:
+                        self._sweep_occluded_since = None
+                        self._sweep_occlusion_reported = False
                 timestamp = perception.get('timestamp')
                 valid = (isinstance(timestamp, (int, float)) and math.isfinite(timestamp)
                          and now-timestamp <= self.cfg['perception']['stale_s']
@@ -1054,6 +1305,8 @@ class CombatLoop(threading.Thread):
                     if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
                         self._kills.add(m['track_id'])
                         self.fsm.stats.total_kills += 1
+                        if self.strategy == 'sweep' and attributed_death(now, self.caster.last_cast_time):
+                            self._sweep_attributed_kills += 1
                         self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
                 checkpoint('ground_and_kills')
                 if self.strategy == 'sweep':

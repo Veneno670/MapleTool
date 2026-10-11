@@ -1,5 +1,6 @@
 """M5导航耗时先验及在线校准；只调用M3寻路，不修改拓扑成本。"""
 from dataclasses import asdict
+from copy import copy, deepcopy
 import hashlib
 import json
 import math
@@ -27,7 +28,22 @@ class CostModel:
         payload = [signature, asdict(graph), self.speed, self.prior, self.alpha]
         self.signature = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         self.actions, self.corrections = {}, {}
+        self.cache_loaded = False
         self._load()
+
+    def digest(self) -> str:
+        """路线缓存使用的成本摘要；样本变化也会使旧规划失效。"""
+        payload = [self.signature, self.actions, self.corrections]
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+    def snapshot(self):
+        """后台规划使用独立统计快照，避免在线学习中途改变路线成本。"""
+        result = copy(self)
+        result.actions = deepcopy(self.actions)
+        result.corrections = deepcopy(self.corrections)
+        result.prior = dict(self.prior)
+        result.path = None
+        return result
 
     def _action(self, action, edge_id):
         edge = self.edges.get(edge_id) if edge_id is not None else None
@@ -125,6 +141,7 @@ class CostModel:
             if any(k not in {str(e) for e in self.edges} for k in edges):
                 return
             self.actions, self.corrections = actions, edges
+            self.cache_loaded = True
         except (OSError, ValueError, KeyError, TypeError):
             return
 

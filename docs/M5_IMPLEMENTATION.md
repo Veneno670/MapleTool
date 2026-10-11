@@ -148,3 +148,12 @@ a3c1887旧测试AST未变，M3/M4/default.yaml diff为空，无新依赖；仅�
 用户要求先提交当前代码、列出实际巡逻/攻击逻辑。b607680已是当前源码提交，新增M5_PATROL_LOGIC_REVIEW记录首次补巡/最近入口/失败跳点导致主环缺段，以及每Leg四次移动暂停额度导致长walk忽略范围候选。原快照与动作交集18/45个采样，缺完整ground/feedback门控，不当B4最终计数。报告/FINDINGS F161–F164只追加证据，保持停止，等待用户审阅算法，不运行新的巡回。
 
 本次提交前重新完整验证：648 passed in63.43s，XML保存为.runtime/combat/bounded-navigation-live-record-full.xml；源码与config/default.yaml相对b607680无差异，M3/M4未改。此次只提交四份说明/记录文档，不推送、不合并、不切分支。
+
+
+## 2026-10-12：G1–G6通用扫荡离线交付
+
+以用户文档提交5196db7为基线完成本轮实现，保持m5-combat，无worktree/切分支/reset/stash/推送/合并。新模块、配置关闭方式、审查修复、七图表与待实机项见[M5_GENERALIZATION_IMPLEMENTATION.md](M5_GENERALIZATION_IMPLEMENTATION.md)。按用户明确指示同步修订G1文档的静态/有效双指标：逐出生点列出剔除/不可达，报告E_max及剔除后上限，用相对95%与主环覆盖下限验收。
+
+先写失败测试再实现，原测试文件未改。94项新增参数案例后最终763 passed/96.72s，XML为.runtime/combat/generalization-relative-final.xml；独立只读最后13项通过/19.66s。M3/M4相对5196db7无本轮修改；保护配置一致，d3c2f05历史M3修复差异保留。真实本图与六张可刷怪图满足修订后的离线覆盖性质，无出生点图明确拒绝。
+
+G2整段回放仍缺历史实际Pose；R2–R7、R9无新增实机证据，R10只完成本轮报告/审查部分。实机采集脚本仍在本机runtime，已添加R2/R3/R6/R9阶段、固定时长和全部源码/配置哈希。本机local.yaml准备R2_main_only，关闭补环与段内重建但继续成本学习；默认仓库配置保留adaptive。重启管理员控制台后先做只读预检，未连接或已有控制动作时不得启动采集。

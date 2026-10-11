@@ -1,0 +1,88 @@
+# M5 通用扫荡实现与待验收项
+
+2026-10-12。开发基线为用户文档提交 `5196db7`，分支保持 `m5-combat`。按用户后续指示修订`M5_GENERALIZATION_PLAN.md`的G1覆盖口径，不推送、不合并，不改 M3/M4。
+
+## 实现范围
+
+| 项目 | 实现 | 验收状态 |
+|---|---|---|
+| G1 | 强连通工作组；游走区覆盖按出生点取最大值去重；刷新饱和速率；先满足最低覆盖、再按速率插入；补环边际成本剔除；保留完整平台横扫弧；静态与有效覆盖分别审计 | 本图和六张可刷怪图满足静态完整性、相对95%收益及主环下限；43绝对门限已按用户指示修正 |
+| G2 | 接入 CostModel；实际 motion_steps/walk timing 学习、停止保存；实时导航预算；后台生成、圈边界安装；新图校准圈 | 历史逐跳回放完成，E2–E5整段比值证据不足；实机标定待做 |
+| G3 | 轻量出生点记忆；只在圈边界评估收益/crowd/age；补环前后两圈对照事件；回程计入补环；单点主环用定时周期 | 合成/接线测试完成；600秒击杀效率待测 |
+| G4 | combat.skill；方向技能只对行进前方施法；站定转向补打；左向判定框与原点镜像；主环双向、补环单向有效覆盖 | 离线完成；换职业/技能后需实机验证 |
+| G5 | 风险位置聚类、停止保存；生成时避让但不降低游走区有效覆盖；不可避免标记；已知台阶提前补跳；foothold建议清单 | 离线完成；实时新增风险在停止保存后参与后续生成，第二图实机待测 |
+| G6 | 原子JSON缓存；地图/拓扑/技能/配置/成本/风险/算法签名；启动锁外准备；后台重建；正式七图CLI | 锁外准备、取消竞态与坏缓存恢复测试完成；实机首tick及600秒max≤200ms待测 |
+
+新增模块位于 `src/combat/sweep_{adaptive,cache,hazards,learning,skills}.py`。`SweepRoute` 原接口和 legacy 对照点序保留；`dynamic`、`three_anchor` 的默认调度不变。单点主环不能按每个tick计圈；从环尾接入不能把未走完的首段计为校准圈。补环统计在实际回到主环首点时结束，包含末点到主环的回程，单点守点同样收段。
+
+`action_result` 新增 sweep 动作名、派发时实际起点和目标点，供后续严格回放 CostModel。按角色归属计数另报 `attributed_kills`，口径为估算死亡距上次施法≤2.5秒；原 `stats.total_kills` 不替代它。主环/补环分段与 `tower_effect` 也使用归属计数。每个新的 sweep 会话清零上轮 tick 峰值，施法冷却仍跨会话保留。
+
+配置对照：`backbone: legacy`、`online_costs: false`、`tower_trigger: laps`、`skill_generalization: false`、`hazard_enabled: false` 可分别关闭新行为。`tower_every_laps: 0` 只在 laps 模式关闭补环；adaptive模式由三条条件决定。`rebuild_threshold: 0` 关闭会话内重建，仍可记录成本样本。
+
+## 本图结果与修订后的覆盖口径
+
+默认参数 τ=10秒、kill_cost=1秒、最低覆盖0.5，尚未由R2标定。`backbone_calibrated=false`，`tau_calibrated=false`。
+
+103010000主环平台为 P39/P50/P25，点序为 P39→P50→P50→P25→P25→P39；每个长平台至少保留一条完整横扫弧。补环平台为 P38/P23/P22/P20/P16/P13/P12。P15无新增有效收益，P4边际成本超限，均在dropped明确列出。
+
+| 指标 | 结果 |
+|---|---:|
+| 出生点总数 | 45 |
+| 静态主环/主补合计覆盖 | 27/44 |
+| 有效主环 E_main | 20.847749 |
+| 有效主补合计 E_total | 37.008891 |
+| 工作组全单元 E_reachable | 37.624593 |
+| E_max（同E_reachable）/剔除后e_max_retained | 37.624593/37.008891 |
+| 静态完整/有效收益95% | true/true |
+| 最低覆盖是否满足 | true |
+| 主环/补环预测秒数 | 58.135787/70.001107 |
+
+静态覆盖是平台安全地面上可打到的出生坐标，E按实际扫荡单元与出生点游走区比例计算。全12单元E_max为37.624593，不能与旧口径43/44混用。用户已确认这是开发文档的口径错误，并授权拆成两项：①静态覆盖工作组全部出生点，扣除明确剔除且不再可打的点；②`e_total≥0.95×e_max_retained`及`e_main≥main_min_coverage×E_max`。本图静态44/45，丢失的spawn29/P4逐个列出；冗余P15单元虽被移除，其出生点仍被覆盖，继续参与静态完整性检查。E只作路线收益与相对质量指标，不作跨地图绝对覆盖门槛。测试使用每张地图自己的上限，同时验证种子、收益最高两单元、去重上界、τ性质与完整横扫弧。
+
+## 七图离线评估
+
+来源：`scripts/sweep_plan.py --all --from-bundle --rebuild --report`，使用CostModel当前先验/可用缓存。只读Bundle，生成文件留在`.runtime/map-eval/`。预测耗时与模型速率均不是实机击杀证据。
+
+| 地图 | 出生点 | 静态主环/总量 | 有效E主环/总量 | E_max/剔除后 | 主环/补环秒 | 不可达组数 | 结果 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 100040000 | 39 | 26/37 | 21.601/29.625 | 30.273/29.625 | 152.55/186.98 | 0 | 三项覆盖满足；主环E超过原9 |
+| 101010100 | 43 | 16/16 | 15.622/15.622 | 15.622/15.622 | 23.87/0 | 3 | 三项覆盖满足；缺失方向已列出 |
+| 102010000 | 36 | 23/23 | 22.974/22.974 | 22.974/22.974 | 52.41/0 | 3 | 三项覆盖满足；缺失方向已列出 |
+| 103000101 | 64 | 36/64 | 35.661/63.183 | 63.183/63.183 | 77.16/147.04 | 0 | 三项覆盖满足 |
+| 104040000 | 40 | 22/40 | 19.376/34.288 | 34.288/34.288 | 40.20/66.67 | 0 | 三项覆盖满足；建议第二图 |
+| 104040001 | 76 | 49/76 | 45.251/72.251 | 72.251/72.251 | 65.35/83.37 | 0 | 三项覆盖满足 |
+| 105040300 | 0 | — | — | — | — | — | Bundle无怪物life；no_reachable_spawn_group |
+
+准确结果为6张可刷怪图生成路线、1张无出生点明确拒绝，不能写成“7图全部通过”。CLI批量命令因此返回1，summary保留这项错误。六张路线都满足静态完整、有效收益95%及主环下限；不可达分组不导致停止其余地图。JSON保留逐个spawn_id及其平台、剔除/不可达原因、是否仍覆盖，另有缺失方向和风险簇。100040000真正剔除spawn13/P1和spawn35/P41；其余图的冗余剔除不产生静态丢失点。Markdown区分静态数、有效E、各图E_max与剔除后上限；legacy同样输出诊断。
+
+## 验证与审查
+
+关键行为均先观察失败测试再实现。最近RED→GREEN包括：单点回程收段、在线成本变化反映导航预算、CLI有效E字段/标签、action_result实际起终点、会话tick峰值重置、legacy有效分母。旧精简配置在legacy诊断扩展中曾出现`point_span_px`缺失回归；修正生产默认值，旧测试未改。失败XML和最终通过XML均留在runtime，不跳过失败、不减原669项基线。
+
+最终完整回归：`.venv/Scripts/python.exe -m pytest -q -p no:logging --junitxml=.runtime/combat/generalization-relative-final.xml`，**763 passed in96.72s**，原669项不减，新增94项。先前758项完整通过后，按用户修订口径新增逐点审计测试及4个坏缓存参数案例。最后一次独立覆盖复核13 passed/19.66s，无新增重要项。独立只读审查曾复现并协助修复：方向框左向镜像、风险避让损失有效覆盖、坏缓存元数据、短环floor导致重复重建、不同怪物种类误计crowd、补环回程漏计、拆断横扫单元、单点守点边界。审查未进行实机操作。
+
+M3/M4保护：相对本轮基线`5196db7`，`src/motion`、`src/topology`、`src/perception`差异为空；physics/motion/topology三段配置与基线一致。任务书要求的`git diff d3c2f05`本身已有历史M3修复：controller/navigator共153增18删，不是本轮引入。保留该历史差异，不回退已提交修复。
+
+G2历史证据：`.runtime/combat/g2-history-replay.json`记录第十一轮42段相邻静态锚点估计，actual/predicted中位1.0191、MAE1.4842秒。这不是实际起点测量。E2/E3/E3重测/E4/E5分别23/22/29/19/39条导航记录，可学习34/31/44/26/65个实际hop；旧日志缺发起Pose和目标，不能严格复原整段predict_leg比值，故不判G2整段回放验收通过。后续使用新增遥测补齐。
+
+## 继续实机前的准备
+
+只读status/perception/combat-status预检保存在`.runtime/combat/generalization-preflight.json`：当前缺少`.runtime/bridge.json`，未能连接控制台，没有发键或启动战斗。源码改动后必须由用户重启管理员控制台；这来自开发任务书§1第6条。重启后再次检查允许控制、管理员、前台、感知有效和没有已有动作，才开始采集。
+
+本机采集脚本`.runtime/combat/sweep_live_trial.py`已加入R2_main_only、R2_tower_every_lap、R3_round_A/B、R6_recovery、R9_calibration/trial。R2强制300秒、R3强制600秒、R9校准120秒/试跑600秒；manifest记录全部新增模块、实际扫荡/刷新配置和技能，local配置存在时也冻结哈希。仍需录像复核无人干扰、归属死亡和MP，不能凭启动成功判定验收。
+
+准备的配置片段位于`.runtime/combat/generalization-profiles/`，只覆盖sweep参数，不改变保护配置。R2段内关闭路线重建以便受控比较，成本继续学习；第二段须核对实际主环与第一段一致，否则路线变化是混杂因素，需固定路线重新对照。每次应用配置后均由用户重启管理员控制台，不能只改磁盘配置就假定旧进程已加载。
+
+最终默认配置回归与七图评估完成后，本机`config/local.yaml`应用了R2_main_only片段（此前没有local文件），并预生成本图对应缓存。该文件不提交；`config/default.yaml`仍为ratio/online_costs/adaptive。启动新管理员控制台会加载R2主环对照配置，不能把本地当前配置误认为默认自适应运行。R2第二段和R3配置尚未应用。
+
+```powershell
+# R2第一段配置：laps、tower_every_laps=0、rebuild_threshold=0。
+.venv/Scripts/python.exe .runtime/combat/sweep_live_trial.py --phase R2_main_only --duration 300
+# 第二段换成every_lap配置并重启后：
+.venv/Scripts/python.exe .runtime/combat/sweep_live_trial.py --phase R2_tower_every_lap --duration 300
+# 受控标定完成后恢复adaptive，填入实测参数并重启，再连续两轮：
+.venv/Scripts/python.exe .runtime/combat/sweep_live_trial.py --phase R3_round_A --duration 600
+.venv/Scripts/python.exe .runtime/combat/sweep_live_trial.py --phase R3_round_B --duration 600
+```
+
+R2尚无新数据，不能产生phase0-supply拟合结论；R3/B8仍未达标（此前E5为10.1只/分钟），R4响应、R5清空间隔、R6补测、R7性能、R9第二图和R10最终验收均待后续实机/用户确认。G4/G5只完成离线部分。2-opt为文档可选项，本轮未实现。

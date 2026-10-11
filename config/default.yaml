@@ -38,6 +38,7 @@ skills:
     calibrated: true          # A7 round-4通过验收：被动扫描拟合，人工验证28例100%
 
 combat:                       # M5 自动战斗；仅 /combat/start 明确启动后发键
+  skill: thunderbolt          # 扫荡使用的技能名；旧dynamic/three_anchor保持原技能
   fps: 5                      # 决策/安全检查频率；导航在独立动作线程执行
   approach_timeout_s: 15.0    # 单目标/巡逻点导航总时限（秒）
   approach_offset_px: 80      # 目标附近候选站位偏移；选最多覆盖六只的站位
@@ -105,6 +106,7 @@ travel:
   hop_margin_s: 3.0          # 每跳模型预算额外余量
   max_driveby_casts: 4       # 每段Leg顺路施法上限，避免被持续刷怪拖住
 costs:
+  rebuild_min_samples: 3     # 单边达到此样本数才参与扫荡重建判断
   file: nav_costs.json       # M5耗时缓存，存于.runtime/combat并按拓扑签名作废
   ewma_alpha: 0.2            # 在线耗时指数移动平均系数
   prior:                    # M5耗时先验；不修改M3 physics.cost_*配置
@@ -126,6 +128,26 @@ three_anchor:                # combat-start --strategy three_anchor启用；dyna
   leash_px: 120.0            # 锚点局部追逐半径初值，避免沿平台追回远处怪
 
 sweep:                        # combat-start --strategy sweep：长平台蛇形扫荡+边走边打（M5_SWEEP_PROPOSAL）
+  backbone: ratio             # ratio=刷新饱和收益与覆盖下限；legacy=旧两平台骨干对照
+  main_insert_ratio: 1.0      # 旧配置保留；刷新饱和算法使用main_insert_gain
+  main_insert_gain: 0.01      # 达到覆盖下限后，新增单元需提高速率至少此比例
+  main_min_coverage: 0.5      # 可达工作组最低有效覆盖比例；待R2标定，0关闭约束
+  kill_cost_s: 1.0            # 每只怪的施法时间先验；待R2标定
+  min_loop_s: 5.0             # 单点或极短环预测时间下限
+  holding_lap_s: 10.0         # 单点守点的补环/校准判定周期，避免每tick虚增圈数
+  backbone_calibrated: false # 刷新/施法耗时/覆盖比例是否已有R2受控标定
+  online_costs: true          # 使用并校准CostModel；false沿用edge_overhead_s对照
+  rebuild_threshold: 0.15     # 圈成本变化超过此比例时后台重建；0关闭
+  calibration_laps: 1         # 新图前N圈仅走主环积累成本样本；0关闭
+  tower_trigger: adaptive     # adaptive=积怪收益/拥挤/债务；laps=固定圈数对照
+  rate_window_laps: 2         # 主环击杀率统计最近圈数
+  tower_crowd_trigger: 5       # 补环最近可见活怪达到阈值，在圈边界触发
+  tower_max_age_s: 300.0      # 补环出生点最长未清时间兜底
+  hazard_enabled: true       # 风险点记录与路线规避；false关闭
+  hazard_clear_px: 60         # 路线点避开风险簇的安全距离
+  hazard_jump_ahead_px: 30    # 已记录台阶前方提示距离
+  hazard_stall_s: 0.3         # 已记录台阶处补跳前的停滞时长
+  skill_generalization: true # 按combat.skill重算技能框；false保留原M4范围对照
   prewalk_min_px: 200         # 起跳点在当前平台超过此距离时先单独行走，行走中允许施法
   prewalk_stop_px: 60         # 预走停在起跳点前该距离，保留M3助跑空间
   max_stop_s: 2.0             # 斜坡无法通过300ms落地确认时停下等待施法的上限；超时后同样时长内不再停
