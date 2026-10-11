@@ -235,3 +235,79 @@ def test_long_takeoff_walk_is_split_into_castable_prewalk(tmp_path):
         assert 100. <= action.x <= 170.
     finally:
         l.stop_session()
+
+
+def ext_cfg(cfg):
+    sweep_cfg(cfg)
+    cfg['sweep'].update(spur_max_s_per_spawn=4., tower_every_laps=2, point_span_px=160., tower_max_s_per_spawn=15.,
+                        edge_overhead_s={'jump': 3., 'climb_up': 3., 'climb_down': 3., 'down_jump': 1.,
+                                         'walk_off': 1., 'default': 2.})
+    return cfg
+
+
+def test_real_map_main_ring_takes_cheap_spur_and_tower_covers_the_rest():
+    from src.combat.sites import load_spawns
+    from src.combat.sweep import build_sweep_route
+    from tests.test_combat_sites import real_map
+    doc, g, cfg = real_map()
+    route = build_sweep_route(load_spawns(doc, g, ext_cfg(cfg)), g, cfg)
+    main = {p.platform_id for p in route.main}
+    assert {50, 39, 25} <= main
+    tower = {p.platform_id for p in route.tower}
+    assert tower and not tower & main
+    # P4只有1个出生点且需爬绳往返，单位出生点额外路程超过塔楼上限而剔除。
+    assert main | tower == {50, 39, 25, 12, 22, 16, 20, 15, 38, 13, 23}
+    assert route.static_spawns >= 27 and route.total_static_spawns == 44
+
+
+def route_of(cfg, main, tower):
+    from src.combat.sweep import SweepRoute, SweepPoint
+    from tests.test_combat import graph
+    return SweepRoute([SweepPoint(*p) for p in main], graph(), cfg, 0., 0,
+                      tower=[SweepPoint(*p) for p in tower])
+
+
+def walk_to_each(route, n):
+    seen = []
+    for _ in range(n):
+        p = route.current
+        seen.append((route.phase, p.platform_id, p.x))
+        route.next_action({'platform': p.platform_id, 'x': p.x})
+    return seen
+
+
+def test_tower_runs_every_n_main_laps_then_main_resumes():
+    from src.common.config import load_config
+    r = route_of(ext_cfg(load_config()), [(1, 100.), (1, 900.)], [(2, 500.)])
+    seen = walk_to_each(r, 9)
+    phases = [s[0] for s in seen]
+    # 第2圈完成后插一次塔楼，再回到主环；第4圈后再插一次。
+    assert phases == ['main', 'main', 'main', 'main', 'tower', 'main', 'main', 'main', 'main']
+    assert r.laps == 4 and r.tower_runs == 1
+
+
+def test_tower_disabled_when_interval_zero():
+    from src.common.config import load_config
+    cfg = ext_cfg(load_config()); cfg['sweep']['tower_every_laps'] = 0
+    r = route_of(cfg, [(1, 100.), (1, 900.)], [(2, 500.)])
+    assert {s[0] for s in walk_to_each(r, 8)} == {'main'}
+
+
+def test_tower_point_navigation_failures_skip_point_instead_of_stopping(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        ext_cfg(l.cfg)
+        from src.combat.sweep import SweepPoint
+        l.sweep.tower = [SweepPoint(2, 500.), SweepPoint(2, 900.)]
+        l.sweep.phase, l.sweep.tower_index = 'tower', 0
+        t = time.perf_counter()
+        for k in range(3):
+            frame(c, t+k, pid=1, x=50.)
+            l.worker = None
+            l.tick(t+k)
+            assert l.dispatched[-1][0].kind == 'navigate'
+            finish(l, False, 'nav failed')
+            l.tick(t+k+0.1)
+        assert l.running and l.sweep.tower_index == 1 and l.sweep.skipped == 1
+    finally:
+        l.stop_session()

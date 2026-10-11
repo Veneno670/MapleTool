@@ -133,6 +133,11 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   nav_timeout_k: 2.0          # 导航超时=k×规划耗时+margin，且不低于min；实测跳边约为规划3倍
   nav_timeout_margin_s: 5.0
   nav_timeout_min_s: 8.0
+  point_span_px: 160          # 支线/塔楼平台出生坐标跨度不超过此值只站一个点，否则两端横扫
+  spur_max_s_per_spawn: 4.0   # 插入主环的支线平台，每个出生点的预计额外路程上限（秒）；超过留给塔楼
+  tower_every_laps: 3         # 每完成N圈主环插一次塔楼补环；0关闭。E2显示路线外积怪会挤占扫荡区刷新
+  tower_max_s_per_spawn: 15.0 # 塔楼中单位出生点额外路程超过此值的平台剔除（如P4需爬绳且只有1个出生点）
+  edge_overhead_s: {jump: 3.0, climb_up: 3.0, climb_down: 3.0, down_jump: 1.0, walk_off: 1.0, default: 2.0} # 第十一轮42段拟合的执行开销
 
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms

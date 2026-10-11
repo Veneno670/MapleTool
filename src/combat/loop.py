@@ -859,6 +859,17 @@ class CombatLoop(threading.Thread):
             self.stop_session('possible_stuck')
         self._dynamic_events()
 
+    def _sweep_skip_tower(self, now, reason):
+        """塔楼补环点反复不可达只跳过该点；主环失败返回False由调用方停止。"""
+        if self.sweep.phase != 'tower':
+            return False
+        point = self.sweep.current
+        self.sweep.skip()
+        self._sweep_failures = 0
+        self._record({'timestamp': now, 'kind': 'sweep_tower_skip', 'platform_id': point.platform_id,
+                      'x': point.x, 'reason': reason})
+        return True
+
     def _sweep_result(self, result, now):
         """只有导航失败计数；停下施法、行走超时只是从实际位置继续扫荡。"""
         if self._sweep_kind == 'navigate':
@@ -866,7 +877,8 @@ class CombatLoop(threading.Thread):
                 self._sweep_failures = 0
             else:
                 self._sweep_failures += 1
-                if self._sweep_failures >= self.cfg['sweep']['max_nav_failures']:
+                if (self._sweep_failures >= self.cfg['sweep']['max_nav_failures']
+                        and not self._sweep_skip_tower(now, result.get('reason', ''))):
                     self.stop_session('sweep_navigation_failed')
                     return False
         return True
@@ -915,20 +927,23 @@ class CombatLoop(threading.Thread):
         if self.worker is None and self._sweep_hold_until is None:
             action, kind = self.sweep.next_action(pose)
             if kind == 'arrived':
-                done = (self.sweep.index-1) % len(self.sweep.points)
-                point = self.sweep.points[done]
+                point = self.sweep.last_point
                 self.patrol.visited.add(point.platform_id)
-                self.patrol.visited_points.add(done)
+                if point in self.sweep.main:  # 巡逻状态只登记主环点；塔楼点另由sweep状态统计
+                    self.patrol.visited_points.add(self.sweep.main.index(point))
                 self.patrol.index = self.sweep.index
+                self._sweep_failures = 0
                 self._record({'timestamp': now, 'kind': 'sweep_waypoint', 'platform_id': point.platform_id,
-                              'x': point.x, 'next_index': self.sweep.index, 'laps': self.sweep.laps})
+                              'x': point.x, 'phase': self.sweep.phase, 'next_index': self.sweep.index,
+                              'tower_index': self.sweep.tower_index, 'laps': self.sweep.laps,
+                              'tower_runs': self.sweep.tower_runs})
                 action, kind = self.sweep.next_action(pose)
             if action:
                 self._sweep_kind = kind
                 self._submit(action, 'sweep', now)
             elif kind == 'no_path':
                 self._sweep_failures += 1
-                if self._sweep_failures >= cfg['max_nav_failures']:
+                if self._sweep_failures >= cfg['max_nav_failures'] and not self._sweep_skip_tower(now, 'no_path'):
                     self.stop_session('sweep_no_path'); return
         signature = (self.sweep.index, self.sweep.laps, self.fsm.stats.total_casts)
         if signature != self._last_signature:
