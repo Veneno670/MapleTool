@@ -16,7 +16,7 @@ from src.combat.models import CombatAction
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.health import HealthReader
 from src.combat.grounding import GroundMonitor
-from src.combat.patrol import build_route, PlatformPatrolFSM, PatrolState
+from src.combat.patrol import build_route, choose_entry_index, PlatformPatrolFSM, PatrolState
 from src.combat.scanning import PlatformScanner
 from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform
 
@@ -72,6 +72,8 @@ class CombatLoop(threading.Thread):
         self.last_tick_ms = self.max_tick_ms = 0.
         self.last_tick_phases_ms = {}
         self.max_tick_phases_ms = {}
+        self._motion_goal = self._motion_best = self._motion_pose_t = None
+        self.last_motion_progress = None
 
     def _grounded(self):
         return self.ground.update(self._get_pose(), time.perf_counter())
@@ -129,10 +131,8 @@ class CombatLoop(threading.Thread):
                 initial = self.core.perception_status()
                 if (self.cfg['patrol']['full_spawn_route'] and not initial.get('stale',True)
                         and not initial.get('error') and can_attack(initial)):
-                    # 从当前平台最近出生区域接入预生成的环；随后完全按静态顺序走。
-                    same = [i for i,p in enumerate(route) if p.spawn_xs and p.platform_id == initial['pose']['platform']]
-                    if same:
-                        entry = min(same,key=lambda i:abs(route[i].x-initial['pose']['x']))
+                    # 从当前定位最近可达出生区接入预生成的环；随后完全按静态顺序走。
+                    entry = choose_entry_index(route,self.core.motion.graph,self.cfg,initial['pose'])
                 self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph, start_index=entry)
                 self.scanner = PlatformScanner(self.map_doc, self.core.motion.graph, self.cfg)
                 self.fsm.last_cast_time = self.caster.last_cast_time
@@ -145,6 +145,8 @@ class CombatLoop(threading.Thread):
                 self._recovery_attempted = False
                 self._kills = set()
                 self._last_signature = None
+                self._motion_goal = self._motion_best = self._motion_pose_t = None
+                self.last_motion_progress = None
                 self.events.clear()
                 self.hp_warning, self.hp = False, None
                 self.stop_reason, self.state, self.running = '', 'running', True
@@ -208,6 +210,7 @@ class CombatLoop(threading.Thread):
                     'last_tick_ms': round(self.last_tick_ms, 3), 'max_tick_ms': round(self.max_tick_ms, 3),
                     'last_tick_phases_ms': self.last_tick_phases_ms,
                     'max_tick_phases_ms': self.max_tick_phases_ms,
+                    'last_motion_progress': self.last_motion_progress,
                     'event_log': str(self._log_path) if self._log_path else None,
                     'events': list(self.events)[-20:]}
 
@@ -222,6 +225,7 @@ class CombatLoop(threading.Thread):
         self._owner, self._result, self._cancel_reason = owner, None, ''
         self._action_kind = action.kind
         self._action_platform = action.platform_id
+        self._action_x = action.x
         self._action_started, self._action_timeout = now, action.timeout_s
         self._action_cancel.clear()
 
@@ -286,6 +290,33 @@ class CombatLoop(threading.Thread):
             self.patrol.complete_action(result, now)
         if result.get('ok'):
             self._progress = now
+
+    def _note_motion_progress(self, now):
+        # 只读新鲜M3位置；用朝固定动作目标的最好距离识别净进展，摆动不能续命。
+        if not self.worker or self._action_kind == 'cast' or not self._get_pose:
+            return
+        pose = self._get_pose()
+        if (pose is None or not pose.ok or not all(isinstance(v,(int,float)) and math.isfinite(v)
+                for v in (pose.t,pose.x,pose.feet_y))
+                or not 0 <= now-pose.t <= min(self.cfg['motion']['pose_timeout'],self.cfg['perception']['stale_s'])
+                or (self._motion_pose_t is not None and pose.t <= self._motion_pose_t)):
+            return
+        platform = self.core.motion.graph.platforms.get(self._action_platform)
+        if platform is None or self._action_x is None:
+            return
+        y = platform.surface_y_at(self._action_x)
+        if y is None:
+            return
+        self._motion_pose_t = pose.t
+        goal = (self._owner,self._action_platform,self._action_x)
+        remaining = math.hypot(pose.x-self._action_x,pose.feet_y-y)
+        if goal != self._motion_goal:
+            self._motion_goal,self._motion_best = goal,remaining
+        elif self._motion_best-remaining >= self.cfg['combat']['motion_progress_px']:
+            self._motion_best,self._progress = remaining,now
+            self.last_motion_progress = {'timestamp':now,'pose_timestamp':pose.t,'x':pose.x,
+                'feet_y':pose.feet_y,'remaining_px':remaining,'owner':self._owner,
+                'goal_platform':self._action_platform,'goal_x':self._action_x}
 
     def _recover_player(self, perception, now):
         player = perception.get('player') or {}
@@ -489,6 +520,7 @@ class CombatLoop(threading.Thread):
                 signature = (self.fsm.state, self.patrol.state, self.fsm.stats.total_casts, len(self.patrol.visited))
                 if signature != self._last_signature:
                     self._progress, self._last_signature = now, signature
+                self._note_motion_progress(now)
                 # 有意等待刷怪/空闲不是卡死；活动状态才适用 30 秒门限。
                 active = self.worker is not None or self.fsm.state in (CombatState.APPROACH, CombatState.ATTACK)
                 if active and now-self._progress >= self.cfg['combat']['stuck_timeout_s']:

@@ -52,6 +52,21 @@ def split_long_transitions(points, graph, cfg):
     return expanded
 
 
+def choose_entry_index(route, graph, cfg, pose):
+    candidates = [i for i,p in enumerate(route) if p.spawn_xs]
+    same = [i for i in candidates if route[i].platform_id == pose['platform']]
+    if same:
+        return min(same,key=lambda i:abs(route[i].x-pose['x']))
+    costs = []
+    for i in candidates:
+        p = route[i]
+        plan = find_path(graph,pose['platform'],pose['x'],p.platform_id,
+                         cfg['physics']['walk_speed'],goal_x=p.x)
+        if plan is not None:
+            costs.append((plan.total_time,i))
+    return min(costs)[1] if costs else 0
+
+
 def build_route(map_doc, graph, cfg, cache_path=None):
     signature = hashlib.sha256(json.dumps({'map': map_doc, 'graph': asdict(graph),
                                            'speed': cfg['physics']['walk_speed'], 'route_version': 4,

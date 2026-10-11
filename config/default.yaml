@@ -59,6 +59,7 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   perception_recovery_after_s: 1.0 # 玩家名牌遮挡超过一秒且动作空闲时，用新鲜M3定位横移一次
   perception_recovery_px: 120 # 遮挡恢复最大横移距离；仍限制在当前平台安全区和五秒总期限
   stuck_timeout_s: 30.0       # 连续无状态变化且无施法/移动进展则停止（秒）
+  motion_progress_px: 20     # 新鲜M3定位朝动作目标累计至少20px净接近才算移动进展，忽略抖动
   hp_stop_ratio: 0.30         # HP 低于 30% 停止并报警；不自动吃药
   hp_unknown_timeout_s: 5.0   # HP 持续无法读取则停止（秒）
   hp_crop: [487, 734, 62, 7]  # 1366×768 HUD HP 数字；复用已保存数字字形
