@@ -46,7 +46,7 @@ def main(argv=None) -> int:
     sub.add_parser("perception")
     cs = sub.add_parser('combat-start')
     cs.add_argument('--approved', action='store_true', required=True)
-    cs.add_argument('--strategy', choices=('dynamic', 'three_anchor'))
+    cs.add_argument('--strategy', choices=('dynamic', 'three_anchor', 'sweep'))
     sub.add_parser('combat-stop')
     sub.add_parser('combat-status')
     f = sub.add_parser("frame")

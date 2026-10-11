@@ -125,6 +125,15 @@ three_anchor:                # combat-start --strategy three_anchor启用；dyna
   main_legs_between_supplements: 3 # 健康主环补巡后走完三段；退化恢复见三锚点方案§7
   leash_px: 120.0            # 锚点局部追逐半径初值，避免沿平台追回远处怪
 
+sweep:                        # combat-start --strategy sweep：长平台蛇形扫荡+边走边打（M5_SWEEP_PROPOSAL）
+  prewalk_min_px: 200         # 起跳点在当前平台超过此距离时先单独行走，行走中允许施法
+  prewalk_stop_px: 60         # 预走停在起跳点前该距离，保留M3助跑空间
+  max_stop_s: 2.0             # 斜坡无法通过300ms落地确认时停下等待施法的上限；超时后同样时长内不再停
+  max_nav_failures: 3         # 连续导航失败/无路径次数上限，达到即停止会话
+  nav_timeout_k: 2.0          # 导航超时=k×规划耗时+margin，且不低于min；实测跳边约为规划3倍
+  nav_timeout_margin_s: 5.0
+  nav_timeout_min_s: 8.0
+
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms
   post_ms: 1100               # 覆盖按键后0~1000ms，留一帧余量

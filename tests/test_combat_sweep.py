@@ -1,0 +1,237 @@
+"""长平台蛇形扫荡与边走边打；离线回放不控制游戏。"""
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from src.combat.loop import CombatLoop
+from tests.test_combat import mob, perception
+from tests.test_combat_integration import TestCore
+
+
+def sweep_cfg(cfg):
+    cfg['sweep'] = dict(prewalk_min_px=200., prewalk_stop_px=60., max_stop_s=2.,
+                        max_nav_failures=3, nav_timeout_k=2., nav_timeout_margin_s=5.,
+                        nav_timeout_min_s=8.)
+    return cfg
+
+
+def test_real_map_sweep_route_snakes_the_two_densest_long_platforms():
+    from src.combat.sites import load_spawns
+    from src.combat.sweep import build_sweep_route
+    from tests.test_combat_sites import real_map
+    doc, g, cfg = real_map()
+    route = build_sweep_route(load_spawns(doc, g, sweep_cfg(cfg)), g, cfg)
+    assert {p.platform_id for p in route.points} == {50, 39}
+    assert [p.platform_id for p in route.points].count(50) == 2
+    # 每条平台一次完整横扫，两端都在该平台出生坐标范围附近。
+    p50 = sorted(p.x for p in route.points if p.platform_id == 50)
+    p39 = sorted(p.x for p in route.points if p.platform_id == 39)
+    assert p50[0] < -2500 and p50[1] > -200 and p39[0] < -2500 and p39[1] > -1000
+    assert route.static_spawns == 24
+    # 两次换台都应是便宜的连接，不绕远路。
+    assert route.transition_s < 15.
+
+
+def scene(tmp_path, mobs=()):
+    core = TestCore(tmp_path)
+    sweep_cfg(core.cfg)
+    core.map_doc = {'life': [dict(type='m', x=x, cy=100, fh=1, rx0=0, rx1=1000) for x in (100, 900)] +
+                            [dict(type='m', x=x, cy=200, fh=2, rx0=0, rx1=1000) for x in (100, 900)]}
+    core.snapshot = perception(mobs, 1, 100, time.perf_counter())
+    core.snapshot['pose']['grounded'] = True
+    core.motion.get_pose = lambda: SimpleNamespace(ok=True, t=time.perf_counter(), x=100., raw_y=100.,
+                                                   feet_y=100., platform_id=1, rope_id=None)
+    l = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    l._grounded = lambda: core.snapshot['pose'].get('grounded') is True
+    l.caster.ground_guard = l._grounded
+    l.caster.clock = lambda: l._status_now  # 合成时间驱动真实冷却门控
+    l.start_session(True, strategy='sweep')
+    l.dispatched = []
+
+    def submit(action, owner, now):
+        l.dispatched.append((action, owner))
+        l.worker = SimpleNamespace(is_alive=lambda: True)
+        l._owner, l._action_kind = owner, action.kind
+        l._action_started, l._action_timeout = now, action.timeout_s
+        l._action_platform, l._action_x = action.platform_id, action.x
+        l._cancel_reason = ''
+    l._submit = submit
+    return l, core
+
+
+def frame(core, t, mobs=(), pid=1, x=100., grounded=True):
+    core.snapshot = perception(mobs, pid, x, t)
+    core.snapshot['pose']['grounded'] = grounded
+
+
+def finish(l, ok=True, reason=''):
+    l.worker = SimpleNamespace(is_alive=lambda: False)
+    l._result = {'ok': ok, 'reason': reason}
+
+
+def test_sweep_strategy_is_explicit_and_status_reports_route(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        s = l.status()
+        assert s['strategy'] == 'sweep' and s['sweep']['points'] and s['sweep']['laps'] == 0
+        assert l.memory is None and l.travel is None
+    finally:
+        l.stop_session()
+
+
+def test_in_range_mob_is_cast_while_walk_continues_without_cancel_or_quota(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t)
+        l.tick(t)
+        action, owner = l.dispatched[-1]
+        assert owner == 'sweep' and action.kind == 'walk'
+        casts = 0
+        for i in range(8):
+            now = t+1.+i*1.
+            frame(c, now, [mob(10+i, x=120)])
+            l.tick(now)
+            assert l.worker is not None and not l._action_cancel.is_set()
+            casts = c.driver.downs.count('attack')
+        assert casts == 8 and l.status()['sweep']['walking_casts'] == 8
+        assert l.fsm.stats.total_casts == 8
+    finally:
+        l.stop_session()
+
+
+def test_walking_cast_respects_real_cooldown(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        frame(c, t+1., [mob(1, x=120)]); l.tick(t+1.)
+        frame(c, t+1.5, [mob(1, x=120)]); l.tick(t+1.5)
+        assert c.driver.downs.count('attack') == 1
+        frame(c, t+1.9, [mob(1, x=120)]); l.tick(t+1.9)
+        assert c.driver.downs.count('attack') == 2
+    finally:
+        l.stop_session()
+
+
+@pytest.mark.parametrize('patch', ['vertical', 'rope', 'navigate'])
+def test_no_cast_during_vertical_input_rope_or_m3_navigation(tmp_path, patch):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        if patch == 'navigate':
+            l._action_kind = 'navigate'
+        frame(c, t+1., [mob(1, x=120)])
+        if patch == 'vertical':
+            c.driver.active.add('jump')
+        if patch == 'rope':
+            c.snapshot['pose']['rope'] = 3
+        l.tick(t+1.)
+        assert 'attack' not in c.driver.downs and not l._action_cancel.is_set()
+    finally:
+        l.stop_session()
+
+
+def test_slope_walk_stops_then_casts_after_landing_and_resumes(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        frame(c, t+1., [mob(1, x=120)], grounded=False)
+        l.tick(t+1.)
+        assert l._action_cancel.is_set() and l._cancel_reason == 'sweep_stop_cast'
+        finish(l, False, 'cancelled')
+        frame(c, t+1.2, [mob(1, x=120)], grounded=False)
+        l.tick(t+1.2)
+        assert l.worker is None and 'attack' not in c.driver.downs  # 停下等待落地，不立即移动
+        frame(c, t+1.6, [mob(1, x=120)], grounded=True)
+        l.tick(t+1.6)
+        assert c.driver.downs.count('attack') == 1 and l.status()['sweep']['stop_casts'] == 1
+        frame(c, t+1.8, [mob(1, x=120)], grounded=True)
+        l.tick(t+1.8)
+        assert l.dispatched[-1][1] == 'sweep'  # 冷却中恢复扫荡
+    finally:
+        l.stop_session()
+
+
+def test_stop_wait_is_bounded_when_landing_never_confirms(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        frame(c, t+1., [mob(1, x=120)], grounded=False); l.tick(t+1.)
+        finish(l, False, 'cancelled')
+        n = len(l.dispatched)
+        frame(c, t+2., [mob(1, x=120)], grounded=False); l.tick(t+2.)
+        assert len(l.dispatched) == n
+        frame(c, t+3.1, [mob(1, x=120)], grounded=False); l.tick(t+3.1)
+        assert len(l.dispatched) == n+1 and 'attack' not in c.driver.downs
+    finally:
+        l.stop_session()
+
+
+def test_out_of_range_mobs_never_redirect_the_sweep(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        first = l.dispatched[-1][0]
+        finish(l, False, 'cancelled')
+        frame(c, t+1., [mob(1, x=600, in_range=False), mob(2, x=50, pid=2, in_range=False)])
+        l.tick(t+1.)
+        action = l.dispatched[-1][0]
+        assert (action.platform_id, action.x) == (first.platform_id, first.x)
+    finally:
+        l.stop_session()
+
+
+def test_arrival_advances_waypoint_and_counts_laps(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        points = l.sweep.points
+        n = len(points)
+        for k in range(n+1):
+            p = l.sweep.points[l.sweep.index]
+            frame(c, t+k, pid=p.platform_id, x=p.x)
+            l.worker = None
+            l.tick(t+k)
+        assert l.status()['sweep']['laps'] >= 1
+    finally:
+        l.stop_session()
+
+
+def test_navigation_failures_stop_the_session_after_limit(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        target = next(p for p in l.sweep.points if p.platform_id == 2)
+        l.sweep.index = l.sweep.points.index(target)
+        for k in range(3):
+            frame(c, t+k, pid=1, x=50.)
+            l.worker = None
+            l.tick(t+k)
+            assert l.dispatched[-1][0].kind == 'navigate'
+            finish(l, False, 'nav failed')
+            l.tick(t+k+0.1)
+        assert not l.running and l.stop_reason == 'sweep_navigation_failed'
+    finally:
+        l.stop_session()
+
+
+def test_long_takeoff_walk_is_split_into_castable_prewalk(tmp_path):
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        target = next(p for p in l.sweep.points if p.platform_id == 2)
+        l.sweep.index = l.sweep.points.index(target)
+        frame(c, t, pid=1, x=900.)  # 测试图起跳区间0..100，远于200px
+        l.worker = None
+        l.tick(t)
+        action, owner = l.dispatched[-1]
+        assert owner == 'sweep' and action.kind == 'walk' and action.platform_id == 1
+        assert 100. <= action.x <= 170.
+    finally:
+        l.stop_session()

@@ -24,6 +24,7 @@ from src.combat.costs import CostModel
 from src.combat.scheduler import SiteScheduler
 from src.combat.triangle import build_triangle_route, build_service_sites, ThreeAnchorScheduler
 from src.combat.travel import Travel
+from src.combat.sweep import build_sweep_route
 from src.combat.scanning import PlatformScanner
 from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform, coverage_at
 
@@ -90,6 +91,11 @@ class CombatLoop(threading.Thread):
         self.site_state, self.sched_reason = 'camp', 'camp'
         self._site_started = None
         self._driveby = False
+        self.sweep = None
+        self._sweep_kind = None
+        self._sweep_hold_until = self._sweep_no_stop_until = None
+        self._sweep_failures = 0
+        self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
         self._status_now = None
         self.running = False
         self.state, self.stop_reason = 'stopped', ''
@@ -144,7 +150,7 @@ class CombatLoop(threading.Thread):
                 if strategy is not None and strategy != self.strategy:
                     raise ExecutorBusy('运行中的会话不能切换strategy')
                 return self.status()
-            if strategy not in (None, 'dynamic', 'three_anchor'):
+            if strategy not in (None, 'dynamic', 'three_anchor', 'sweep'):
                 raise ValueError('未知combat strategy')
             if strategy == 'three_anchor' and patrol_mode(self.cfg) != 'dynamic':
                 raise ValueError('three_anchor strategy需要dynamic执行模式')
@@ -163,7 +169,14 @@ class CombatLoop(threading.Thread):
                 self.mode = patrol_mode(self.cfg)
                 self.strategy = strategy or 'dynamic'
                 route_cfg = dict(self.cfg, patrol=dict(self.cfg['patrol'], full_spawn_route=self.mode == 'full_spawn'))
-                if self.mode == 'dynamic':
+                self.sweep = None
+                if self.strategy == 'sweep':
+                    # 扫荡策略独立于patrol.mode；不加载动态工作点/清债调度。
+                    graph = self.core.motion.graph
+                    self.spawns = load_spawns(self.map_doc, graph, self.cfg)
+                    self.sweep = build_sweep_route(self.spawns, graph, self.cfg)
+                    route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.points]
+                elif self.mode == 'dynamic':
                     graph = self.core.motion.graph
                     self.spawns = load_spawns(self.map_doc, graph, self.cfg)
                     self.sites = build_sites(self.spawns, graph, self.cfg, directory/'sites.json')
@@ -188,7 +201,15 @@ class CombatLoop(threading.Thread):
                 self.fsm.stats.session_start = time.time()
                 self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
                 self._status_now = self._session_started
-                if self.mode == 'dynamic':
+                if self.strategy == 'sweep':
+                    self.memory = self.scheduler = self.costs = self.travel = None
+                    if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
+                        self.sweep.start(initial['pose'])
+                    self._sweep_kind = None
+                    self._sweep_hold_until = self._sweep_no_stop_until = None
+                    self._sweep_failures = 0
+                    self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
+                elif self.mode == 'dynamic':
                     self.costs = CostModel(self.core.motion.graph, self.cfg, directory/self.cfg['costs']['file'])
                     self.scheduler = SiteScheduler(self.sites, self.cfg)
                     if self.strategy == 'three_anchor':
@@ -227,6 +248,9 @@ class CombatLoop(threading.Thread):
                 self.core.executor.cancel.clear()
                 self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
                 self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
+                if self.strategy == 'sweep':
+                    self._record({'timestamp': self._session_started, 'kind': 'sweep_route_selected',
+                                  **self.sweep.status()})
                 if self.strategy == 'three_anchor':
                     self._record({'timestamp': self._session_started, 'kind': 'triangle_route_selected',
                                   **self.scheduler.status()})
@@ -295,7 +319,10 @@ class CombatLoop(threading.Thread):
                     'last_motion_progress': self.last_motion_progress,
                     'event_log': str(self._log_path) if self._log_path else None,
                     'events': list(self.events)[-20:], 'mode': self.mode, 'strategy': self.strategy,
-                    **(self._dynamic_status() if self.mode == 'dynamic' and self.memory else {})}
+                    **(self._dynamic_status() if self.mode == 'dynamic' and self.memory else {}),
+                    **({'sweep': dict(self.sweep.status(), **self._sweep_counts,
+                                      holding=self._sweep_hold_until is not None)}
+                       if self.strategy == 'sweep' and self.sweep else {})}
 
     def _cancel_action(self, reason):
         if self.worker and self.worker.is_alive():
@@ -338,7 +365,7 @@ class CombatLoop(threading.Thread):
                         if ok and not self._motion_cancel.is_set() and remaining > 0:
                             # Travel中间跳仅到平台；预测落点不是必须抵达的工作坐标。
                             # 交回实际Pose重规划，终点由单独walk完成。离绳/逼近仍需走位。
-                            if action.kind != 'navigate' or owner != 'travel':
+                            if action.kind != 'navigate' or owner not in ('travel', 'sweep'):
                                 platform = self.core.motion.graph.platforms[action.platform_id]
                                 stages['walk_start'] = time.perf_counter()
                                 try:
@@ -394,6 +421,9 @@ class CombatLoop(threading.Thread):
                 reason='priority_attack' if reason == 'dynamic_departure' else result.get('reason', '')), now)
             # 同tick换点会调用Travel.start清队列，先保留刚回收的成功/失败跳记录。
             self._dynamic_events()
+        elif owner == 'sweep':
+            if not self._sweep_result(result, now):
+                return
         elif owner == 'rope_recovery':
             # 离绳只恢复可规划位置，不记工作点到达/出生清空。
             if not result.get('ok'):
@@ -640,7 +670,7 @@ class CombatLoop(threading.Thread):
 
     def _triangle_rope_recovery(self, perception, now):
         """仅三点策略：已知挂绳无平台时调用M3现有离绳能力，一次失败即停。"""
-        if self.strategy != 'three_anchor':
+        if self.strategy not in ('three_anchor', 'sweep'):
             return False
         if self.worker and self._owner == 'rope_recovery':
             if now-self._action_started >= self._action_timeout:
@@ -829,6 +859,84 @@ class CombatLoop(threading.Thread):
             self.stop_session('possible_stuck')
         self._dynamic_events()
 
+    def _sweep_result(self, result, now):
+        """只有导航失败计数；停下施法、行走超时只是从实际位置继续扫荡。"""
+        if self._sweep_kind == 'navigate':
+            if result.get('ok'):
+                self._sweep_failures = 0
+            else:
+                self._sweep_failures += 1
+                if self._sweep_failures >= self.cfg['sweep']['max_nav_failures']:
+                    self.stop_session('sweep_navigation_failed')
+                    return False
+        return True
+
+    def _sweep_cast(self, perception, now, mode):
+        result = self.caster.cast(perception)
+        if not result.get('ok'):
+            return False
+        self.fsm.last_cast_time = result['cast_time']
+        self.fsm.stats.total_casts += 1
+        self._sweep_counts[f'{mode}_casts'] += 1
+        self._record({'timestamp': now, 'kind': 'cast', 'mode': mode, 'cast_time': result['cast_time'],
+                      'track_ids': result['track_ids'], 'action_kind': self._action_kind if self.worker else None})
+        return True
+
+    def _sweep_tick(self, perception, now):
+        """蛇形扫荡：范围外怪只记录不追；平地行走中直接施法，不取消移动、不设额度。"""
+        pose, cfg = perception['pose'], self.cfg['sweep']
+        if self.worker and now-self._action_started >= self._action_timeout:
+            self._cancel_action('action_timeout')
+        if self._triangle_rope_recovery(perception, now):
+            return
+        vertical = bool({'jump', 'up', 'down'} & self.core.driver.active)
+        in_range = [m for m in live_mobs(perception) if m.get('in_range')]
+        walking = bool(self.worker) and self._owner == 'sweep' and self._action_kind == 'walk'
+        castable = (in_range and self.caster.ready(now) and not vertical
+                    and isinstance(pose.get('platform'), int) and pose.get('rope') is None
+                    and (self.worker is None or walking)
+                    and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)
+        if castable:
+            if pose.get('grounded') is True and can_attack(perception):
+                # navigate内部的助跑/空中/爬绳不施法；M5自己的地面walk保持方向键继续走。
+                mode = 'walking' if walking else ('stop' if self._sweep_hold_until is not None else 'stationary')
+                if self._sweep_cast(perception, now, mode):
+                    self._sweep_hold_until = None
+            elif (walking and not self._action_cancel.is_set()
+                  and (self._sweep_no_stop_until is None or now >= self._sweep_no_stop_until)):
+                # 斜坡raw_y持续变化无法通过300ms落地确认，停下后等确认再打，等待有上限。
+                self._sweep_hold_until = now+cfg['max_stop_s']
+                self._record({'timestamp': now, 'kind': 'sweep_stop_for_cast', 'platform_id': pose.get('platform')})
+                self._cancel_action('sweep_stop_cast')
+        if self._sweep_hold_until is not None and (now >= self._sweep_hold_until or not in_range):
+            if now >= self._sweep_hold_until:
+                self._sweep_no_stop_until = now+cfg['max_stop_s']
+            self._sweep_hold_until = None
+        if self.worker is None and self._sweep_hold_until is None:
+            action, kind = self.sweep.next_action(pose)
+            if kind == 'arrived':
+                done = (self.sweep.index-1) % len(self.sweep.points)
+                point = self.sweep.points[done]
+                self.patrol.visited.add(point.platform_id)
+                self.patrol.visited_points.add(done)
+                self.patrol.index = self.sweep.index
+                self._record({'timestamp': now, 'kind': 'sweep_waypoint', 'platform_id': point.platform_id,
+                              'x': point.x, 'next_index': self.sweep.index, 'laps': self.sweep.laps})
+                action, kind = self.sweep.next_action(pose)
+            if action:
+                self._sweep_kind = kind
+                self._submit(action, 'sweep', now)
+            elif kind == 'no_path':
+                self._sweep_failures += 1
+                if self._sweep_failures >= cfg['max_nav_failures']:
+                    self.stop_session('sweep_no_path'); return
+        signature = (self.sweep.index, self.sweep.laps, self.fsm.stats.total_casts)
+        if signature != self._last_signature:
+            self._progress, self._last_signature = now, signature
+        self._note_motion_progress(now)
+        if self.worker is not None and now-self._progress >= self.cfg['combat']['stuck_timeout_s']:
+            self.stop_session('possible_stuck')
+
     def tick(self, now=None):
         now = time.perf_counter() if now is None else now
         started = time.perf_counter()
@@ -874,7 +982,7 @@ class CombatLoop(threading.Thread):
                     self.stop_session('hp_unavailable'); return
                 checkpoint('perception_and_health')
                 if not valid:
-                    if self.mode == 'dynamic':
+                    if self.mode == 'dynamic' and self.memory:
                         self.memory.observe(perception, None, now)
                     # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
                     # 新动作仅允许下方受限横移恢复；5 秒保护、定位超时和急停仍有效。
@@ -897,6 +1005,10 @@ class CombatLoop(threading.Thread):
                         self.fsm.stats.total_kills += 1
                         self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
                 checkpoint('ground_and_kills')
+                if self.strategy == 'sweep':
+                    self._sweep_tick(perception, now)
+                    checkpoint('sweep_dispatch_and_events')
+                    return
                 if self.mode == 'dynamic':
                     self._dynamic_tick(perception, now)
                     checkpoint('dynamic_dispatch_and_events')
