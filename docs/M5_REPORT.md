@@ -64,6 +64,14 @@ B3/B4/B5/B7/B8/B9 的实机缺口继续保留。第八轮使用完整600秒观�
 
 ## 实机操作及证据保存
 
+### 第十二轮起：动态调度重构（离线阶段）
+
+按用户提供的M5_REDESIGN_BRIEF/M5_ALGO_REDESIGN实施。S0已提交`124b5a9`，仅新增设计§4配置，mode仍full_spawn、full_spawn_route=true，旧行为保持；参数检查`test_redesign_scaffold_keeps_old_mode_and_adds_all_priors`先因缺mode失败后通过（检查脚本放.runtime），完整402项通过14.70秒。M3/M4与13c9e6d及独立M3已验收分支均无源码差异，physics/motion/topology配置不变；d3c2f05旧基线已有M3修复差异，见重设计文档偏离记录。
+
+T0新增动作阶段埋点和离线`scripts/combat_audit.py`，记录dispatch/worker/navigate/walk/poll，保留M3步骤elapsed但不重复保存庞大samples；worker内不写日志，回收时一次记录。`test_motion_action_timing_records_dispatch_execution_and_poll`及`test_audit_uses_observed_minutes_and_reports_debt_and_driveby`真实RED→GREEN。对第十一轮复现：移动297.182秒、空等154.909秒、P50段188.299秒、中转119.133秒、同层2766/其它层10960次活怪观测、候选分布58/8/1、最优单站覆盖平均1.03534、42段旧导航实际/预测中位1.77665；关键表格相对设计圆整数误差均<1%。结果`.runtime/combat/20261011-144450-live/combat-audit.json`。旧日志没有真实清空事件，审计不把到达转换为清空。
+
+工作目录完整461项通过16.34秒，包含T0新增2项以及并行T1–T3尚未逐项提交的用例；未删除或跳过基线402项。T0仅修改埋点与审计，没有启用dynamic。T3指定先验与量化回放指标不一致的证据正在单独确认，Phase 0/Phase 1均未开始，不将离线结果当实机验收。
+
 ### 第十一轮：移动误停未复现，完成十分钟及剩余区域补测
 
 用户重启加载13c9e6d，`.runtime/combat/20261011-144450-live`连续600.142842秒正常停止。67攻击按键、52估算击杀、5.198935/分钟；49逼近/3失败，成功进入范围平均1.489932秒，不代替P39五起点专门测试。33/37出生区、40/45坐标，无跳过点。完整前十分钟击杀分别2/11/1/6/2/4/8/6/6/6；尾部0.143秒没有新击杀，不扩充为第十一完整分钟。

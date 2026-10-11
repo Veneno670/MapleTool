@@ -157,6 +157,10 @@ class Travel:
 
 可以复用现有的 `live_mobs`、`mob_platform`、`coverage_at`、`can_attack`、`rope_safe_positions`、`find_path`、`landing_x`、`CombatAction`、`CombatEvent`，不要重复实现。
 
+### §5 接口修订（实施记录，2026-10-11）
+
+- `WorkSite` 在原五字段之后追加可选 `hittable_platforms: frozenset[int] = frozenset()`。原因：`leash_filter(mobs, site, graph, cfg)` 没有出生点表，拓扑 graph 也没有 life 数据，单凭 `hittable` 的出生 ID 无法判断邻层平台归属。构建/缓存阶段显式填写该集合，实时过滤仍须用实际 `world_bbox` 确认窗口内某站位可打；保持原五参数构造兼容，不使用隐式全局登记、不修改 graph。
+
 ## 6. 各任务的离线验收
 
 以设计文档 §6 任务表为准。另外补充以下四条：

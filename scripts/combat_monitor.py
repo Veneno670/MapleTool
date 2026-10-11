@@ -58,6 +58,9 @@ def monitor(duration=0., out=None):
                   f'P{status.get("current_platform")} casts={stats.get("total_casts", 0)} '
                   f'kills~{stats.get("total_kills", 0)} hp={status.get("hp")} '
                   f'birth_areas={status.get("visited_spawn_points", 0)}/{status.get("planned_spawn_points", 0)} '
+                  f'site={status.get("site_id")} {status.get("site_state", "")} '
+                  f'debt_max={status.get("max_debt_age_s", "unknown")} '
+                  f'schedule={status.get("schedule_reason", "")} '
                   f'reason={status.get("stop_reason", "")}', flush=True)
             if time.perf_counter()-flushed >= 10.:
                 flush(); flushed = time.perf_counter()
@@ -77,8 +80,14 @@ def main(argv=None):
     p.add_argument('--duration', type=float, default=0.)
     p.add_argument('--out', type=Path)
     p.add_argument('--summarize', type=Path)
+    p.add_argument('--audit',type=Path,help='只读审计保存目录，输出时间占比、每分钟击杀、导航误差和清怪间隔')
     args = p.parse_args(argv)
-    if args.summarize:
+    if args.audit:
+        from scripts.combat_audit import audit
+        result=audit(args.audit)
+        print(json.dumps({k:result[k] for k in ('state_fractions','kills_per_minute','minute_observed_s',
+            'navigation','max_anchor_deviation_px','max_spawn_uncleared_s','driveby_casts')},ensure_ascii=False,indent=2))
+    elif args.summarize:
         print(json.dumps(summarize(args.summarize), ensure_ascii=False, indent=2))
     else:
         monitor(args.duration, args.out)

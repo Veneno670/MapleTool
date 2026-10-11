@@ -228,10 +228,14 @@ class CombatLoop(threading.Thread):
         self._action_x = action.x
         self._action_started, self._action_timeout = now, action.timeout_s
         self._action_cancel.clear()
+        stages = {'dispatch':time.perf_counter(), 'transition':
+                  getattr(self.patrol,'last_transition',None) if owner=='patrol' else now}
 
         def execute():
             result = {'ok': False, 'reason': 'cancelled'}
             started = time.perf_counter()
+            stages['worker_start'] = started
+            motion_steps = []
             try:
                 if not self._motion_cancel.is_set() and self.core._gate():
                     if action.kind == 'cast':
@@ -239,13 +243,23 @@ class CombatLoop(threading.Thread):
                     else:
                         ok, reason = True, ''
                         if action.kind == 'navigate':
-                            nav = self.core.navigator.navigate(action.platform_id)
+                            stages['navigate_start'] = time.perf_counter()
+                            try:
+                                nav = self.core.navigator.navigate(action.platform_id)
+                            finally:
+                                stages['navigate_end'] = time.perf_counter()
+                            motion_steps = [{k:v for k,v in step.items() if k!='samples'}
+                                            for step in getattr(nav,'steps',[])]
                             ok, reason = nav.ok, nav.reason
                         remaining = action.timeout_s-(time.perf_counter()-started)
                         if ok and not self._motion_cancel.is_set() and remaining > 0:
                             platform = self.core.motion.graph.platforms[action.platform_id]
-                            ok = self.core.motion.walk_to_x(action.x, bounds=(platform.x_min, platform.x_max),
-                                                            timeout=remaining)
+                            stages['walk_start'] = time.perf_counter()
+                            try:
+                                ok = self.core.motion.walk_to_x(action.x, bounds=(platform.x_min, platform.x_max),
+                                                                timeout=remaining)
+                            finally:
+                                stages['walk_end'] = time.perf_counter()
                         else:
                             ok = False
                         result = {'ok': bool(ok), 'reason': reason or ('' if ok else 'motion_failed')}
@@ -254,6 +268,9 @@ class CombatLoop(threading.Thread):
                 result = {'ok': False, 'reason': str(exc)}
             finally:
                 self.core.driver.release_all()
+                stages['worker_end'] = time.perf_counter()
+                if action.kind != 'cast':
+                    result.update(timing=dict(stages),motion_steps=motion_steps)
                 with self._lock:
                     self._result = result
 
@@ -270,8 +287,13 @@ class CombatLoop(threading.Thread):
             self._release_control()
             return
         result = result or {'ok': False, 'reason': 'worker_no_result'}
+        if 'timing' in result:
+            # 一次回收记录所有阶段，动作线程内不写日志，避免埋点阻塞移动。
+            self._record({'timestamp':now,'kind':'action_timing','owner':owner,
+                          'action':self._action_kind,'platform_id':self._action_platform,
+                          'x':self._action_x,'stages':dict(result['timing'],poll=now)})
         if reason:
-            result = {'ok': False, 'reason': reason}
+            result = dict(result,ok=False,reason=reason)
         self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
         if owner == 'combat':
             if reason in ('range_wait_ground', 'patrol_departure'):

@@ -1,0 +1,48 @@
+"""审计与动作阶段埋点回归；不访问真实桥接。"""
+import json
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+from tests.test_combat_integration import TestCore
+from src.combat.loop import CombatLoop
+from src.combat.models import CombatAction
+
+
+def test_motion_action_timing_records_dispatch_execution_and_poll(tmp_path):
+    c=TestCore(tmp_path)
+    c.navigator.navigate=lambda *a:SimpleNamespace(ok=True,reason='',steps=[{'edge':1,'elapsed':.4}])
+    l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344));l.start_session(True)
+    try:
+        l._submit(CombatAction('navigate',1,200,timeout_s=15),'scan',time.perf_counter())
+        l.worker.join(1);l._poll_worker(time.perf_counter())
+        event=next(e for e in c.events if e.get('kind')=='action_timing')
+        stages=event['stages']
+        assert stages['dispatch']<=stages['worker_start']<=stages['navigate_start']
+        assert stages['navigate_start']<=stages['navigate_end']<=stages['walk_start']
+        assert stages['walk_start']<=stages['walk_end']<=stages['worker_end']<=stages['poll']
+        result=next(e for e in c.events if e.get('kind')=='action_result')
+        assert result['motion_steps'][0]['elapsed']==.4
+    finally:l.stop_session()
+
+
+def test_audit_uses_observed_minutes_and_reports_debt_and_driveby(tmp_path):
+    from scripts.combat_audit import audit
+    events=tmp_path/'events.jsonl'
+    events.write_text('\n'.join(json.dumps(e) for e in [
+        {'timestamp':10,'kind':'session_start'},
+        {'timestamp':11,'kind':'estimated_kill'},
+        {'timestamp':12,'kind':'driveby_cast'},
+        {'timestamp':70,'kind':'session_stop'}]),encoding='utf-8')
+    rows=[{'timestamp':10,'elapsed_s':0,'status':{'combat_state':'idle','patrol_state':'combat',
+        'debt':{'0':3},'max_debt_age_s':3},'perception':{}},
+        {'timestamp':70,'elapsed_s':60,'status':{'combat_state':'idle','patrol_state':'move_next',
+        'debt':{'0':63},'max_debt_age_s':63},'perception':{}}]
+    (tmp_path/'snapshots.jsonl').write_text('\n'.join(json.dumps(r) for r in rows),encoding='utf-8')
+    (tmp_path/'summary.json').write_text(json.dumps({'elapsed_s':60,'final':{'route':[],
+        'event_log':str(events)},'errors':[]}),encoding='utf-8')
+    out=audit(tmp_path)
+    assert out['kills_per_minute']==[1]
+    assert out['state_seconds']['idle/combat']==60
+    assert out['max_spawn_uncleared_s']=={'0':63}
+    assert out['driveby_casts']==1

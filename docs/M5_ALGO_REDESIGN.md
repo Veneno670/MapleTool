@@ -447,3 +447,8 @@ costs:
 - 逐跳导航增加了 M3 调用次数。每跳的 `_current_platform` 和 `wait_landing` 可能带来额外开销，需用 T0 埋点确认净收益。如果为负，可以只在"同平台步行段"支持打断，跨平台部分仍整段调用 `navigate(goal)`。
 - 驻守高密度区会让 B4、B5 的样本集中在 P50/P39，验收报告需说明样本分布。
 - 不修改 M3 边成本配置（`physics.cost_*` 属于 M3 规划器）。校准只在 M5 的 CostModel 内完成。
+
+## 10. 实施偏离记录
+
+- **保护模块检查基线（2026-10-11）：** 开工 HEAD 为 `6d64741`。指定 `git diff d3c2f05 --stat -- src/motion src/topology src/perception` 在任何新改动前就已有 `controller.py` / `navigator.py` 共153新增、18删除，来自此前独立完成并纳入M5的M3绳梯修复。为保留已验收修复，每次提交继续运行原命令并如实报告既有差异，同时要求相对本轮设计基线 `13c9e6d` 及已验收 `codex/narrow-rope-timing` 的源码 diff 均为空；不回退M3、不把既有差异称为本轮修改。`physics/motion/topology` 配置与13c9e6d逐项比较。
+- **T2显式邻层映射：** `WorkSite` 追加末尾可选 `hittable_platforms`，理由及兼容方式见任务书§5修订。它仅用于限定实时候选，不代表实际命中或清空证据。
