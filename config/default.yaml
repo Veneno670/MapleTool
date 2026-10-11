@@ -113,7 +113,7 @@ costs:
     down_jump: 1.0           # 下跳边预计秒数
     walk_off: 1.0            # 走落边预计秒数
     climb_extra: 2.0         # 爬绳边在原edge.cost上增加的执行秒数
-    leg: 2.9                 # 每段派发、停稳和回收开销先验
+    leg: 1.0                 # 用户确认修订：42段回放MAE1.484s、实际/预测中位1.019；非新架构实测
 
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms
