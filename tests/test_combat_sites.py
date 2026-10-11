@@ -140,3 +140,50 @@ def test_hittable_own_platform_does_not_bypass_leash_boundary():
 def test_leash_rejects_non_live_even_if_in_range(bad):
     _, Site, _, _, filter_mobs = api()
     assert not filter_mobs([dict(mob(), **bad)], Site(0, 1, 100, (20, 500), frozenset()), graph(), load_config())
+
+
+def test_spawn_type_keeps_leading_zero_and_legacy_constructor():
+    Spawn, _, load, _, _ = api()
+    old = Spawn(0, 1, 50, 100, (0, 100))
+    assert old.mob_id is None
+    doc = {'life': [dict(type='n', id='0000001'),
+                    dict(type='m', id='0130100', fh=1, x=50, cy=100)]}
+    spawn = load(doc, graph(), load_config())[0]
+    assert (spawn.id, spawn.mob_id) == (0, '0130100')
+
+
+@pytest.mark.parametrize('kind', [None, '', 130100, True, 'bad', '0130100 ', '١٣'])
+def test_spawn_invalid_type_remains_unknown(kind):
+    _, _, load, _, _ = api()
+    doc = {'life': [dict(type='m', id=kind, fh=1, x=50, cy=100)]}
+    assert load(doc, graph(), load_config())[0].mob_id is None
+
+
+def test_spawn_type_changes_invalidate_site_cache_without_changing_geometry(tmp_path):
+    from dataclasses import replace
+    Spawn, _, _, build, _ = api()
+    cfg, g = load_config(), graph()
+    # 使用真实load入口，首次RED验证目前根本没有保留种类。
+    spawns = api()[2]({'life': [dict(type='m', id='0130100', fh=1, x=300, cy=100,
+                                    rx0=0, rx1=1000)]}, g, cfg)
+    assert spawns[0].mob_id == '0130100'
+    path = tmp_path / 'sites.json'
+    before = build(spawns, g, cfg, path)
+    first = json.loads(path.read_text(encoding='utf-8'))
+    after = build([replace(spawns[0], mob_id='0100101')], g, cfg, path)
+    second = json.loads(path.read_text(encoding='utf-8'))
+    assert first['signature'] != second['signature']
+    assert second['route_version'] >= 6
+    assert after == before
+
+
+def test_real_map_species_candidates_do_not_resolve_same_species_shared_zones():
+    from src.combat.memory import MobMemory
+    _, _, load, build, _ = api()
+    doc, g, cfg = real_map()
+    spawns = load(doc, g, cfg)
+    memory = MobMemory(spawns, build(spawns, g, cfg), g, cfg, 0)
+    assert memory.spawn_candidates(50, -1900, '1210102') == frozenset({6})
+    assert memory.spawn_candidates(12, -1500, '1110100') == frozenset({8})
+    assert memory.spawn_candidates(12, -1500, '1120100') == frozenset({24})
+    assert memory.spawn_candidates(39, -1900, '0130100') == frozenset({9, 10, 11, 26, 27, 28, 42, 43})

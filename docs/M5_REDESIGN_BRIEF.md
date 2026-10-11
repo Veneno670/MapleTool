@@ -162,6 +162,7 @@ class Travel:
 - `Travel` 增加 `stop(now)`（停止后不可resume）、`elapsed_move_s(now)` 和只读hop/预算/失败字段用于主循环及遥测。suspend/resume只用于可恢复的顺路施法，急停不能借此恢复。
 - `ViewRect` 在四必需字段后追加可选 `occlusions: tuple = ()`，承载同帧世界坐标 UI/身体遮挡；原四参构造兼容。完整空区观测须扣掉盲区。
 - `WorkSite` 在原五字段之后追加可选 `hittable_platforms: frozenset[int] = frozenset()`。原因：`leash_filter(mobs, site, graph, cfg)` 没有出生点表，拓扑 graph 也没有 life 数据，单凭 `hittable` 的出生 ID 无法判断邻层平台归属。构建/缓存阶段显式填写该集合，实时过滤仍须用实际 `world_bbox` 确认窗口内某站位可打；保持原五参数构造兼容，不使用隐式全局登记、不修改 graph。
+- R1出生身份修订：`SpawnPoint`末尾追加`mob_id: str | None = None`，从life.id保存原七位字符串，旧五参构造兼容、未知类型不缩小候选；site缓存版本升6。`MobMemory.spawn_candidates(platform_id, x, mob_id=None) -> frozenset[int]`为只读候选接口；`on_kill(track_id, world, now, mob_id=None)`末尾追加可选死亡种类，原三参调用兼容，用于拒绝与最近活体/出生种类冲突的死亡。时间仍由调用方注入，身份/歧义事件通过既有events队列由loop记录；没有改loop/scheduler、M3/M4或保护配置。具体连续段/失效/死亡关联规则见M5_SPAWN_DEBT_REVISION.md实施记录。
 
 ## 6. 各任务的离线验收
 

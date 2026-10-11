@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import math
 
 from src.combat.targeting import coverage_at, finite_position, live_mobs, mob_platform
+from src.combat.sites import valid_mob_id
 from src.combat.view import merge_intervals, visible_fraction, visible_intervals
 
 
@@ -62,8 +63,34 @@ class MobMemory:
         within = [s for s in same if s.window[0] <= x <= s.window[1]]
         return min(within or same, key=lambda s:(abs(s.anchor_x-x),s.id)).id if same else None
 
-    def _spawn_candidates(self, pid, x):
-        return [p.id for p in self.spawns if p.platform_id == pid and p.zone[0] <= x <= p.zone[1]]
+    def spawn_candidates(self, platform_id, x, mob_id=None):
+        kind = valid_mob_id(mob_id)
+        return frozenset(p.id for p in self.spawns
+                         if p.platform_id == platform_id and p.zone[0] <= x <= p.zone[1]
+                         and (kind is None or valid_mob_id(getattr(p, 'mob_id', None)) in (None, kind)))
+
+    def _identity_evidence(self, track_id, record):
+        return dict(session_start=self.start, track_id=track_id,
+                    segment_start=record['segment_start'], spawn_id=record['spawn_id'],
+                    spawn_candidates=sorted(record['spawn_candidates']),
+                    unique_since=record['unique_since'], mob_id=record['mob_id'],
+                    last_live=record['timestamp'], platform_id=record['platform_id'],
+                    world=list(record['world']), invalid_reason=record['invalid_reason'])
+
+    def _identity_event(self, kind, track_id, record, now, reason='', **details):
+        self.events.append(dict(kind=kind, timestamp=now, reason=reason,
+                                identity=self._identity_evidence(track_id, record), **details))
+
+    def _invalidate_identity(self, track_id, record, now, reason):
+        if record['identity_valid']:
+            record['identity_valid'] = False
+            record['spawn_id'] = None
+            record['invalid_reason'] = reason
+            self._identity_event('identity_invalidated', track_id, record, now, reason)
+
+    def _break_identities(self, now, reason):
+        for track_id, record in self.tracks.items():
+            self._invalidate_identity(track_id, record, now, reason)
 
     def _supported_sites(self, mob, pid):
         x = mob['world'][0]
@@ -97,12 +124,35 @@ class MobMemory:
                           and abs(p.cy-y) <= self.cfg['combat']['platform_tolerance_px']]
             pids = {p.platform_id for p in candidates}
             pid = next(iter(pids)) if len(pids) == 1 else None
-        candidates = self._spawn_candidates(pid, x)
-        previous = self.tracks.get(mob['track_id'], {})
-        # 共享活动区不能凭最近出生坐标推断身份；确定过的身份沿同一轨迹保留。
-        assigned = previous.get('spawn_id')
-        if assigned not in candidates:
-            assigned = candidates[0] if len(candidates) == 1 else None
+        # 空区证据仍受所有种类活怪阻止；类型只用于死亡的出生身份关联。
+        geometric = self.spawn_candidates(pid, x)
+        candidates = self.spawn_candidates(pid, x, mob.get('mob_id'))
+        kind = valid_mob_id(mob.get('mob_id'))
+        previous = self.tracks.get(mob['track_id'])
+        limit = max(3., self.cfg['view']['zone_confirm_s'])
+        if previous and now-previous['timestamp'] > limit:
+            self._invalidate_identity(mob['track_id'], previous, now, 'expired')
+        elif previous and now-previous['timestamp'] > self.cfg['perception']['stale_s']:
+            # 活体重新出现不能拼接旧段身份；死亡仍单独遵守原3秒关联契约。
+            self._invalidate_identity(mob['track_id'], previous, now, 'observation_gap')
+        continuous = bool(previous and previous['identity_valid'])
+        conflict, reason = False, ''
+        unique_since, segment_start = None, now
+        if continuous:
+            candidates &= previous['spawn_candidates']
+            segment_start, unique_since = previous['segment_start'], previous['unique_since']
+            conflict, reason = previous['identity_conflict'], previous['invalid_reason']
+            if not conflict:
+                if kind is not None and previous['mob_id'] is not None and kind != previous['mob_id']:
+                    conflict, reason = True, 'type_changed'
+                elif pid != previous['platform_id']:
+                    conflict, reason = True, 'platform_changed'
+                elif not candidates:
+                    conflict, reason = True, 'empty_candidates'
+            kind = kind or previous['mob_id']
+        assigned = next(iter(candidates)) if len(candidates) == 1 and not conflict else None
+        if assigned is not None and unique_since is None:
+            unique_since = now
         sid = self._site_for(pid,x)
         supported = self._supported_sites(mob,pid)
         if sid is None and supported:
@@ -110,14 +160,21 @@ class MobMemory:
                                               abs(self.site_by_id[i].anchor_x-self._pose.get('x',x)),i))
         record = dict(timestamp=now, world=tuple(mob['world']), platform_id=pid,
                       site_id=sid, spawn_id=assigned, world_bbox=mob.get('world_bbox'),
-                      supported_sites=supported)
+                      supported_sites=supported, spawn_candidates=candidates, mob_id=kind,
+                      segment_start=segment_start, unique_since=unique_since,
+                      identity_valid=True, identity_conflict=conflict, invalid_reason=reason)
         self.tracks[mob['track_id']] = record
+        # 只记录身份变化，不按每帧写全表；最终死亡事件附最近活体证据。
+        if not continuous or any(record[k] != previous[k] for k in
+                                 ('spawn_candidates', 'spawn_id', 'mob_id', 'identity_conflict')):
+            event = 'identity_conflict' if conflict else 'identity_observed'
+            self._identity_event(event, mob['track_id'], record, now, reason)
         self.tracks.move_to_end(mob['track_id'])
         while len(self.tracks) > 256:
             self.tracks.popitem(last=False)
-        return pid, candidates
+        return pid, geometric
 
-    def _clear_spawn(self, spawn_id, now, reason, site_id=None):
+    def _clear_spawn(self, spawn_id, now, reason, site_id=None, identity=None):
         state = self.spawn_states[spawn_id]
         state.max_interval = max(state.max_interval, max(0., now-state.last_cleared))
         state.last_cleared = now
@@ -127,24 +184,33 @@ class MobMemory:
             state.confirmation_time_total += max(0., now-(state.candidate_since if state.candidate_since is not None else now))
         else:
             state.kill_clear_count += 1
-        self.events.append(dict(kind='spawn_cleared', spawn_id=spawn_id, site_id=site_id,
-                                reason=reason, timestamp=now))
+        event = dict(kind='spawn_cleared', spawn_id=spawn_id, site_id=site_id,
+                     reason=reason, timestamp=now)
+        if identity is not None:
+            event['identity'] = identity
+        self.events.append(event)
         state.pieces.clear()
         state.candidate_since = None
 
     def observe(self, perception, rect, now):
         p = perception or {}
         ts, frame = p.get('timestamp'), p.get('frame_id')
-        valid = (rect is not None and p.get('player',{}).get('found') and p.get('pose',{}).get('ok')
+        fresh = (rect is not None and p.get('player',{}).get('found') and p.get('pose',{}).get('ok')
                  and finite_position((p.get('pose',{}).get('x'),p.get('pose',{}).get('feet_y')))
                  and not p.get('stale',True) and not p.get('error') and isinstance(ts,(int,float))
                  and math.isfinite(ts) and math.isfinite(now)
-                 and 0 <= now-ts <= self.cfg['perception']['stale_s']
-                 and (self._last_timestamp is None or ts > self._last_timestamp)
+                 and 0 <= now-ts <= self.cfg['perception']['stale_s'])
+        valid = (fresh and (self._last_timestamp is None or ts > self._last_timestamp)
                  and (frame is None or frame != self._last_frame)
                  and (self._last_now is None or now >= self._last_now))
         if not valid:
             self._break_empty(clear_zones=True)
+            # 同一新鲜帧的重复轮询不刷新身份时间；真正失效/回退帧切断关联。
+            duplicate = (fresh and ts == self._last_timestamp
+                         and (frame is None or frame == self._last_frame)
+                         and self._last_now is not None and now >= self._last_now)
+            if not duplicate:
+                self._break_identities(now, 'invalid_observation')
             return
         if self._last_now is not None and now-self._last_now > self.cfg['perception']['stale_s']:
             self._break_empty()
@@ -178,7 +244,7 @@ class MobMemory:
         # 死亡去重与 loop 的同源估计兼容：重复 on_kill 不会再次清债。
         for m in p.get('mobs',()):
             if isinstance(m.get('track_id'),int) and str(m.get('action','')).startswith('die') and finite_position(m.get('world')):
-                self.on_kill(m['track_id'],tuple(m['world']),now)
+                self.on_kill(m['track_id'],tuple(m['world']),now, mob_id=m.get('mob_id'))
         window = self.cfg['view']['zone_confirm_s']
         for spawn_id, spawn in self.spawn_by_id.items():
             state = self.spawn_states[spawn_id]
@@ -204,9 +270,10 @@ class MobMemory:
         # 轨迹只需供短时死亡关联；长时间不观测不持有全会话身份表。
         for tid,record in list(self.tracks.items()):
             if now-record['timestamp'] > max(3., self.cfg['view']['zone_confirm_s']):
+                self._invalidate_identity(tid, record, now, 'expired')
                 del self.tracks[tid]
 
-    def on_kill(self, track_id, world, now):
+    def on_kill(self, track_id, world, now, mob_id=None):
         if track_id <= self._kill_floor or track_id in self._killed or not finite_position(world) or not math.isfinite(now):
             return
         self._killed[track_id] = now
@@ -214,8 +281,33 @@ class MobMemory:
             expired,_ = self._killed.popitem(last=False)
             self._kill_floor = max(self._kill_floor,expired)
         record = self.tracks.get(track_id)
-        if record is None or not 0 <= now-record['timestamp'] <= max(3., self.cfg['view']['zone_confirm_s']):
+        if record is None:
+            self.events.append(dict(kind='ambiguous_death', timestamp=now, track_id=track_id,
+                                    reason='no_recent_live_track', session_start=self.start))
             return
+        if not 0 <= now-record['timestamp'] <= max(3., self.cfg['view']['zone_confirm_s']):
+            self._invalidate_identity(track_id, record, now, 'expired')
+            return
+        if not record['identity_valid']:
+            self._identity_event('ambiguous_death', track_id, record, now, record['invalid_reason'])
+            return
+        kind = valid_mob_id(mob_id)
+        origin = self.spawn_by_id.get(record['spawn_id'])
+        origin_kind = valid_mob_id(getattr(origin, 'mob_id', None))
+        death_pid = mob_platform(dict(world=world), self.graph, self.cfg['combat']['platform_tolerance_px'])
+        conflict_reason = ''
+        if kind is not None and any(k is not None and kind != k
+                                    for k in (record['mob_id'], origin_kind)):
+            conflict_reason = 'death_type_changed'
+        elif death_pid is not None and record['platform_id'] is not None and death_pid != record['platform_id']:
+            conflict_reason = 'death_platform_changed'
+        elif origin is not None and not origin.zone[0] <= world[0] <= origin.zone[1]:
+            conflict_reason = 'death_outside_origin_zone'
+        if conflict_reason:
+            record['identity_conflict'], record['spawn_id'] = True, None
+            record['invalid_reason'] = conflict_reason
+            self._identity_event('identity_conflict', track_id, record, now, conflict_reason,
+                                 death_mob_id=kind, death_world=list(world))
         supported = record['supported_sites']
         current = [i for i in supported if self.site_by_id[i].platform_id == self._pose.get('platform')]
         sid = min(current,key=lambda i:(abs(self.site_by_id[i].anchor_x-self._pose.get('x',world[0])),i)) if current else record['site_id']
@@ -226,7 +318,10 @@ class MobMemory:
         spawn_id = record['spawn_id']
         if spawn_id is not None:
             reason = 'local_kill' if self._pose.get('platform') == self.spawn_by_id[spawn_id].platform_id else 'cross_layer_kill'
-            self._clear_spawn(spawn_id,now,reason,sid)
+            self._clear_spawn(spawn_id,now,reason,sid,self._identity_evidence(track_id,record))
+        else:
+            self._identity_event('ambiguous_death', track_id, record, now,
+                                 record['invalid_reason'] or 'non_unique_origin')
 
     def expected(self, site_id, t):
         site, state = self.site_by_id[site_id], self.site_states[site_id]

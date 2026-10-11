@@ -16,6 +16,7 @@ class SpawnPoint:
     x: float
     cy: float
     zone: tuple[float, float]
+    mob_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,11 @@ class WorkSite:
     window: tuple[float, float]
     hittable: frozenset[int]
     hittable_platforms: frozenset[int] = frozenset()
+
+
+def valid_mob_id(value):
+    """地图/感知均使用七位ASCII编号；未知值不猜测、不补零。"""
+    return value if isinstance(value, str) and len(value) == 7 and value.isascii() and value.isdecimal() else None
 
 
 def load_spawns(map_doc, graph, cfg):
@@ -44,7 +50,8 @@ def load_spawns(map_doc, graph, cfg):
         zone = (life.get('rx0', x), life.get('rx1', x))
         if not finite_position(zone) or zone[0] > zone[1]:
             raise ValueError(f'出生点 {i} 活动区无效')
-        result.append(SpawnPoint(i, pid, float(x), float(cy), tuple(map(float, zone))))
+        result.append(SpawnPoint(i, pid, float(x), float(cy), tuple(map(float, zone)),
+                                 valid_mob_id(life.get('id'))))
     return result
 
 
@@ -73,7 +80,7 @@ def _safe_anchor(x, platform, graph, cfg):
 
 def _signature(spawns, graph, cfg):
     return hashlib.sha256(json.dumps({
-        'route_version': 5, 'spawns': [asdict(s) for s in spawns], 'graph': asdict(graph),
+        'route_version': 6, 'spawns': [asdict(s) for s in spawns], 'graph': asdict(graph),
         'sites': cfg['sites'], 'skill': cfg['skills']['thunderbolt'],
         'inset': cfg['combat']['attack_range_margin_px'],
         'platform_tolerance': cfg['combat']['platform_tolerance_px'],
@@ -126,7 +133,7 @@ def build_sites(spawns, graph, cfg, cache_path=None):
         rows = [dict(asdict(s), hittable=sorted(s.hittable), hittable_platforms=sorted(s.hittable_platforms))
                 for s in sites]
         temporary = path.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'signature': signature, 'route_version': 5, 'sites': rows},
+        temporary.write_text(json.dumps({'signature': signature, 'route_version': 6, 'sites': rows},
                                         ensure_ascii=False, indent=2), encoding='utf-8')
         temporary.replace(path)
     return sites

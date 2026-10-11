@@ -182,3 +182,198 @@ def test_cross_layer_kill_progress_is_recorded_without_same_layer_site():
     assert memory.site_states[0].last_kill == 1.1
     assert memory.spawn_states[0].kill_clear_count == 0
     assert memory.spawn_states[1].kill_clear_count == 1
+
+
+def typed_memory(types=('0000001', '0000002'), zones=None):
+    """局部视野不覆盖整个活动区，避免空区更新掩盖身份断言。"""
+    from src.combat.memory import MobMemory
+    memory, cfg = setup_memory(overlap=True)
+    zones = zones or [(0, 100)] * len(types)
+    spawns = [SimpleNamespace(id=i, platform_id=1, x=50, cy=100,
+                              zone=zone, mob_id=kind)
+              for i, (kind, zone) in enumerate(zip(types, zones))]
+    sites = [SimpleNamespace(**dict(vars(site), hittable=site.hittable & set(range(len(types)))))
+             for site in memory.sites]
+    return MobMemory(spawns, sites, memory.graph, cfg, 0)
+
+
+def typed_observe(memory, now, kind='0000001', x=50, track=1, pid=1):
+    memory.observe(p(now, [dict(mob(track, pid, x), mob_id=kind)]), rect(0, 10), now)
+
+
+def test_identity_known_type_uniquely_clears_overlapping_birth():
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    memory.on_kill(1, (50, 100), 1.1)
+    assert memory.spawn_states[0].kill_clear_count == 1
+    assert memory.spawn_states[1].clear_count == 0
+
+
+def test_identity_candidates_intersect_continuous_track_history():
+    memory = typed_memory(('0000001',) * 3, [(0, 60), (0, 100), (40, 100)])
+    typed_observe(memory, 1, x=20)
+    typed_observe(memory, 1.2, x=80)
+    memory.on_kill(1, (80, 100), 1.3)
+    assert [s.kill_clear_count for s in memory.spawn_states.values()] == [0, 1, 0]
+    assert memory.tracks[1]['unique_since'] == 1.2
+
+
+def test_identity_retains_unique_origin_when_entering_overlap():
+    memory = typed_memory(('0000001',) * 2, [(0, 100), (40, 100)])
+    typed_observe(memory, 1, x=20)
+    typed_observe(memory, 1.2, x=50)
+    assert memory.tracks[1]['spawn_candidates'] == frozenset({0})
+    memory.on_kill(1, (50, 100), 1.3)
+    assert memory.spawn_states[0].kill_clear_count == 1
+    assert memory.spawn_states[1].clear_count == 0
+
+
+@pytest.mark.parametrize('conflict', ['type', 'zone', 'platform'])
+def test_identity_conflict_cannot_rebind_and_clear_another_birth(conflict):
+    memory = typed_memory(zones=[(0, 40), (60, 100)])
+    typed_observe(memory, 1, x=20)
+    if conflict == 'type': typed_observe(memory, 1.2, kind='0000002', x=80)
+    if conflict == 'zone': typed_observe(memory, 1.2, x=80)
+    if conflict == 'platform': typed_observe(memory, 1.2, x=20, pid=2)
+    memory.on_kill(1, memory.tracks[1]['world'], 1.3)
+    assert all(s.kill_clear_count == 0 for s in memory.spawn_states.values())
+    assert memory.tracks[1]['identity_conflict']
+    assert any(e['kind'] == 'identity_conflict' for e in memory.events)
+
+
+def test_identity_conflict_persists_until_observation_segment_breaks():
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    typed_observe(memory, 1.2, kind='0000002')
+    typed_observe(memory, 1.4)
+    memory.on_kill(1, (50, 100), 1.5)
+    assert all(s.kill_clear_count == 0 for s in memory.spawn_states.values())
+
+
+@pytest.mark.parametrize('gap', ['invalid', 'stale_time'])
+def test_identity_gap_cannot_reuse_pre_gap_unique_origin(gap):
+    memory = typed_memory(('0000001',) * 2, [(0, 100), (40, 100)])
+    typed_observe(memory, 1, x=20)
+    if gap == 'invalid': memory.observe(p(1.1, found=False), None, 1.1)
+    now = 1.2 if gap == 'invalid' else 1.6
+    typed_observe(memory, now, x=50)
+    memory.on_kill(1, (50, 100), now + .1)
+    assert all(s.kill_clear_count == 0 for s in memory.spawn_states.values())
+    assert memory.tracks[1]['spawn_candidates'] == frozenset({0, 1})
+
+
+def test_identity_invalid_observation_blocks_direct_death_clear():
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    memory.observe(p(1.1, found=False), None, 1.1)
+    memory.on_kill(1, (50, 100), 1.2)
+    assert all(s.kill_clear_count == 0 for s in memory.spawn_states.values())
+
+
+def test_identity_unknown_type_keeps_all_possible_births():
+    memory = typed_memory()
+    typed_observe(memory, 1, kind=None)
+    assert memory.tracks[1]['spawn_candidates'] == frozenset({0, 1})
+    memory.on_kill(1, (50, 100), 1.1)
+    assert all(s.clear_count == 0 for s in memory.spawn_states.values())
+
+
+def test_identity_unknown_map_type_cannot_be_excluded():
+    memory = typed_memory(('0000001', None))
+    typed_observe(memory, 1)
+    assert memory.tracks[1]['spawn_candidates'] == frozenset({0, 1})
+
+
+def test_identity_two_ambiguous_deaths_do_not_consume_two_birth_slots():
+    memory = typed_memory(('0000001',) * 2)
+    for track, now in ((1, 1), (2, 1.2)):
+        typed_observe(memory, now, track=track)
+        memory.on_kill(track, (50, 100), now + .01)
+    assert all(s.clear_count == 0 for s in memory.spawn_states.values())
+    assert len([e for e in memory.events if e['kind'] == 'ambiguous_death']) == 2
+
+
+def test_identity_live_other_type_still_blocks_empty_zone_confirmation():
+    memory = typed_memory()
+    memory.observe(p(1, [dict(mob(pid=1), mob_id='0000001')]), rect(), 1)
+    assert all(s.observation_clear_count == 0 for s in memory.spawn_states.values())
+
+
+def test_identity_duplicate_poll_does_not_erase_recent_identity_or_refresh_it():
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    memory.observe(p(1, [dict(mob(pid=1), mob_id='0000001')]), rect(0, 10), 1.2)
+    assert memory.tracks[1]['timestamp'] == 1
+    memory.on_kill(1, (50, 100), 1.3)
+    assert memory.spawn_states[0].kill_clear_count == 1
+
+
+def test_identity_death_type_conflict_cannot_clear_known_live_origin():
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    memory.observe(p(1.2, [dict(mob(pid=1, action='die1'), mob_id='0000002')]), rect(0, 10), 1.2)
+    assert all(s.kill_clear_count == 0 for s in memory.spawn_states.values())
+    assert any(e['kind'] == 'identity_conflict' for e in memory.events)
+
+
+def test_identity_clear_event_preserves_trace_evidence_and_death_deduplication():
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    memory.on_kill(1, (50, 100), 1.2)
+    memory.on_kill(1, (50, 100), 1.3)
+    events = [e for e in memory.events if e['kind'] == 'spawn_cleared']
+    assert len(events) == 1
+    evidence = events[0]['identity']
+    assert evidence['session_start'] == 0
+    assert evidence['track_id'] == 1
+    assert evidence['mob_id'] == '0000001'
+    assert evidence['spawn_candidates'] == [0]
+    assert evidence['last_live'] == evidence['unique_since'] == 1
+
+
+def test_identity_death_after_three_seconds_cannot_use_stale_origin():
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    memory.on_kill(1, (50, 100), 4.001)
+    assert all(s.kill_clear_count == 0 for s in memory.spawn_states.values())
+    assert any(e['kind'] == 'identity_invalidated' and e['reason'] == 'expired'
+               for e in memory.events)
+
+
+def test_identity_first_visible_track_does_not_clear_or_claim_spawn_event():
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    assert all(s.clear_count == 0 for s in memory.spawn_states.values())
+    assert memory.tracks[1]['segment_start'] == 1
+    assert not any(e['kind'] == 'spawn_born' for e in memory.events)
+
+
+def test_identity_death_known_type_must_match_origin_even_if_live_type_unknown():
+    memory = typed_memory(('0000001',))
+    typed_observe(memory, 1, kind=None)
+    memory.observe(p(1.2, [dict(mob(pid=1, action='die1'), mob_id='0000002')]), rect(0, 10), 1.2)
+    assert memory.spawn_states[0].kill_clear_count == 0
+    assert any(e['kind'] == 'identity_conflict' for e in memory.events)
+
+
+def test_identity_invalid_frame_then_recovery_starts_new_segment_without_old_conflict():
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    typed_observe(memory, 1.2, kind='0000002')
+    memory.observe(p(1.3, found=False), None, 1.3)
+    typed_observe(memory, 1.4, kind='0000002')
+    assert memory.tracks[1]['segment_start'] == 1.4
+    assert not memory.tracks[1]['identity_conflict']
+    memory.on_kill(1, (50, 100), 1.5)
+    assert memory.spawn_states[1].kill_clear_count == 1
+    assert any(e['kind'] == 'identity_conflict' for e in memory.events)
+
+
+@pytest.mark.parametrize('world,reason', [((200, 100), 'death_outside_origin_zone'),
+                                         ((50, 200), 'death_platform_changed')])
+def test_identity_death_location_contradiction_cannot_clear_origin(world, reason):
+    memory = typed_memory()
+    typed_observe(memory, 1)
+    memory.on_kill(1, world, 1.2)
+    assert all(s.kill_clear_count == 0 for s in memory.spawn_states.values())
+    assert any(e['kind'] == 'identity_conflict' and e['reason'] == reason for e in memory.events)
