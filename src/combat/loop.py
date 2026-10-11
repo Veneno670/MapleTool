@@ -23,6 +23,21 @@ from src.combat.targeting import live_mobs, finite_position, can_attack, mob_pla
 log = logging.getLogger(__name__)
 
 
+def combat_view(perception, fsm, graph, cfg, platform_id=None, site=None):
+    """目标过滤共用入口；旧模式保留平台规则，动态模式限定工作窗口。"""
+    from src.combat.sites import leash_filter
+    mobs = perception.get('mobs', [])
+    if site is not None:
+        selected = leash_filter(mobs, site, graph, cfg)
+    else:
+        selected = [m for m in mobs if m.get('in_range') or
+                    mob_platform(m, graph, cfg['combat']['platform_tolerance_px']) == platform_id]
+    if fsm.range_recovery and fsm.target:
+        selected_ids = {id(m) for m in selected}
+        selected = [m for m in mobs if id(m) in selected_ids or m.get('track_id') == fsm.target.track_id]
+    return dict(perception, mobs=selected)
+
+
 class MotionCancellation:
     """外部急停与单动作中断分开，攻击抢占永不清除外部急停。"""
     def __init__(self, external, internal):
@@ -516,11 +531,9 @@ class CombatLoop(threading.Thread):
                         or self.fsm.range_recovery):
                     # 静态巡逻点负责范围外追逐；沿路范围内怪仍可立即攻击。
                     # 否则追其它平台的新怪会永久阻止当前点清完和路线覆盖。
-                    combat_view = dict(perception, mobs=[m for m in perception.get('mobs', [])
-                        if m.get('in_range') or (self.fsm.range_recovery and self.fsm.target
-                            and m.get('track_id') == self.fsm.target.track_id) or mob_platform(m, self.core.motion.graph,
-                            self.cfg['combat']['platform_tolerance_px']) == self.patrol.current.platform_id])
-                    self.fsm.update(combat_view, now)
+                    filtered = combat_view(perception, self.fsm, self.core.motion.graph, self.cfg,
+                                           self.patrol.current.platform_id)
+                    self.fsm.update(filtered, now)
                     if self.fsm._action and self.fsm._action.kind == 'cancel':
                         self.fsm.get_action()
                         self._cancel_action('combat_interrupt')
