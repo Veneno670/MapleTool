@@ -233,3 +233,7 @@ class Travel:
 - 冷却中移动的规则：旧代码的 `combat_busy` 规定冷却中不启动移动，但设计文档 §3.6 要求顺路施法后在冷却期间立即恢复 Leg，两者冲突。**以设计文档为准**：在 `mode=dynamic` 下，Travel 可以在冷却中移动，施法仍须等冷却结束；旧模式的行为不变，并由测试锁定。
 - `CostModel` 只在 M5 内校准，不改 `physics.cost_*`。
 - 怪框尺寸 62×51 是第十一轮的中位数，只用于离线计算 `hittable`。实时判定一律用 M4 给出的 `world_bbox`。
+
+### §5 用户批准的三点导航预算接口修订（2026-10-11）
+
+Travel构造末尾增加可选keyword-only navigation_timeout_s=None。默认None沿用原单跳预测公式；loop仅在显式three_anchor试验注入既有combat.stuck_timeout_s（当前30秒）。中间navigate预算min(该上限,原Leg剩余移动时间)，最终walk仍原公式，初始Leg总预算及暂停/恢复计时不改。时间仍外部传入，不改M3/M4或其配置，不增加默认模式行为。用户批准理由与实机样本见M5_ALGO_REDESIGN实施偏离记录和M5_REPORT追加；必须先重载短测，不能用预算回放宣称导航成功率或清债通过。

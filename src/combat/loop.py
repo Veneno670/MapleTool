@@ -203,7 +203,9 @@ class CombatLoop(threading.Thread):
                         self._status_now = self._session_started
                         self.fsm.stats.session_start = time.time()
                     self.memory = MobMemory(self.spawns, self.sites, self.core.motion.graph, self.cfg, self._session_started)
-                    self.travel = Travel(self.core.motion.graph, self.costs, self.cfg)
+                    self.travel = Travel(self.core.motion.graph, self.costs, self.cfg,
+                        navigation_timeout_s=(self.cfg['combat']['stuck_timeout_s']
+                                              if self.strategy == 'three_anchor' else None))
                     self._site_id = self._site_started = None
                     self._scheduler_selection_serial = None
                     self.site_state, self.sched_reason = 'camp', 'camp'

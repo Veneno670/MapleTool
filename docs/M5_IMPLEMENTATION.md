@@ -132,3 +132,11 @@
 src/combat/loop.py仅Travel中间navigate成功返回后不强走理论落点x，实际位置交回Travel重规划；最后工作点walk、combat/patrol/rope_recovery端点walk保持，预算和取消条件不改。回收Travel即flush事件，防止下一visit清队列抹掉失败hop。新增test_combat_travel_execution.py 8项，3真实RED→GREEN/5兼容覆盖；首轮新夹具旧模式travel=None问题及修正后真RED两份XML都保留。78专项通过2.54秒，完整635→643 passed in66.57s；独立只读41专项通过1.13秒，无Critical/Important，额外取消验证导航返回ok也不覆盖已取消失败、无后续walk。
 
 a3c1887旧测试AST未变，M3/M4/default.yaml diff为空，无新依赖；仅本轮明确文件提交、不推送/合并/切分支。当前宿主仍旧源码，按任务书§7由用户重启再先短测衔接；性能启动持锁7秒和清债/供给不可观测性仍未解决。
+
+## 2026-10-11 765ea59重载短测与用户批准的导航预算修订
+
+180.173秒短测40个中间navigate无额外walk、3个失败hop全部保留，P12/P27实际到达且最终walk成功；未完整主环/未到P50，19施法/11估算死亡3.661/分钟、模型13/45、最长180.124秒。启动7540.362ms及209.227/228.513ms超周期仍保留。原M3独立P16→P22三边10.708秒成功、P22→P39两边4.971秒成功，已累计导航惩罚不清，不作受控比较，原始结果/samples/status/13JPEG保存。
+
+用户明确批准有界导航预算先短测。Travel构造增加可选navigation_timeout_s=None，只给显式three_anchor注入combat.stuck_timeout_s；navigate min(30,原Leg剩余)，最终walk/默认dynamic原公式，整段初始预算、暂停/重规划计时、取消/失败/实际到达及改道不学习规则保持。新增5项，3真实RED/2兼容；首次新模式夹具缺status导致错误，仅修新夹具后再观察3预期失败，两份RED XML保留。107专项通过16.95秒，完整643→648 passed in64.22s；独立只读38专项通过1.03秒、无Critical/Important。
+
+765ea59旧测试AST未变，M3/M4及保护配置为空diff。BRIEF接口与ALGO/三点方案偏离记录已追加；只暂存本轮明确文件，不推送/合并/切分支。新预算仍无实机证据，按任务书§7由用户重启管理员控制台后先短测，未完成Phase 0/B6/B8与性能缺口不改口径。

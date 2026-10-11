@@ -8,8 +8,9 @@ from src.topology.planner import find_path, landing_x
 
 
 class Travel:
-    def __init__(self, graph, costs, cfg):
+    def __init__(self, graph, costs, cfg, *, navigation_timeout_s=None):
         self.graph, self.costs, self.cfg = graph, costs, cfg
+        self.navigation_timeout_s = navigation_timeout_s
         self.site_id = None
         self.site = None
         self.hop = None
@@ -127,7 +128,10 @@ class Travel:
             walk_px = abs(self.site.anchor_x-pose['x'])
             kind, pid, x = 'walk', self.site.platform_id, self.site.anchor_x
         predicted = self.costs.predict_hop(action, walk_px, edge_id)
-        timeout = min(self._timeout(predicted), remaining)
+        # navigate可能在M3内重试多条边；试验预算仍受原Leg剩余时间约束。
+        hop_limit = (self.navigation_timeout_s if kind == 'navigate' and self.navigation_timeout_s is not None
+                     else self._timeout(predicted))
+        timeout = min(hop_limit, remaining)
         self.hop = {'index': self.hop_index, 'action': action, 'edge_id': edge_id,
                     'walk_px': walk_px, 'predicted_s': predicted, 'timeout_s': timeout,
                     'started': now, 'platform_id': pid, 'x': x}
