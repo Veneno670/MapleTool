@@ -165,7 +165,8 @@ class ThreeAnchorScheduler(SiteScheduler):
         self.phase = 'main_ring'
         self._arrived_at = None
         self._main_from = None
-        self.main_legs = self.settings['main_legs_between_supplements']
+        self.main_legs = 0
+        self._initial_supplement_allowed = True
         self._batch_started = None
         self._batch_stops = 0
         self._probe_ids = set()
@@ -319,17 +320,20 @@ class ThreeAnchorScheduler(SiteScheduler):
         if self.index is None:
             self.index = self._entry(reachable)
         normal_gate = self.main_legs >= self.settings['main_legs_between_supplements']
+        initial_gate = self._initial_supplement_allowed
         cycle_s = self.route.predicted_move_s+3*self.settings['anchor_dwell_s']
         degraded = (any(sid not in reachable for sid in self.route.anchor_ids)
                     or self._ring_failed_since_resume)
         recovery_gate = (degraded and self._resume_started is not None
                          and now-self._resume_started >= cycle_s)
-        if due and (normal_gate or recovery_gate):
+        if due and (normal_gate or recovery_gate or initial_gate):
             self._batch_started, self._batch_stops = now, 0
             choice = self._supplement(due, reachable, memory, costs, now)
             if choice:
+                self._initial_supplement_allowed = False
                 self._event('supplement_batch_start', now, unresolved=sorted(self.owed),
-                            main_cycle_complete=normal_gate, main_legs_done=self.main_legs)
+                            main_cycle_complete=normal_gate, main_legs_done=self.main_legs,
+                            initial_entry=initial_gate)
                 return choice
         if self.index is not None:
             for offset in range(3):

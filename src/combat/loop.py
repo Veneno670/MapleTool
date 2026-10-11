@@ -213,6 +213,7 @@ class CombatLoop(threading.Thread):
                 self._session_ended = None
                 self._last_perception_ts = None
                 self._recovery_attempted = False
+                self._rope_recovery_attempted = False
                 self._kills = set()
                 self._last_signature = None
                 self._motion_goal = self._motion_best = self._motion_pose_t = None
@@ -386,6 +387,11 @@ class CombatLoop(threading.Thread):
             actual = max(0., stages.get('worker_end', now)-stages.get('worker_start', self._action_started))
             self.travel.on_hop_result(dict(result, actual_s=actual,
                 reason='priority_attack' if reason == 'dynamic_departure' else result.get('reason', '')), now)
+        elif owner == 'rope_recovery':
+            # 离绳只恢复可规划位置，不记工作点到达/出生清空。
+            if not result.get('ok'):
+                self.stop_session('rope_recovery_failed')
+                return
         elif owner in ('scan', 'recovery', 'site_return'):
             # 扫描/遮挡横移不代表跨平台到达，不计巡逻失败或刷新清完计时。
             pass
@@ -625,6 +631,53 @@ class CombatLoop(threading.Thread):
             self._record(event)
         self.travel.events.clear()
 
+    def _triangle_rope_recovery(self, perception, now):
+        """仅三点策略：已知挂绳无平台时调用M3现有离绳能力，一次失败即停。"""
+        if self.strategy != 'three_anchor':
+            return False
+        if self.worker and self._owner == 'rope_recovery':
+            if now-self._action_started >= self._action_timeout:
+                self._cancel_action('action_timeout')
+            return True
+        pose = perception['pose']
+        if pose.get('platform') is not None:
+            self._rope_recovery_attempted = False
+            return False
+        if pose.get('rope') is None or self.worker is not None:
+            return False
+        current = self._get_pose() if self._get_pose else None
+        if (current is None or not current.ok or current.platform_id is not None
+                or current.rope_id != pose['rope']
+                or not 0 <= now-current.t <= self.cfg['motion']['pose_timeout']):
+            self.stop_session('rope_recovery_pose_unconfirmed')
+            return True
+        if self._rope_recovery_attempted:
+            self.stop_session('rope_recovery_unconfirmed')
+            return True
+        graph = self.core.motion.graph
+        rope = next((r for r in graph.ropes if r.id == pose['rope']), None)
+        candidates = []
+        if rope and rope.upper_exit:
+            from src.combat.sites import _safe_anchor
+            for edge in graph.edges:
+                if edge.rope_id == rope.id and edge.action == 'climb_up':
+                    platform = graph.platforms[edge.target]
+                    x = _safe_anchor(rope.x, platform, graph, self.cfg)
+                    y = platform.surface_y_at(x) if x is not None else None
+                    if y is not None:
+                        candidates.append((abs(y-rope.y1), edge.target, x))
+        if not candidates:
+            self.stop_session('rope_recovery_unavailable')
+            return True
+        _, pid, x = min(candidates)
+        self._rope_recovery_attempted = True
+        self.fsm.yield_to_patrol(now)
+        self._record({'timestamp': now, 'kind': 'rope_exit_recovery',
+                      'rope_id': rope.id, 'platform_id': pid, 'x': x})
+        self._submit(CombatAction('navigate', pid, x,
+                                 timeout_s=self.cfg['combat']['stuck_timeout_s']), 'rope_recovery', now)
+        return True
+
     def _dynamic_tick(self, perception, now):
         self._status_now = now
         self.memory.observe(perception, view_rect(perception, self.cfg), now)
@@ -652,6 +705,9 @@ class CombatLoop(threading.Thread):
             self._site_id = None
             self.site_state, self._site_started = 'camp', None
             self.fsm.yield_to_patrol(now)
+        if self._triangle_rope_recovery(perception, now):
+            self._dynamic_events()
+            return
         owed = any(self.memory.debt_age(i, now) > self.cfg['sched']['max_uncleared_s']-
                    self.cfg['sched']['debt_lead_s'] for i in self.memory.spawn_states)
         cleared = self._site_id is not None and self.memory.site_clear(self._site_id, now)

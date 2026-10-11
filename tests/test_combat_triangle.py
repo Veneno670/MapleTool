@@ -49,6 +49,14 @@ def test_three_anchor_starts_at_nearest_entry_and_keeps_fixed_order():
     assert s.route.anchor_ids == (0,1,2)
 
 
+def test_initial_supplement_gate_does_not_fake_a_completed_main_cycle():
+    s,m,c,p=scene()
+    assert select(s,m,c,p,None,120.).reason=='supplement'
+    event=next(e for e in s.events if e['kind']=='supplement_batch_start')
+    assert s.main_legs==0 and event['main_legs_done']==0
+    assert event['main_cycle_complete'] is False and event['initial_entry'] is True
+
+
 def test_main_anchor_leaves_at_budget_even_when_visibility_never_confirms_empty():
     s,m,c,p = scene(); m.site_clear = lambda *a: False
     select(s,m,c,p); s.on_arrived(0,0.)
