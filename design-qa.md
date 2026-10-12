@@ -167,3 +167,23 @@ Required fidelity surfaces：
 Implementation checklist：完整离线回归 129 项通过；最后的紧凑显示修正后衔接/地图/路线专项 21 项通过，compileall 通过。单/多平台保存返回、同一子窗口复用、恢复选择再预览、取消保留、写入失败、签名不一致、后台快照不覆盖高清选择、只读/运行禁用和关闭回收均验证；原生 QA 工具无未处理异常。管理员入口保持，截图不提权；真实 UAC、显示器高 DPI 和游戏仍未实测。
 
 final result: passed
+
+## 高清路线管理 QA（步骤 2，2026-10-13）
+
+Source visual truth：`C:/Users/49703/.codex/worktrees/m7-console/MapleTool/.runtime/m7/qa/handoff/host-library-before.png` 与 `editor-library-before.png`（步骤 1 已确认界面）。Implementation：同目录 `host-single.png`、`editor-single.png`。主界面均 1280×800，编辑器均 1586×992，Qt 客户区、DPR=1，不涉及 CSS；同为 P50 往返、67.1 秒状态。
+
+同目录相邻 `library/host-comparison.png`（2560×800）与 `editor-comparison.png`（3172×992）已作为合并图打开；聚焦对比 `host-focus.png`（2080×222）、`editor-focus.png`（832×227）已打开，检查列表/按钮和编辑器载入区。额外状态：`library/restored.png`、`name-conflict.png`、`invalid-compact.png`、`deleted.png` 均已打开检查。主界面 1000×680 和编辑器 1080×720 的最终紧凑图来自 `handoff/host-single-compact.png`、`editor-single-compact.png`。
+
+Findings：没有剩余 P0/P1/P2 视觉问题。功能测试初次发现 Qt findData 对两个值相同但对象不同的 Python tuple 无法匹配，导致恢复后下拉框未选中；最小复现确认根因后改为逐项值比较，重启恢复测试和最终截图确认已修复。这是功能问题，不冒充视觉迭代。新增路线操作行占用约 50px，地图按剩余空间 fit，属于本步功能需要的有意布局变化；完整 P50 范围和去/回标记仍可见。
+
+Required fidelity surfaces：
+
+- 字体：沿用微软雅黑 UI 和既有 14px 正文、25px 标题、19px 选中名称；列表/按钮不换行，完整名称在摘要中显示。
+- 布局：主界面在状态提示与摘要之间新增一行列表及四个动作；编辑器用“已保存路线 + 载入”替代按名称盲读，返回/保存位置保留。紧凑态常驻停止/急停可见，地图不被裁断。
+- 色彩：深蓝、薄荷主操作、灰色禁用等原有 tokens 保留。失效通过文字、状态项和隐藏过期图共同表达，不只依赖颜色。
+- 素材：原高清地图及同一画布复用，没有替换素材或改变平台坐标；紧凑视图按整图等比缩放，箭头及标签保持屏幕可读大小。
+- 文案：列表区分待校验/已选/失效；载入失败、名称冲突、来源缺失均明确提示；删除说明保留副本，未声称有撤销按钮；真实巡逻仍显示未接入。
+
+Implementation checklist：完整 139 项测试通过，最后的过期源文件生成防护后专项 10 项通过；compileall、diff-check 与原生截图执行无未处理异常。验证重启恢复、重算旧动作、同名拒绝、外部修改/删除冲突、写锁、归档失败回滚、失效隐藏和重新编辑修复。验证范围为离线 Qt；真实显示器 DPI、UAC 和游戏实测仍不在本步范围。
+
+final result: passed

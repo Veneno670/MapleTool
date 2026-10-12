@@ -94,7 +94,7 @@ def test_failed_save_cannot_return_or_change_host_selection(app, paths, monkeypa
         w.open_render_editor()
         editor = w.render_editor
         select(editor, "single", [50])
-        def fail(route):
+        def fail(route, **kwargs):
             raise OSError("写入失败")
         monkeypatch.setattr(editor.store, "save", fail)
         editor.save_btn.click()

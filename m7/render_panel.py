@@ -2,7 +2,8 @@
 import copy
 
 from PySide6.QtCore import Qt, Signal, QTimer
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QStackedWidget, QFrame
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QStackedWidget,
+    QFrame, QComboBox, QInputDialog, QMessageBox)
 
 from m7.icons import icon
 from m7.patrol_store import check
@@ -11,10 +12,17 @@ from m7.theme import label
 
 class RenderRoutePanel(QWidget):
     edit_requested = Signal()
+    load_requested = Signal(object)
+    refresh_requested = Signal()
+    rename_requested = Signal(object, str)
+    delete_requested = Signal(object)
 
     def __init__(self):
         super().__init__()
         self.route = self.bundle = self.plan = self.canvas = None
+        self.catalog = {}
+        self.invalid_identity = None
+        self.manage_enabled = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
@@ -28,6 +36,23 @@ class RenderRoutePanel(QWidget):
         layout.addLayout(row)
         self.message = label("选择平台并保存后，路线会自动回到这里。", "muted")
         layout.addWidget(self.message)
+        row = QHBoxLayout()
+        self.saved_box = QComboBox()
+        self.saved_box.setMinimumContentsLength(8)
+        self.saved_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        row.addWidget(self.saved_box, 1)
+        self.load_btn = QPushButton("载入")
+        self.refresh_btn = QPushButton("刷新")
+        self.rename_btn = QPushButton("重命名")
+        self.delete_btn = QPushButton("删除")
+        self.load_btn.clicked.connect(lambda: self.load_requested.emit(self.saved_box.currentData()))
+        self.refresh_btn.clicked.connect(self.refresh_requested)
+        self.rename_btn.clicked.connect(self.ask_rename)
+        self.delete_btn.clicked.connect(self.ask_delete)
+        self.saved_box.currentIndexChanged.connect(self.update_manage_controls)
+        for button in (self.load_btn, self.refresh_btn, self.rename_btn, self.delete_btn):
+            row.addWidget(button)
+        layout.addLayout(row)
         card = QFrame()
         card.setObjectName("card")
         summary = QVBoxLayout(card)
@@ -38,9 +63,9 @@ class RenderRoutePanel(QWidget):
         summary.addWidget(self.details)
         layout.addWidget(card)
         self.views = QStackedWidget()
-        empty = label("尚未选择高清路线\n打开高清编辑器，加载地图并选择巡逻平台。", "muted")
-        empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.views.addWidget(empty)
+        self.empty = label("尚未选择高清路线\n打开高清编辑器，加载地图并选择巡逻平台。", "muted")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.views.addWidget(self.empty)
         layout.addWidget(self.views, 1)
         row = QHBoxLayout()
         self.fit_btn = QPushButton("适应窗口")
@@ -52,6 +77,68 @@ class RenderRoutePanel(QWidget):
         self.start_btn.setEnabled(False)
         row.addWidget(self.start_btn)
         layout.addLayout(row)
+
+    def set_catalog(self, routes, selected=None):
+        selected = selected or self.saved_box.currentData()
+        self.catalog = {(r["map_id"],r["name"]):r for r in routes}
+        self.saved_box.blockSignals(True)
+        self.saved_box.clear()
+        self.saved_box.addItem("选择已保存的高清路线", None)
+        for identity, route in self.catalog.items():
+            mode = "单平台" if route["patrol_mode"] == "single" else "多平台"
+            status = "失效" if identity == self.invalid_identity else ("已选" if self.route and identity == (self.route["map_id"],self.route["name"]) and self.plan else "待校验")
+            self.saved_box.addItem(f"[{route['map_id']}] {route['name']} · {mode} · {status}", identity)
+        index = next((i for i in range(self.saved_box.count()) if self.saved_box.itemData(i) == selected), 0)
+        self.saved_box.setCurrentIndex(max(0,index))
+        self.saved_box.blockSignals(False)
+        self.update_manage_controls()
+
+    def set_manage_enabled(self, enabled):
+        self.manage_enabled = enabled
+        self.update_manage_controls()
+
+    def update_manage_controls(self, *_):
+        self.saved_box.setEnabled(self.manage_enabled)
+        self.refresh_btn.setEnabled(self.manage_enabled)
+        selected = self.saved_box.currentData() is not None
+        for button in (self.load_btn, self.rename_btn, self.delete_btn):
+            button.setEnabled(self.manage_enabled and selected)
+
+    def ask_rename(self):
+        identity = self.saved_box.currentData()
+        if not self.manage_enabled or not identity:
+            return
+        name, ok = QInputDialog.getText(self, "重命名路线", "新路线名称", text=identity[1])
+        if ok:
+            self.rename_requested.emit(identity, name.strip())
+
+    def ask_delete(self):
+        identity = self.saved_box.currentData()
+        if not self.manage_enabled or not identity:
+            return
+        answer = QMessageBox.question(self, "删除路线", f"删除地图 {identity[0]} 的路线“{identity[1]}”？\n将保留可恢复副本。")
+        if answer == QMessageBox.StandardButton.Yes:
+            self.delete_requested.emit(identity)
+
+    def invalidate_selection(self, message, identity=None):
+        self.plan = None
+        self.invalid_identity = identity or ((self.route["map_id"],self.route["name"]) if self.route else None)
+        self.views.setCurrentIndex(0)
+        self.empty.setText("路线需要重新校验\n" + message)
+        self.message.setText("路线失效：" + message)
+        self.name.setText("待校验路线：" + self.route["name"] if self.route else "路线未载入")
+        self.details.setText("旧预览已隐藏；请重新载入或进入编辑器重新选择平台。")
+        self.fit_btn.setEnabled(False)
+
+    def clear_selection(self):
+        self.route = self.bundle = self.plan = None
+        self.invalid_identity = None
+        self.views.setCurrentIndex(0)
+        self.empty.setText("尚未选择高清路线\n载入已有草稿，或打开高清编辑器创建路线。")
+        self.name.setText("尚未选择路线")
+        self.details.setText("单平台往返 / 多平台闭环 · 草稿仅保存在 M7")
+        self.edit_btn.setText("打开高清编辑器")
+        self.fit_btn.setEnabled(False)
 
     def set_selection(self, route, bundle, plan, image):
         check(route)
@@ -68,6 +155,7 @@ class RenderRoutePanel(QWidget):
             self.canvas.setStyleSheet("QGraphicsView {border:1px solid #395867;}")
             self.views.addWidget(self.canvas)
         self.route, self.bundle, self.plan = copy.deepcopy(route), bundle, plan
+        self.invalid_identity = None
         self.canvas.bundle, self.canvas.image, self.canvas.plan = bundle, image, plan
         self.canvas.selected = list(ids)
         self.canvas.single_mode = route["patrol_mode"] == "single"

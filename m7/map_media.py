@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtGui import QImageReader, QPixmap
 
 
-def load_scene(path):
+def load_scene(path, *, image_only=False):
     path=Path(path).resolve()
     if path.stat().st_size > 1024*1024: raise ValueError("地图说明文件过大")
     report=json.loads(path.read_text(encoding="utf-8"))
@@ -23,4 +23,4 @@ def load_scene(path):
     if bounds[2]-bounds[0]!=size.width() or bounds[3]-bounds[1]!=size.height(): raise ValueError("世界边界与图像尺寸不匹配")
     decoded=reader.read()
     if decoded.isNull(): raise ValueError("图像无法解码")
-    return QPixmap.fromImage(decoded), (bounds[0],bounds[1])
+    return (decoded if image_only else QPixmap.fromImage(decoded)), (bounds[0],bounds[1])

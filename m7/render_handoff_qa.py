@@ -2,6 +2,7 @@
 import os
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from pathlib import Path
+import uuid
 
 from PySide6.QtWidgets import QApplication
 from m7.demo import DemoBackend
@@ -22,7 +23,7 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     backend = DemoBackend()
     backend.set_allowed(True)
-    w = M7Window(backend, PreviewPaths(root/"session"), render_map=args.map)
+    w = M7Window(backend, PreviewPaths(root/"session"/uuid.uuid4().hex), render_map=args.map)
     w.poller.close()
     w.tick_timer.stop()
 

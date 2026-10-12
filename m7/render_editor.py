@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, Signal, QRectF, QTimer, QPointF
 from PySide6.QtGui import QColor, QPen, QPainter, QPainterPath, QFont, QPolygonF, QBrush
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QLineEdit, QListWidget, QListWidgetItem, QGraphicsView, QGraphicsScene,
-    QAbstractItemView, QFileDialog, QButtonGroup, QTabWidget, QFrame, QScrollArea)
+    QAbstractItemView, QFileDialog, QButtonGroup, QTabWidget, QFrame, QScrollArea, QComboBox)
 
 from m7.map_media import load_scene
 from m7.patrol_store import PatrolStore, check
@@ -246,6 +246,9 @@ class RenderEditor(QMainWindow):
         self.setMinimumSize(1080, 720)
         self.setStyleSheet(STYLE + "QWidget {font-size:16px;} QMainWindow {background:#0c1b26;} QGraphicsView {border:1px solid #395867;} QPushButton:checked {background:#58dbc2;color:#09211c;} QListWidget::item {padding:14px; margin:4px; border:1px solid #294454; background:#142633;} QTabWidget::pane {border:1px solid #294454;} QTabBar::tab {background:#172a37;padding:10px;} QTabBar::tab:selected {color:#79e1c8;} QScrollBar:horizontal {background:#15232f;height:10px;} QScrollBar::handle:horizontal {background:#3b5668;min-width:28px;} QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal {width:0;} QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal {background:transparent;}")
         self.store = PatrolStore(paths)
+        self.render_source = None
+        self._loaded_identity = self._loaded_revision = None
+        self._map_stamp = None
         self.bundle = None
         self.plan = None
         self.revision = 0
@@ -383,7 +386,11 @@ class RenderEditor(QMainWindow):
         self.parameters = label("默认物理参数 · 端点留距 20 px\n覆盖留距内的平台范围；不含战斗停留时间", "muted")
         right.addWidget(self.parameters)
         saved = QHBoxLayout()
-        self.button(saved, "读取草稿", self.load_saved)
+        self.saved_routes = QComboBox()
+        self.saved_routes.setMinimumContentsLength(4)
+        self.saved_routes.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        saved.addWidget(self.saved_routes, 1)
+        self.button(saved, "载入", self.load_saved)
         if return_to_main:
             self.button(saved, "返回地图页", self.close)
         right.addLayout(saved)
@@ -430,20 +437,32 @@ class RenderEditor(QMainWindow):
 
     def set_map(self, path):
         try:
+            before = self.source_stamp(path)
             bundle = load_bundle(path)
+            if before != self.source_stamp(path):
+                raise ValueError("地图或物理参数在加载时变化，请重新打开")
             try:
                 image = load_scene(path)
             except (ValueError, OSError, KeyError, TypeError):
                 image = None
             self.bundle = bundle
+            self._map_stamp = before
+            self.render_source = None
+            self._loaded_identity = self._loaded_revision = None
             self.canvas.bundle, self.canvas.image = bundle, image
             self.map_label.setText(f"地图 {bundle.graph.map_id}")
             self.clear()
+            self.refresh_saved()
             self.canvas.fit()
             if image is None:
                 self.status.setText("已加载拓扑 · 高清图片缺失，可打开 Render")
         except (ValueError, OSError, KeyError, TypeError) as exc:
             self.status.setText(f"地图加载失败：{exc}")
+
+    @staticmethod
+    def source_stamp(path):
+        files = (Path(path), Path(__file__).resolve().parents[1]/"config/default.yaml")
+        return tuple((p.stat().st_mtime_ns,p.stat().st_size) for p in files)
 
     def open_map(self):
         path, _ = QFileDialog.getOpenFileName(self, "打开地图 map.json", "", "地图 (map.json)")
@@ -454,21 +473,24 @@ class RenderEditor(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "打开对应地图的 Render 报告", "", "JSON (*.json)")
         if path:
             try:
-                if not self.bundle:
-                    raise ValueError("请先加载地图拓扑")
-                image = load_scene(path)
-                # Geometry must agree with the current map; never silently align a different Render.
-                import json
-                doc = json.loads(self.bundle.path.read_text(encoding="utf-8"))
-                bounds = doc.get("scene", {}).get("world_bounds")
-                pix, origin = image
-                if bounds != [origin[0], origin[1], origin[0]+pix.width(), origin[1]+pix.height()]:
-                    raise ValueError("Render 世界边界与当前地图不匹配")
-                self.canvas.image = image
-                self.canvas.redraw()
-                self.canvas.fit()
+                self.set_render(path)
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 self.status.setText(f"Render 加载失败：{exc}")
+
+    def set_render(self, path):
+        if not self.bundle:
+            raise ValueError("请先加载地图拓扑")
+        image = load_scene(path)
+        import json
+        doc = json.loads(self.bundle.path.read_text(encoding="utf-8"))
+        bounds = doc.get("scene", {}).get("world_bounds")
+        pix, origin = image
+        if bounds != [origin[0], origin[1], origin[0]+pix.width(), origin[1]+pix.height()]:
+            raise ValueError("Render 世界边界与当前地图不匹配")
+        self.canvas.image = image
+        self.render_source = str(Path(path).resolve())
+        self.canvas.redraw()
+        self.canvas.fit()
 
     def pick(self, pid):
         if not self.bundle or pid not in self.bundle.graph.platforms or pid in self.ids():
@@ -575,6 +597,12 @@ class RenderEditor(QMainWindow):
         if not self.bundle or self.future:
             return
         self.single_timer.stop()
+        try:
+            if self._map_stamp is not None and self._map_stamp != self.source_stamp(self.bundle.path):
+                raise ValueError("地图或物理参数已变化，请重新打开地图并校验")
+        except (ValueError,OSError) as exc:
+            self.status.setText(str(exc))
+            return
         ids, mode = self.ids(), self.mode()
         self.job_revision = self.revision
         self.future = self.pool.submit(generate, self.bundle.graph, ids, self.bundle.walk_speed, mode)
@@ -633,17 +661,26 @@ class RenderEditor(QMainWindow):
         if not self.plan or not self.plan.closed or self.plan.error:
             return
         try:
+            if self._map_stamp is not None and self._map_stamp != self.source_stamp(self.bundle.path):
+                self.invalidate()
+                raise ValueError("地图或物理参数已变化，请重新打开地图并校验")
             route = {"version": 1, "map_id": self.bundle.graph.map_id, "name": self.name.text(),
                 "patrol_mode": self.mode(), "topology_signature": self.bundle.signature,
                 "platforms": [{"platform_id": pid, "pick": [(p.x_min+p.x_max)/2, p.surface_y_at((p.x_min+p.x_max)/2)], "x_range": None}
                     for pid in self.ids() for p in [self.bundle.graph.platforms[pid]]],
+                "editor_source": {"version":1, "map_path":str(self.bundle.path), "render_path":self.render_source},
                 "preview": {"version": 1, "offline": True, "physics_source": "config/default.yaml",
                     "walk_speed": self.bundle.walk_speed, "endpoint_margin": 20, "closed": True,
                     "seconds": self.plan.seconds, "actions": [asdict(a) for a in self.plan.actions]}}
             import json
             if len(json.dumps(route, ensure_ascii=False, indent=2).encode("utf-8")) > 2**20:
                 raise ValueError("草稿超过 1 MiB，请减少平台数量")
-            self.store.save(route)
+            identity = (route["map_id"],route["name"])
+            expected = self._loaded_revision if identity == self._loaded_identity else None
+            self.store.save(route, expected_revision=expected, protect_existing=True)
+            self._loaded_identity = identity
+            self._loaded_revision = self.store.revision(route)
+            self.refresh_saved(route["name"])
             self.status.setText("路线已保存到 M7 草稿目录")
             self.route_saved.emit(route, self.bundle, self.plan)
         except (ValueError, OSError) as exc:
@@ -653,15 +690,30 @@ class RenderEditor(QMainWindow):
         if not self.bundle:
             return
         try:
-            route = self.store.load(self.bundle.graph.map_id, self.name.text())
+            name = self.saved_routes.currentData() or self.name.text()
+            route = self.store.load(self.bundle.graph.map_id, name)
             self.restore_route(route)
         except (ValueError, OSError) as exc:
             self.status.setText(f"读取失败：{exc}")
+
+    def refresh_saved(self, selected=None):
+        from m7.render_library import is_hd
+        selected = selected or self.saved_routes.currentData()
+        self.saved_routes.clear()
+        self.saved_routes.addItem("已保存路线", None)
+        if self.bundle:
+            for route in self.store.list(self.bundle.graph.map_id):
+                if is_hd(route):
+                    self.saved_routes.addItem(route["name"], route["name"])
+        self.saved_routes.setCurrentIndex(max(0,self.saved_routes.findData(selected)))
 
     def restore_route(self, route):
         check(route)
         if not self.bundle or route["map_id"] != self.bundle.graph.map_id:
             raise ValueError("路线地图不匹配")
+        self._loaded_identity = (route["map_id"],route["name"])
+        self._loaded_revision = self.store.revision(route)
+        self.name.setText(route["name"])
         if route["topology_signature"] != self.bundle.signature:
             raise ValueError("拓扑或物理参数已变化，请重新选择平台")
         if len(route["platforms"]) > 32 or any(p["platform_id"] not in self.bundle.graph.platforms for p in route["platforms"]):
@@ -672,6 +724,12 @@ class RenderEditor(QMainWindow):
         self.clear()
         for point in route["platforms"]:
             self.pick(point["platform_id"])
+        source = route.get("editor_source") or {}
+        if isinstance(source, dict) and source.get("render_path"):
+            try:
+                self.set_render(source["render_path"])
+            except (ValueError,OSError,KeyError,TypeError):
+                self.render_source = None
         self.generate_route()
 
     def showEvent(self, event):

@@ -5,6 +5,7 @@ import json
 import math
 import re
 import uuid
+from contextlib import contextmanager
 from m7.offline import topology_check
 
 
@@ -94,13 +95,41 @@ class PatrolStore:
         key = hashlib.sha256((text_key(map_id)+"/"+text_key(name)).encode()).hexdigest()
         return self.paths.checked(self.root / (key+".json"))
 
-    def save(self, route):
+    def save(self, route, *, expected_revision=None, protect_existing=False):
+        with self.mutation():
+            if protect_existing:
+                target = self._path(route["map_id"],route["name"])
+                if target.exists():
+                    if expected_revision is None:
+                        raise ValueError("已有同名路线，请先载入或使用其他名称")
+                    self._check_revision(self.load(route["map_id"],route["name"]), expected_revision)
+                elif expected_revision is not None:
+                    raise ValueError("原路线已删除或重命名，请刷新后另存")
+            return self._save(route)
+
+    @contextmanager
+    def mutation(self):
+        self.root.mkdir(parents=True, exist_ok=True)
+        lock = self.paths.checked(self.root / ".write-lock")
+        try:
+            lock.mkdir()
+        except FileExistsError as exc:
+            raise ValueError("其他 M7 实例正在修改路线；请稍后重试") from exc
+        try:
+            yield
+        finally:
+            lock.rmdir()
+
+    def _save(self, route):
         check(route)
+        raw = json.dumps(route,ensure_ascii=False,indent=2)
+        if len(raw.encode("utf-8")) > 1024*1024:
+            raise ValueError("路线文件过大")
         target = self._path(route["map_id"], route["name"])
         self.root.mkdir(parents=True,exist_ok=True)
         pending = self.paths.checked(self.root / (uuid.uuid4().hex+".pending"))
         try:
-            pending.write_text(json.dumps(route,ensure_ascii=False,indent=2),encoding="utf-8")
+            pending.write_text(raw,encoding="utf-8")
             pending.replace(target)
         finally:
             pending.unlink(missing_ok=True)
@@ -116,14 +145,63 @@ class PatrolStore:
         return r
 
     def list(self, map_id):
-        result = []
-        for p in sorted(self.root.glob("*.json"))[:100]:
-            if p.stat().st_size > 1024*1024:
-                continue
+        return [r for r in self.catalog()[0] if r["map_id"] == map_id]
+
+    def catalog(self):
+        result, errors = [], []
+        files = sorted(self.root.glob("*.json"))
+        if len(files) > 1000:
+            errors.append("路线超过 1000 个，仅列出前 1000 个")
+        for p in files[:1000]:
             try:
+                p = self.paths.checked(p)
+                if p.stat().st_size > 1024*1024:
+                    raise ValueError("路线文件过大")
                 r = json.loads(p.read_text(encoding="utf-8")); check(r)
-                if r["map_id"] == map_id:
-                    result.append(r)
-            except (ValueError,OSError):
-                continue
-        return result
+                if p != self._path(r["map_id"], r["name"]):
+                    raise ValueError("文件名与路线身份不匹配")
+                result.append(r)
+            except (ValueError,OSError) as exc:
+                errors.append(f"{p.name}: {exc}")
+        return result, errors
+
+    @staticmethod
+    def revision(route):
+        return hashlib.sha256(json.dumps(route, sort_keys=True).encode()).hexdigest()
+
+    def _check_revision(self, route, expected):
+        if expected is not None and self.revision(route) != expected:
+            raise ValueError("路线已被其他操作修改，请刷新后重试")
+
+    def _archive(self, map_id, name):
+        source = self._path(map_id, name)
+        trash = self.paths.checked(self.root / ".trash")
+        trash.mkdir(exist_ok=True)
+        target = self.paths.checked(trash / (source.stem+"-"+uuid.uuid4().hex+".json"))
+        source.replace(target)
+        return target
+
+    def rename(self, map_id, name, new_name, expected=None):
+        text_key(new_name)
+        with self.mutation():
+            route = self.load(map_id, name)
+            self._check_revision(route, expected)
+            if new_name == name:
+                return route
+            target = self._path(map_id, new_name)
+            if target.exists():
+                raise ValueError("同一地图已有同名路线，请使用其他名称")
+            route["name"] = new_name
+            self._save(route)
+            try:
+                self._archive(map_id, name)
+            except OSError:
+                target.unlink()  # Roll back our new file; the source remains intact.
+                raise
+            return route
+
+    def delete(self, map_id, name, expected=None):
+        with self.mutation():
+            route = self.load(map_id, name)
+            self._check_revision(route, expected)
+            return self._archive(map_id, name)

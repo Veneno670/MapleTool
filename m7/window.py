@@ -26,6 +26,7 @@ from m7.patrol_store import PatrolStore
 from m7.patrol_editor import PatrolEditor
 from m7.anticheat_panel import AnticheatPanel, resume_text
 from m7.render_panel import RenderRoutePanel
+from m7.render_library import RenderLibrary
 
 
 class M7Window(QMainWindow):
@@ -45,6 +46,11 @@ class M7Window(QMainWindow):
         self.paths, self.latest = paths, None
         self.render_editor = None
         self.render_map = render_map
+        self.render_library = RenderLibrary(paths)
+        self._route_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="M7RouteLibrary")
+        self._render_future = None
+        self._render_stamp = None
+        self._render_watch_at = 0
         self._closed = False
         self._io = ThreadPoolExecutor(max_workers=1, thread_name_prefix="M7Screenshot")
         self._shot = None
@@ -139,6 +145,10 @@ class M7Window(QMainWindow):
         self.render_open_btn.clicked.connect(self.open_render_editor)
         self.map_panel.title_row.addWidget(self.render_open_btn)
         self.render_panel.edit_requested.connect(self.open_render_editor)
+        self.render_panel.load_requested.connect(self.load_render_route)
+        self.render_panel.refresh_requested.connect(self.refresh_render_catalog)
+        self.render_panel.rename_requested.connect(self.rename_render_route)
+        self.render_panel.delete_requested.connect(self.delete_render_route)
         self.map_workspace.currentChanged.connect(lambda _: self._controls())
         self.settings = SettingsPanel(self.config_store, self.startup)
         self.diagnostics = DiagnosticsPanel(paths)
@@ -208,7 +218,10 @@ class M7Window(QMainWindow):
         self.tick_timer.timeout.connect(self._tick)
         self.tick_timer.start()
         self.poller.start()
+        self.refresh_render_catalog()
         self._controls()
+        if not self.read_only:
+            QTimer.singleShot(0, self.restore_render_selection)
 
     def _route_selection(self, points):
         self.map_panel.selection = points
@@ -216,7 +229,7 @@ class M7Window(QMainWindow):
             self.map_panel.set_snapshot(self.latest)
 
     def _can_edit_render(self):
-        return not self._closed and not self.read_only and self.controller.state == "idle" and not (
+        return not self._closed and not self.read_only and self._render_future is None and self.controller.state == "idle" and not (
             self.latest and (self.latest.combat.get("running") or self.latest.combat.get("action_running")))
 
     def open_render_editor(self):
@@ -229,7 +242,14 @@ class M7Window(QMainWindow):
             return
         from m7.render_editor import RenderEditor
         selected = self.render_panel.route
-        map_path = self.render_panel.bundle.path if selected else self.render_map
+        invalid = self.render_panel.invalid_identity
+        if invalid and self.render_panel.saved_box.currentData() == invalid:
+            selected = self.render_panel.catalog.get(invalid, selected)
+        try:
+            map_path = self.render_library.source(selected, self.render_map) if selected else self.render_map
+        except ValueError as exc:
+            self.render_panel.message.setText(str(exc))
+            map_path = None
         if map_path is None and self.latest:
             candidate = Path(__file__).resolve().parents[1]/"data/maps"/str(self.latest.system.get("map_id"))/"map.json"
             if candidate.is_file():
@@ -262,12 +282,150 @@ class M7Window(QMainWindow):
             editor.status.setText("返回失败：" + str(exc))
             return
         self.render_map = bundle.path
+        self._remember_render_selection()
+        self.refresh_render_catalog((saved["map_id"],saved["name"]))
         self.nav.setCurrentRow(2)
         self.map_workspace.setCurrentIndex(1)
         editor.close()
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def refresh_render_catalog(self, selected=None):
+        routes, errors = self.render_library.catalog()
+        self.render_panel.set_catalog(routes, selected)
+        if errors:
+            self.render_panel.message.setText(f"有 {len(errors)} 条草稿读取提示，损坏文件已保留")
+            self.render_panel.message.setToolTip("\n".join(errors))
+        else:
+            self.render_panel.message.setToolTip("")
+
+    def _remember_render_selection(self):
+        panel = self.render_panel
+        try:
+            self.render_library.remember(panel.route)
+            self._render_stamp = self.render_library.stamp(panel.route, panel.bundle.path)
+        except (ValueError,OSError) as exc:
+            panel.message.setText("路线已选中，但重启恢复记录未保存：" + str(exc))
+        self._render_watch_at = time.monotonic()+2
+
+    def restore_render_selection(self):
+        if self._closed or self.read_only or self.render_panel.route or self.render_editor:
+            return
+        try:
+            identity = self.render_library.remembered()
+            if identity:
+                self.load_render_route(identity)
+        except (ValueError,OSError) as exc:
+            self.render_panel.message.setText("未恢复所选路线：" + str(exc))
+
+    def load_render_route(self, identity):
+        if not identity or not self._can_edit_render() or self.render_editor:
+            return
+        self._render_load_identity = tuple(identity)
+        self._render_future = self._route_pool.submit(self.render_library.prepare, tuple(identity), self.render_map)
+        self.render_panel.message.setText("正在重新校验地图、平台和闭环路线…")
+        self._controls()
+
+    def _poll_render_library(self):
+        if self._render_future and self._render_future.done():
+            future, self._render_future = self._render_future, None
+            identity = self._render_load_identity
+            try:
+                route,bundle,plan,image,stamp,warning = future.result()
+                if not self._can_edit_render():
+                    raise ValueError("当前会话未停止，未切换路线；请停止后重试")
+                if stamp != self.render_library.stamp(route,bundle.path):
+                    raise ValueError("地图或草稿已变化，请重新载入")
+                if image:
+                    from PySide6.QtGui import QPixmap
+                    image = QPixmap.fromImage(image[0]), image[1]
+                self.render_panel.set_selection(route,bundle,plan,image)
+                self.render_map = bundle.path
+                self._remember_render_selection()
+                self.refresh_render_catalog(identity)
+                if warning:
+                    self.render_panel.message.setText("路线校验通过 · " + warning)
+                self.map_workspace.setCurrentIndex(1)
+            except (ValueError,OSError,KeyError,TypeError) as exc:
+                panel = self.render_panel
+                active = (panel.route["map_id"],panel.route["name"]) if panel.route else None
+                if active is None or active == identity:
+                    panel.invalidate_selection(str(exc), identity)
+                    self._render_stamp = None
+                else:
+                    panel.message.setText("载入失败，保留原待用路线：" + str(exc))
+                    panel.invalid_identity = identity
+                self.refresh_render_catalog(identity)
+            self._controls()
+        if (not self._render_future and self.render_panel.route and self.render_panel.plan
+                and time.monotonic() >= self._render_watch_at):
+            self._render_watch_at = time.monotonic()+2
+            try:
+                stamp = self.render_library.stamp(self.render_panel.route,self.render_panel.bundle.path)
+                if stamp != self._render_stamp:
+                    raise ValueError("地图、物理参数或草稿文件已变化，请重新载入校验")
+            except (ValueError,OSError) as exc:
+                self.render_panel.invalidate_selection(str(exc))
+                self.refresh_render_catalog()
+
+    def _catalog_revision(self, identity):
+        route = self.render_panel.catalog.get(tuple(identity))
+        if route is None:
+            raise ValueError("路线已不在列表中，请刷新")
+        return self.render_library.store.revision(route)
+
+    def rename_render_route(self, identity, new_name):
+        if not identity or not self._can_edit_render() or self.render_editor:
+            return
+        self._render_watch_at = 0
+        self._poll_render_library()
+        try:
+            route = self.render_library.store.rename(*identity,new_name,self._catalog_revision(identity))
+            panel = self.render_panel
+            active = (panel.route["map_id"],panel.route["name"]) if panel.route else None
+            if active == tuple(identity):
+                if panel.plan:
+                    panel.set_selection(route,panel.bundle,panel.plan,panel.canvas.image)
+                else:
+                    panel.route = route
+                    panel.invalidate_selection("请重新载入校验", (route["map_id"],route["name"]))
+                self._remember_render_selection()
+            else:
+                try:
+                    if self.render_library.remembered() == tuple(identity):
+                        self.render_library.remember(route)
+                except (ValueError,OSError) as exc:
+                    self.refresh_render_catalog((route["map_id"],route["name"]))
+                    panel.message.setText("已重命名，但恢复记录更新失败：" + str(exc))
+                    return
+            self.refresh_render_catalog((route["map_id"],route["name"]))
+            panel.message.setText("路线已重命名" + (" · 仍需重新校验" if active == tuple(identity) and panel.plan is None else ""))
+        except (ValueError,OSError) as exc:
+            self.render_panel.message.setText("未重命名：" + str(exc))
+
+    def delete_render_route(self, identity):
+        if not identity or not self._can_edit_render() or self.render_editor:
+            return
+        try:
+            backup = self.render_library.store.delete(*identity,self._catalog_revision(identity))
+            panel = self.render_panel
+            active = (panel.route["map_id"],panel.route["name"]) if panel.route else None
+            if active == tuple(identity) or (active is None and panel.invalid_identity == tuple(identity)):
+                panel.clear_selection()
+                self._render_stamp = None
+            try:
+                if self.render_library.remembered() == tuple(identity):
+                    self.render_library.remember(None)
+            except (ValueError,OSError) as exc:
+                self.refresh_render_catalog()
+                panel.message.setText("已删除并保留副本，但恢复记录更新失败：" + str(exc))
+                return
+            self.refresh_render_catalog()
+            panel.message.setText("路线已删除，已保留可恢复副本")
+            panel.message.setToolTip(str(backup))
+        except (ValueError,OSError) as exc:
+            self.render_panel.message.setText("未删除：" + str(exc))
 
     def _render_closed(self):
         editor, self.render_editor = self.render_editor, None
@@ -284,6 +442,7 @@ class M7Window(QMainWindow):
 
     def _tick(self):
         self.controller.tick()
+        self._poll_render_library()
         if self.read_only:
             if not self.replay_slider.isSliderDown():
                 self.replay_slider.setValue(self.backend.position_ms)
@@ -417,6 +576,7 @@ class M7Window(QMainWindow):
         editable = self._can_edit_render()
         self.render_open_btn.setEnabled(editable)
         self.render_panel.edit_btn.setEnabled(editable)
+        self.render_panel.set_manage_enabled(editable and self.render_editor is None)
         if self.render_editor:
             self.render_editor.root.setEnabled(editable)
             if not editable:
@@ -437,7 +597,7 @@ class M7Window(QMainWindow):
             self.overview.readiness.setText("历史条件记录")
         self.strategy_box.setEnabled(not self.read_only and state == "idle" and not (
             self.latest and self.latest.combat.get("action_running")))
-        if not self.read_only and (self.render_editor is not None or self.map_workspace.currentIndex() == 1):
+        if not self.read_only and (self.render_editor is not None or self._render_future is not None or self.map_workspace.currentIndex() == 1):
             self.start_btn.setEnabled(False)
             self.strategy_box.setEnabled(False)
             self.start_btn.setText("高清巡逻 · 未接入")
@@ -492,6 +652,7 @@ class M7Window(QMainWindow):
             self._closed = True
             if self.render_editor:
                 self.render_editor.close()
+            self._route_pool.shutdown(wait=False, cancel_futures=True)
             self.tick_timer.stop()
             self.controller.close()
             self.poller.close()
