@@ -179,7 +179,7 @@ def test_offline_suite_covers_strategies_and_m6(paths):
     data = load_case(build_suite(paths))
     assert len(data["records"]) == 13
     assert {r["snapshot"]["combat"]["strategy"] for r in data["records"]} == {"sweep","dynamic","three_anchor"}
-    assert {e["payload"].get("state") for e in data["events"]} >= {"countdown","active","idle","disconnected"}
+    assert {e["payload"].get("state") for e in data["events"]} >= {"COUNTDOWN","ACTIVE","IDLE","DISCONNECTED"}
 
 
 def test_map_bad_payload_and_same_id_new_frame(app):

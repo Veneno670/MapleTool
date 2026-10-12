@@ -93,10 +93,23 @@ class ReplayBackend:
                 self._cursor += 1
             return result
 
+    def capabilities(self):
+        from m7.interface_mapping import capabilities
+        return capabilities(True)
+
+    def cancel_auto_resume(self):
+        raise RuntimeError("离线回放只读")
+
+    def list_patrol_routes(self):
+        return []
+
+    def save_patrol_route(self, route):
+        raise RuntimeError("离线回放只读")
+
     def set_allowed(self, value):
         raise RuntimeError("离线回放只读，不能修改控制许可")
 
-    def start_combat(self, strategy, request_id):
+    def start_combat(self, strategy, request_id, route=None):
         raise RuntimeError("离线回放只读，不能启动会话")
 
     def cancel_start(self, request_id):

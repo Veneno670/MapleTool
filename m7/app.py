@@ -36,6 +36,9 @@ def main(argv=None) -> int:
             resources = load_resources(args.resources)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))
+    from m7.launcher import admin, launch
+    if not admin():
+        return launch(list(argv) if argv is not None else sys.argv[1:])
     from PySide6.QtWidgets import QApplication
     from m7.icons import load_fonts
     from m7.paths import PreviewPaths

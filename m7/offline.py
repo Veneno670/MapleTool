@@ -88,6 +88,9 @@ def snapshot_check(data):
     for obj, key in [(combat, "stop_reason"), (combat, "strategy"), (perception, "error"), (system, "map_id"), (system, "map_title")]:
         if obj.get(key) is not None and not isinstance(obj[key], str):
             raise ValueError(key + "必须是文本")
+    if "anticheat" in system:
+        from m7.interface_mapping import validate_anticheat
+        validate_anticheat(system["anticheat"])
     topology_check(data.get("topology", {}))
     route_view(combat)
 

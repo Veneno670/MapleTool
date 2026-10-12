@@ -9,10 +9,16 @@ from m7.contracts import UiSnapshot, UiEvent
 class DemoBackend:
     scenarios = ("no_window", "idle", "running", "focus_lost", "stale", "error")
 
-    def __init__(self, scenario="idle", config=None, resources=None):
+    def __init__(self, scenario="idle", config=None, resources=None, clock=time.monotonic):
         from m7.config_store import defaults, MAPS, SKILLS
         self.config = copy.deepcopy(config or defaults())
         self.resources = resources
+        self.clock = clock
+        from m7.resume_simulator import ResumeSimulator
+        self.resume = ResumeSimulator(clock)
+        self._sessions = 0
+        self.patrol_store = None
+        self._route = None
         self._lock = threading.RLock()
         self._events = deque(maxlen=2000)
         self.dropped_events = 0
@@ -20,7 +26,7 @@ class DemoBackend:
         self._closed = False
         self._allowed = False
         self._running = False
-        self._started = time.monotonic()
+        self._started = self.clock()
         self._elapsed = 0.
         self._strategy = "sweep"
         self._reason = ""
@@ -45,9 +51,10 @@ class DemoBackend:
         with self._lock:
             self.scenario = name
             self._m6_state = "idle"
+            self.resume.cancel("切换模拟场景")
             self._running = name == "running"
             self._allowed = name == "running"
-            self._started, self._elapsed = time.monotonic(), 0.
+            self._started, self._elapsed = self.clock(), 0.
             self._reason = "模拟感知异常" if name == "error" else ""
             title = {"idle": "待机就绪", "running": "正在巡逻", "no_window": "窗口缺失",
                      "focus_lost": "失去前台", "stale": "感知过期", "error": "感知异常"}[name]
@@ -62,8 +69,9 @@ class DemoBackend:
                 self.stop_combat()
             self._event("allow", message="允许模拟控制" if value else "关闭模拟控制")
 
-    def start_combat(self, strategy, request_id):
+    def start_combat(self, strategy, request_id, route=None):
         with self._lock:
+            self.resume.cancel("手动启动")
             if self._closed or request_id <= self._cancelled_through:
                 raise RuntimeError("启动已取消")
             if strategy not in ("sweep", "dynamic", "three_anchor"):
@@ -74,8 +82,14 @@ class DemoBackend:
                 raise RuntimeError("模拟 M6 事件尚未解除")
             if self._running:
                 raise RuntimeError("会话已运行")
+            if route is not None:
+                if strategy != "sweep" or self.patrol_store is None:
+                    raise ValueError("路线仅支持 sweep 模拟")
+                self._route = self.patrol_store.load(self.config["bot"]["map_id"], route)
+            else:
+                self._route = None
             self._strategy, self._running = strategy, True
-            self._started, self._elapsed, self._reason = time.monotonic(), 0., ""
+            self._started, self._elapsed, self._reason = self.clock(), 0., ""
             self._event("session_start", message="模拟会话开始", strategy=strategy)
             return {"running": True}
 
@@ -85,8 +99,9 @@ class DemoBackend:
 
     def stop_combat(self):
         with self._lock:
+            self.resume.cancel("手动停止")
             if self._running:
-                self._elapsed = time.monotonic() - self._started
+                self._elapsed = self.clock() - self._started
             self._running = False
             self._reason = "用户停止模拟"
             self._event("stop", message=self._reason)
@@ -99,15 +114,48 @@ class DemoBackend:
             self._reason = reason
             self._event("emergency", message=reason)
 
+    def capabilities(self):
+        from m7.interface_mapping import capabilities
+        return capabilities()
+
+    def cancel_auto_resume(self):
+        with self._lock:
+            self.resume.cancel("本次已取消自动恢复")
+            self._event("resume_cancel", message=self.resume.reason)
+            return {"cancelled": True}
+
+    def list_patrol_routes(self):
+        return self.patrol_store.list(self.config["bot"]["map_id"]) if self.patrol_store else []
+
+    def save_patrol_route(self, route):
+        if not self.patrol_store:
+            raise RuntimeError("路线存储未接入")
+        return self.patrol_store.save(route)
+
     def simulate_m6(self, state):
-        if state not in ("countdown", "active", "idle", "disconnected"):
+        state = state.lower()
+        if state not in ("countdown", "active", "cooldown", "idle", "disconnected"):
             raise ValueError("未知事件")
         with self._lock:
+            previous = self._m6_state
+            if state == previous:
+                return
             self._m6_state = state
-            if state != "idle":
+            if state in ("countdown", "active"):
+                self.resume.suspend()
+                if self._running:
+                    self.resume.arm(self._strategy)
+                    self._elapsed = self.clock() - self._started
+                    self._running = False
+                self._reason = "lie_detector_" + state
+                if previous == "idle":
+                    self._sessions += 1
+            elif state == "idle":
+                self.resume.on_idle()
+            elif state == "disconnected":
                 self.stop_combat()
             self._event("lie_detector" if state != "disconnected" else "disconnect",
-                        state=state, message="模拟 M6 事件：" + state)
+                        state=state.upper(), message="模拟 M6 事件：" + state)
 
     def drain_events(self, limit):
         with self._lock:
@@ -115,7 +163,15 @@ class DemoBackend:
 
     def snapshot(self):
         with self._lock:
-            now = time.monotonic()
+            now = self.clock()
+            ready = self._allowed and self.scenario not in ("no_window", "focus_lost", "stale", "error") and self._m6_state == "idle"
+            result = self.resume.tick(ready)
+            if result == "resume":
+                self._running, self._strategy, self._started = True, self.resume.strategy, now
+                self._reason = ""
+                self._event("lie_detector_resume", ok=True, strategy=self._strategy, message="模拟已按原策略恢复战斗")
+            elif result == "timeout":
+                self._event("lie_detector_resume", ok=False, error=self.resume.reason, message=self.resume.reason)
             elapsed = now - self._started if self._running else self._elapsed
             points = [{"platform_id": 1, "x": -600}, {"platform_id": 2, "x": 400},
                       {"platform_id": 3, "x": -100}]
@@ -156,7 +212,9 @@ class DemoBackend:
                 pose.update(x=x, feet_y=b+(x-a)*(d-b)/(c-a), platform=point["platform_id"])
             system = {"demo": True, "admin": True, "allowed": self._allowed,
                       "window": None if self.scenario == "no_window" else "模拟游戏窗口",
-                      "foreground": self.scenario != "focus_lost",
+                      "foreground": self.scenario != "focus_lost", "client_size_ok": True,
+                      "anticheat": {"state": self._m6_state.upper(), "active": self._m6_state in ("countdown", "active"), "sessions": self._sessions, "resume": self.resume.status(), "mouse": {"active": self._m6_state == "active", "interrupted": False, "moves": 0, "interrupt_key": "F7"}, "error": ""},
+                      "m7_resume_message": self.resume.reason,
                       "navigation_ready": self.scenario not in ("no_window", "error", "stale") and self._m6_state == "idle",
                       "pose": pose, "capture_fps": 10., "map_id": self.config["bot"]["map_id"], "map_title": self.map_title}
             combat = {"running": self._running, "action_running": False,
@@ -182,5 +240,6 @@ class DemoBackend:
 
     def close(self):
         with self._lock:
+            self.resume.cancel("窗口关闭")
             self._closed = True
             self._running = self._allowed = False

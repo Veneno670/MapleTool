@@ -2,10 +2,10 @@
 setlocal
 cd /d "%~dp0"
 if defined MAPLETOOL_PYTHON (
-    "%MAPLETOOL_PYTHON%" -m m7.app --demo
+    "%MAPLETOOL_PYTHON%" -m m7.launcher --demo
 ) else (
     if exist ".venv\Scripts\python.exe" (
-        ".venv\Scripts\python.exe" -m m7.app --demo
+        ".venv\Scripts\python.exe" -m m7.launcher --demo
     ) else (
         echo M7 requires the project Python environment.
         echo Set MAPLETOOL_PYTHON to a Python executable with PySide6, OpenCV, NumPy and PyYAML.

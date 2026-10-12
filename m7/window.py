@@ -17,6 +17,7 @@ from m7.diagnostics import DiagnosticsPanel, save_event_log
 from m7.recording import PreviewRecorder, save_snapshot
 from m7.icons import icon
 from m7.offline import save_case
+from m7.anticheat_panel import AnticheatPanel, resume_text
 
 
 class M7Window(QMainWindow):
@@ -69,7 +70,7 @@ class M7Window(QMainWindow):
         self.nav = QListWidget()
         self.nav.setIconSize(QSize(23, 23))
         for title, asset in [("01   总览", "home"), ("02   感知画面", "photo"),
-                             ("03   地图路线", "map"), ("04   配置", "settings"), ("05   诊断", "activity")]:
+                             ("03   地图路线", "map"), ("04   配置", "settings"), ("05   诊断", "activity"), ("06   M6 测谎", "activity")]:
             self.nav.addItem(QListWidgetItem(icon(asset), title))
         self.nav.setFixedWidth(180)
         side.addWidget(self.nav, 1)
@@ -111,12 +112,17 @@ class M7Window(QMainWindow):
         self.map_panel = MapPanel()
         self.settings = SettingsPanel(self.config_store, self.startup)
         self.diagnostics = DiagnosticsPanel(paths)
+        self.anticheat = AnticheatPanel()
+        self.resume_banner = label("恢复状态未接入", "muted")
+        self.overview.layout().insertWidget(1, self.resume_banner)
+        self.anticheat.cancel_resume_requested.connect(self._cancel_resume)
+        self.anticheat.simulate_requested.connect(self._m6)
         if self.read_only:
             self.settings.setEnabled(False)
             self.settings.message.setText("离线回放使用包内配置；此页仅供查看，不保存历史配置")
             self.diagnostics.m6_box.setEnabled(False)
             self.diagnostics.m6_emit.setEnabled(False)
-        for page in (self.overview, self.preview, self.map_panel, self.settings, self.diagnostics):
+        for page in (self.overview, self.preview, self.map_panel, self.settings, self.diagnostics, self.anticheat):
             self.pages.addWidget(page)
         body.addWidget(self.pages, 1)
         outer.addLayout(body, 1)
@@ -242,9 +248,22 @@ class M7Window(QMainWindow):
     def _m6(self, state):
         if self.read_only:
             return
-        if state != "idle":
-            self.controller.stop()
+        if state != "idle" and self.controller.state in ("countdown", "preparing"):
+            self.controller.cancel_pending()
         self.backend.simulate_m6(state)
+        self.poller.invalidate()
+        self.poller.request()
+
+    def _cancel_resume(self):
+        if self.read_only:
+            return
+        self.anticheat.cancel_btn.setEnabled(False)
+        try:
+            result = self.backend.cancel_auto_resume()
+            if result.get("cancelled") is not True:
+                raise RuntimeError("后端未确认取消")
+        except Exception as exc:
+            self.anticheat.error.setText("取消失败：" + str(exc))
         self.poller.invalidate()
         self.poller.request()
 
@@ -300,7 +319,9 @@ class M7Window(QMainWindow):
         self.allow_box.setEnabled(not self.read_only)
         self.stop_btn.setEnabled(not self.read_only)
         self.emergency_btn.setEnabled(not self.read_only)
-        self.start_btn.setEnabled(not self.read_only and self.latest is not None and state == "idle")
+        self.start_btn.setEnabled(not self.read_only and self.latest is not None and state == "idle" and not self.latest.combat.get("action_running") and all(self.latest.system.get(k) for k in ("allowed", "window", "foreground", "navigation_ready")))
+        if self.latest and self.latest.combat.get("action_running"):
+            self.action_label.setText("正在停止… 等待动作线程退出")
         if self.read_only:
             self.action_label.setText("只读历史回放 · 使用左侧播放、暂停和进度控件")
             self.start_btn.setText("回放只读")
@@ -343,6 +364,9 @@ class M7Window(QMainWindow):
                 self.strategy_box.setCurrentIndex(index)
         self.overview.set_snapshot(snapshot, self.startup)
         self.diagnostics.set_snapshot(snapshot)
+        caps = self.backend.capabilities() if hasattr(self.backend, "capabilities") else {}
+        self.anticheat.set_snapshot(snapshot, caps)
+        self.resume_banner.setText(("历史记录 · " if self.read_only else "") + resume_text(snapshot))
         self.recorder.offer(snapshot.frame)
         self._controls()
 
