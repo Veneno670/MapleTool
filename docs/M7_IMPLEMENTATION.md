@@ -17,3 +17,12 @@
 - Correction Task 1: actual GREEN was 3 passed / 1 skipped (Windows symlink privilege unavailable); preceding 4-passed line was inaccurate. Junction-specific coverage will replace this skip.
 - Task 2/3: complete — 7 missing-feature failures and 1 window integration failure observed; current suite 11 passed / 1 skipped. Slow pending starts cancelled at backend before shutdown; no real input.
 - Task 4/5: complete — 4 missing-feature failures observed (frame contract test already covered existing implementation); initial map run exposed unowned QGraphicsScene collected by Qt/Python. Added explicit QObject parent/reference; suite 16 passed / 1 skipped. Same-frame pixels copied, hidden preview deferred, stale position hidden, invalid route index unknown.
+
+- Task 6: complete — 12 configuration tests passed, including whitelist, unknown-field preservation, revision conflicts, replacement failure and restart semantics.
+- Task 7: complete — diagnostic/recording tests passed; later review added JSON export, exclusive directory lease and ownership-checked completed-session pruning.
+- Product Design: user selected first displayed visual. Native PySide6 preserved per project requirements; no web template or real backend introduced. Local Tabler SVG icons vendored with license.
+- Task 8: complete — integrated journey, emergency on five pages, slow sampler/event flood/record-close, synthetic versioned route fixture, Windows junction escape test. Initial new regression exposed missing poller invalidation; fixed. Another regression exposed negative start result reported as success; fixed.
+- Final verification: 51 passed, 0 skipped; compileall passed. Offline Qt capture generated five pages at1280×800/1600×1000 and minimum1000×680 plus empty/stale/error/long-message/M6 states. design-qa.md final result passed after white-scroll background, clipped readiness and long-event-height fixes.
+- Self-review: no production imports/network/control bridge; protected paths absent from task diff. Original m5-combat checkout and M6 changes remain outside this branch. Remote origin/main still41305f3 at final pre-push fetch.
+- Limitations: synthetic fixture is not captured M5 evidence; native DPI variants and real game integration unverified; config final-check/replace race documented; backend operations must be bounded.
+- Delivery: independent launcher and usage/report/integration docs. User authorization permits publishing branch and fast-forwarding remote main; this is code delivery only, not changing the production launcher.

@@ -63,7 +63,9 @@ class SessionController(QObject):
         if self._future and self._future.done():
             future, self._future = self._future, None
             try:
-                future.result()
+                result = future.result()
+                if not isinstance(result, dict) or result.get("running") is not True:
+                    raise RuntimeError("模拟启动未成功，请检查返回状态")
             except Exception as exc:
                 if self.state == "preparing":
                     self.state, self.message = "idle", str(exc)
@@ -101,4 +103,3 @@ class SessionController(QObject):
         self.backend.emergency_stop("关闭 M7 预览")
         self.state = "closed"
         self._pool.shutdown(wait=True, cancel_futures=True)
-

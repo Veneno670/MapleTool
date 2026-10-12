@@ -9,7 +9,9 @@ from m7.contracts import UiSnapshot, UiEvent
 class DemoBackend:
     scenarios = ("no_window", "idle", "running", "focus_lost", "stale", "error")
 
-    def __init__(self, scenario="idle"):
+    def __init__(self, scenario="idle", config=None):
+        from m7.config_store import defaults, MAPS, SKILLS
+        self.config = copy.deepcopy(config or defaults())
         self._lock = threading.RLock()
         self._events = deque(maxlen=2000)
         self.dropped_events = 0
@@ -23,6 +25,10 @@ class DemoBackend:
         self._reason = ""
         self._frame_id = 0
         self._frame = None
+        self._event("init", message="M7 模拟后端初始化完成")
+        self._event("config", message="已加载独立演示配置")
+        self._event("map", message="已加载演示地图：" + MAPS[self.config["bot"]["map_id"]])
+        self._event("skill", message="战斗技能：" + SKILLS.get(self.config["combat"]["skill"], self.config["combat"]["skill"]))
         self.set_scenario(scenario)
 
     def _event(self, kind, **payload):
@@ -39,7 +45,9 @@ class DemoBackend:
             self._allowed = name == "running"
             self._started, self._elapsed = time.monotonic(), 0.
             self._reason = "模拟感知异常" if name == "error" else ""
-            self._event("scenario", message=name)
+            title = {"idle": "待机就绪", "running": "正在巡逻", "no_window": "窗口缺失",
+                     "focus_lost": "失去前台", "stale": "感知过期", "error": "感知异常"}[name]
+            self._event("scenario", message="模拟场景：" + title)
 
     def set_allowed(self, value):
         with self._lock:
@@ -110,6 +118,14 @@ class DemoBackend:
                 {"id": 3, "segments": [[-800, 190, -50, 190]]},
                 {"id": 4, "segments": [[-650, 410, -100, 410]]}],
                 "ropes": [[250, 350, 600], [-300, 190, 410]]}
+            if self.config["bot"]["map_id"] == "demo-tower":
+                # 第二套纯数据演示拓扑，不读取正式地图或小地图资源。
+                topology = {"platforms": [
+                    {"id": 1, "segments": [[-700, 600, 700, 600]]},
+                    {"id": 2, "segments": [[0, 280, 650, 280]]},
+                    {"id": 3, "segments": [[-650, 0, 0, 0]]},
+                    {"id": 4, "segments": [[-500, 320, -100, 320]]}],
+                    "ropes": [[300, 280, 600], [-300, 0, 320]]}
             sweep = {"points": points, "tower": [{"platform_id": 4, "x": -300}],
                      "phase": "main", "index": int(elapsed / 4) % 3, "tower_index": 0,
                      "laps": int(elapsed / 12), "tower_runs": int(elapsed / 24),
@@ -123,7 +139,7 @@ class DemoBackend:
                       "window": None if self.scenario == "no_window" else "模拟游戏窗口",
                       "foreground": self.scenario != "focus_lost",
                       "navigation_ready": self.scenario not in ("no_window", "error"),
-                      "pose": pose, "capture_fps": 10., "map_id": "demo-map"}
+                      "pose": pose, "capture_fps": 10., "map_id": self.config["bot"]["map_id"]}
             combat = {"running": self._running, "action_running": False,
                       "state": "运行中" if self._running else "已停止", "stop_reason": self._reason,
                       "strategy": self._strategy, "stats": stats, "elapsed_s": elapsed,
@@ -149,4 +165,3 @@ class DemoBackend:
         with self._lock:
             self._closed = True
             self._running = self._allowed = False
-

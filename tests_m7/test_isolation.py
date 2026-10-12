@@ -1,5 +1,6 @@
 import subprocess
 import sys
+import os
 from pathlib import Path
 
 import pytest
@@ -22,9 +23,21 @@ def test_link_escape_is_rejected(tmp_path):
     try:
         (root / "link").symlink_to(outside, target_is_directory=True)
     except OSError:
-        pytest.skip("directory symlinks unavailable")
-    with pytest.raises(ValueError):
-        PreviewPaths(root).checked(root / "link" / "secret")
+        if os.name != "nt":
+            raise
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+            "New-Item -ItemType Junction -Path $env:M7_TEST_LINK -Target $env:M7_TEST_TARGET | Out-Null"],
+            env=dict(os.environ, M7_TEST_LINK=str(root / "link"), M7_TEST_TARGET=str(outside)),
+            check=True, capture_output=True)
+    try:
+        with pytest.raises(ValueError):
+            PreviewPaths(root).checked(root / "link" / "secret")
+    finally:
+        # Remove only the link, never recursively traverse its target.
+        if os.name == "nt":
+            os.rmdir(root / "link")
+        else:
+            (root / "link").unlink()
 
 
 def test_entry_rejects_live():
@@ -39,4 +52,3 @@ def test_import_does_not_load_production():
         "import m7.app, sys; assert not any(n == 'src' or n.startswith('src.') for n in sys.modules)"],
         capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "provenance": "M7 synthetic offline status schema; not a live M5 capture",
+  "combat": {
+    "strategy": "sweep",
+    "running": false,
+    "sweep": {
+      "points": [
+        {
+          "platform_id": 1,
+          "x": -600
+        },
+        {
+          "platform_id": 2,
+          "x": 400
+        }
+      ],
+      "tower": [
+        {
+          "platform_id": 4,
+          "x": -300
+        }
+      ],
+      "phase": "main",
+      "index": 1,
+      "tower_index": 0,
+      "laps": 2,
+      "tower_runs": 1,
+      "arrivals": 5,
+      "skipped": 0
+    }
+  }
+}

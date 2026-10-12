@@ -84,3 +84,45 @@ def test_slow_start_cannot_survive_stop_or_close(app):
         assert not b.snapshot().combat["running"]
         c.close()
 
+
+def test_focus_lost_during_active_countdown_cancels(app):
+    from m7.demo import DemoBackend
+    from m7.controller import SessionController
+    now = [0.]
+    b = DemoBackend()
+    b.set_allowed(True)
+    c = SessionController(b, lambda: now[0])
+    try:
+        c.observe(b.snapshot())
+        c.request_start("sweep")
+        assert c.state == "countdown"
+        b.set_scenario("focus_lost")
+        b.set_allowed(True)
+        c.observe(b.snapshot())
+        now[0] = 3
+        c.tick()
+        assert c.state == "idle"
+        assert "取消" in c.message
+        assert not b.snapshot().combat["running"]
+    finally:
+        c.close()
+
+
+def test_negative_start_result_does_not_claim_running(app):
+    from m7.demo import DemoBackend
+    from m7.controller import SessionController
+    class Refuses(DemoBackend):
+        def start_combat(self, strategy, request_id):
+            return {"running": False}
+    b = Refuses()
+    b.set_allowed(True)
+    c = SessionController(b, lambda: 5)
+    try:
+        c.request_start("sweep")
+        c.deadline = 4
+        c.tick()
+        pump(c)
+        assert c.state == "idle"
+        assert "未成功" in c.message
+    finally:
+        c.close()

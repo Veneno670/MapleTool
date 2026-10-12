@@ -1,8 +1,9 @@
 """统一视觉样式与轻量组件。"""
 from PySide6.QtWidgets import QLabel, QFrame, QVBoxLayout
+from PySide6.QtCore import Qt
 
 STYLE = """
-QWidget { color: #dfe8f1; font-family: "Microsoft YaHei UI"; font-size: 13px; }
+QWidget { color: #dfe8f1; font-family: "Microsoft YaHei UI"; font-size: 14px; }
 QMainWindow, QStackedWidget { background: #101923; }
 QFrame#card { background: #192532; border: 1px solid #2b3c4d; border-radius: 12px; }
 QLabel#muted { color: #93a8ba; }
@@ -22,13 +23,31 @@ QListWidget::item:selected { background: #264a49; color: #9debd7; }
 QPlainTextEdit, QTextEdit, QTableWidget { background: #101c28; border: 1px solid #2d4355; border-radius: 7px; padding: 7px; }
 QHeaderView::section { background: #243646; padding: 8px; border: none; }
 QCheckBox { spacing: 8px; }
-QScrollArea { border: none; background: transparent; }
+QScrollArea { border: none; background: #101923; }
+QScrollArea > QWidget > QWidget { background: #101923; }
+QScrollBar:vertical { background: #15232f; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #3b5668; min-height: 28px; border-radius: 4px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 QToolTip { background: #26394b; color: #eef6ff; border: 1px solid #486276; }
+QLabel#hero { font-size: 34px; font-weight: 700; color: #f1f6fa; }
+QLabel#metric { font-size: 25px; font-weight: 600; color: #dcebf5; }
+QLabel#section { font-size: 19px; font-weight: 700; }
+QLabel#rowTitle { font-size: 14px; font-weight: 600; }
+QFrame#checkGroup { background: #152330; border: 1px solid #2b4255; border-radius: 8px; }
+QFrame#recentPanel { background: #121f2b; border: 1px solid #263b4c; border-radius: 8px; }
+QFrame#divider { color: #2a4153; }
+QPushButton#configTile { background: #182938; border: 1px solid #334e64; border-radius: 8px; text-align: left; padding: 12px 16px; }
+QPushButton#textButton { background: transparent; border: none; padding: 2px 4px; color: #9fb7c8; }
+QListWidget#recentEvents { background: transparent; border: none; }
+QListWidget#recentEvents::item { padding: 0; margin: 0; border-bottom: 1px solid #243849; }
+QPushButton:focus, QComboBox:focus, QLineEdit:focus, QSpinBox:focus { border: 1px solid #79e1c8; }
 """
 
 
 def label(text, kind=None):
     item = QLabel(text)
+    item.setTextFormat(Qt.TextFormat.PlainText)
     if kind:
         item.setObjectName(kind)
     item.setWordWrap(True)
@@ -44,4 +63,3 @@ def card(title, text=""):
     value = label(text, "value")
     layout.addWidget(value)
     return box, value
-

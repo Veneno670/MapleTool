@@ -1,0 +1,22 @@
+bot:
+  map_id: demo-map
+combat:
+  skill: thunderbolt
+input:
+  keys:
+    left: LEFT
+    right: RIGHT
+    up: UP
+    down: DOWN
+    jump: ALT
+    attack: A
+sweep:
+  tower_trigger: laps
+  tower_every_laps: 2
+skills:
+  thunderbolt:
+    key: attack
+    needs_facing: false
+  arrow:
+    key: attack
+    needs_facing: true
