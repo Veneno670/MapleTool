@@ -28,9 +28,9 @@ def main():
         w.poller.close()
         w.tick_timer.stop()
         w.apply_snapshot(b.snapshot())
-        for width, height in [(1280, 800), (1600, 1000)]:
+        for width, height in [(1000, 680), (1280, 800), (1600, 1000)]:
             w.resize(width, height)
-            for index, name in enumerate(["overview", "preview", "map", "settings", "diagnostics"]):
+            for index, name in enumerate(["overview", "preview", "map", "settings", "diagnostics", "anticheat", "tools"]):
                 w.nav.setCurrentRow(index)
                 app.processEvents()
                 w.grab().save(str(root / f"{name}-{width}.png"))

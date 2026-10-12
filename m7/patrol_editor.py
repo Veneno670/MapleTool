@@ -16,6 +16,7 @@ class PatrolEditor(QWidget):
         self._signature, self.saved = None, None
         layout = QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.mode = QComboBox()
         for name, key in [("全图巡逻", "full"),("固定平台", "single"),("多平台闭环", "multi")]:
             self.mode.addItem(name,key)
@@ -27,6 +28,7 @@ class PatrolEditor(QWidget):
         self.selection.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         layout.addWidget(self.selection)
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.saved_box = QComboBox(); row.addWidget(self.saved_box)
         load = QPushButton("载入路线"); load.clicked.connect(self.load); row.addWidget(load)
         remove = QPushButton("移除选中"); remove.clicked.connect(self.remove); row.addWidget(remove)

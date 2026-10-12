@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, Q
 from m7.map_media import load_scene
 from m7.patrol_store import PatrolStore, check
 from m7.render_routes import load_bundle, generate, ACTION_NAMES
-from m7.theme import STYLE, label
+from m7.theme import STYLE, UI_FONT_FAMILIES, label
 from m7.icons import icon
 
 
@@ -57,7 +57,10 @@ class RenderCanvas(QGraphicsView):
 
     def caption(self, text, x, y, color="#dfe8f1", align_right=False, centered=False):
         item = self.scene().addText(text)
-        item.setFont(QFont("Microsoft YaHei UI", 12))
+        font = QFont()
+        font.setFamilies(list(UI_FONT_FAMILIES))
+        font.setPixelSize(16)
+        item.setFont(font)
         item.setHtml(f'<span style="background-color:#10222b;color:{color};">{escape(text)}</span>')
         item.setDefaultTextColor(QColor(color))
         item.setFlag(item.GraphicsItemFlag.ItemIgnoresTransformations)
@@ -242,9 +245,9 @@ class RenderEditor(QMainWindow):
         self.return_to_main = return_to_main
         self._closed = False
         self.setWindowTitle("MapleTool · 高清巡逻编辑器 · 离线")
-        self.resize(1586, 992)
+        self.resize(1280, 800)
         self.setMinimumSize(1080, 720)
-        self.setStyleSheet(STYLE + "QWidget {font-size:16px;} QMainWindow {background:#0c1b26;} QGraphicsView {border:1px solid #395867;} QPushButton:checked {background:#58dbc2;color:#09211c;} QListWidget::item {padding:14px; margin:4px; border:1px solid #294454; background:#142633;} QTabWidget::pane {border:1px solid #294454;} QTabBar::tab {background:#172a37;padding:10px;} QTabBar::tab:selected {color:#79e1c8;} QScrollBar:horizontal {background:#15232f;height:10px;} QScrollBar::handle:horizontal {background:#3b5668;min-width:28px;} QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal {width:0;} QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal {background:transparent;}")
+        self.setStyleSheet(STYLE + "QWidget {font-size:15px;} QMainWindow {background:#0c1b26;} QGraphicsView {border:1px solid #395867;} QPushButton:checked {background:#58dbc2;color:#09211c;} QListWidget::item {padding:14px; margin:4px; border:1px solid #294454; background:#142633;} QTabWidget::pane {border:1px solid #294454;} QTabBar::tab {background:#172a37;padding:10px;} QTabBar::tab:selected {color:#79e1c8;} QScrollBar:horizontal {background:#15232f;height:10px;} QScrollBar::handle:horizontal {background:#3b5668;min-width:28px;} QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal {width:0;} QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal {background:transparent;}")
         self.store = PatrolStore(paths)
         self.render_source = None
         self._loaded_identity = self._loaded_revision = None
@@ -260,6 +263,7 @@ class RenderEditor(QMainWindow):
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(16)
         header = QHBoxLayout()
+        header.setSpacing(8)
         title = label("MapleTool  |  高清巡逻编辑器", "hero")
         title.setTextFormat(Qt.TextFormat.RichText)
         title.setText('Maple<span style="color:#58dbc2">Tool</span>  |  高清巡逻编辑器')
@@ -277,8 +281,10 @@ class RenderEditor(QMainWindow):
         self.button(header, "打开 Render", self.open_render)
         outer.addLayout(header)
         body = QHBoxLayout()
+        body.setSpacing(8)
         left = QVBoxLayout()
         modes = QHBoxLayout()
+        modes.setSpacing(8)
         modes.addWidget(label("巡逻模式", "section"))
         self.group = QButtonGroup(self)
         for i, text in enumerate(("单平台", "多平台闭环")):
@@ -295,12 +301,12 @@ class RenderEditor(QMainWindow):
         self.canvas.picked.connect(self.pick)
         left.addWidget(self.canvas, 1)
         controls = QHBoxLayout()
+        controls.setSpacing(8)
         self.button(controls, "−", lambda: self.canvas.zoom(1/1.2)).setFixedWidth(50)
         self.button(controls, "+", lambda: self.canvas.zoom(1.2)).setFixedWidth(50)
         self.button(controls, "适应窗口", self.canvas.fit).setFixedWidth(140)
         self.canvas_hint = label("滚轮缩放 · 拖动画布 · 动作连线为示意", "muted")
-        controls.addWidget(self.canvas_hint)
-        controls.addStretch()
+        controls.addWidget(self.canvas_hint, 1)
         left.addLayout(controls)
         body.addLayout(left, 3)
         inspector = QWidget()
@@ -334,6 +340,7 @@ class RenderEditor(QMainWindow):
         platform_info.addWidget(self.single_bounds)
         platform_info.addWidget(self.single_sweep)
         platform_buttons = QHBoxLayout()
+        platform_buttons.setSpacing(8)
         self.locate_single_btn = self.button(platform_buttons, "定位平台", self.locate_single)
         self.clear_single_btn = self.button(platform_buttons, "清除选择", self.clear)
         platform_info.addLayout(platform_buttons)
@@ -368,6 +375,7 @@ class RenderEditor(QMainWindow):
         sl.addWidget(label("拖动排序 · 双击定位整个平台", "muted"))
         sl.addWidget(self.selection)
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.button(row, "移除", self.remove)
         self.button(row, "清空列表", self.clear)
         sl.addLayout(row)
@@ -381,11 +389,12 @@ class RenderEditor(QMainWindow):
         self.order_label = label("尚未选择平台", "section")
         right.addWidget(self.order_label)
         self.result = label("可达性：待生成\n末段闭环：待生成\n掉落回归：待实测\n预计每圈：暂无")
-        self.result.setStyleSheet("background:#132735; border:1px solid #294454; border-radius:8px; padding:14px; line-height:1.6;")
+        self.result.setStyleSheet("background:#132735; border:1px solid #294454; border-radius:8px; padding:14px;")
         right.addWidget(self.result)
         self.parameters = label("默认物理参数 · 端点留距 20 px\n覆盖留距内的平台范围；不含战斗停留时间", "muted")
         right.addWidget(self.parameters)
         saved = QHBoxLayout()
+        saved.setSpacing(8)
         self.saved_routes = QComboBox()
         self.saved_routes.setMinimumContentsLength(4)
         self.saved_routes.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -397,6 +406,7 @@ class RenderEditor(QMainWindow):
         body.addWidget(inspector, 1)
         outer.addLayout(body, 1)
         footer = QHBoxLayout()
+        footer.setSpacing(8)
         self.status = label("已选择 0 个平台 · 未保存", "section")
         footer.addWidget(self.status, 1)
         self.generate_btn = self.button(footer, "生成路线", self.generate_route)

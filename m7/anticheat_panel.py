@@ -43,6 +43,7 @@ class AnticheatPanel(QWidget):
         layout.addWidget(self.cancel_btn)
         layout.addWidget(label("只取消本轮待恢复；不会关闭长期自动恢复设置。F7 仅中断本轮鼠标跟随，不取消自动恢复，也不是全局急停。", "muted"))
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.scenario = QComboBox()
         for title, key in [("预告 COUNTDOWN", "countdown"), ("进行中 ACTIVE", "active"), ("冷却 COOLDOWN", "cooldown"), ("结束 IDLE", "idle")]:
             self.scenario.addItem(title, key)

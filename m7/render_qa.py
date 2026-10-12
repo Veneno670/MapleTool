@@ -42,7 +42,7 @@ def main():
         w.canvas.fit()
         app.processEvents()
         w.grab().save(str(root/"compact.png"))
-        w.resize(1586,992)
+        w.resize(1280,800)
         w.group.button(0).setChecked(True)
         w.mode_changed()
         w.tabs.setCurrentIndex(0)

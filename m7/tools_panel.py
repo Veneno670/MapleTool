@@ -32,7 +32,7 @@ class ToolsPanel(QWidget):
         content=QWidget(); body=QVBoxLayout(content)
         self.tool_buttons=[]
         for tool in tool_catalog():
-            row=QHBoxLayout(); b=QPushButton(tool["title"]+" · "+tool["status"]); b.setEnabled(False)
+            row=QHBoxLayout(); row.setSpacing(8); b=QPushButton(tool["title"]+" · "+tool["status"]); b.setEnabled(False)
             b.setToolTip(tool["command"]); self.tool_buttons.append(b)
             row.addWidget(b); row.addWidget(label(tool["command"],"muted"),1); body.addLayout(row)
         self.advanced=QGroupBox("高级调试（未接入）"); self.advanced.setCheckable(True)
@@ -45,11 +45,11 @@ class ToolsPanel(QWidget):
         self.advanced.toggled.connect(lambda checked: [inner.itemAt(i).widget().setVisible(checked) for i in range(inner.count())])
         for i in range(inner.count()): inner.itemAt(i).widget().hide()
         body.addWidget(self.advanced)
-        row=QHBoxLayout(); self.sessions=QComboBox(); row.addWidget(self.sessions,1)
+        row=QHBoxLayout(); row.setSpacing(8); self.sessions=QComboBox(); row.addWidget(self.sessions,1)
         refresh=QPushButton("刷新 M7 记录"); refresh.clicked.connect(self.refresh); row.addWidget(refresh)
         open_saved=QPushButton("查看所选"); open_saved.clicked.connect(self.open_saved); row.addWidget(open_saved)
         body.addLayout(row)
-        row=QHBoxLayout(); choose=QPushButton("选择离线日志…"); choose.clicked.connect(self.choose); row.addWidget(choose)
+        row=QHBoxLayout(); row.setSpacing(8); choose=QPushButton("选择离线日志…"); choose.clicked.connect(self.choose); row.addWidget(choose)
         export=QPushButton("导出当前日志到 M7"); export.clicked.connect(self.export); row.addWidget(export); body.addLayout(row)
         self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMinimumHeight(110); self.log.setMaximumBlockCount(10000); body.addWidget(self.log)
         self.message=label("未读取生产日志；只打开你选择的文本文件。","muted"); body.addWidget(self.message)

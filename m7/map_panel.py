@@ -31,6 +31,7 @@ class MapPanel(QWidget):
         layout.addLayout(self.title_row)
         layout.addWidget(label("青色：主环  ·  金色：补环  ·  白色：人物  ·  外圈：下一目标", "muted"))
         row = QHBoxLayout()
+        row.setSpacing(8)
         for title, fn in [("适应窗口", self.fit), ("放大", lambda: self.canvas.scale(1.2, 1.2)),
                           ("缩小", lambda: self.canvas.scale(1/1.2, 1/1.2))]:
             b = QPushButton(title)

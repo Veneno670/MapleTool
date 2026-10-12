@@ -2,15 +2,17 @@
 from PySide6.QtWidgets import QLabel, QFrame, QVBoxLayout
 from PySide6.QtCore import Qt
 
+UI_FONT_FAMILIES = ("Segoe UI", "Microsoft YaHei UI")
+
 STYLE = """
-QWidget { color: #dfe8f1; font-family: "Microsoft YaHei UI"; font-size: 14px; }
+QWidget { color: #dfe8f1; font-family: "Segoe UI", "Microsoft YaHei UI"; font-size: 14px; }
 QMainWindow, QStackedWidget { background: #101923; }
 QFrame#card { background: #192532; border: 1px solid #2b3c4d; border-radius: 12px; }
 QLabel#muted { color: #93a8ba; }
-QLabel#title { font-size: 25px; font-weight: 700; color: #f2f6fa; }
+QLabel#title { font-size: 24px; font-weight: 600; color: #f2f6fa; }
 QLabel#value { font-size: 28px; font-weight: 700; color: #78dec5; }
 QLabel#badge { color: #8ce5ce; background: #1b3a36; border-radius: 8px; padding: 8px 12px; }
-QPushButton { background: #253747; border: 1px solid #3d5366; border-radius: 7px; padding: 8px 16px; }
+QPushButton { background: #253747; border: 1px solid #3d5366; border-radius: 7px; padding: 9px 16px; }
 QPushButton:hover { background: #344e61; }
 QPushButton:disabled { color: #6c7e8f; background: #1b2936; border-color: #2b3c4d; }
 QPushButton#primary { background: #54c9ac; color: #10251f; border: none; font-weight: 700; }
@@ -31,15 +33,15 @@ QScrollBar::handle:vertical { background: #3b5668; min-height: 28px; border-radi
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 QToolTip { background: #26394b; color: #eef6ff; border: 1px solid #486276; }
-QLabel#hero { font-size: 34px; font-weight: 700; color: #f1f6fa; }
+QLabel#hero { font-size: 28px; font-weight: 600; color: #f1f6fa; }
 QLabel#metric { font-size: 25px; font-weight: 600; color: #dcebf5; }
-QLabel#section { font-size: 19px; font-weight: 700; }
+QLabel#section { font-size: 18px; font-weight: 600; }
 QLabel#rowTitle { font-size: 14px; font-weight: 600; }
 QFrame#checkGroup { background: #152330; border: 1px solid #2b4255; border-radius: 8px; }
 QFrame#recentPanel { background: #121f2b; border: 1px solid #263b4c; border-radius: 8px; }
 QFrame#divider { color: #2a4153; }
 QPushButton#configTile { background: #182938; border: 1px solid #334e64; border-radius: 8px; text-align: left; padding: 12px 16px; }
-QPushButton#textButton { background: transparent; border: none; padding: 2px 4px; color: #9fb7c8; }
+QPushButton#textButton { background: transparent; border: none; padding: 4px 8px; min-height: 24px; color: #9fb7c8; }
 QListWidget#recentEvents { background: transparent; border: none; }
 QListWidget#recentEvents::item { padding: 0; margin: 0; border-bottom: 1px solid #243849; }
 QPushButton:focus, QComboBox:focus, QLineEdit:focus, QSpinBox:focus { border: 1px solid #79e1c8; }

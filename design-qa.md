@@ -187,3 +187,16 @@ Required fidelity surfaces：
 Implementation checklist：完整 139 项测试通过，最后的过期源文件生成防护后专项 10 项通过；compileall、diff-check 与原生截图执行无未处理异常。验证重启恢复、重算旧动作、同名拒绝、外部修改/删除冲突、写锁、归档失败回滚、失效隐藏和重新编辑修复。验证范围为离线 Qt；真实显示器 DPI、UAC 和游戏实测仍不在本步范围。
 
 final result: passed
+
+
+## 2026-10-13 Typography, spacing and default viewport
+
+Product Design audit: see docs/M7_UI_AUDIT.md for the eight-step review and screenshot evidence. Before captures were taken in this run; comparisons 1–8 and focus crops 1–4 live in .runtime/m7/qa/typography/. Full-screen and focused comparisons were inspected.
+
+Findings fixed: oversized 34px editor title; inconsistent action gaps; undersized clear-text hit area; mixed font families/point units on the map. Fonts: actual Segoe UI Latin and Microsoft YaHei UI Chinese glyph runs verified. Typography: 28/24/18px headings, 14–15px body, 16px map captions. Spacing: 8px action gaps, 9px vertical button padding, existing 42/50px primary controls preserved. Colors: original tokens retained. Images: original map assets and coordinates retained. Copy: content and offline/disabled states retained; canvas hint given flexible width.
+
+User-selected default: both windows 1280 × 800 logical pixels. Latest editor evidence: .runtime/m7/qa/render/single.png and generated.png. Old 1586px multi-platform reference is not treated as a same-viewport comparison after this requirement; compact comparisons remain 1080 × 720. Main captures cover all seven pages at 1000/1280/1600 widths. Small viewports use existing scroll regions.
+
+Verification: 139 tests passed; after final padding/default-viewport/hint refinement, 9 app/handoff tests passed and native captures rerun. No actual high-DPI display, screen-reader or online-game validation claimed.
+
+final result: passed

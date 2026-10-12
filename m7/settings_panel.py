@@ -61,6 +61,7 @@ class SettingsPanel(QWidget):
         self.compare.setMaximumHeight(105)
         layout.addWidget(self.compare)
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         self.save_btn = QPushButton("保存演示配置")
         self.save_btn.setObjectName("primary")
         reload_btn = QPushButton("重新加载磁盘配置")

@@ -69,6 +69,7 @@ class DiagnosticsPanel(QWidget):
         self.m6_status = label("M6 状态未接入 · 重连状态未接入", "muted")
         layout.addWidget(self.m6_status)
         actions = QHBoxLayout()
+        actions.setSpacing(8)
         shot, record, stop = QPushButton("保存模拟截图"), QPushButton("开始只读录制"), QPushButton("停止录制")
         self.duration = QSpinBox()
         self.duration.setRange(1, 30)
@@ -82,6 +83,7 @@ class DiagnosticsPanel(QWidget):
         self.record_info = label("录制：尚未开始 · 最多30秒 / 5Hz · 保存可用的新帧", "muted")
         layout.addWidget(self.record_info)
         m6 = QHBoxLayout()
+        m6.setSpacing(8)
         self.m6_box = QComboBox()
         for text, value in [("测谎倒计时", "countdown"), ("测谎进行中", "active"),
                             ("人工处理结束", "idle"), ("掉线", "disconnected")]:
@@ -96,6 +98,7 @@ class DiagnosticsPanel(QWidget):
         m6.addStretch()
         layout.addLayout(m6)
         filters = QHBoxLayout()
+        filters.setSpacing(8)
         self.filter_box = QComboBox()
         for title, key in [("全部事件", ""), ("会话与操作", "session"), ("M6 模拟事件", "m6")]:
             self.filter_box.addItem(title, key)
