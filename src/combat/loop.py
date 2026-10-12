@@ -1,5 +1,6 @@
 """5Hz 决策与异步 M3 动作；会话独占桥接控制锁，停止后必须等动作退出。"""
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import datetime
 import json
@@ -122,11 +123,35 @@ class CombatLoop(threading.Thread):
         self.last_tick_ms = self.max_tick_ms = 0.
         self.last_tick_phases_ms = {}
         self.max_tick_phases_ms = {}
+        self._tick_profile = None
+        self.last_tick_profile = {}
+        self.max_tick_profile = {}
         self._motion_goal = self._motion_best = self._motion_pose_t = None
         self.last_motion_progress = None
 
     def _grounded(self):
-        return self.ground.update(self._get_pose(), time.perf_counter())
+        with self._measure_tick('ground_pose'):
+            pose = self._get_pose()
+        with self._measure_tick('ground_update'):
+            return self.ground.update(pose, time.perf_counter())
+
+    @contextmanager
+    def _measure_tick(self, name):
+        """只统计当前决策线程；施法工作线程不得混入同一份CPU/墙钟计时。"""
+        profile = self._tick_profile
+        if profile is None or profile['thread_id'] != threading.get_ident():
+            yield
+            return
+        key = profile['phase']+'.'+name
+        started, cpu_started = time.perf_counter(), time.thread_time()
+        try:
+            yield
+        finally:
+            wall, cpu = time.perf_counter()-started, time.thread_time()-cpu_started
+            values = profile['sections'].setdefault(key, [0., 0., 0])
+            values[0] += wall*1000
+            values[1] += cpu*1000
+            values[2] += 1
 
     def _motion_wait(self, duration):
         deadline = time.perf_counter()+duration
@@ -151,11 +176,21 @@ class CombatLoop(threading.Thread):
             self.sweep_hazards.record(event.get('platform_id', getattr(pose, 'platform_id', None)),
                 event.get('x', getattr(pose, 'x', None)), event['kind'], event['timestamp'])
         self.events.append(event)
-        self.core.emit({'type': 'combat', **event})
+        with self._measure_tick('event_emit'):
+            self.core.emit({'type': 'combat', **event})
         if self._log_path:
             try:
-                with self._log_path.open('a', encoding='utf-8') as stream:
-                    stream.write(json.dumps(event, ensure_ascii=False)+'\n')
+                with self._measure_tick('event_log_open'):
+                    stream = self._log_path.open('a', encoding='utf-8')
+                try:
+                    with self._measure_tick('event_json'):
+                        payload = json.dumps(event, ensure_ascii=False)+'\n'
+                    with self._measure_tick('event_log_write'):
+                        stream.write(payload)
+                finally:
+                    # 文本缓冲可能直到close才真正写盘，必须与write分开测量。
+                    with self._measure_tick('event_log_close'):
+                        stream.close()
             except OSError:
                 log.exception('战斗事件写入失败')
 
@@ -238,6 +273,8 @@ class CombatLoop(threading.Thread):
                     # B11按本次会话计量，旧会话的启动峰值不能污染新一轮实测。
                     self.last_tick_ms = self.max_tick_ms = 0.
                     self.max_tick_phases_ms = {}
+                    self.last_tick_profile = {}
+                    self.max_tick_profile = {}
                     self.memory = self.scheduler = self.costs = self.travel = None
                     self.costs = prepared_costs
                     self._sweep_learning = None
@@ -382,6 +419,9 @@ class CombatLoop(threading.Thread):
                     'last_tick_ms': round(self.last_tick_ms, 3), 'max_tick_ms': round(self.max_tick_ms, 3),
                     'last_tick_phases_ms': self.last_tick_phases_ms,
                     'max_tick_phases_ms': self.max_tick_phases_ms,
+                    'last_tick_profile': self.last_tick_profile,
+                    'max_tick_profile': self.max_tick_profile,
+                    'tick_profile_enabled': bool(self.cfg['combat'].get('profile_tick_details', False)),
                     'last_motion_progress': self.last_motion_progress,
                     'event_log': str(self._log_path) if self._log_path else None,
                     'events': list(self.events)[-20:], 'mode': self.mode, 'strategy': self.strategy,
@@ -1234,6 +1274,8 @@ class CombatLoop(threading.Thread):
     def tick(self, now=None):
         now = time.perf_counter() if now is None else now
         started = time.perf_counter()
+        profile_enabled = self.cfg['combat'].get('profile_tick_details', False)
+        cpu_started = time.thread_time() if profile_enabled else None
         phase_started, phases = started, {}
 
         def checkpoint(name):
@@ -1252,6 +1294,9 @@ class CombatLoop(threading.Thread):
             checkpoint('gate_and_worker')
             if not self.running:
                 return
+            profile = ({'thread_id': threading.get_ident(), 'phase': 'perception_and_health',
+                        'sections': {}} if profile_enabled else None)
+            self._tick_profile = profile
             try:
                 perception = self.core.perception_status()
                 if self.strategy == 'sweep' and self.sweep_hazards:
@@ -1307,24 +1352,34 @@ class CombatLoop(threading.Thread):
                         self._cancel_action('action_timeout')
                     self._recover_player(perception, now)
                     return
+                if profile is not None:
+                    profile['phase'] = 'ground_and_kills'
                 if self._get_pose:
                     perception = dict(perception, pose=dict(perception['pose'], grounded=self._grounded()))
-                for m in perception.get('mobs', []):
-                    if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
-                        self._kills.add(m['track_id'])
-                        self.fsm.stats.total_kills += 1
-                        if self.strategy == 'sweep' and attributed_death(now, self.caster.last_cast_time):
-                            self._sweep_attributed_kills += 1
-                        self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
+                # 此父区间包含事件输出子区间；诊断时不能把两层耗时直接相加。
+                with self._measure_tick('kill_observation'):
+                    for m in perception.get('mobs', []):
+                        if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
+                            self._kills.add(m['track_id'])
+                            self.fsm.stats.total_kills += 1
+                            if self.strategy == 'sweep' and attributed_death(now, self.caster.last_cast_time):
+                                self._sweep_attributed_kills += 1
+                            self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
                 checkpoint('ground_and_kills')
                 if self.strategy == 'sweep':
+                    if profile is not None:
+                        profile['phase'] = 'sweep_dispatch_and_events'
                     self._sweep_tick(perception, now)
                     checkpoint('sweep_dispatch_and_events')
                     return
                 if self.mode == 'dynamic':
+                    if profile is not None:
+                        profile['phase'] = 'dynamic_dispatch_and_events'
                     self._dynamic_tick(perception, now)
                     checkpoint('dynamic_dispatch_and_events')
                     return
+                if profile is not None:
+                    profile['phase'] = 'patrol_and_combat'
                 inside = (can_attack(perception) and self.fsm.allows_range_interrupt(perception)
                           and any(m.get('in_range') for m in live_mobs(perception)))
                 self._stop_in_range_walk(perception, now)
@@ -1409,14 +1464,22 @@ class CombatLoop(threading.Thread):
                 self.stop_session(f'combat_error: {exc}')
             finally:
                 checkpoint('tail')
+                self._tick_profile = None
+                self.last_tick_profile = ({
+                    'thread_cpu_ms': round((time.thread_time()-cpu_started)*1000, 3),
+                    'sections': {key: {'wall_ms': round(values[0], 3), 'cpu_ms': round(values[1], 3),
+                                       'calls': values[2]} for key, values in profile['sections'].items()}
+                } if profile is not None else {})
                 self.last_tick_ms = (time.perf_counter()-started)*1000
                 self.last_tick_phases_ms = phases
                 if self.last_tick_ms > self.max_tick_ms:
                     self.max_tick_ms, self.max_tick_phases_ms = self.last_tick_ms, phases
+                    self.max_tick_profile = self.last_tick_profile
                 if self.last_tick_ms > self.period*1000:
                     # 仅记录超时证据，不把偶发长迭代从性能统计中排除。
                     self._record({'timestamp': now, 'kind': 'tick_overrun',
-                                  'duration_ms': round(self.last_tick_ms, 3), 'phases_ms': phases})
+                                  'duration_ms': round(self.last_tick_ms, 3), 'phases_ms': phases,
+                                  'profile': self.last_tick_profile})
 
     def run(self):
         while not self._halt.is_set():

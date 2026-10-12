@@ -146,3 +146,18 @@ RED证据为perception-budget-red.xml（2失败）、perception-edge-red.xml（2
 1415个快照包含1403张不同感知帧，整体处理均值71.786ms、P95 115.930ms、峰值524.490ms；约15.466秒采样到这张峰值帧，player.found=true，但发布年龄0.606秒、stale=true，随后恢复，未perception_timeout。8个快照stale，14张玩家失检（12张搜索分帧、2张缺证据），没有触发遮挡恢复。这说明阶段间软预算并不保证整体感知每帧≤500ms；原0.5秒/5秒门限保持，不能把本轮描述为完全无慢帧。HP最低1331/1344，283张场景及HUD采集错误为空，小地图other_yellow观测均0；MP未匹配和完整独立画面干扰/死亡复核仍待完成。决策峰值主要在sweep_dispatch_and_events 76.800ms，本轮300秒内未超200ms，但不满足R7要求的600秒，也不能消除上一轮340.659ms问题。
 
 两段同源码300秒数据已齐，配对审计保存在`.runtime/combat/r2-same-version-pair-051d297.json`，phase0-supply.json追加same_behavior_version_pair_051d297与duration_pair_complete=true，旧第一段/超时样本仍保留。实际顺序为补环先、主环后，启动相隔738.774秒；补环段第一快照为P14 x546.4，主环段为P39 x-1664.7，初始积怪未统一。观察差异为补环多1.599只/分钟，但可见活怪只是局部视野，不能据此证明名额机制、拟合τ或把差异全部归因于补环。R2标定complete、tau_calibrated、backbone_calibrated及quota_mechanism_proven仍false；main_min_coverage仍为默认假设，R3未开始。后续需受控刷新观测与MP/完整画面复核，并继续定位决策慢峰值；本机仍保留main_only配置，本轮没有源码修改。
+
+
+## 2026-10-12：决策341ms峰值的细分诊断（基线73f8176）
+
+回查110255样本，3458.4118072这一tick记录estimated_kill(track12)，随后tick_overrun为340.659ms，ground_and_kills占339.904ms。该阶段同时包含M3定位读取、GroundMonitor（含锁）、死亡扫描、core.emit及JSONL打开/写入/关闭；原记录不能区分具体慢调用。对相同小事件在本机runtime重复同步写入2000次，平均0.204ms、P95 0.332ms、峰值0.643ms，未复现341ms。因此尚不能把历史峰值判为磁盘、界面或落地锁问题，本轮也不声称完成性能修复。
+
+新增combat.profile_tick_details，仓库默认false。本机诊断时启用，status新增tick_profile_enabled、last_tick_profile与max_tick_profile；后者保留最慢墙钟tick的同轮细分证据，不被随后快tick覆盖，新sweep会话清零。tick_overrun同样保存profile。细分记录定位读取、落地判定、击杀观察、界面事件发送、JSON序列化、文件打开/写入/关闭的墙钟耗时、当前线程CPU耗时和调用次数；键带所属阶段前缀。kill_observation包含其事件输出子区间，两层不能直接相加。CPU明显小于墙钟只能提示等待/调度等因素，仍不能直接证明某把锁或某个设备是根因。
+
+细分只接收当前决策线程的调用，异步施法线程读取落地状态不会混入；超时事件自身的输出不递归计入本轮profile。总体tick计时/200ms门限和原有超时记录口径保留，详细区间从感知阶段开始，先前gate/worker仍看原phases_ms。本轮没有改M3/M4源码、physics/motion/topology、识别门槛、0.5秒新鲜度或5秒停止门限，也没有改变攻击、恢复和死亡计数行为。
+
+新增10项测试先观察RED（decision-profile-red.xml、decision-profile-kills-red.xml），分别注入定位/落地/击杀观察/界面/文件打开写入关闭延迟，核对墙钟与CPU归属、事件落盘顺序、开关、峰值保留/重置和工作线程隔离。完整790 passed in94.42s（decision-profile-full.xml）；新增启用状态字段后最终专项10 passed/0.50s（decision-profile-final-focused.xml）。
+
+离线前半段回放使用原1412快照重复3次，每组4236 tick；73f8176/新代码关闭诊断/开启诊断均计180次死亡。均值0.0184/0.0251/0.0281ms，P95 0.0269/0.0329/0.0467ms，峰值0.5065/13.0290/0.7123ms，保留关闭诊断组的偶发峰值。这里使用内存驱动、恒定HP和空派发，实际runtime写盘但界面接收器为内存列表；只用于检查诊断开销，不模拟实机界面/锁竞争，不能代替R7或证明341ms消失。输出位于.runtime/combat/decision-peak-probe/。
+
+正式诊断配置config/experiments/r7_tick_profile.yaml已应用本机local.yaml：profile_tick_details=true，固定离线成本/路线、每圈补环，风险学习和重建关闭。路线已预生成，P39/P50/P25主环与既有点序一致，预测55.660/64.629秒。采集脚本新增R7_tick_profile阶段并要求600秒，manifest记录诊断开关，预检校验控制台status的tick_profile_enabled，防止磁盘已改而进程未重载。命令为`.venv/Scripts/python.exe .runtime/combat/sweep_live_trial.py --phase R7_tick_profile --duration 600`。当前只读状态确认仍是旧控制台（缺新字段），战斗/动作均停止、按键空；按任务书§1第6条，须由用户重启管理员控制台后采集真实细分证据，再针对确认的慢调用修复。R7与341ms根因仍未关闭，R3未开始。
