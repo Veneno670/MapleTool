@@ -147,3 +147,48 @@ def test_editor_unreachable_closure_and_canvas_hit(app, paths):
     w.save()
     assert not w.store.list(g.map_id)
     w.close()
+
+
+def test_single_auto_preview_replacement_rename_and_reload(app, paths):
+    from m7.render_editor import RenderEditor
+    from m7.render_routes import MapBundle
+
+    def ready(w):
+        deadline = time.monotonic()+2
+        while time.monotonic() < deadline and w.plan is None:
+            app.processEvents()
+            time.sleep(.01)
+        assert w.plan is not None
+
+    w = RenderEditor(paths)
+    g = graph()
+    w.bundle = w.canvas.bundle = MapBundle(Path("not-read"),g,100,"single-test")
+    w.show()
+    w.group.button(0).setChecked(True)
+    w.mode_changed()
+    w.pick(1)
+    ready(w)  # Single mode has no generation button; preview must become saveable itself.
+    assert w.plan.platforms == (1,)
+    assert w.plan.seconds == pytest.approx(1.2)
+    assert w.save_btn.isEnabled() and w.generate_btn.isHidden()
+    w.details_btn.setChecked(True)
+    assert w.single_actions.count() == 2
+    w.pick(2)
+    w.name.setText("单平台预设")
+    assert w.plan is None and not w.save_btn.isEnabled()
+    ready(w)
+    assert w.plan.platforms == (2,) and w.ids() == [2]
+    w.save()
+    assert w.store.load("test","单平台预设")["platforms"][0]["platform_id"] == 2
+    w.group.button(1).setChecked(True)
+    w.mode_changed()
+    assert w.plan is None and not w.generate_btn.isHidden()
+    assert not w.tabs.isHidden() and w.single_scroll.isHidden()
+    w.load_saved()
+    ready(w)
+    assert w.mode() == "single" and w.plan.platforms == (2,)
+    w.clear()
+    app.processEvents()
+    assert w.plan is None and not w.save_btn.isEnabled()
+    assert not w.details_btn.isEnabled()
+    w.close()

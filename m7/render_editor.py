@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, Signal, QRectF, QTimer
 from PySide6.QtGui import QColor, QPen, QPainter, QPainterPath, QFont
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QLineEdit, QListWidget, QListWidgetItem, QGraphicsView, QGraphicsScene,
-    QAbstractItemView, QFileDialog, QButtonGroup, QTabWidget)
+    QAbstractItemView, QFileDialog, QButtonGroup, QTabWidget, QFrame, QScrollArea)
 
 from m7.map_media import load_scene
 from m7.patrol_store import PatrolStore
@@ -35,6 +35,7 @@ class RenderCanvas(QGraphicsView):
         self.plan = None
         self.active = None
         self.hover = None
+        self.single_mode = False
         self.world_rect = QRectF()
 
     def pen(self, color, width=2, dash=False):
@@ -86,7 +87,7 @@ class RenderCanvas(QGraphicsView):
                 self.line(points, "#b4ffee" if chosen else "#ffe59a", 2)
                 for x, y in (points[0], points[-1]):
                     self.line([(x, y-18), (x, y+18)], "#c2fff1", 3)
-                order = f"{self.selected.index(p.id)+1} · " if chosen else ""
+                order = f"{self.selected.index(p.id)+1} · " if chosen and not self.single_mode else ""
                 cx = (p.x_min+p.x_max)/2
                 self.caption(f"{order}P{p.id} · {p.x_max-p.x_min:g} px", cx, p.surface_y_at(cx)-85, "#aaffea")
                 if hover or (self.selected and p.id == self.selected[0]):
@@ -207,9 +208,9 @@ class RenderEditor(QMainWindow):
             b.setCheckable(True)
             self.group.addButton(b, i)
         self.group.button(1).setChecked(True)
-        helper = label("点击选择整个平台 · 悬停预览范围", "muted")
-        helper.setWordWrap(False)
-        modes.addWidget(helper)
+        self.helper = label("点击选择整个平台 · 悬停预览范围", "muted")
+        self.helper.setWordWrap(False)
+        modes.addWidget(self.helper)
         modes.addStretch()
         left.addLayout(modes)
         self.canvas = RenderCanvas()
@@ -228,12 +229,56 @@ class RenderEditor(QMainWindow):
         inspector.setMaximumWidth(380)
         right = QVBoxLayout(inspector)
         right.setContentsMargins(12, 0, 0, 0)
-        right.addWidget(label("巡逻路线", "title"))
-        right.addWidget(label("路线名称", "muted"))
+        self.inspector_title = label("巡逻路线", "title")
+        self.name_label = label("路线名称", "muted")
+        right.addWidget(self.inspector_title)
+        right.addWidget(self.name_label)
         self.name = QLineEdit("工地平台巡逻")
         self.name.setMaxLength(64)
         self.name.textChanged.connect(self.invalidate)
         right.addWidget(self.name)
+        self.single_panel = QWidget()
+        single = QVBoxLayout(self.single_panel)
+        single.setContentsMargins(0, 8, 0, 0)
+        single.setSpacing(12)
+        platform_card = QFrame()
+        platform_card.setObjectName("card")
+        platform_info = QVBoxLayout(platform_card)
+        platform_info.setContentsMargins(16, 16, 16, 16)
+        platform_info.setSpacing(8)
+        platform_info.addWidget(label("所选平台", "muted"))
+        self.single_platform = label("尚未选择", "value")
+        self.single_bounds = label("在地图上点击一个平台")
+        self.single_sweep = label("整个平台内往返巡逻", "muted")
+        self.single_sweep.setMinimumHeight(self.single_sweep.fontMetrics().lineSpacing()*2)
+        platform_info.addWidget(self.single_platform)
+        platform_info.addWidget(self.single_bounds)
+        platform_info.addWidget(self.single_sweep)
+        platform_buttons = QHBoxLayout()
+        self.locate_single_btn = self.button(platform_buttons, "定位平台", self.locate_single)
+        self.clear_single_btn = self.button(platform_buttons, "清除选择", self.clear)
+        platform_info.addLayout(platform_buttons)
+        single.addWidget(platform_card)
+        self.single_note = label("选择平台后自动预览", "section")
+        self.single_note.setToolTip("按默认物理参数估算，不含战斗停留时间")
+        single.addWidget(self.single_note)
+        single.addWidget(label("掉落回归 · 待实测", "muted"))
+        self.details_btn = QPushButton("查看巡逻详情")
+        self.details_btn.setCheckable(True)
+        self.details_btn.toggled.connect(self.toggle_single_details)
+        single.addWidget(self.details_btn)
+        self.single_actions = QListWidget()
+        self.single_actions.setWordWrap(True)
+        self.single_actions.setMaximumHeight(200)
+        self.single_actions.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.single_actions.currentRowChanged.connect(self.preview_action)
+        single.addWidget(self.single_actions)
+        single.addStretch(1)
+        self.single_scroll = QScrollArea()
+        self.single_scroll.setWidgetResizable(True)
+        self.single_scroll.setWidget(self.single_panel)
+        self.single_scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget {background:#0c1b26; border:none;}")
+        right.addWidget(self.single_scroll, 1)
         self.tabs = QTabWidget()
         selection_page = QWidget()
         sl = QVBoxLayout(selection_page)
@@ -259,7 +304,8 @@ class RenderEditor(QMainWindow):
         self.result = label("可达性：待生成\n末段闭环：待生成\n掉落回归：待实测\n预计每圈：暂无")
         self.result.setStyleSheet("background:#132735; border:1px solid #294454; border-radius:8px; padding:14px; line-height:1.6;")
         right.addWidget(self.result)
-        right.addWidget(label("默认物理参数 · 端点留距 20 px\n覆盖留距内的平台范围；不含战斗停留时间", "muted"))
+        self.parameters = label("默认物理参数 · 端点留距 20 px\n覆盖留距内的平台范围；不含战斗停留时间", "muted")
+        right.addWidget(self.parameters)
         saved = QHBoxLayout()
         self.button(saved, "读取草稿", self.load_saved)
         right.addLayout(saved)
@@ -281,6 +327,10 @@ class RenderEditor(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(50)
+        self.single_timer = QTimer(self)
+        self.single_timer.setSingleShot(True)
+        self.single_timer.timeout.connect(self.generate_route)
+        self.apply_mode_ui()
         if map_path:
             self.set_map(map_path)
 
@@ -360,7 +410,39 @@ class RenderEditor(QMainWindow):
         if self.mode() == "single":
             while self.selection.count() > 1:
                 self.selection.takeItem(self.selection.count()-1)
+        self.apply_mode_ui()
         self.invalidate()
+
+    def apply_mode_ui(self):
+        single = self.mode() == "single"
+        self.single_scroll.setVisible(single)
+        self.single_panel.setVisible(single)
+        for widget in (self.tabs, self.order_label, self.result, self.parameters, self.generate_btn):
+            widget.setVisible(not single)
+        self.inspector_title.setText("巡逻平台" if single else "巡逻路线")
+        self.name_label.setText("预设名称" if single else "路线名称")
+        self.save_btn.setText("保存平台" if single else "保存路线")
+        self.helper.setText("点击切换平台 · 仅在平台内巡逻" if single else "点击选择整个平台 · 悬停预览范围")
+        self.selection.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop if single else QAbstractItemView.DragDropMode.InternalMove)
+        self.canvas.single_mode = single
+
+    def locate_single(self):
+        if self.ids():
+            self.canvas.locate(self.ids()[0])
+
+    def toggle_single_details(self, expanded):
+        self.single_actions.setVisible(expanded)
+        self.details_btn.setText("收起巡逻详情" if expanded else "查看巡逻详情")
+        if expanded:
+            QTimer.singleShot(0, self.scroll_single_details)
+
+    def scroll_single_details(self):
+        if self.details_btn.isChecked():
+            self.single_scroll.ensureWidgetVisible(self.single_actions, 0, 12)
+
+    def schedule_single_preview(self):
+        if self.mode() == "single" and self.bundle and len(self.ids()) == 1:
+            self.single_timer.start(120)
 
     def clear(self):
         self.selection.clear()
@@ -379,6 +461,10 @@ class RenderEditor(QMainWindow):
         self.canvas.selected = self.ids()
         self.canvas.redraw()
         self.actions.clear()
+        self.single_actions.clear()
+        self.details_btn.setChecked(False)
+        self.single_actions.hide()
+        self.details_btn.setEnabled(False)
         self.save_btn.setEnabled(False)
         ids = self.ids()
         if self.bundle:
@@ -387,16 +473,34 @@ class RenderEditor(QMainWindow):
                 self.selection.item(index).setText(f"{index+1} · P{pid}\nX: {p.x_min:g} → {p.x_max:g}\n水平跨度: {p.x_max-p.x_min:g} px")
         self.order_label.setText(" → ".join(f"P{i}" for i in [*ids, *ids[:1]]) if ids else "尚未选择平台")
         self.result.setText("可达性：待生成\n末段闭环：待生成\n掉落回归：待实测\n预计每圈：暂无")
-        self.status.setText(f"已选择 {len(ids)} 个平台 · 未保存")
+        if self.mode() == "single":
+            self.locate_single_btn.setEnabled(bool(ids))
+            self.clear_single_btn.setEnabled(bool(ids))
+            self.single_platform.setText(f"P{ids[0]}" if ids else "尚未选择")
+            if ids and self.bundle:
+                p = self.bundle.graph.platforms[ids[0]]
+                inset = min(20, (p.x_max-p.x_min)/4)
+                self.single_bounds.setText(f"X: {p.x_min:g} → {p.x_max:g}\n水平跨度: {p.x_max-p.x_min:g} px")
+                self.single_sweep.setText(f"往返范围: {p.x_min+inset:g} → {p.x_max-inset:g}\n左右端各留 {inset:g} px")
+            else:
+                self.single_bounds.setText("在地图上点击一个平台")
+                self.single_sweep.setText("平台内往返巡逻")
+            self.single_note.setText("正在预览平台内巡逻…" if ids else "选择平台后自动预览")
+            self.status.setText(f"P{ids[0]} · 未保存" if ids else "请选择一个巡逻平台")
+        else:
+            self.status.setText(f"已选择 {len(ids)} 个平台 · 未保存")
+        self.single_timer.stop()
+        self.schedule_single_preview()
 
     def generate_route(self):
         if not self.bundle or self.future:
             return
+        self.single_timer.stop()
         ids, mode = self.ids(), self.mode()
         self.job_revision = self.revision
         self.future = self.pool.submit(generate, self.bundle.graph, ids, self.bundle.walk_speed, mode)
         self.generate_btn.setEnabled(False)
-        self.status.setText("正在生成路线…")
+        self.status.setText("正在预览平台内巡逻…" if mode == "single" else "正在生成路线…")
 
     def poll(self):
         if not self.future or not self.future.done():
@@ -404,23 +508,37 @@ class RenderEditor(QMainWindow):
         future, self.future = self.future, None
         self.generate_btn.setEnabled(True)
         if self.job_revision != self.revision:
+            self.schedule_single_preview()
             return
         try:
             self.accept_plan(future.result())
         except (ValueError, KeyError, TypeError) as exc:
             self.status.setText(str(exc))
+            if self.mode() == "single":
+                self.single_note.setText(f"预览失败：{exc}")
 
     def accept_plan(self, plan):
+        self.single_timer.stop()
         self.plan = plan
         self.canvas.plan = plan
         self.canvas.redraw()
         self.actions.clear()
         for i, action in enumerate(plan.actions):
             self.actions.addItem(f"{i+1:02d}  {ACTION_NAMES[action.kind]}  · {action.seconds:.2f}s\nP{action.source} → P{action.target}  x {action.points[0][0]:.1f} → {action.points[-1][0]:.1f}" + (" · 闭环末段" if action.closure else ""))
+        self.single_actions.clear()
+        if self.mode() == "single":
+            for action in plan.actions:
+                direction = "从左到右" if action.points[-1][0] > action.points[0][0] else "从右到左"
+                self.single_actions.addItem(f"{direction} · {action.seconds:.1f} 秒\nX: {action.points[0][0]:g} → {action.points[-1][0]:g}")
         valid = plan.closed and not plan.error
         self.save_btn.setEnabled(valid)
         self.result.setText(f"可达性：{'拓扑通过' if valid else '未通过'}\n末段闭环：{'通过' if plan.closed else '未通过'}\n掉落回归：待实测\n预计每圈：{plan.seconds:.1f} 秒" + ("（部分路线）" if not valid else ""))
-        self.status.setText(plan.error or f"已生成 {len(plan.actions)} 段动作 · 未保存")
+        if self.mode() == "single":
+            self.single_note.setText(f"预计往返 {plan.seconds:.1f} 秒" if valid else f"预览未通过：{plan.error}")
+            self.details_btn.setEnabled(valid)
+            self.status.setText(plan.error or f"P{plan.platforms[0]} · 预览就绪 · 未保存")
+        else:
+            self.status.setText(plan.error or f"已生成 {len(plan.actions)} 段动作 · 未保存")
 
     def preview_action(self, index):
         self.canvas.active = index if index >= 0 else None
@@ -460,6 +578,7 @@ class RenderEditor(QMainWindow):
             if len(route["platforms"]) > 32 or any(p["platform_id"] not in self.bundle.graph.platforms for p in route["platforms"]):
                 raise ValueError("草稿平台不存在或数量超出限制")
             self.group.button(0 if route["patrol_mode"] == "single" else 1).setChecked(True)
+            self.apply_mode_ui()
             self.clear()
             for point in route["platforms"]:
                 self.pick(point["platform_id"])
@@ -473,5 +592,6 @@ class RenderEditor(QMainWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
+        self.single_timer.stop()
         self.pool.shutdown(wait=False, cancel_futures=True)
         super().closeEvent(event)

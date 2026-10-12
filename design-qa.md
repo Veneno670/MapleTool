@@ -2,6 +2,8 @@
 
 final result: passed
 
+
+
 ## 对照依据与范围
 
 用户选择最近一组展示结果中的第1张。源图：`docs/m7-design/source-option-1.png`（1586×992）。实现：原生PySide6客户区截图 `.runtime/m7/qa/overview-1280.png`（1280×800）。
@@ -97,5 +99,31 @@ Focused comparison evidence: `.runtime/m7/qa/render/inspector-comparison-final.p
 - [x] 真实 UAC、游戏实测与新编辑器在 125%/150% 的系统缩放仍未验证；既有主控制台高 DPI 验收不能替代这项。
 
 P3 follow-up polish：可追加真实地图视口缩略导航、键盘选平台及动作预览动画；静态跨平台连线仍只是端点示意。
+
+final result: passed
+
+## 单平台精简增量 QA（2026-10-12）
+
+本轮是对现有代码目标的局部修改，依据用户“多平台非常完美，单平台很多用不到”的反馈。保留已确认的多平台视觉与交互，单平台移除排序、访问顺序和跨平台校验，自动预览取代额外生成操作；平台内闭合验证和存储契约不变。
+
+Source visual truth: `C:/Users/49703/.codex/worktrees/m7-console/MapleTool/.runtime/m7/qa/render/single-before.png`（修改前现有 UI 基线，结合本次明确修改范围）。Implementation screenshot: 同目录 `single.png`。viewport、源图和实现均为 Qt 客户区 1586×992，DPR=1；不是网页，无 CSS 尺寸。状态均为单平台 P50 已生成、未保存，源图/实现都显示 4570px、67.1 秒。未经密度缩放。
+
+完整并排比较：`single-comparison-final.png`（3172×992）；局部并排比较：`single-sidebar-comparison-final.png`（812×910）。均已在同一图片输入中打开检查。另检查 `single-compact.png`、`single-details.png`、`single-details-compact.png`、`single-empty.png`。多平台 `multi-before.png` 与新 `selection.png` 经 RGB 逐像素比较差异边界为 None，证明原布局保持。
+
+Findings / comparison history：
+
+1. 初版精简完整比较 `single-comparison.png` / `single-sidebar-comparison.png` 已显示新摘要替代列表；紧凑态复查发现 P2 卡片留距文本被压掉。随后设两行最小高度并加可滚动的单平台详情区，保证文本完整。
+2. 紧凑态再次复查发现 P2 默认面板稍高、“查看详情”按钮底部被裁切。卡片间距降为 8px、面板间距 12px，预计时间的参数说明移入工具提示；默认不展开详情，1080×720 时卡片、留距、详情按钮均完整显示。展开后自动滚动到两段动作，保存/启动保持常驻。
+3. 最终完整及局部并排比较、紧凑态、空选择和展开详情重新打开检查：无剩余 P0/P1/P2。初版紧凑截图已被最终截图覆盖，早期问题依据当时工具图像检查记录；最终复核证据为上述独立 final 比较图与状态截图。
+
+Required fidelity surfaces：
+
+- 字体：沿用微软雅黑 UI 与既有 16px 正文、28px 平台编号、19px 预计时间；摘要层级突出平台，正文范围不截断。
+- 布局：标题/名称后只放摘要卡、时间、待实测提示与折叠详情；底部保存改为“保存平台”。长详情仅在展开时滚动；1586×992 与 1080×720 的默认态无需滚动。
+- 色彩：沿用深蓝背景、薄荷平台编号/保存按钮、灰色未接入入口；没有新增视觉主题。
+- 图像：沿用真实高清地图、完整 P50 地板链和端点；仅单平台取消访问序号，未替换素材或裁剪地图。多平台像素输出保持。
+- 文案：单平台改为“巡逻平台”“预设名称”“往返范围”“预计往返”；不出现 P50→P50、排序提示或末段闭环标签。预计值工具提示说明默认物理估算且不含战斗停留；掉落回归继续待实测。
+
+Implementation checklist：自动预览、替换平台、改名、保存、从多平台状态读取单平台草稿、清除选择均通过行为测试；后台结果失效规则仍有效。全套 124 项通过，后续最终专项 14 项通过，原生截图运行无未处理异常。真实游戏、UAC 弹窗和新面板高 DPI 尚未实测，未新增接线。
 
 final result: passed
