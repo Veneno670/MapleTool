@@ -63,9 +63,8 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   stuck_timeout_s: 30.0       # 连续无状态变化且无施法/移动进展则停止（秒）
   motion_progress_px: 20     # 新鲜M3定位朝动作目标累计至少20px净接近才算移动进展，忽略抖动
   hp_stop_ratio: 0.30         # HP 低于 30% 停止并报警；不自动吃药
-  hp_unknown_timeout_s: 5.0   # HP 持续无法读取则停止（秒）
   hp_crop: [487, 734, 62, 7]  # 1366×768 HUD HP 数字；复用已保存数字字形
-  hp_glyphs: config/a7_mp_glyphs.json # HP/MP 共用 HUD 字体；读取失败显示 unknown
+  hp_glyphs: config/a7_mp_glyphs.json # HP/MP 共用 HUD 字体；HP失读只显示unknown，MP供施法核对
 
 patrol:                       # M5 静态怪物出生点密度路线
   mode: dynamic              # 动态工作点调度；full_spawn/platform保留旧模式对照

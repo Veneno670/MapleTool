@@ -16,6 +16,17 @@ class HealthReader:
             return None
         r = self.reference
         mask = image.min(axis=2) > r['threshold']
+        values = self._fixed_values(mask)
+        if values is None:
+            values = self._compact_values(mask)
+        if values is None:
+            return None
+        current, maximum = values
+        return (current, maximum) if maximum > 0 and 0 <= current <= maximum else None
+
+    def _fixed_values(self, mask):
+        """保留原四位固定槽位和前导空格格式。"""
+        r = self.reference
         values = []
         for start in (r['current_start'], r['maximum_start']):
             chars = []
@@ -31,8 +42,40 @@ class HealthReader:
             if not chars:
                 return None
             values.append(int(''.join(chars)))
-        current, maximum = values
-        return (current, maximum) if maximum > 0 and 0 <= current <= maximum else None
+        return values
+
+    def _compact_values(self, mask):
+        """真实HUD短数字左对齐，斜杠和最大值随当前位数前移；逐像素核对。"""
+        r = self.reference
+        step, width, start = r['digit_step'], r['digit_width'], r['current_start']
+        gap = r['maximum_start']-start-4*step
+        # 无损HUD中的斜杠为7像素反对角线，右侧留1列；不模糊匹配或推测缺字。
+        slash = np.pad(np.fliplr(np.eye(7, dtype=bool)), ((0, 0), (0, 1)))
+        if gap != slash.shape[1]:
+            return None
+        for count in range(1, 4):
+            end = start+count*step
+            if not np.array_equal(mask[:, end:end+gap], slash):
+                continue
+            values = []
+            for offset, digits in ((start, count), (end+gap, 4)):
+                chars = []
+                ended = False
+                for i in range(digits):
+                    glyph = mask[:, offset+i*step:offset+i*step+width]
+                    if not glyph.any():
+                        ended = True
+                        continue
+                    matches = [c for c, template in self.glyphs.items()
+                               if np.array_equal(glyph, template)]
+                    if ended or len(matches) != 1:
+                        return None
+                    chars.append(matches[0])
+                if not chars or (offset == start and len(chars) != count):
+                    return None
+                values.append(int(''.join(chars)))
+            return values
+        return None
 
     def read(self, image):
         if image is None:

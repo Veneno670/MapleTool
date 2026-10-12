@@ -1333,8 +1333,7 @@ class CombatLoop(threading.Thread):
                     self.hp_warning = current/maximum < self.cfg['combat']['hp_stop_ratio']
                     if self.hp_warning:
                         self.stop_session('hp_below_threshold', emergency=True); return
-                elif now-self._hp_valid >= self.cfg['combat']['hp_unknown_timeout_s']:
-                    self.stop_session('hp_unavailable'); return
+                # 用户由宠物自动补给；HP失读仅报告unknown，不中断巡逻或攻击。
                 checkpoint('perception_and_health')
                 if not valid:
                     if self.mode == 'dynamic' and self.memory:

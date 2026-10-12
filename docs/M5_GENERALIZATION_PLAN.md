@@ -25,6 +25,7 @@
 5. 新策略和新行为必须能由配置关闭，并且 `strategy=sweep` 保留现有行为作为对照。默认的 `dynamic`/`three_anchor` 行为不变。
 6. 实机必须由用户重启管理员控制台加载新代码。启动前做只读预检（`bridge.py status/perception/combat-status`）。采集用 `.runtime/combat/sweep_live_trial.py`（每个新阶段在 `--phase` 选项中加入名称）。
 7. 实测结论：击杀以"估算死亡且距本角色上次施法 ≤2.5 秒"计；离线和合成结果不能当实机证据；不缩短门限，不改统计口径。
+8. 用户于2026-10-12明确：宠物自动补给，工具不实现自动恢复HP/MP；取消`hp_unavailable`自动停止，HP失读只记录unknown，MP记录仅用于核对技能是否释放。此指示覆盖历史HP失读五秒停机规则；感知新鲜度及感知失效停止规则沿用原值。
 
 ---
 
