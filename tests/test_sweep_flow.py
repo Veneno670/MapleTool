@@ -63,6 +63,31 @@ def test_flow_walk_short_distance_still_moves_once():
     assert len(presses(events, 'right')) == 1 and world.x > start+5
 
 
+def test_flow_walk_short_move_with_start_delay_actually_moves():
+    # 实机起步约100ms才动（F23），且滑行远大于剩余距离：旧逻辑100ms即松键，一步不走反复派发。
+    from src.combat.sweep_motion import CoastModel, flow_walk
+    graph, world, motion, cancel, events = sim(500., 500.)
+    original, pressed = world.step, {}
+    def delayed(dt):
+        held = {'left', 'right'} & world.keys
+        for k in held:
+            pressed.setdefault(k, world.t)
+        for k in list(pressed):
+            if k not in held:
+                pressed.pop(k)
+        if held and world.t-min(pressed.values()) < .1:
+            saved, world.keys = world.keys, world.keys-held
+            original(dt)
+            world.keys = saved
+        else:
+            original(dt)
+    world.step = delayed
+    start = world.x
+    assert flow_walk(motion, start-15., coast=CoastModel(30.))
+    world.sleep(.5)
+    assert world.x < start-4 and len(presses(events, 'left')) == 1
+
+
 def test_flow_walk_respects_platform_bounds():
     from src.combat.sweep_motion import CoastModel, flow_walk
     graph, world, motion, cancel, events = sim(500., 500.)
@@ -505,6 +530,29 @@ def test_stop_grace_counts_from_losing_ground_not_action_start(tmp_path):
         for k in range(1, 8):
             frame(core, t+.8+.2*k, [mob(1, x=120)], grounded=False); combat.tick(t+.8+.2*k)
         assert combat._cancel_reason == 'sweep_stop_cast'
+    finally:
+        combat.stop_session()
+
+
+def test_descent_chain_never_stops_for_cast_but_still_casts_when_grounded(tmp_path):
+    # 实测：链经过三级台阶时落地确认反复重置，最后一级被停步施法取消。
+    import time
+    from tests.test_combat import mob
+    from tests.test_combat_sweep import scene, frame
+    combat, core = scene(tmp_path)
+    try:
+        combat.cfg['sweep'].update(flow_route=True, stop_grace_s=1.)
+        now = time.perf_counter()
+        frame(core, now); combat.tick(now)
+        combat._action_kind, combat._action_edge_id, combat._action_timeout = 'navigate', 7, 1e9
+        combat._action_ground, combat._action_chain = {1}, True
+        combat._sweep_start_pose = {'platform': 1, 'x': 100.}
+        core.driver.active.add('right')
+        for k in range(1, 15):
+            frame(core, now+.2*k, [mob(1, x=120)], grounded=False); combat.tick(now+.2*k)
+        assert not combat._action_cancel.is_set()
+        frame(core, now+3.2, [mob(1, x=120)], grounded=True); combat.tick(now+3.2)
+        assert combat.status()['sweep']['walking_casts'] >= 1
     finally:
         combat.stop_session()
 

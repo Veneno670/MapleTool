@@ -84,6 +84,7 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
     # 静止起步约100ms才动（F23）：至少按住该时长，避免短距离一下都不走。
     min_hold = max(p.pulse_on_ms/1000, .1)
     start = motion.clock()
+    x0 = pose.x
     released = airborne = None
     try:
         motion._release(other)
@@ -105,9 +106,11 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
             # 定位帧滞后：只补偿本段持续按键期间的帧龄。
             age = max(0., min(motion.clock()-pose.t, motion.clock()-start))
             current = pose.x+sign*motion.walk_speed*age
-            if (motion.clock()-start >= min_hold
+            # 短距离须先看到定位确实起步再松键：按键短于起步延迟时一步都不走（实测P18上反复4次原地）。
+            moved = sign*(pose.x-x0) >= min(STALL_PX, abs(target-x0)/2)
+            if (motion.clock()-start >= min_hold and moved
                     and sign*(target-current) <= coast.value):
-                released = current
+                released, held = current, motion.clock()-start
                 break
             motion._tick()
         else:
@@ -116,7 +119,9 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
         motion._release(key)
     if settle:
         stopped = motion._wait_still()
-        coast.update(sign*(stopped-released))
+        # 只用满速后松键的样本校准；短促起步的滑行明显更短。
+        if held >= .4:
+            coast.update(sign*(stopped-released))
     return True
 
 

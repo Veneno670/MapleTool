@@ -110,6 +110,7 @@ class CombatLoop(threading.Thread):
         self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
         self._sweep_still = self._sweep_jump_at = None
         self._sweep_ungrounded_since = None
+        self._action_chain = False
         from src.combat.sweep_motion import CoastModel
         # 滑行模型跨会话保留：同一角色移速下的实测值，不随路线重置。
         self._sweep_coast = CoastModel(float(self.cfg['sweep'].get('flow_coast_px', 30.)))
@@ -453,6 +454,8 @@ class CombatLoop(threading.Thread):
         graph = getattr(getattr(self.core, 'motion', None), 'graph', None)
         by_id = {e.id: e for e in graph.edges} if graph is not None and action.edge_ids else {}
         self._action_ground = {by_id[i].source for i in action.edge_ids if i in by_id}
+        # 下降链逐级落地时落地确认反复重置；链进行中不为施法停步，站稳时照常边走边打。
+        self._action_chain = bool(action.edge_ids)
         if action.edge_ids and action.then_x is not None:
             self._action_ground.add(action.platform_id)
         self._action_platform = action.platform_id
@@ -1316,7 +1319,7 @@ class CombatLoop(threading.Thread):
                 mode = 'walking' if walking else ('stop' if self._sweep_hold_until is not None else 'stationary')
                 if self._sweep_cast(perception, now, mode):
                     self._sweep_hold_until = None
-            elif (walking and not self._action_cancel.is_set()
+            elif (walking and not self._action_cancel.is_set() and not self._action_chain
                   and (self._sweep_no_stop_until is None or now >= self._sweep_no_stop_until)
                   and now-self._sweep_ungrounded_since >= (cfg.get('stop_grace_s', 0.) if self.sweep.flow else 0.)):
                 # 刚落地（含下台阶链的中间台）落地确认约300ms，平地上很快就能边走边打；
