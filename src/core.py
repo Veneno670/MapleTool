@@ -26,6 +26,7 @@ from src.world.localizer import Localizer
 from src.perception.observation import ObservationStore
 from src.perception.engine import PerceptionEngine, PerceptionLoop
 from src.combat.loop import CombatLoop
+from src.anticheat.detector import AntiCheatLoop, DetectionEvent, LieDetectorMonitor
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +88,15 @@ class ConsoleCore:
                                         cfg.get("perception", {}).get("tracking_fps", 24))
         self.combat = CombatLoop(self, map_doc)
 
+        ac = cfg.get("anticheat", {})
+        self._resume_lock = threading.RLock()
+        self._resume_at = self._resume_deadline = self._resume_strategy = None
+        self._resume_pending = False      # 被测谎打断、等待恢复的会话
+        self.lie_detector = LieDetectorMonitor(
+            self._on_lie_detector_event, float(ac.get("idle_fps", 5)),
+            float(ac.get("active_fps", 30)), bool(ac.get("dialog_sentinel", True)))
+        self.anticheat = AntiCheatLoop(self.capture, self.lie_detector, on_tick=self._anticheat_tick)
+
     # ---- 状态 ----
     def _game_foreground(self) -> bool:
         hwnd = self.windows.find()
@@ -109,7 +119,55 @@ class ConsoleCore:
             self.emergency_stop("关闭允许控制")
         self.emit({"type": "allow", "value": value})
 
+    def _on_lie_detector_event(self, event: DetectionEvent) -> None:
+        """M6：测谎预告或小游戏出现即停止战斗并释放按键；回到待机后按原策略自动恢复。"""
+        ac = self.cfg.get("anticheat", {})
+        self.emit({"type": "lie_detector", "from": event.old_state.value,
+                   "state": event.state.value, "message": event.message})
+        with self._resume_lock:
+            if event.should_pause_combat():
+                self._resume_at = None
+                if ac.get("stop_combat", True) and self.combat.running:
+                    # 记住被测谎打断的会话；用户手动停止/启动会清除
+                    self._resume_pending, self._resume_strategy = True, self.combat.strategy
+                    self.combat.stop_session(f"lie_detector_{event.state.value.lower()}")
+            elif (event.state.value == "IDLE" and self._resume_pending
+                  and ac.get("auto_resume", True)):
+                now = time.perf_counter()
+                self._resume_at = now + float(ac.get("resume_delay_s", 2.0))
+                self._resume_deadline = self._resume_at + float(ac.get("resume_timeout_s", 30.0))
+
+    def _anticheat_tick(self) -> None:
+        """AntiCheatLoop 每轮调用：到时尝试恢复；未就绪（失焦/动作未退出）则每秒重试直到超时。"""
+        with self._resume_lock:
+            if self._resume_at is None or self.lie_detector.is_active():
+                return
+            now = time.perf_counter()
+            if now < self._resume_at:
+                return
+            strategy = self._resume_strategy
+            try:
+                self.combat.start_session(approved=True, strategy=strategy)
+            except Exception as exc:
+                if now >= self._resume_deadline:
+                    self._cancel_lie_detector_resume()
+                    log.warning("[M6] 测谎结束后自动恢复失败，放弃：%s", exc)
+                    self.emit({"type": "lie_detector_resume", "ok": False, "error": str(exc)})
+                else:
+                    self._resume_at = now + 1.0
+                return
+            self._cancel_lie_detector_resume()
+        log.warning("[M6] 测谎结束，已按 strategy=%s 恢复巡逻战斗", strategy)
+        self.emit({"type": "lie_detector_resume", "ok": True, "strategy": strategy})
+
+    def _cancel_lie_detector_resume(self) -> None:
+        with self._resume_lock:
+            self._resume_at = self._resume_strategy = None
+            self._resume_pending = False
+
     def emergency_stop(self, reason: str = "急停") -> None:
+        if hasattr(self, '_resume_lock'):
+            self._cancel_lie_detector_resume()
         if hasattr(self, 'combat'):
             self.combat.stop_session(reason, emergency=True)
         self.executor.cancel.set()
@@ -136,6 +194,7 @@ class ConsoleCore:
             "vision_fps": round(self.vision.fps, 1),
             "pose": self.pose(),
             "perception": {"fps": round(self.perception.fps, 1), "error": self.perception.last_error},
+            "anticheat": dict(self.lie_detector.status(), error=self.anticheat.last_error),
         }
 
     def perception_status(self) -> dict:
@@ -147,9 +206,11 @@ class ConsoleCore:
         return result
 
     def start_combat(self, approved=False, strategy=None) -> dict:
+        self._cancel_lie_detector_resume()
         return self.combat.start_session(approved, strategy=strategy)
 
     def stop_combat(self) -> dict:
+        self._cancel_lie_detector_resume()
         return self.combat.stop_session()
 
     def combat_status(self) -> dict:
@@ -226,6 +287,7 @@ class ConsoleCore:
         self.vision.start()
         self.perception.start()
         self.combat.start()
+        self.anticheat.start()
         self.windows.find()
         log.info("core started, admin=%s", win32.is_admin())
 
@@ -236,6 +298,7 @@ class ConsoleCore:
         self.guard.stop()
         self.vision.stop()
         self.perception.stop()
+        self.anticheat.stop()
         self.capture.stop()
         time.sleep(0.05)
 
