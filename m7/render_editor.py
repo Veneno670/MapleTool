@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, Q
     QAbstractItemView, QFileDialog, QButtonGroup, QTabWidget, QFrame, QScrollArea)
 
 from m7.map_media import load_scene
-from m7.patrol_store import PatrolStore
+from m7.patrol_store import PatrolStore, check
 from m7.render_routes import load_bundle, generate, ACTION_NAMES
 from m7.theme import STYLE, label
 from m7.icons import icon
@@ -23,6 +23,8 @@ class RenderCanvas(QGraphicsView):
 
     def __init__(self):
         super().__init__()
+        self.avoid_caption_overlap = False
+        self._caption_rects = []
         self.graphics_scene = QGraphicsScene(self)
         self.setScene(self.graphics_scene)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -63,6 +65,16 @@ class RenderCanvas(QGraphicsView):
         if centered:
             offset = item.boundingRect().width()/max(self.transform().m11(), .01)/2
         item.setPos(x-offset, y)
+        if self.avoid_caption_overlap:
+            scale = max(self.transform().m11(), .01)
+            bounds = item.boundingRect()
+            for _ in range(len(self._caption_rects)+1):
+                pos = self.mapFromScene(item.pos())
+                rect = QRectF(pos.x(), pos.y(), bounds.width(), bounds.height()).adjusted(-2,-2,2,2)
+                if not any(rect.intersects(previous) for previous in self._caption_rects):
+                    break
+                item.setY(item.y()-(bounds.height()+4)/scale)
+            self._caption_rects.append(rect)
         item.setZValue(10)
 
     def route_position(self, points, fraction):
@@ -99,6 +111,7 @@ class RenderCanvas(QGraphicsView):
 
     def redraw(self):
         self.scene().clear()
+        self._caption_rects = []
         if not self.bundle:
             return
         graph = self.bundle.graph
@@ -221,8 +234,13 @@ class RenderCanvas(QGraphicsView):
 
 
 class RenderEditor(QMainWindow):
-    def __init__(self, paths, map_path=None):
-        super().__init__()
+    route_saved = Signal(object, object, object)
+    closed = Signal()
+
+    def __init__(self, paths, map_path=None, *, parent=None, return_to_main=False):
+        super().__init__(parent)
+        self.return_to_main = return_to_main
+        self._closed = False
         self.setWindowTitle("MapleTool · 高清巡逻编辑器 · 离线")
         self.resize(1586, 992)
         self.setMinimumSize(1080, 720)
@@ -366,6 +384,8 @@ class RenderEditor(QMainWindow):
         right.addWidget(self.parameters)
         saved = QHBoxLayout()
         self.button(saved, "读取草稿", self.load_saved)
+        if return_to_main:
+            self.button(saved, "返回地图页", self.close)
         right.addLayout(saved)
         body.addWidget(inspector, 1)
         outer.addLayout(body, 1)
@@ -479,7 +499,7 @@ class RenderEditor(QMainWindow):
             widget.setVisible(not single)
         self.inspector_title.setText("巡逻平台" if single else "巡逻路线")
         self.name_label.setText("预设名称" if single else "路线名称")
-        self.save_btn.setText("保存平台" if single else "保存路线")
+        self.save_btn.setText("保存并返回" if self.return_to_main else ("保存平台" if single else "保存路线"))
         self.helper.setText("点击切换平台 · 仅在平台内巡逻" if single else "点击选择整个平台 · 悬停预览范围")
         self.selection.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop if single else QAbstractItemView.DragDropMode.InternalMove)
         self.canvas.single_mode = single
@@ -625,6 +645,7 @@ class RenderEditor(QMainWindow):
                 raise ValueError("草稿超过 1 MiB，请减少平台数量")
             self.store.save(route)
             self.status.setText("路线已保存到 M7 草稿目录")
+            self.route_saved.emit(route, self.bundle, self.plan)
         except (ValueError, OSError) as exc:
             self.status.setText(f"保存失败：{exc}")
 
@@ -633,25 +654,35 @@ class RenderEditor(QMainWindow):
             return
         try:
             route = self.store.load(self.bundle.graph.map_id, self.name.text())
-            if route["topology_signature"] != self.bundle.signature:
-                raise ValueError("拓扑或物理参数已变化，请重新选择平台")
-            if len(route["platforms"]) > 32 or any(p["platform_id"] not in self.bundle.graph.platforms for p in route["platforms"]):
-                raise ValueError("草稿平台不存在或数量超出限制")
-            self.group.button(0 if route["patrol_mode"] == "single" else 1).setChecked(True)
-            self.apply_mode_ui()
-            self.clear()
-            for point in route["platforms"]:
-                self.pick(point["platform_id"])
-            self.generate_route()
+            self.restore_route(route)
         except (ValueError, OSError) as exc:
             self.status.setText(f"读取失败：{exc}")
+
+    def restore_route(self, route):
+        check(route)
+        if not self.bundle or route["map_id"] != self.bundle.graph.map_id:
+            raise ValueError("路线地图不匹配")
+        if route["topology_signature"] != self.bundle.signature:
+            raise ValueError("拓扑或物理参数已变化，请重新选择平台")
+        if len(route["platforms"]) > 32 or any(p["platform_id"] not in self.bundle.graph.platforms for p in route["platforms"]):
+            raise ValueError("草稿平台不存在或数量超出限制")
+        self.group.button(0 if route["patrol_mode"] == "single" else 1).setChecked(True)
+        self.apply_mode_ui()
+        self.name.setText(route["name"])
+        self.clear()
+        for point in route["platforms"]:
+            self.pick(point["platform_id"])
+        self.generate_route()
 
     def showEvent(self, event):
         super().showEvent(event)
         QTimer.singleShot(0, self.canvas.fit)
 
     def closeEvent(self, event):
-        self.timer.stop()
-        self.single_timer.stop()
-        self.pool.shutdown(wait=False, cancel_futures=True)
+        if not self._closed:
+            self._closed = True
+            self.timer.stop()
+            self.single_timer.stop()
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            self.closed.emit()
         super().closeEvent(event)

@@ -59,7 +59,7 @@ def main(argv=None) -> int:
         from m7.render_editor import RenderEditor
         window = RenderEditor(paths, args.map)
     else:
-        window = M7Window(backend, paths, resources)
+        window = M7Window(backend, paths, resources, render_map=args.map)
     window.show()
     try:
         return app.exec()

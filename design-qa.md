@@ -141,3 +141,29 @@ Findings / fixes：多平台同一路段的对向箭头重叠，已用上下各 
 Implementation checklist：14 项路线专项测试通过，Python 编译与 diff 检查通过，原生截图运行无未处理异常。缩放验证为画布缩放，不代替 Windows 高 DPI 实测；游戏控制保持未接入。
 
 final result: passed
+
+## M7 主界面与高清编辑器衔接 QA（2026-10-12）
+
+范围：已确认的原生 M7 界面与高清编辑器基础上增加地图页入口、保存返回、待用路线显示和继续编辑，不重新设计地图。用户仅授权步骤 1；路线统一管理和正式接线仍待后续步骤。
+
+Source visual truth：`C:/Users/49703/.codex/worktrees/m7-console/MapleTool/.runtime/m7/qa/map-host-before.png` 与同目录 `render/single-host-before.png`（修改前现有界面）。Implementation screenshots：同目录 `handoff/host-current.png`、`handoff/editor-single.png`。主界面源图/实现均 1280×800；高清编辑器均 1586×992，Qt 客户区、DPR=1，无 CSS/浏览器密度转换。
+
+Full-view comparison：`handoff/host-comparison.png`（2560×800）、`handoff/editor-comparison.png`（3172×992），均已作为合并图片打开。Focused comparison：`host-comparison-focus.png`（2100×158）、`editor-comparison-focus.png`（832×292），检查地图入口、标签和保存/返回控件。新增待用路线是新交互状态，不与原模拟地图冒充同态比较；素材、平台范围和方向线复用已确认的高清画布。新增状态截图 `host-empty.png`、`host-single.png`、`host-multi.png` 与各自紧凑版本已捕获复核。
+
+Findings / comparison history：
+
+1. [P2，已修复] 首次缩至 1000×680，高清地图仍沿用大窗口比例，P50 被裁掉（`host-multi-compact-first.png`）。新增窗口尺寸变化后的延迟适应窗口；第一次修复证据 `compact-fix-comparison.png`、`compact-fit-intermediate.png` 保留。
+2. [P2，已修复] 完整 fit 后紧凑视图平台标签发生重叠。仅主界面缩略预览启用屏幕文字避让，独立编辑器默认不变。当前会话地图也增加 resize 后 fit，避免新增标签栏使紧凑窗口显示不完整。最终 `compact-final-comparison.png`（2000×680）、`compact-final-focus.png`（1508×218）已打开与初版同态比较；`host-current-compact.png` 再次打开，地图完整、入口和常驻停止/急停均可见。
+3. 最终检查 `editor-single-compact.png`（1080×720）、`host-single-compact.png`、`host-multi-compact.png`（1000×680）：返回/保存不截断，待用名称、顺序及估时完整，无剩余 P0/P1/P2。
+
+Required fidelity surfaces：
+
+- Fonts/typography：沿用微软雅黑 UI；主界面 14px 正文、25px 标题、19px 已选名称，编辑器原层级不变。地图文字仍 12pt，紧凑画布标签避让保证可读。
+- Spacing/layout：七页侧栏、常驻操作条、地图工具和模拟路线编辑保持；仅地图页增加两个视图，占用约 36px。编辑器的返回按钮与读取草稿同排，保存改为“保存并返回”，不挤占紧凑标题栏。
+- Colors/tokens：复用深蓝底、薄荷主操作/选中、既有灰色禁用与红色急停；标签页使用既有配色，没有新主题。
+- Image/asset fidelity：原 scene.png、完整平台坡面、方向标记和现有 Tabler 图标复用；主界面以整图缩略显示，允许滚轮缩放。没有重画素材或把演示人物叠到真实地图上。
+- Copy/content：区分“当前会话”和“高清离线路线”，显示“已选路线”、地图、模式、顺序、预计耗时；明确“待用草稿 / 未接入”，不将静态预览或模拟运行描述为真实执行。
+
+Implementation checklist：完整离线回归 129 项通过；最后的紧凑显示修正后衔接/地图/路线专项 21 项通过，compileall 通过。单/多平台保存返回、同一子窗口复用、恢复选择再预览、取消保留、写入失败、签名不一致、后台快照不覆盖高清选择、只读/运行禁用和关闭回收均验证；原生 QA 工具无未处理异常。管理员入口保持，截图不提权；真实 UAC、显示器高 DPI 和游戏仍未实测。
+
+final result: passed

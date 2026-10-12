@@ -1,6 +1,6 @@
 """世界坐标路线图；线条表示访问顺序而非物理跳跃轨迹。"""
 import math
-from PySide6.QtCore import Qt, QRectF, QEvent, Signal
+from PySide6.QtCore import Qt, QRectF, QEvent, Signal, QTimer
 from PySide6.QtGui import QColor, QPen, QBrush, QPainter
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGraphicsView, QGraphicsScene, QFileDialog
 from m7.theme import label
@@ -26,7 +26,9 @@ class MapPanel(QWidget):
         self.selection_enabled = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(label("地图与巡逻路线", "title"))
+        self.title_row = QHBoxLayout()
+        self.title_row.addWidget(label("地图与巡逻路线", "title"), 1)
+        layout.addLayout(self.title_row)
         layout.addWidget(label("青色：主环  ·  金色：补环  ·  白色：人物  ·  外圈：下一目标", "muted"))
         row = QHBoxLayout()
         for title, fn in [("适应窗口", self.fit), ("放大", lambda: self.canvas.scale(1.2, 1.2)),
@@ -163,4 +165,8 @@ class MapPanel(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self.fit)
 

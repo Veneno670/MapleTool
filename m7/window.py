@@ -1,11 +1,13 @@
 """M7 独立控制台，布局对应用户选定的 Product Design 方案1。"""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
+import json
 import time
 from m7.event_mapping import CombatEvents
 from PySide6.QtCore import QTimer, QSize, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout,
-    QListWidget, QListWidgetItem, QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget, QSlider)
+    QListWidget, QListWidgetItem, QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget, QSlider, QTabWidget)
 from m7.controller import SessionController
 from m7.demo import DemoBackend
 from m7.polling import SnapshotPoller
@@ -23,10 +25,11 @@ from m7.tools_panel import ToolsPanel
 from m7.patrol_store import PatrolStore
 from m7.patrol_editor import PatrolEditor
 from m7.anticheat_panel import AnticheatPanel, resume_text
+from m7.render_panel import RenderRoutePanel
 
 
 class M7Window(QMainWindow):
-    def __init__(self, backend, paths, resources=None):
+    def __init__(self, backend, paths, resources=None, *, render_map=None):
         super().__init__()
         self.combat_events = CombatEvents()
         self.resources = getattr(backend, "resources", resources)
@@ -40,6 +43,8 @@ class M7Window(QMainWindow):
         self.read_only = bool(getattr(self.backend, "read_only", False))
         self.startup = getattr(self.backend, "config", startup)
         self.paths, self.latest = paths, None
+        self.render_editor = None
+        self.render_map = render_map
         self._closed = False
         self._io = ThreadPoolExecutor(max_workers=1, thread_name_prefix="M7Screenshot")
         self._shot = None
@@ -124,6 +129,17 @@ class M7Window(QMainWindow):
         self.patrol.pick_box.toggled.connect(lambda v: setattr(self.map_panel, "selection_enabled", v))
         self.patrol.selection_changed.connect(self._route_selection)
         self.patrol.start_requested.connect(lambda route: self.controller.request_start("sweep", route))
+        self.map_workspace = QTabWidget()
+        self.map_workspace.setStyleSheet("QTabWidget::pane {border:none;} QTabBar::tab {background:#172a37;color:#a5b8c8;padding:9px 18px;} QTabBar::tab:selected {background:#264a49;color:#9debd7;}")
+        self.render_panel = RenderRoutePanel()
+        self.map_workspace.addTab(self.map_panel, "当前会话")
+        self.map_workspace.addTab(self.render_panel, "高清离线路线")
+        self.render_open_btn = QPushButton("高清路线编辑")
+        self.render_open_btn.setIcon(icon("map"))
+        self.render_open_btn.clicked.connect(self.open_render_editor)
+        self.map_panel.title_row.addWidget(self.render_open_btn)
+        self.render_panel.edit_requested.connect(self.open_render_editor)
+        self.map_workspace.currentChanged.connect(lambda _: self._controls())
         self.settings = SettingsPanel(self.config_store, self.startup)
         self.diagnostics = DiagnosticsPanel(paths)
         self.anticheat = AnticheatPanel()
@@ -136,7 +152,7 @@ class M7Window(QMainWindow):
             self.settings.message.setText("离线回放使用包内配置；此页仅供查看，不保存历史配置")
             self.diagnostics.m6_box.setEnabled(False)
             self.diagnostics.m6_emit.setEnabled(False)
-        for page in (self.overview, self.preview, self.map_panel, self.settings, self.diagnostics, self.anticheat, self.tools_panel):
+        for page in (self.overview, self.preview, self.map_workspace, self.settings, self.diagnostics, self.anticheat, self.tools_panel):
             self.pages.addWidget(page)
         body.addWidget(self.pages, 1)
         outer.addLayout(body, 1)
@@ -198,6 +214,68 @@ class M7Window(QMainWindow):
         self.map_panel.selection = points
         if self.latest and self.pages.currentIndex() == 2:
             self.map_panel.set_snapshot(self.latest)
+
+    def _can_edit_render(self):
+        return not self._closed and not self.read_only and self.controller.state == "idle" and not (
+            self.latest and (self.latest.combat.get("running") or self.latest.combat.get("action_running")))
+
+    def open_render_editor(self):
+        if not self._can_edit_render():
+            return
+        if self.render_editor is not None:
+            self.render_editor.show()
+            self.render_editor.raise_()
+            self.render_editor.activateWindow()
+            return
+        from m7.render_editor import RenderEditor
+        selected = self.render_panel.route
+        map_path = self.render_panel.bundle.path if selected else self.render_map
+        if map_path is None and self.latest:
+            candidate = Path(__file__).resolve().parents[1]/"data/maps"/str(self.latest.system.get("map_id"))/"map.json"
+            if candidate.is_file():
+                map_path = candidate
+        editor = RenderEditor(self.paths, map_path, parent=self, return_to_main=True)
+        self.render_editor = editor
+        editor.route_saved.connect(self._render_saved)
+        editor.closed.connect(self._render_closed)
+        if selected and editor.bundle:
+            try:
+                editor.restore_route(selected)
+            except ValueError as exc:
+                editor.status.setText("请重新选择平台：" + str(exc))
+        editor.show()
+        self._controls()
+
+    def _render_saved(self, route, bundle, plan):
+        editor = self.render_editor
+        if editor is None or not self._can_edit_render():
+            if editor:
+                editor.status.setText("当前会话尚未停止，暂不能回填路线")
+            return
+        try:
+            # Check the file that was actually saved, not the demo backend's unrelated topology.
+            saved = editor.store.load(route["map_id"], route["name"])
+            if json.dumps(saved, sort_keys=True) != json.dumps(route, sort_keys=True):
+                raise ValueError("已保存草稿发生变化，请重新保存")
+            self.render_panel.set_selection(saved, bundle, plan, editor.canvas.image)
+        except (ValueError, OSError) as exc:
+            editor.status.setText("返回失败：" + str(exc))
+            return
+        self.render_map = bundle.path
+        self.nav.setCurrentRow(2)
+        self.map_workspace.setCurrentIndex(1)
+        editor.close()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _render_closed(self):
+        editor, self.render_editor = self.render_editor, None
+        if editor:
+            editor.deleteLater()
+        if not self._closed:
+            self.nav.setCurrentRow(2)
+            self._controls()
 
     def _page(self, index):
         self.pages.setCurrentIndex(index)
@@ -336,6 +414,13 @@ class M7Window(QMainWindow):
     def _controls(self):
         state = self.controller.state
         self.patrol.set_editable(not self.read_only and state == "idle")
+        editable = self._can_edit_render()
+        self.render_open_btn.setEnabled(editable)
+        self.render_panel.edit_btn.setEnabled(editable)
+        if self.render_editor:
+            self.render_editor.root.setEnabled(editable)
+            if not editable:
+                self.render_editor.status.setText("当前会话尚未停止，高清编辑暂不可用")
         self.action_label.setText(self.controller.message)
         self.allow_box.setEnabled(not self.read_only)
         self.stop_btn.setEnabled(not self.read_only)
@@ -352,6 +437,14 @@ class M7Window(QMainWindow):
             self.overview.readiness.setText("历史条件记录")
         self.strategy_box.setEnabled(not self.read_only and state == "idle" and not (
             self.latest and self.latest.combat.get("action_running")))
+        if not self.read_only and (self.render_editor is not None or self.map_workspace.currentIndex() == 1):
+            self.start_btn.setEnabled(False)
+            self.strategy_box.setEnabled(False)
+            self.start_btn.setText("高清巡逻 · 未接入")
+            if state == "idle":
+                self.action_label.setText("高清路线为离线待用草稿；真实巡逻启动未接入")
+        elif not self.read_only:
+            self.start_btn.setText("开始模拟  (3s)")
         if state == "countdown":
             self.overview.session_label.setText("即将开始模拟")
         elif state == "preparing":
@@ -397,6 +490,8 @@ class M7Window(QMainWindow):
     def closeEvent(self, event):
         if not self._closed:
             self._closed = True
+            if self.render_editor:
+                self.render_editor.close()
             self.tick_timer.stop()
             self.controller.close()
             self.poller.close()
