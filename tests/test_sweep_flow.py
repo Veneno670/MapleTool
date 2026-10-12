@@ -482,6 +482,77 @@ def test_stop_for_cast_waits_grace_after_dispatch(tmp_path):
         combat.stop_session()
 
 
+def test_stop_grace_counts_from_losing_ground_not_action_start(tmp_path):
+    # 实测：下台阶链运行6秒后落到中间台P17，未满300ms落地确认就被停步施法打断。
+    import time
+    from tests.test_combat import mob
+    from tests.test_combat_sweep import scene, frame
+    combat, core = scene(tmp_path)
+    try:
+        combat.cfg['sweep'].update(flow_route=True, stop_grace_s=1.)
+        now = time.perf_counter()
+        frame(core, now); combat.tick(now)
+        combat._action_timeout = 1e9  # 模拟长下降链动作，不触发动作超时
+        for k in range(1, 30):
+            frame(core, now+.2*k); combat.tick(now+.2*k)
+        t = now+6.
+        frame(core, t, [mob(1, x=120)], grounded=False); combat.tick(t)
+        frame(core, t+.6, [mob(1, x=120)], grounded=False); combat.tick(t+.6)
+        assert not combat._action_cancel.is_set()
+        frame(core, t+.8, [mob(1, x=120)], grounded=True); combat.tick(t+.8)
+        assert c_walking_cast(combat) and not combat._action_cancel.is_set()
+        # 持续未确认落地（斜坡）仍在宽限后停步施法。
+        for k in range(1, 8):
+            frame(core, t+.8+.2*k, [mob(1, x=120)], grounded=False); combat.tick(t+.8+.2*k)
+        assert combat._cancel_reason == 'sweep_stop_cast'
+    finally:
+        combat.stop_session()
+
+
+def c_walking_cast(combat):
+    return combat.status()['sweep']['walking_casts'] >= 1
+
+
+def test_descent_tolerates_cast_pauses_but_stops_on_real_wall():
+    from src.combat.sweep_motion import STALL_S, execute_descent
+    from tests.test_sweep_descents import simulated_descent
+    world, motion, cancel, edge, events = simulated_descent()
+    original = world.step
+    def step(dt):
+        # 每1秒有0.9秒施法动画原地不动（按住方向也不走），累计远超旧的1.6倍距离预算。
+        if world.t % 1. < .9:
+            return
+        original(dt)
+    world.step = step
+    result = execute_descent(motion, edge)
+    assert result.ok, result.reason
+    assert STALL_S > .9
+
+
+def test_chain_start_and_finish_tolerate_overlap_platform_flapping():
+    from src.combat.sweep_motion import CoastModel, execute_descent_chain
+    graph, edge = joint_graph()
+    import threading
+    from src.input.input_driver import InputDriver
+    from src.motion.controller import MotionController
+    from tests.test_motion import KEYS, MP, World
+    world = World(graph, 150., 500.)
+    driver = InputDriver(KEYS, world, gate=lambda: True)
+    base = world.pose
+    flips = iter(range(100000))
+    def flapping():
+        pose = base()
+        # 重叠区x∈[0,20]两平台表面相同，定位交替报告两者。
+        if pose.platform_id is not None and 0 <= pose.x <= 20 and next(flips) % 2:
+            from dataclasses import replace
+            return replace(pose, platform_id=3-pose.platform_id)
+        return pose
+    motion = MotionController(driver, flapping, graph, 135, MP, threading.Event(),
+                              clock=lambda: world.t, sleep=world.sleep)
+    result, steps = execute_descent_chain(motion, [edge], joint_px=10., then_x=-200., coast=CoastModel(10.))
+    assert result.ok, (result.reason, steps)
+
+
 def test_worker_uses_flow_walk_for_sweep_walk_only_when_enabled(tmp_path, monkeypatch):
     from src.combat import sweep_motion
     from src.combat.loop import CombatLoop

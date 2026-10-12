@@ -109,6 +109,7 @@ class CombatLoop(threading.Thread):
         self._sweep_failures = 0
         self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
         self._sweep_still = self._sweep_jump_at = None
+        self._sweep_ungrounded_since = None
         from src.combat.sweep_motion import CoastModel
         # 滑行模型跨会话保留：同一角色移速下的实测值，不随路线重置。
         self._sweep_coast = CoastModel(float(self.cfg['sweep'].get('flow_coast_px', 30.)))
@@ -303,6 +304,7 @@ class CombatLoop(threading.Thread):
                     self._sweep_failures = 0
                     self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
                     self._sweep_still = self._sweep_jump_at = None
+                    self._sweep_ungrounded_since = None
                 elif self.mode == 'dynamic':
                     self.costs = CostModel(self.core.motion.graph, self.cfg, directory/self.cfg['costs']['file'])
                     self.scheduler = SiteScheduler(self.sites, self.cfg)
@@ -1302,6 +1304,8 @@ class CombatLoop(threading.Thread):
         vertical = bool({'jump', 'up', 'down'} & self.core.driver.active)
         in_range = [m for m in live_mobs(perception) if m.get('in_range')]
         walking = self._sweep_walking(perception)
+        if pose.get('grounded') is True or self._sweep_ungrounded_since is None:
+            self._sweep_ungrounded_since = now
         castable = (in_range and self.caster.ready(now) and not vertical
                     and isinstance(pose.get('platform'), int) and pose.get('rope') is None
                     and (self.worker is None or walking)
@@ -1314,8 +1318,9 @@ class CombatLoop(threading.Thread):
                     self._sweep_hold_until = None
             elif (walking and not self._action_cancel.is_set()
                   and (self._sweep_no_stop_until is None or now >= self._sweep_no_stop_until)
-                  and now-self._action_started >= (cfg.get('stop_grace_s', 0.) if self.sweep.flow else 0.)):
-                # 刚落地/起步的落地确认约300ms，平地上很快就能边走边打，不必立即停步。
+                  and now-self._sweep_ungrounded_since >= (cfg.get('stop_grace_s', 0.) if self.sweep.flow else 0.)):
+                # 刚落地（含下台阶链的中间台）落地确认约300ms，平地上很快就能边走边打；
+                # 只有持续未确认落地（斜坡）超过宽限才停步。
                 # 斜坡raw_y持续变化无法通过300ms落地确认，停下后等确认再打，等待有上限。
                 self._sweep_hold_until = now+cfg['max_stop_s']
                 self._record({'timestamp': now, 'kind': 'sweep_stop_for_cast', 'platform_id': pose.get('platform')})

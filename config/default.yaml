@@ -164,7 +164,7 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   surface_match_px: 10        # 两平台在同一x处表面高差不超过此值视为同一地面（重叠foothold）
   continuous_joints: true     # 同高无缝衔接的walk_off按连续行走穿过，不在接缝停稳/落地等待
   chain_descents: true        # 同方向连续下台阶一次按住方向键走完：中间台不空中松键、不等落地；false逐台派发对照
-  stop_grace_s: 0.5           # flow_route下行走动作开始后此时长内不因未确认落地而停步施法
+  stop_grace_s: 1.0           # flow_route下持续未确认落地超过此时长才停步施法（下落≈0.25s+落地确认0.3s+tick，斜坡仍会停）
   max_stop_s: 2.0             # 斜坡无法通过300ms落地确认时停下等待施法的上限；超时后同样时长内不再停
   max_nav_failures: 3         # 连续导航失败/无路径次数上限，达到即停止会话
   nav_timeout_k: 2.0          # 导航超时=k×规划耗时+margin，且不低于min；实测跳边约为规划3倍

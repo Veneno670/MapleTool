@@ -120,14 +120,29 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
     return True
 
 
-def _leave_source(motion, edge, joint):
-    """按住方向直到离开源平台；返回离开时的定位。"""
+STALL_S = 2.5     # 按住方向但x无进展的时长：长于施法动画停顿(≈0.9秒)与台阶补跳(1.5秒)才判为受阻
+STALL_PX = 4.
+
+
+class _Progress:
+    """朝目标方向的净进展看门狗；施法停顿不累计，只有持续不动才判受阻。"""
+
+    def __init__(self, motion, sign, x):
+        self.motion, self.sign, self.best, self.at = motion, sign, x, motion.clock()
+
+    def stalled(self, x):
+        if self.sign*(x-self.best) >= STALL_PX:
+            self.best, self.at = x, self.motion.clock()
+        return self.motion.clock()-self.at > STALL_S
+
+
+def _leave_source(motion, edge, joint, match_px=0.):
+    """按住方向直到离开源平台；返回离开时的定位。重叠地面上定位在两平台间跳变不算离开。"""
     source = motion.graph.platforms[edge.source]
     exit_x = source.x_max if edge.direction == 'right' else source.x_min
+    sign = 1 if edge.direction == 'right' else -1
     pose = motion._pose()
-    # 沿用M3步行距离预算，直接走出时同时覆盖接近端点和出边两段。
-    limit = abs(exit_x-pose.x)/motion.walk_speed*1.6+2.
-    start = motion.clock()
+    progress = _Progress(motion, sign, pose.x)
     gap_since = None
     while True:
         pose = motion._pose()
@@ -139,14 +154,16 @@ def _leave_source(motion, edge, joint):
                 continue
         elif pose.platform_id is not None:
             gap_since = None
-        if pose.platform_id != edge.source:
-            sign = 1 if edge.direction == 'right' else -1
+        on_source = pose.platform_id == edge.source or (
+            pose.platform_id is not None and sign*(pose.x-exit_x) < 0
+            and same_surface(motion.graph, edge.source, pose.platform_id, pose.x, match_px))
+        if not on_source:
             surface_y = source.surface_y_at(min(max(pose.x, source.x_min), source.x_max))
             # 源平台上的台阶补跳/击退可短暂腾空，不能当成已经走出端点。
             if (pose.platform_id is not None or sign*(pose.x-exit_x) >= 0 or surface_y is None
                     or pose.feet_y >= surface_y):
                 return pose
-        if motion.clock()-start > limit:
+        if progress.stalled(pose.x):
             raise MotionAborted('走不出平台（可能有墙）')
         motion._tick()
 
@@ -162,22 +179,24 @@ def _hold_onto(motion, edge, timeout):
     return None
 
 
-def _continue_to(motion, edge, then_x, coast):
+def _continue_to(motion, edge, then_x, coast, match_px=0.):
     """落到末台后保持方向键继续走到then_x，按滑行提前松键。"""
     p, target = motion.p, motion.graph.platforms[edge.target]
     sign = 1 if edge.direction == 'right' else -1
     then_x = min(max(then_x, target.x_min+p.edge_margin), target.x_max-p.edge_margin)
     start = motion.clock()
-    limit = abs(then_x-motion._pose().x)/motion.walk_speed*1.6+2.
-    while motion.clock()-start < limit:
+    progress = _Progress(motion, sign, motion._pose().x)
+    while True:
         pose = motion._pose()
-        if pose.platform_id != edge.target or pose.rope_id is not None:
+        if pose.rope_id is not None or (pose.platform_id != edge.target and not same_surface(
+                motion.graph, edge.target, pose.platform_id, pose.x, match_px)):
             return pose.platform_id
         age = max(0., min(motion.clock()-pose.t, motion.clock()-start))
         if sign*(then_x-(pose.x+sign*motion.walk_speed*age)) <= coast.value:
             return edge.target
+        if progress.stalled(pose.x):
+            raise MotionAborted('走不到末台路线点（可能有墙）')
         motion._tick()
-    return edge.target
 
 
 def execute_descent_chain(motion, edges, joint_px=0., then_x=None, coast=None):
@@ -200,14 +219,15 @@ def execute_descent_chain(motion, edges, joint_px=0., then_x=None, coast=None):
         if motion.cancel.is_set():
             raise MotionAborted('急停')
         pose = motion._pose()
-        if pose.platform_id != edges[0].source or pose.rope_id is not None:
+        if pose.rope_id is not None or not same_surface(
+                motion.graph, edges[0].source, pose.platform_id, pose.x, joint_px):
             raise MotionAborted('下降起点平台已改变')
         motion.driver.key_down(direction)
         for i, (edge, joint) in enumerate(zip(edges, joints)):
             leg = motion.clock()
             last = i == len(edges)-1
-            pose = _leave_source(motion, edge, joint)
-            if joint and pose.platform_id == edge.target:
+            pose = _leave_source(motion, edge, joint, joint_px)
+            if joint and same_surface(motion.graph, edge.target, pose.platform_id, pose.x, joint_px):
                 landed = edge.target
             elif not last or then_x is not None:
                 landed = _hold_onto(motion, edge, edge.cost+1.5)
@@ -216,7 +236,7 @@ def execute_descent_chain(motion, edges, joint_px=0., then_x=None, coast=None):
                 landed = motion.wait_landing(timeout=1.5, exclude=edge.source)
             ok = landed == edge.target
             if ok and last and then_x is not None:
-                landed = _continue_to(motion, edge, then_x, coast or CoastModel(30.))
+                landed = _continue_to(motion, edge, then_x, coast or CoastModel(30.), joint_px)
                 ok = landed == edge.target
             steps.append(dict(edge=edge.id, action=edge.action, dir=edge.direction,
                               **{'from': edge.source, 'to': edge.target}, ok=ok, landed=landed,
