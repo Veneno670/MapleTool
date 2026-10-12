@@ -155,6 +155,7 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   prewalk_min_px: 200         # 起跳点在当前平台超过此距离时先单独行走，行走中允许施法
   prewalk_stop_px: 60         # 预走停在起跳点前该距离，保留M3助跑空间
   continuous_descents: true  # 明确walk_off到低平台时连续走出；false保留边缘停稳对照
+  replan_with_penalties: true  # 失败改道后，预走与超时预算沿用执行器选路惩罚；false保留旧对照
   max_stop_s: 2.0             # 斜坡无法通过300ms落地确认时停下等待施法的上限；超时后同样时长内不再停
   max_nav_failures: 3         # 连续导航失败/无路径次数上限，达到即停止会话
   nav_timeout_k: 2.0          # 导航超时=k×规划耗时+margin，且不低于min；实测跳边约为规划3倍

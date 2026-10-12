@@ -5,6 +5,7 @@ combat:
   profile_tick_details: true
 sweep:
   continuous_descents: true
+  replan_with_penalties: true
   online_costs: false
   hazard_enabled: false
   tower_trigger: laps

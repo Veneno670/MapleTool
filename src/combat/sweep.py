@@ -6,7 +6,7 @@ import math
 from src.combat.approach import rope_safe_positions
 from src.combat.models import CombatAction
 from src.combat.targeting import coverage_at
-from src.topology.planner import find_path
+from src.topology.planner import find_path, landing_x
 
 
 @dataclass(frozen=True)
@@ -74,6 +74,7 @@ class SweepRoute:
         self.last_point = None
         self.plan = None
         self.costs = None
+        self.navigation_penalties = {}
         self._main_progress = 0
 
     @property
@@ -85,7 +86,20 @@ class SweepRoute:
         return self.tower[self.tower_index] if self.phase == 'tower' else self.main[self.index]
 
     def _plan(self, pid, x, point):
-        return find_path(self.graph, pid, x, point.platform_id, self.cfg['physics']['walk_speed'], goal_x=point.x)
+        penalties = self.navigation_penalties if self.cfg['sweep'].get('replan_with_penalties', True) else {}
+        return find_path(self.graph, pid, x, point.platform_id, self.cfg['physics']['walk_speed'],
+                         goal_x=point.x, penalty=lambda edge: penalties.get(edge.id, 0.))
+
+    def _selected_path_seconds(self, steps, x, goal_x):
+        """只累加所选路径的真实耗时先验；避让惩罚不等于执行秒数。"""
+        seconds = float(self.costs.prior['leg']) if self.costs else 0.
+        for step in steps:
+            seconds += (self.costs.predict_hop(step.edge.action, abs(step.walk_to_x-x), step.edge.id)
+                        if self.costs else step.est_time)
+            x = landing_x(step.edge, step.walk_to_x)
+        seconds += (self.costs.predict_hop(None, abs(goal_x-x)) if self.costs
+                    else abs(goal_x-x)/self.cfg['physics']['walk_speed'])
+        return seconds
 
     def start(self, pose):
         """从当前位置预测成本最低的主环点接入，之后严格按蛇形顺序。"""
@@ -149,12 +163,16 @@ class SweepRoute:
         if plan is None or not plan.steps:
             return None, 'no_path'
         navigation_point, estimate = point, plan.total_time
+        selected_steps = plan.steps
+        aligned = self.cfg['sweep'].get('replan_with_penalties', True) and bool(self.navigation_penalties)
         if sweep.get('continuous_descents', False):
             from src.combat.sweep_motion import is_continuous_descent
             edge = plan.steps[0].edge
             if is_continuous_descent(self.graph, edge):
                 estimate = (self.costs.predict_leg(pid, x, edge.target, sum(edge.landing)/2)
                             if self.costs else plan.steps[0].est_time)
+                if aligned:
+                    estimate = self._selected_path_seconds(plan.steps[:1], x, sum(edge.landing)/2)
                 timeout = max(sweep['nav_timeout_min_s'],
                               sweep['nav_timeout_k']*estimate+sweep['nav_timeout_margin_s'])
                 return CombatAction('navigate', edge.target, sum(edge.landing)/2,
@@ -163,6 +181,7 @@ class SweepRoute:
                 # 后续还有下降边：先执行当前换台，交回实际Pose再派发连续下降。
                 navigation_point = SweepPoint(edge.target, sum(edge.landing)/2)
                 estimate = plan.steps[0].est_time
+                selected_steps = plan.steps[:1]
         takeoff = plan.steps[0].walk_to_x
         if abs(takeoff-x) > sweep['prewalk_min_px']:
             # 预走停在起跳点前，保留M3助跑距离；navigate内部移动期间不施法。
@@ -170,6 +189,8 @@ class SweepRoute:
             return CombatAction('walk', pid, stop, timeout_s=abs(stop-x)/speed*2.+5.), 'prewalk'
         estimate = (self.costs.predict_leg(pid, x, navigation_point.platform_id, navigation_point.x)
                     if self.costs else estimate)
+        if aligned:
+            estimate = self._selected_path_seconds(selected_steps, x, navigation_point.x)
         timeout = max(sweep['nav_timeout_min_s'], sweep['nav_timeout_k']*estimate+sweep['nav_timeout_margin_s'])
         return CombatAction('navigate', navigation_point.platform_id, navigation_point.x, timeout_s=timeout), 'navigate'
 

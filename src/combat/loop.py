@@ -1281,6 +1281,8 @@ class CombatLoop(threading.Thread):
                 self._sweep_no_stop_until = now+cfg['max_stop_s']
             self._sweep_hold_until = None
         if self.worker is None and self._sweep_hold_until is None:
+            # 动作线程已经回收，再取M3改道惩罚快照；预走和预算须对应同一路径。
+            self.sweep.navigation_penalties = dict(getattr(self.core.navigator, 'penalty', {}))
             action, kind = self.sweep.next_action(pose)
             if kind == 'arrived':
                 self._sweep_arrived(now, 'pose')
