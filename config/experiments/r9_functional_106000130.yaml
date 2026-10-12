@@ -1,0 +1,12 @@
+# 第二图功能试运行：遇怪攻击、路线规划和纠偏；不用于效率或刷新标定。
+bot:
+  map_id: "106000130"
+combat:
+  profile_tick_details: true
+sweep:
+  online_costs: false
+  hazard_enabled: false
+  tower_trigger: laps
+  tower_every_laps: 1
+  rebuild_threshold: 0
+  calibration_laps: 0
