@@ -14,3 +14,5 @@
 - Pre-flight: 步骤1路径供6/7使用；步骤2快照供3/4/5/7使用；步骤3取消契约供8验证。FrameView增设可选overlay_frame_id，以便拒绝不同帧叠加；配置只写独立目录；所有界面只依赖m7模块。
 
 - Task 1: complete — isolation RED 4 failed → GREEN 4 passed; entry rejects live and production imports; path and link escape rejected.
+- Correction Task 1: actual GREEN was 3 passed / 1 skipped (Windows symlink privilege unavailable); preceding 4-passed line was inaccurate. Junction-specific coverage will replace this skip.
+- Task 2/3: complete — 7 missing-feature failures and 1 window integration failure observed; current suite 11 passed / 1 skipped. Slow pending starts cancelled at backend before shutdown; no real input.

@@ -1,0 +1,104 @@
+"""可取消的启动流程；取消同时作用于后台请求和界面状态。"""
+from concurrent.futures import ThreadPoolExecutor
+import math
+import time
+from PySide6.QtCore import QObject, Signal
+
+
+class SessionController(QObject):
+    changed = Signal()
+
+    def __init__(self, backend, clock=time.monotonic):
+        super().__init__()
+        self.backend, self.clock = backend, clock
+        self.state, self.message = "idle", "等待模拟操作"
+        self.deadline = 0.
+        self._generation = 0
+        self._future = None
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="M7Start")
+        self.strategy = "sweep"
+        self.latest = None
+
+    def observe(self, snapshot):
+        self.latest = snapshot
+        if self.state not in ("closed", "countdown", "preparing"):
+            self.state = "running" if snapshot.combat.get("running") else "idle"
+
+    def _system(self):
+        return self.latest.system if self.latest else self.backend.snapshot().system
+
+    def request_start(self, strategy):
+        if self.state != "idle" or (self._future and not self._future.done()):
+            return
+        if not self._system().get("allowed"):
+            self.message = "请先开启允许模拟控制"
+            self.changed.emit()
+            return
+        if self.latest and self.latest.combat.get("action_running"):
+            self.message = "上个动作尚未退出"
+            self.changed.emit()
+            return
+        self._generation += 1
+        self.strategy = strategy
+        self.deadline = self.clock() + 3
+        self.state = "countdown"
+        self.tick()
+
+    def tick(self):
+        if self.state == "closed":
+            return
+        if self.state == "countdown":
+            remaining = self.deadline - self.clock()
+            self.message = f"模拟启动倒计时 {max(0, math.ceil(remaining))} 秒 · 可随时取消"
+            if remaining <= 0:
+                system = self._system()
+                if not all(system.get(k) for k in ("allowed", "window", "foreground", "navigation_ready")):
+                    self.cancel_pending()
+                    self.message = "启动取消：模拟窗口、前台或导航未就绪"
+                else:
+                    self.state = "preparing"
+                    self.message = "准备模拟路线…"
+                    self._future = self._pool.submit(
+                        self.backend.start_combat, self.strategy, self._generation)
+        if self._future and self._future.done():
+            future, self._future = self._future, None
+            try:
+                future.result()
+            except Exception as exc:
+                if self.state == "preparing":
+                    self.state, self.message = "idle", str(exc)
+            else:
+                if self.state == "preparing":
+                    self.state, self.message = "running", "模拟会话运行中 · 未连接游戏"
+        self.changed.emit()
+
+    def cancel_pending(self):
+        self.backend.cancel_start(self._generation)
+        self._generation += 1
+        if self.state != "closed":
+            self.state = "idle"
+
+    def stop(self):
+        if self.state == "closed":
+            return
+        self.cancel_pending()
+        self.backend.stop_combat()
+        self.message = "模拟已停止"
+        self.changed.emit()
+
+    def emergency_stop(self):
+        if self.state == "closed":
+            return
+        self.cancel_pending()
+        self.backend.emergency_stop("控制台模拟急停")
+        self.message = "已急停 · 模拟控制已关闭"
+        self.changed.emit()
+
+    def close(self):
+        if self.state == "closed":
+            return
+        self.cancel_pending()
+        self.backend.emergency_stop("关闭 M7 预览")
+        self.state = "closed"
+        self._pool.shutdown(wait=True, cancel_futures=True)
+

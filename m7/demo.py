@@ -1,0 +1,148 @@
+"""纯内存模拟后端。任何操作都不会连接游戏。"""
+import copy
+from collections import deque
+import threading
+import time
+from m7.contracts import UiSnapshot, UiEvent
+
+
+class DemoBackend:
+    scenarios = ("no_window", "idle", "running", "focus_lost", "stale", "error")
+
+    def __init__(self, scenario="idle"):
+        self._lock = threading.RLock()
+        self._events = deque(maxlen=2000)
+        self.dropped_events = 0
+        self._cancelled_through = -1
+        self._closed = False
+        self._allowed = False
+        self._running = False
+        self._started = time.monotonic()
+        self._elapsed = 0.
+        self._strategy = "sweep"
+        self._reason = ""
+        self._frame_id = 0
+        self._frame = None
+        self.set_scenario(scenario)
+
+    def _event(self, kind, **payload):
+        if len(self._events) == self._events.maxlen:
+            self.dropped_events += 1
+        self._events.append(UiEvent(time.time(), kind, dict(payload, demo=True)))
+
+    def set_scenario(self, name):
+        if name not in self.scenarios:
+            raise ValueError("未知模拟场景")
+        with self._lock:
+            self.scenario = name
+            self._running = name == "running"
+            self._allowed = name == "running"
+            self._started, self._elapsed = time.monotonic(), 0.
+            self._reason = "模拟感知异常" if name == "error" else ""
+            self._event("scenario", message=name)
+
+    def set_allowed(self, value):
+        with self._lock:
+            if self._closed:
+                return
+            self._allowed = bool(value)
+            if not value:
+                self.stop_combat()
+            self._event("allow", message="允许模拟控制" if value else "关闭模拟控制")
+
+    def start_combat(self, strategy, request_id):
+        with self._lock:
+            if self._closed or request_id <= self._cancelled_through:
+                raise RuntimeError("启动已取消")
+            if strategy not in ("sweep", "dynamic", "three_anchor"):
+                raise ValueError("未知策略")
+            if not self._allowed or self.scenario in ("no_window", "focus_lost", "error", "stale"):
+                raise RuntimeError("模拟窗口、前台、感知或控制条件未就绪")
+            if self._running:
+                raise RuntimeError("会话已运行")
+            self._strategy, self._running = strategy, True
+            self._started, self._elapsed, self._reason = time.monotonic(), 0., ""
+            self._event("session_start", message="模拟会话开始", strategy=strategy)
+            return {"running": True}
+
+    def cancel_start(self, request_id):
+        with self._lock:
+            self._cancelled_through = max(request_id, self._cancelled_through)
+
+    def stop_combat(self):
+        with self._lock:
+            if self._running:
+                self._elapsed = time.monotonic() - self._started
+            self._running = False
+            self._reason = "用户停止模拟"
+            self._event("stop", message=self._reason)
+            return {"running": False}
+
+    def emergency_stop(self, reason):
+        with self._lock:
+            self.stop_combat()
+            self._allowed = False
+            self._reason = reason
+            self._event("emergency", message=reason)
+
+    def simulate_m6(self, state):
+        if state not in ("countdown", "active", "idle", "disconnected"):
+            raise ValueError("未知事件")
+        with self._lock:
+            if state != "idle":
+                self.stop_combat()
+            self._event("lie_detector" if state != "disconnected" else "disconnect",
+                        state=state, message="模拟 M6 事件：" + state)
+
+    def drain_events(self, limit):
+        with self._lock:
+            return [self._events.popleft() for _ in range(min(max(0, limit), len(self._events)))]
+
+    def snapshot(self):
+        with self._lock:
+            now = time.monotonic()
+            elapsed = now - self._started if self._running else self._elapsed
+            points = [{"platform_id": 1, "x": -600}, {"platform_id": 2, "x": 400},
+                      {"platform_id": 3, "x": -100}]
+            topology = {"platforms": [
+                {"id": 1, "segments": [[-900, 600, 800, 600]]},
+                {"id": 2, "segments": [[50, 370, 800, 320]]},
+                {"id": 3, "segments": [[-800, 190, -50, 190]]},
+                {"id": 4, "segments": [[-650, 410, -100, 410]]}],
+                "ropes": [[250, 350, 600], [-300, 190, 410]]}
+            sweep = {"points": points, "tower": [{"platform_id": 4, "x": -300}],
+                     "phase": "main", "index": int(elapsed / 4) % 3, "tower_index": 0,
+                     "laps": int(elapsed / 12), "tower_runs": int(elapsed / 24),
+                     "skipped": 0, "arrivals": int(elapsed / 4)}
+            stats = None if self.scenario == "no_window" else {
+                "casts": int(elapsed / 1.2), "total_kills": int(elapsed / 2.8),
+                "avg_kills_per_minute": (int(elapsed / 2.8) * 60 / elapsed if elapsed else 0)}
+            pose = {"ok": self.scenario not in ("no_window", "stale", "error"),
+                    "x": -600 + (elapsed * 70) % 1100, "feet_y": 600, "platform": 1}
+            system = {"demo": True, "admin": True, "allowed": self._allowed,
+                      "window": None if self.scenario == "no_window" else "模拟游戏窗口",
+                      "foreground": self.scenario != "focus_lost",
+                      "navigation_ready": self.scenario not in ("no_window", "error"),
+                      "pose": pose, "capture_fps": 10., "map_id": "demo-map"}
+            combat = {"running": self._running, "action_running": False,
+                      "state": "运行中" if self._running else "已停止", "stop_reason": self._reason,
+                      "strategy": self._strategy, "stats": stats, "elapsed_s": elapsed,
+                      "last_tick_ms": 8.2, "max_tick_ms": 14.6,
+                      "route": points, "visited": [], "skipped": [], "route_index": sweep["index"]}
+            if self._strategy == "sweep":
+                combat["sweep"] = sweep
+            perception = {"stale": self.scenario == "stale", "fps": 12.,
+                          "processing_ms": 36.8, "error": self._reason if self.scenario == "error" else "",
+                          "player_found": pose["ok"], "mob_count": 3}
+            frame = self._make_frame(now, pose) if self.scenario != "no_window" else None
+            return UiSnapshot(now, copy.deepcopy(system), copy.deepcopy(combat),
+                              copy.deepcopy(perception), copy.deepcopy(topology), frame)
+
+    def _make_frame(self, now, pose):
+        return None  # 同帧画面由下一阶段实现。
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._running = self._allowed = False
+
