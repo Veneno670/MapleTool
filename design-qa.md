@@ -127,3 +127,17 @@ Required fidelity surfaces：
 Implementation checklist：自动预览、替换平台、改名、保存、从多平台状态读取单平台草稿、清除选择均通过行为测试；后台结果失效规则仍有效。全套 124 项通过，后续最终专项 14 项通过，原生截图运行无未处理异常。真实游戏、UAC 弹窗和新面板高 DPI 尚未实测，未新增接线。
 
 final result: passed
+
+## 路线方向标注增量 QA（2026-10-12）
+
+本轮依据用户“看不清哪个是去、哪个是回”的反馈，为单平台往返增加分轨、箭头、颜色和文字标注，同时为多平台逐段路线增加行进箭头。范围仅限 M7 预览显示，不修改寻路结果、世界坐标、耗时、保存数据或主程序。
+
+Source visual truth：`.runtime/m7/qa/render/single-direction-before.png`（本轮修改前 UI）。Implementation screenshot：同目录 `single.png`，均为单平台 P50 已生成、1586×992 Qt 客户区、DPR=1。完整并排 `direction-comparison.png`（3172×992）与路线局部并排 `direction-route-comparison.png`（2300×245）已打开检查；没有浏览器或 CSS 尺寸转换。
+
+Required fidelity surfaces：沿用微软雅黑、既有深蓝底与真实高清地图；橙色实线在上方表示“1 · 去程 →”，蓝色虚线在下方表示“2 · ← 回程”，颜色之外还有线型和文字区分。箭头按路线切线绘制，随坡面改变方向，大小按屏幕比例保持；详情同步标注阶段和起止 X。完整 P50 范围仍保留，平台标题上移避免与去程标签碰撞。
+
+Findings / fixes：多平台同一路段的对向箭头重叠，已用上下各 8 屏幕像素的显示偏移分开；单平台上下各 11 屏幕像素。最终 `generated.png`、`single.png`、`single-compact.png`（1080×720）、`single-zoom.png`（1.5 倍视图缩放）和 `single-details-compact.png` 均已打开检查，去回方向可辨，详情文字及常驻保存按钮完整，无剩余 P0/P1/P2。跨平台连线仍是动作端点示意。
+
+Implementation checklist：14 项路线专项测试通过，Python 编译与 diff 检查通过，原生截图运行无未处理异常。缩放验证为画布缩放，不代替 Windows 高 DPI 实测；游戏控制保持未接入。
+
+final result: passed

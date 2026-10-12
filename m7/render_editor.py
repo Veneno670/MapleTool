@@ -3,9 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 from html import escape
+import math
 
-from PySide6.QtCore import Qt, Signal, QRectF, QTimer
-from PySide6.QtGui import QColor, QPen, QPainter, QPainterPath, QFont
+from PySide6.QtCore import Qt, Signal, QRectF, QTimer, QPointF
+from PySide6.QtGui import QColor, QPen, QPainter, QPainterPath, QFont, QPolygonF, QBrush
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QLineEdit, QListWidget, QListWidgetItem, QGraphicsView, QGraphicsScene,
     QAbstractItemView, QFileDialog, QButtonGroup, QTabWidget, QFrame, QScrollArea)
@@ -52,15 +53,49 @@ class RenderCanvas(QGraphicsView):
             path.lineTo(*point)
         return self.scene().addPath(path, self.pen(color, width, dash))
 
-    def caption(self, text, x, y, color="#dfe8f1", align_right=False):
+    def caption(self, text, x, y, color="#dfe8f1", align_right=False, centered=False):
         item = self.scene().addText(text)
         item.setFont(QFont("Microsoft YaHei UI", 12))
         item.setHtml(f'<span style="background-color:#10222b;color:{color};">{escape(text)}</span>')
         item.setDefaultTextColor(QColor(color))
         item.setFlag(item.GraphicsItemFlag.ItemIgnoresTransformations)
         offset = item.boundingRect().width()/max(self.transform().m11(), .01) if align_right else 0
+        if centered:
+            offset = item.boundingRect().width()/max(self.transform().m11(), .01)/2
         item.setPos(x-offset, y)
         item.setZValue(10)
+
+    def route_position(self, points, fraction):
+        """Return position and travel tangent along the drawn polyline, including slopes."""
+        segments = [(a, b, math.hypot(b[0]-a[0], b[1]-a[1])) for a,b in zip(points, points[1:])]
+        total = sum(length for _,_,length in segments)
+        distance = total*fraction
+        for a,b,length in segments:
+            if length <= 1e-9:
+                continue
+            if distance <= length:
+                dx,dy = (b[0]-a[0])/length, (b[1]-a[1])/length
+                return a[0]+dx*distance, a[1]+dy*distance, dx,dy,total
+            distance -= length
+        return None
+
+    def directed_line(self, points, color, width=2, dash=False):
+        self.line(points, color, width, dash)
+        scale = max(self.transform().m11(), .01)
+        middle = self.route_position(points, .5)
+        if middle is None:
+            return
+        pixels = middle[4]*scale
+        count = max(1, min(12, int(pixels/150)))
+        size = min(9, pixels/3)/scale
+        for i in range(count):
+            x,y,dx,dy,_ = self.route_position(points, (i+1)/(count+1))
+            # Data annotations use the actual segment tangent; size stays readable when zooming.
+            tip = QPointF(x+dx*size*.6, y+dy*size*.6)
+            back = QPointF(x-dx*size*.6, y-dy*size*.6)
+            wing = QPointF(-dy*size*.5, dx*size*.5)
+            marker = self.scene().addPolygon(QPolygonF([tip,back+wing,back-wing]), self.pen("#10222b", 1), QBrush(QColor(color)))
+            marker.setZValue(5)
 
     def redraw(self):
         self.scene().clear()
@@ -89,15 +124,37 @@ class RenderCanvas(QGraphicsView):
                     self.line([(x, y-18), (x, y+18)], "#c2fff1", 3)
                 order = f"{self.selected.index(p.id)+1} · " if chosen and not self.single_mode else ""
                 cx = (p.x_min+p.x_max)/2
-                self.caption(f"{order}P{p.id} · {p.x_max-p.x_min:g} px", cx, p.surface_y_at(cx)-85, "#aaffea")
+                label_offset = 85/max(self.transform().m11(), .01) if chosen and self.single_mode and self.plan else 85
+                self.caption(f"{order}P{p.id} · {p.x_max-p.x_min:g} px", cx, p.surface_y_at(cx)-label_offset, "#aaffea")
                 if hover or (self.selected and p.id == self.selected[0]):
                     self.caption(f"x={p.x_min:g}", *points[0])
                     self.caption(f"x={p.x_max:g}", *points[-1], align_right=True)
         if self.plan:
             for index, action in enumerate(self.plan.actions):
-                self.line(action.points, "#ffeac1" if index == self.active else "#ffca55",
-                          5 if index == self.active else 2, action.kind not in ("walk", "sweep"))
-            if self.active is not None and self.active < len(self.plan.actions):
+                if self.single_mode:
+                    # Two screen-space lanes distinguish overlapping out/return sweeps.
+                    scale = max(self.transform().m11(), .01)
+                    outgoing = index == 0
+                    offset = (-11 if outgoing else 11)/scale
+                    points = tuple((x,y+offset) for x,y in action.points)
+                    color = "#ffca55" if outgoing else "#68b8ff"
+                    self.directed_line(points, color, 5 if index == self.active else 3, not outgoing)
+                    middle = self.route_position(points, .5)
+                    anchor = self.route_position(points, .35 if middle and middle[4]*scale > 300 else .5)
+                    if anchor:
+                        x,y,dx,_,_ = anchor
+                        arrow = "→" if dx >= 0 else "←"
+                        text = f"{index+1} · 去程 {arrow}" if outgoing else f"{index+1} · {arrow} 回程"
+                        self.caption(text, x, y+(-30 if outgoing else 9)/scale, color, centered=True)
+                else:
+                    points = action.points
+                    if action.kind in ("walk", "sweep"):
+                        # Separate opposite walks on one platform so their arrowheads do not merge.
+                        lane = -8 if points[-1][0] > points[0][0] else 8
+                        points = tuple((x,y+lane/max(self.transform().m11(), .01)) for x,y in points)
+                    self.directed_line(points, "#ffeac1" if index == self.active else "#ffca55",
+                                       5 if index == self.active else 2, action.kind not in ("walk", "sweep"))
+            if not self.single_mode and self.active is not None and self.active < len(self.plan.actions):
                 a = self.plan.actions[self.active]
                 self.caption(f"{self.active+1} · {ACTION_NAMES[a.kind]}", *a.points[0], "#fff1ca")
         self.scene().setSceneRect(self.world_rect)
@@ -220,7 +277,8 @@ class RenderEditor(QMainWindow):
         self.button(controls, "−", lambda: self.canvas.zoom(1/1.2)).setFixedWidth(50)
         self.button(controls, "+", lambda: self.canvas.zoom(1.2)).setFixedWidth(50)
         self.button(controls, "适应窗口", self.canvas.fit).setFixedWidth(140)
-        controls.addWidget(label("滚轮缩放 · 拖动画布 · 动作连线为示意", "muted"))
+        self.canvas_hint = label("滚轮缩放 · 拖动画布 · 动作连线为示意", "muted")
+        controls.addWidget(self.canvas_hint)
         controls.addStretch()
         left.addLayout(controls)
         body.addLayout(left, 3)
@@ -425,6 +483,7 @@ class RenderEditor(QMainWindow):
         self.helper.setText("点击切换平台 · 仅在平台内巡逻" if single else "点击选择整个平台 · 悬停预览范围")
         self.selection.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop if single else QAbstractItemView.DragDropMode.InternalMove)
         self.canvas.single_mode = single
+        self.canvas_hint.setText("橙色实线：去程 → · 蓝色虚线：← 回程\n滚轮缩放 · 拖动画布" if single else "滚轮缩放 · 拖动画布 · 动作连线为示意")
 
     def locate_single(self):
         if self.ids():
@@ -527,9 +586,10 @@ class RenderEditor(QMainWindow):
             self.actions.addItem(f"{i+1:02d}  {ACTION_NAMES[action.kind]}  · {action.seconds:.2f}s\nP{action.source} → P{action.target}  x {action.points[0][0]:.1f} → {action.points[-1][0]:.1f}" + (" · 闭环末段" if action.closure else ""))
         self.single_actions.clear()
         if self.mode() == "single":
-            for action in plan.actions:
+            for index, action in enumerate(plan.actions):
                 direction = "从左到右" if action.points[-1][0] > action.points[0][0] else "从右到左"
-                self.single_actions.addItem(f"{direction} · {action.seconds:.1f} 秒\nX: {action.points[0][0]:g} → {action.points[-1][0]:g}")
+                phase = "去程 →" if index == 0 else "← 回程"
+                self.single_actions.addItem(f"{index+1} · {phase} · {action.seconds:.1f} 秒\n{direction} · X: {action.points[0][0]:g} → {action.points[-1][0]:g}")
         valid = plan.closed and not plan.error
         self.save_btn.setEnabled(valid)
         self.result.setText(f"可达性：{'拓扑通过' if valid else '未通过'}\n末段闭环：{'通过' if plan.closed else '未通过'}\n掉落回归：待实测\n预计每圈：{plan.seconds:.1f} 秒" + ("（部分路线）" if not valid else ""))
