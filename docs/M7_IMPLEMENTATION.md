@@ -16,3 +16,4 @@
 - Task 1: complete — isolation RED 4 failed → GREEN 4 passed; entry rejects live and production imports; path and link escape rejected.
 - Correction Task 1: actual GREEN was 3 passed / 1 skipped (Windows symlink privilege unavailable); preceding 4-passed line was inaccurate. Junction-specific coverage will replace this skip.
 - Task 2/3: complete — 7 missing-feature failures and 1 window integration failure observed; current suite 11 passed / 1 skipped. Slow pending starts cancelled at backend before shutdown; no real input.
+- Task 4/5: complete — 4 missing-feature failures observed (frame contract test already covered existing implementation); initial map run exposed unowned QGraphicsScene collected by Qt/Python. Added explicit QObject parent/reference; suite 16 passed / 1 skipped. Same-frame pixels copied, hidden preview deferred, stale position hidden, invalid route index unknown.

@@ -6,6 +6,8 @@ from m7.controller import SessionController
 from m7.demo import DemoBackend
 from m7.polling import SnapshotPoller
 from m7.theme import STYLE, label, card
+from m7.preview import PreviewPanel
+from m7.map_panel import MapPanel
 
 
 class M7Window(QMainWindow):
@@ -70,7 +72,11 @@ class M7Window(QMainWindow):
         overview.addWidget(detail)
         overview.addStretch()
         self.pages.addWidget(self.overview)
-        for title in ("感知画面", "地图路线", "配置", "诊断"):
+        self.preview = PreviewPanel()
+        self.map_panel = MapPanel()
+        self.pages.addWidget(self.preview)
+        self.pages.addWidget(self.map_panel)
+        for title in ("配置", "诊断"):
             self.pages.addWidget(label(title + " · 模拟预览"))
         body.addWidget(self.pages, 1)
         outer.addLayout(body, 1)
@@ -145,6 +151,8 @@ class M7Window(QMainWindow):
         if self._closed:
             return
         self.latest = snapshot
+        self.preview.set_frame(snapshot.frame, bool(snapshot.perception.get("stale")))
+        self.map_panel.set_snapshot(snapshot)
         self.controller.observe(snapshot)
         self.allow_box.blockSignals(True)
         self.allow_box.setChecked(bool(snapshot.system.get("allowed")))

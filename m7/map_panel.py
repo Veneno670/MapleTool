@@ -1,0 +1,108 @@
+"""世界坐标路线图；线条表示访问顺序而非物理跳跃轨迹。"""
+import math
+from PySide6.QtCore import Qt, QRectF
+from PySide6.QtGui import QColor, QPen, QBrush, QPainter
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGraphicsView, QGraphicsScene
+from m7.theme import label
+from m7.route_view import route_view
+
+
+def surface(platform, x):
+    for x1, y1, x2, y2 in platform.get("segments", []):
+        if x1 <= x <= x2 and x2 > x1:
+            return y1 + (x-x1)*(y2-y1)/(x2-x1)
+    return None
+
+
+class MapPanel(QWidget):
+    def __init__(self):
+        super().__init__()
+        self._map_signature = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(label("地图与巡逻路线", "title"))
+        layout.addWidget(label("青色：主环  ·  金色：补环  ·  白色：人物  ·  外圈：下一目标", "muted"))
+        row = QHBoxLayout()
+        for title, fn in [("适应窗口", self.fit), ("放大", lambda: self.canvas.scale(1.2, 1.2)),
+                          ("缩小", lambda: self.canvas.scale(1/1.2, 1/1.2))]:
+            b = QPushButton(title)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch()
+        layout.addLayout(row)
+        self.scene = QGraphicsScene(self)
+        self.canvas = QGraphicsView(self.scene)
+        self.canvas.setBackgroundBrush(QColor("#0d1822"))
+        self.canvas.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.canvas.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        layout.addWidget(self.canvas, 1)
+        self.info = label("暂无路线", "muted")
+        layout.addWidget(self.info)
+        layout.addWidget(label("模拟地图 · 连线仅表示访问顺序，不代表可执行的跳跃轨迹。", "muted"))
+
+    def fit(self):
+        if not self.canvas.sceneRect().isEmpty():
+            self.canvas.fitInView(self.canvas.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def set_snapshot(self, snapshot):
+        scene = self.canvas.scene()
+        scene.clear()
+        platforms = {p["id"]: p for p in snapshot.topology.get("platforms", [])}
+        if not platforms:
+            self.info.setText("暂无地图数据")
+            return
+        for pid, platform in platforms.items():
+            for x1, y1, x2, y2 in platform["segments"]:
+                scene.addLine(x1, y1, x2, y2, QPen(QColor("#719384"), 5))
+            x1, y1, *_ = platform["segments"][0]
+            text = scene.addText(f"P{pid}")
+            text.setDefaultTextColor(QColor("#9aafbf"))
+            text.setPos(x1, y1 + 10)
+        for x, y1, y2 in snapshot.topology.get("ropes", []):
+            scene.addLine(x, y1, x, y2, QPen(QColor("#b89b70"), 3, Qt.PenStyle.DashLine))
+        try:
+            route = route_view(snapshot.combat)
+        except ValueError as exc:
+            self.info.setText("路线数据异常：" + str(exc))
+            self.fit()
+            return
+        def location(point):
+            platform = platforms.get(point["platform_id"])
+            y = surface(platform, point["x"]) if platform else None
+            return (point["x"], y) if y is not None else None
+        for key, color in [("main", "#63d5b8"), ("tower", "#e5b763")]:
+            points = [location(p) for p in route[key]]
+            previous = None
+            for i, pos in enumerate(points):
+                if pos is None:
+                    previous = None
+                    continue
+                x, y = pos
+                if previous:
+                    scene.addLine(*previous, x, y, QPen(QColor(color), 2, Qt.PenStyle.DashLine))
+                marker = scene.addEllipse(-7, -7, 14, 14, QPen(QColor(color)), QBrush(QColor(color)))
+                marker.setPos(x, y)
+                marker.setToolTip(f"{key} · {i+1}")
+                previous = pos
+        target = location(route["next"]) if route["next"] else None
+        if target:
+            scene.addEllipse(target[0]-16, target[1]-16, 32, 32, QPen(QColor("#efffff"), 2))
+        pose = snapshot.system.get("pose") or {}
+        if pose.get("ok") and not snapshot.perception.get("stale"):
+            x, y = pose.get("x"), pose.get("feet_y")
+            if all(isinstance(v, (int, float)) and math.isfinite(v) for v in (x, y)):
+                marker = scene.addEllipse(-9, -9, 18, 18, QPen(QColor("#ffffff"), 2), QBrush(QColor("#cad8ff")))
+                marker.setPos(x, y)
+                marker.setData(0, "player")
+        scene.setSceneRect(scene.itemsBoundingRect().adjusted(-80, -80, 80, 80))
+        signature = repr(snapshot.topology)
+        if signature != self._map_signature:
+            self._map_signature = signature
+            self.fit()
+        next_text = f"P{route['next']['platform_id']} / x={route['next']['x']}" if route["next"] else "暂无"
+        self.info.setText(f"阶段：{route['phase'] or '暂无'}  ·  下一点：{next_text}  ·  主环圈数：{route['laps'] if route['laps'] is not None else '暂无'}  ·  跳点：{route['skipped'] if route['skipped'] is not None else '暂无'}")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.fit()
+

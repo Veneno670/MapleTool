@@ -139,7 +139,11 @@ class DemoBackend:
                               copy.deepcopy(perception), copy.deepcopy(topology), frame)
 
     def _make_frame(self, now, pose):
-        return None  # 同帧画面由下一阶段实现。
+        if self._frame is None or now - self._frame.timestamp >= .5:
+            from m7.demo_scene import make_frame
+            self._frame_id += 1
+            self._frame = make_frame(self._frame_id, now, pose["x"])
+        return self._frame
 
     def close(self):
         with self._lock:
