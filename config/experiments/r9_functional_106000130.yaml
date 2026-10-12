@@ -3,6 +3,7 @@ bot:
   map_id: "106000130"
 combat:
   profile_tick_details: true
+  narrow_jump_runup: true
 sweep:
   continuous_descents: true
   replan_with_penalties: true

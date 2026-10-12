@@ -75,7 +75,8 @@ class MotionController:
                  walk_speed: float, params: MotionParams, cancel,
                  climb_speed: float = 100.0,
                  clock: Callable[[], float] = time.perf_counter,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 narrow_jump_runup: bool = True):
         self.driver = driver
         self.get_pose = get_pose
         self.graph = graph
@@ -85,6 +86,7 @@ class MotionController:
         self.cancel = cancel
         self.clock = clock
         self.sleep = sleep
+        self.narrow_jump_runup = narrow_jump_runup
         self.samples: list = []
         self._narrow_retries: dict[int, int] = {}
         self._narrow_retry_limits: dict[int, int] = {}
@@ -247,22 +249,31 @@ class MotionController:
             a = max(a, src.x_min + self.p.takeoff_edge_px)
         if a > b:
             return None, "起跳区间离平台端点太近"
-        for _ in range(3):
-            # F30：松键后滑行 ≈30px 持续 ≈0.3s；未停稳时读到的 x 会继续变，助跑位移也是满速 16px
-            x = self._wait_still()
-            if a <= x <= b:
-                break
-            # F32：walk_to_x 容差下限 8，窗口窄时「距中点 ≤8」仍可能在窗口外 → 永远判为已到位。
-            # 目标改为从越界一侧往回退一个容差：从越界侧接近时，一进入 goal±m 就停，第一个停点 ≤ b（或 ≥ a）。
-            # 窗口窄于 2m 时可能越过另一端，下一轮从另一侧再来
-            m = self.p.min_tolerance
-            goal = b - m if x > b else a + m
-            self.walk_to_x(goal, tolerance=m)
+        if self._pose().platform_id != edge.source:
+            return None, "起跳源平台已改变"
+        running = self.narrow_jump_runup and b-a < self.p.min_tolerance
+        if running:
+            reason = self._narrow_jump_approach(edge, a, b)
+            if reason:
+                return None, reason
         else:
-            if not a <= self._wait_still() <= b:
-                return None, "走不到起跳点"
+            for _ in range(3):
+                # F30：松键后滑行 ≈30px 持续 ≈0.3s；未停稳时读到的 x 会继续变，助跑位移也是满速 16px
+                x = self._wait_still()
+                if a <= x <= b:
+                    break
+                # F32：walk_to_x 容差下限 8，窗口窄时「距中点 ≤8」仍可能在窗口外 → 永远判为已到位。
+                # 目标改为从越界一侧往回退一个容差：从越界侧接近时，一进入 goal±m 就停，第一个停点 ≤ b（或 ≥ a）。
+                # 窗口窄于 2m 时可能越过另一端，下一轮从另一侧再来
+                m = self.p.min_tolerance
+                goal = b - m if x > b else a + m
+                self.walk_to_x(goal, tolerance=m)
+            else:
+                if not a <= self._wait_still() <= b:
+                    return None, "走不到起跳点"
         self.driver.key_down(key)
-        self.sleep(self.p.pre_run_ms / 1000)
+        if not running:
+            self.sleep(self.p.pre_run_ms / 1000)
         self._tap("jump", 0.08)
         self._hold_until_over(key, edge, timeout=edge.cost + 1.5, after=self.p.leave_ms / 1000)
         landed = self.wait_landing(timeout=1.5, exclude=None)
@@ -270,6 +281,39 @@ class MotionController:
         if landed == edge.source and edge.target != edge.source:
             landed = self.wait_landing(timeout=1.0, exclude=edge.source) or landed
         return landed, ""
+
+    def _narrow_jump_approach(self, edge: Edge, a: float, b: float) -> str:
+        """窄窗口用连续助跑触发；窗口空、起点改变或错过安全端点时退出。"""
+        sign = 1 if edge.direction == 'right' else -1
+        entry, safe_end = (a, b) if sign == 1 else (b, a)
+        run_px = max(self.p.brake_distance+2*self.p.min_tolerance,
+                     self.walk_speed*self.p.pre_run_ms/1000+2*self.p.min_tolerance)
+        if not self.walk_to_x(entry-sign*run_px, tolerance=self.p.min_tolerance,
+                              bounds=self._src_bounds(edge)):
+            return '走不到窄窗口助跑起点'
+        self._wait_still()
+        pose = self._pose()
+        if pose.platform_id != edge.source or pose.rope_id is not None:
+            return '起跳源平台已改变'
+        # 控制循环的下一步距离作前瞻，避免两个相邻观测跳过整个亚像素窗口。
+        trigger = entry-sign*self.walk_speed/self.p.loop_hz
+        limit = abs(entry-pose.x)/self.walk_speed*1.6+2.
+        start = self.clock()
+        self.driver.key_down(edge.direction)
+        while self.clock()-start < limit:
+            pose = self._pose()
+            if pose.platform_id != edge.source or pose.rope_id is not None:
+                return '窄窗口助跑离开源平台'
+            # latest.x对应该视觉帧；仅在本段持续持方向时补偿帧龄，不重复计入起步前时间。
+            age = max(0., min(self.clock()-pose.t, self.clock()-start))
+            current_x = pose.x+sign*self.walk_speed*age
+            if sign*(current_x-safe_end) > 0:
+                return '错过窄窗口安全起跳点'
+            if (sign*(current_x-trigger) >= 0
+                    and self.clock()-start >= self.p.pre_run_ms/1000):
+                return ''
+            self._tick()
+        return '窄窗口助跑受阻'
 
     def _hold_until_over(self, key: str, edge: Edge, timeout: float, after: float) -> None:
         """按住方向直到（预测的）x 越过目标平台上的松键点，然后在空中松键竖直落下。

@@ -70,7 +70,8 @@ class ConsoleCore:
             self.motion = MotionController(
                 self.driver, lambda: self.localizer.latest, graph,
                 float(cfg["physics"]["walk_speed"]), MotionParams.from_cfg(cfg["motion"]),
-                self.executor.cancel, climb_speed=float(cfg["physics"]["climb_speed"]))
+                self.executor.cancel, climb_speed=float(cfg["physics"]["climb_speed"]),
+                narrow_jump_runup=cfg.get('combat', {}).get('narrow_jump_runup', True))
             self.navigator = Navigator(self.motion)
         except (OSError, KeyError, ValueError) as exc:
             self.map_error = f"地图数据加载失败: {exc}"
