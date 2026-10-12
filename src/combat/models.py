@@ -9,6 +9,7 @@ class CombatAction:
     x: float | None = None
     track_id: int | None = None
     timeout_s: float = 15.
+    edge_id: int | None = None  # 扫荡连续下降时指定下一条拓扑边；旧动作不指定
 
 
 @dataclass(frozen=True)

@@ -148,15 +148,30 @@ class SweepRoute:
         plan = self._plan(pid, x, point)
         if plan is None or not plan.steps:
             return None, 'no_path'
+        navigation_point, estimate = point, plan.total_time
+        if sweep.get('continuous_descents', False):
+            from src.combat.sweep_motion import is_continuous_descent
+            edge = plan.steps[0].edge
+            if is_continuous_descent(self.graph, edge):
+                estimate = (self.costs.predict_leg(pid, x, edge.target, sum(edge.landing)/2)
+                            if self.costs else plan.steps[0].est_time)
+                timeout = max(sweep['nav_timeout_min_s'],
+                              sweep['nav_timeout_k']*estimate+sweep['nav_timeout_margin_s'])
+                return CombatAction('navigate', edge.target, sum(edge.landing)/2,
+                                    timeout_s=timeout, edge_id=edge.id), 'navigate'
+            if any(is_continuous_descent(self.graph, step.edge) for step in plan.steps[1:]):
+                # 后续还有下降边：先执行当前换台，交回实际Pose再派发连续下降。
+                navigation_point = SweepPoint(edge.target, sum(edge.landing)/2)
+                estimate = plan.steps[0].est_time
         takeoff = plan.steps[0].walk_to_x
         if abs(takeoff-x) > sweep['prewalk_min_px']:
             # 预走停在起跳点前，保留M3助跑距离；navigate内部移动期间不施法。
             stop = takeoff-math.copysign(sweep['prewalk_stop_px'], takeoff-x)
             return CombatAction('walk', pid, stop, timeout_s=abs(stop-x)/speed*2.+5.), 'prewalk'
-        estimate = (self.costs.predict_leg(pid, x, point.platform_id, point.x)
-                    if self.costs else plan.total_time)
+        estimate = (self.costs.predict_leg(pid, x, navigation_point.platform_id, navigation_point.x)
+                    if self.costs else estimate)
         timeout = max(sweep['nav_timeout_min_s'], sweep['nav_timeout_k']*estimate+sweep['nav_timeout_margin_s'])
-        return CombatAction('navigate', point.platform_id, point.x, timeout_s=timeout), 'navigate'
+        return CombatAction('navigate', navigation_point.platform_id, navigation_point.x, timeout_s=timeout), 'navigate'
 
     def status(self):
         return {'points': [{'platform_id': p.platform_id, 'x': p.x} for p in self.main],

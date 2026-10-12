@@ -4,6 +4,7 @@ bot:
 combat:
   profile_tick_details: true
 sweep:
+  continuous_descents: true
   online_costs: false
   hazard_enabled: false
   tower_trigger: laps

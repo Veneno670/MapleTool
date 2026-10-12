@@ -441,6 +441,7 @@ class CombatLoop(threading.Thread):
             raise RuntimeError('动作线程尚未回收')
         self._owner, self._result, self._cancel_reason = owner, None, ''
         self._action_kind = action.kind
+        self._action_edge_id = action.edge_id
         self._action_platform = action.platform_id
         self._action_x = action.x
         self._action_started, self._action_timeout = now, action.timeout_s
@@ -464,11 +465,24 @@ class CombatLoop(threading.Thread):
                         if action.kind == 'navigate':
                             stages['navigate_start'] = time.perf_counter()
                             try:
-                                nav = self.core.navigator.navigate(action.platform_id)
+                                if owner == 'sweep' and action.edge_id is not None:
+                                    from src.combat.sweep_motion import execute_descent
+                                    edge = next((e for e in self.core.motion.graph.edges
+                                                 if e.id == action.edge_id), None)
+                                    if edge is None or edge.target != action.platform_id:
+                                        raise ValueError('下降边已失效')
+                                    step = execute_descent(self.core.motion, edge)
+                                    motion_steps = [dict(edge=edge.id, action=edge.action,
+                                        dir=edge.direction, **{'from': edge.source, 'to': edge.target},
+                                        ok=step.ok, landed=step.landed, reason=step.reason, elapsed=step.elapsed)]
+                                    nav = step
+                                else:
+                                    nav = self.core.navigator.navigate(action.platform_id)
                             finally:
                                 stages['navigate_end'] = time.perf_counter()
-                            motion_steps = [{k:v for k,v in step.items() if k!='samples'}
-                                            for step in getattr(nav,'steps',[])]
+                            if action.edge_id is None or owner != 'sweep':
+                                motion_steps = [{k:v for k,v in step.items() if k!='samples'}
+                                                for step in getattr(nav,'steps',[])]
                             ok, reason = nav.ok, nav.reason
                         remaining = action.timeout_s-(time.perf_counter()-started)
                         if ok and not self._motion_cancel.is_set() and remaining > 0:
@@ -1139,7 +1153,7 @@ class CombatLoop(threading.Thread):
         if self._sweep_kind == 'navigate':
             if result.get('ok'):
                 self._sweep_failures = 0
-            else:
+            elif result.get('reason') != 'sweep_stop_cast':
                 self._sweep_failures += 1
                 if (self._sweep_failures >= self.cfg['sweep']['max_nav_failures']
                         and not self._sweep_skip_tower(now, result.get('reason', ''))):
@@ -1168,6 +1182,9 @@ class CombatLoop(threading.Thread):
         held = {'left', 'right'} & self.core.driver.active
         pose = self._get_pose() if self._get_pose else None
         walking = bool(self.worker) and self._owner == 'sweep' and self._action_kind == 'walk'
+        if not walking and pose is not None:
+            walking = (self._sweep_walking({'pose': {'platform': pose.platform_id, 'rope': pose.rope_id}})
+                       and self._grounded())
         if (not walking or not held or {'jump', 'up', 'down'} & self.core.driver.active
                 or pose is None or not pose.ok or pose.rope_id is not None):
             self._sweep_still = None
@@ -1192,6 +1209,17 @@ class CombatLoop(threading.Thread):
         finally:
             self.core.driver.key_up('jump')
 
+    def _sweep_walking(self, perception):
+        """连续下降的源平台接近段仍可行走施法；离开源平台后按导航门控。"""
+        if not self.worker or self._owner != 'sweep':
+            return False
+        if self._action_kind == 'walk':
+            return True
+        pose = perception.get('pose', {})
+        return (self._action_kind == 'navigate' and getattr(self, '_action_edge_id', None) is not None
+                and isinstance(pose.get('platform'), int) and pose.get('rope') is None
+                and pose['platform'] == self._sweep_start_pose.get('platform'))
+
     def _sweep_tick(self, perception, now):
         """蛇形扫荡：范围外怪只记录不追；平地行走中直接施法，不取消移动、不设额度。"""
         self._sweep_observe(perception, now)
@@ -1199,7 +1227,7 @@ class CombatLoop(threading.Thread):
         if self.cfg['sweep'].get('skill_generalization', False) or self.caster.skill_name != 'thunderbolt':
             from src.combat.sweep_skills import sweep_cast_view
             held = {'left', 'right'} & self.core.driver.active
-            moving = bool(self.worker) and self._owner == 'sweep' and self._action_kind == 'walk'
+            moving = self._sweep_walking(perception)
             direction = next(iter(held)) if moving and len(held) == 1 else None
             perception = sweep_cast_view(perception, self.cfg, direction)
         pose, cfg = perception['pose'], self.cfg['sweep']
@@ -1231,14 +1259,14 @@ class CombatLoop(threading.Thread):
         self._sweep_unstick(now)
         vertical = bool({'jump', 'up', 'down'} & self.core.driver.active)
         in_range = [m for m in live_mobs(perception) if m.get('in_range')]
-        walking = bool(self.worker) and self._owner == 'sweep' and self._action_kind == 'walk'
+        walking = self._sweep_walking(perception)
         castable = (in_range and self.caster.ready(now) and not vertical
                     and isinstance(pose.get('platform'), int) and pose.get('rope') is None
                     and (self.worker is None or walking)
                     and cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)
         if castable:
             if pose.get('grounded') is True and can_attack(perception):
-                # navigate内部的助跑/空中/爬绳不施法；M5自己的地面walk保持方向键继续走。
+                # 跳跃/空中/爬绳不施法；普通walk与连续下降的源平台接近段允许行走施法。
                 mode = 'walking' if walking else ('stop' if self._sweep_hold_until is not None else 'stationary')
                 if self._sweep_cast(perception, now, mode):
                     self._sweep_hold_until = None
