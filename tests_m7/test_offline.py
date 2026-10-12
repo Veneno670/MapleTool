@@ -177,7 +177,7 @@ def test_m6_interlock_requires_manual_restart(state):
 def test_offline_suite_covers_strategies_and_m6(paths):
     from m7.offline_check import build_suite
     data = load_case(build_suite(paths))
-    assert len(data["records"]) == 13
+    assert len(data["records"]) >= 22
     assert {r["snapshot"]["combat"]["strategy"] for r in data["records"]} == {"sweep","dynamic","three_anchor"}
     assert {e["payload"].get("state") for e in data["events"]} >= {"COUNTDOWN","ACTIVE","IDLE","DISCONNECTED"}
 

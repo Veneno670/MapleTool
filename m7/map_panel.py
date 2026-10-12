@@ -1,8 +1,8 @@
 """世界坐标路线图；线条表示访问顺序而非物理跳跃轨迹。"""
 import math
-from PySide6.QtCore import Qt, QRectF
+from PySide6.QtCore import Qt, QRectF, QEvent, Signal
 from PySide6.QtGui import QColor, QPen, QBrush, QPainter
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGraphicsView, QGraphicsScene
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGraphicsView, QGraphicsScene, QFileDialog
 from m7.theme import label
 from m7.route_view import route_view
 from m7.offline import topology_check
@@ -16,9 +16,14 @@ def surface(platform, x):
 
 
 class MapPanel(QWidget):
+    platform_clicked = Signal(float, float)
     def __init__(self):
         super().__init__()
         self._map_signature = None
+        self.background = None
+        self.last_snapshot = None
+        self.selection = []
+        self.selection_enabled = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(label("地图与巡逻路线", "title"))
@@ -29,25 +34,55 @@ class MapPanel(QWidget):
             b = QPushButton(title)
             b.clicked.connect(fn)
             row.addWidget(b)
+        load = QPushButton("加载离线高清图")
+        load.clicked.connect(self.load_background)
+        row.addWidget(load)
+        debug = QPushButton("导航到此平台 · 未接入")
+        debug.setEnabled(False)
+        debug.setToolTip("调试导航接口未接入；不会发出游戏动作")
+        row.addWidget(debug)
         row.addStretch()
         layout.addLayout(row)
         self.scene = QGraphicsScene(self)
         self.canvas = QGraphicsView(self.scene)
+        self.canvas.viewport().installEventFilter(self)
         self.canvas.setBackgroundBrush(QColor("#0d1822"))
         self.canvas.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.canvas.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         layout.addWidget(self.canvas, 1)
         self.info = label("暂无路线", "muted")
         layout.addWidget(self.info)
-        layout.addWidget(label("模拟地图 · 连线仅表示访问顺序，不代表可执行的跳跃轨迹。", "muted"))
+        layout.addWidget(label("离线地图 · 连线表示访问顺序；定位误差约 16px，不代表精确轨迹。", "muted"))
+
+    def load_background(self):
+        path, _ = QFileDialog.getOpenFileName(self,"选择 map.json 或 render-report.json","","JSON (*.json)")
+        if not path: return
+        try:
+            from m7.map_media import load_scene
+            self.background = load_scene(path)
+            if self.last_snapshot: self.set_snapshot(self.last_snapshot)
+            self.fit()
+        except (ValueError,OSError) as exc:
+            self.info.setText("地图图片加载失败："+str(exc))
+
+    def eventFilter(self, obj, event):
+        if obj is self.canvas.viewport() and self.selection_enabled and event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            pos = self.canvas.mapToScene(event.position().toPoint())
+            self.platform_clicked.emit(pos.x(), pos.y())
+            return True
+        return super().eventFilter(obj, event)
 
     def fit(self):
         if not self.canvas.sceneRect().isEmpty():
             self.canvas.fitInView(self.canvas.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
     def set_snapshot(self, snapshot):
+        self.last_snapshot = snapshot
         scene = self.canvas.scene()
         scene.clear()
+        if self.background:
+            pix, origin = self.background
+            item = scene.addPixmap(pix); item.setPos(*origin); item.setZValue(-10)
         try:
             topology_check(snapshot.topology)
         except ValueError as exc:
@@ -102,6 +137,17 @@ class MapPanel(QWidget):
                 marker = scene.addEllipse(-9, -9, 18, 18, QPen(QColor("#ffffff"), 2), QBrush(QColor("#cad8ff")))
                 marker.setPos(x, y)
                 marker.setData(0, "player")
+        previous = None
+        picks = [p["pick"] for p in self.selection]
+        for i, point in enumerate(picks):
+            x,y = point
+            scene.addEllipse(x-13,y-13,26,26,QPen(QColor("#e5b763"),3))
+            text = scene.addText(str(i+1)); text.setPos(x,y-45); text.setDefaultTextColor(QColor("#e5b763"))
+            if previous:
+                scene.addLine(*previous,x,y,QPen(QColor("#e5b763"),2,Qt.PenStyle.DotLine))
+            previous = point
+        if len(picks)>1:
+            scene.addLine(*picks[-1],*picks[0],QPen(QColor("#e5b763"),2,Qt.PenStyle.DotLine))
         scene.setSceneRect(scene.itemsBoundingRect().adjusted(-80, -80, 80, 80))
         signature = repr(snapshot.topology)
         if signature != self._map_signature:
@@ -109,6 +155,10 @@ class MapPanel(QWidget):
             self.fit()
         next_text = f"P{route['next']['platform_id']} / x={route['next']['x']}" if route["next"] else "暂无"
         self.info.setText(f"阶段：{route['phase'] or '暂无'}  ·  下一点：{next_text}  ·  主环圈数：{route['laps'] if route['laps'] is not None else '暂无'}  ·  跳点：{route['skipped'] if route['skipped'] is not None else '暂无'}")
+
+        patrol = (snapshot.combat.get("sweep") or {}).get("patrol_route")
+        if isinstance(patrol, dict):
+            self.info.setText(self.info.text() + "\n路线：" + str(patrol.get("name", "暂无")) + (" · 正在返回所选平台" if patrol.get("returning") else " · 路线内巡逻") + " · 偏离次数：" + str(patrol.get("off_route_count", "暂无")))
 
     def showEvent(self, event):
         super().showEvent(event)

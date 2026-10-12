@@ -29,3 +29,26 @@ def test_window_m6_does_not_cancel_backend_resume(app, paths):
     w.anticheat.cancel_btn.click()
     assert not b.snapshot().system["anticheat"]["resume"]["pending"]
     w.close()
+
+
+def test_overview_resume_banner_stays_in_left_column(app,paths):
+    from m7.window import M7Window
+    b=DemoBackend("running"); w=M7Window(b,paths)
+    try:
+        assert w.overview.layout().count() == 2
+        assert w.resume_banner is w.overview.resume_banner
+    finally: w.close()
+
+
+def test_manual_countdown_cancels_pending_resume_immediately(app):
+    from m7.controller import SessionController
+    now=[0.]; b=DemoBackend("running",clock=lambda:now[0])
+    b.simulate_m6("active"); b.simulate_m6("idle")
+    c=SessionController(b,clock=lambda:now[0])
+    try:
+        c.observe(b.snapshot()); c.request_start("dynamic")
+        assert not b.snapshot().system["anticheat"]["resume"]["pending"]
+        now[0]=2
+        assert not b.snapshot().combat["running"]
+        assert c.state == "countdown"
+    finally: c.close(); b.close()

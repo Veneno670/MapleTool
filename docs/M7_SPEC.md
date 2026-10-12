@@ -10,7 +10,7 @@
 用户要求 M5 继续通过 `C:\Users\49703\Documents\Claude\MapleTool\run_console.cmd` 运行，M7 暂不接入主要程序。
 
 - M7 新代码全部放在根目录 `m7/`，独立测试放在 `tests_m7/`。
-- 独立入口为 `run_m7_preview.cmd`，执行 `python -m m7.app --demo`；不提权、不连接桥接、不捕获游戏、不发送输入。
+- 独立入口为 `run_m7_preview.cmd`，执行 `python -m m7.launcher --demo`；按用户最新要求请求 Windows 管理员权限（UAC），拒绝授权则不启动 UI。仅增加启动提权，不连接桥接、不捕获游戏、不发送输入；离线测试和包校验不提权。
 - 窗口常驻显示“独立预览 · 模拟数据 · 未连接游戏”，启动/停止/急停仅操作模拟后端。
 - 不修改 `run_console.cmd`、`src/app.py`、`src/ui/` 或任何现有主程序源码，也不修改共享依赖、pytest 配置和正式配置。
 - 演示配置、截图、录制、日志只写 `.runtime/m7/`；测试只写 pytest 临时目录；不读写 `.runtime/bridge.json`，不清理其他运行目录。

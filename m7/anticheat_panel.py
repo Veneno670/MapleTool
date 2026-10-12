@@ -67,4 +67,4 @@ class AnticheatPanel(QWidget):
         self.cancel_btn.setToolTip("只读历史回放" if capability == "read_only" else "取消本轮恢复" if capability in ("simulated", "available") else "取消接口未接入")
         self.emit_btn.setEnabled(capability == "simulated")
         self.scenario.setEnabled(capability == "simulated")
-        self.error.setText(ac.get("error") or "")
+        self.error.setText((ac.get("error") or "") + f"\n预告框：{ac.get('dialog_bbox')} · 区域：{ac.get('arena_roi')} · 目标：{ac.get('target')}\n缺少同帧绑定时仅显示坐标，不叠加到最新画面。")

@@ -15,6 +15,23 @@ def capabilities(read_only=False):
 def validate_anticheat(value):
     if not isinstance(value, dict):
         raise ValueError("anticheat 必须是对象")
+    for key in ("state", "message", "error"):
+        if key in value and not isinstance(value[key], str):
+            raise ValueError("anticheat."+key+" 必须是文本")
+    for key in ("active",):
+        if key in value and type(value[key]) is not bool: raise ValueError(key+" 必须是布尔值")
+    if "sessions" in value and (type(value["sessions"]) is not int or value["sessions"]<0): raise ValueError("sessions 必须是非负整数")
+    mouse = value.get("mouse", {})
+    if not isinstance(mouse,dict): raise ValueError("mouse 必须是对象")
+    for key in ("active", "interrupted"):
+        if key in mouse and type(mouse[key]) is not bool: raise ValueError("mouse."+key+" 必须是布尔值")
+    for key in ("error","interrupt_key"):
+        if key in mouse and not isinstance(mouse[key],str): raise ValueError("mouse."+key+" 必须是文本")
+    if "moves" in mouse and (type(mouse["moves"]) is not int or mouse["moves"]<0): raise ValueError("moves 必须是非负整数")
+    for key, length in (("target",2),("arena_roi",4),("dialog_bbox",4)):
+        coords=value.get(key)
+        if coords is not None and (not isinstance(coords,list) or len(coords)!=length or not all(type(n) in (int,float) and math.isfinite(n) for n in coords)):
+            raise ValueError(key+" 坐标错误")
     resume = value.get("resume")
     if resume is None:
         return

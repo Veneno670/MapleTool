@@ -40,6 +40,20 @@ class SettingsPanel(QWidget):
             edit.setMaximumWidth(220)
             self.key_edits[key] = edit
             form.addRow(title + " · 模拟映射", edit)
+        self.readonly_groups = {}
+        for title, key in [("技能详情","skills"),("战斗参数","combat"),("角色","physics"),("测谎","anticheat"),("巡逻路线","patrol_route"),("存储","runtime")]:
+            value = startup.get(key)
+            text = str(value) if value is not None else "暂无启动配置 · 未接入"
+            widget = label(text,"muted")
+            widget.setMaximumWidth(580)
+            self.readonly_groups[title] = widget
+            form.addRow(title+"（只读）",widget)
+        self.runtime_toggle = QPushButton("测谎运行时开关 · 未接入")
+        self.runtime_toggle.setEnabled(False)
+        form.addRow("auto_solve / auto_resume",self.runtime_toggle)
+        hotkey = QPushButton("全局急停热键 · 未接入"); hotkey.setEnabled(False)
+        form.addRow("急停热键",hotkey)
+        form.addRow(label("地图需手动指定，保存后重启生效。F7 仅中断本轮测谎鼠标跟随。","muted"))
         scroll.setWidget(content)
         layout.addWidget(scroll, 1)
         self.compare = QPlainTextEdit()

@@ -11,7 +11,8 @@ from m7.paths import PreviewPaths
 
 
 def build_suite(paths):
-    b = DemoBackend()
+    clock = [0.]
+    b = DemoBackend(clock=lambda: clock[0])
     samples, events = [], []
     def record(name, keep_frame=False):
         value = b.snapshot()
@@ -41,7 +42,32 @@ def build_suite(paths):
             b.simulate_m6(state)
             record("模拟M6：" + state)
         b.simulate_m6("idle")
-        record("人工处理结束 / 不自动恢复")
+        record("空闲时结束测谎 / 无被暂停战斗")
+        b.set_scenario("running")
+        for state in ("countdown","active","cooldown","idle"):
+            b.simulate_m6(state); record("自动恢复流程："+state)
+        clock[0] += 2
+        record("测谎结束 / 按原策略恢复")
+        b.simulate_m6("active"); b.simulate_m6("idle"); b.cancel_auto_resume()
+        clock[0] += 3
+        record("本次取消 / 保持停止")
+        b.set_scenario("running"); b.simulate_m6("active"); b.simulate_m6("idle")
+        b.scenario = "focus_lost"
+        clock[0] += 2; record("失焦 / 每秒重试")
+        clock[0] += 30; record("恢复超时 / 放弃")
+        b.set_scenario("running"); b.simulate_m6("active"); b.simulate_m6("idle")
+        b.emergency_stop("模拟急停取消恢复")
+        clock[0] += 3; record("急停后 / 无迟到恢复")
+        from m7.patrol_store import PatrolStore, signature
+        b.set_scenario("idle"); b.patrol_store = PatrolStore(paths)
+        topology = b.snapshot().topology
+        for mode, ids in (("single",[1]),("multi",[1,2])):
+            route = {"version":1,"name":"验收-"+mode,"map_id":"demo-map","patrol_mode":mode,"topology_signature":signature(topology),"platforms":[{"platform_id":pid,"pick":[100,600 if pid==1 else 365],"x_range":None} for pid in ids]}
+            b.save_patrol_route(route); b.set_allowed(True); request += 1
+            b.start_combat("sweep",request,route["name"]); record("平台路线："+mode)
+            b.simulate_patrol_return(True); record("模拟掉落返回")
+            b.simulate_patrol_return(False); record("模拟重返路线")
+            b.stop_combat()
         return save_case(paths, samples, b.config, events)
     finally:
         b.close()

@@ -18,6 +18,10 @@ class DemoBackend:
         self.resume = ResumeSimulator(clock)
         self._sessions = 0
         self.patrol_store = None
+        self._returning = False
+        self._off_route_count = 0
+        self._combat_events = deque(maxlen=20)
+        self._session_id = 0
         self._route = None
         self._lock = threading.RLock()
         self._events = deque(maxlen=2000)
@@ -52,6 +56,7 @@ class DemoBackend:
             self.scenario = name
             self._m6_state = "idle"
             self.resume.cancel("切换模拟场景")
+            self._route = None
             self._running = name == "running"
             self._allowed = name == "running"
             self._started, self._elapsed = self.clock(), 0.
@@ -85,9 +90,18 @@ class DemoBackend:
             if route is not None:
                 if strategy != "sweep" or self.patrol_store is None:
                     raise ValueError("路线仅支持 sweep 模拟")
-                self._route = self.patrol_store.load(self.config["bot"]["map_id"], route)
+                candidate = self.patrol_store.load(self.config["bot"]["map_id"], route)
+                from m7.patrol_store import validate_route
+                result = validate_route(candidate, self.snapshot().topology, self.config["bot"]["map_id"])
+                if not result["verified"]:
+                    raise ValueError(result["message"])
+                self._route = candidate
             else:
                 self._route = None
+            self._returning = False
+            self._off_route_count = 0
+            self._combat_events.clear()
+            self._session_id += 1
             self._strategy, self._running = strategy, True
             self._started, self._elapsed, self._reason = self.clock(), 0., ""
             self._event("session_start", message="模拟会话开始", strategy=strategy)
@@ -113,6 +127,15 @@ class DemoBackend:
             self._allowed = False
             self._reason = reason
             self._event("emergency", message=reason)
+
+    def simulate_patrol_return(self, returning):
+        with self._lock:
+            if not self._running or not self._route:
+                raise RuntimeError("请先启动模拟平台路线")
+            if self._returning == returning: return
+            self._returning = bool(returning)
+            self._off_route_count += int(bool(returning))
+            self._combat_events.append({"type": "patrol_off_route" if returning else "patrol_rejoined", "ts": self.clock(), "message": "模拟掉落，正在返回所选平台" if returning else "模拟已返回巡逻路线"})
 
     def capabilities(self):
         from m7.interface_mapping import capabilities
@@ -199,12 +222,24 @@ class DemoBackend:
                 points = copy.deepcopy(resource["points"])
                 sweep.update(points=points, tower=copy.deepcopy(resource.get("tower", [])),
                              index=int(elapsed / 4) % len(points))
+            # Edges are explicit synthetic reachability, not production navigation.
+            if not self.resources:
+                topology["edges"] = [[1,2],[2,1],[1,3],[3,1],[1,4],[4,1]]
+            if self._route:
+                ids = {p["id"]:p for p in topology["platforms"]}
+                route_points = []
+                for chosen in self._route["platforms"]:
+                    segs = ids[chosen["platform_id"]]["segments"]
+                    lo,hi = chosen.get("x_range") or [min(s[0] for s in segs),max(s[2] for s in segs)]
+                    route_points.extend([{"platform_id": chosen["platform_id"], "x":lo}, {"platform_id":chosen["platform_id"],"x":hi}])
+                points = route_points
+                sweep.update(points=points,tower=[],index=int(elapsed/4)%len(points),patrol_route={"name":self._route["name"],"platforms":self._route["platforms"],"returning":self._returning,"off_route_count":self._off_route_count,"remapped":False})
             stats = None if self.scenario == "no_window" else {
                 "casts": int(elapsed / 1.2), "total_kills": int(elapsed / 2.8),
                 "avg_kills_per_minute": (int(elapsed / 2.8) * 60 / elapsed if elapsed else 0)}
             pose = {"ok": self.scenario not in ("no_window", "stale", "error"),
                     "x": -600 + (elapsed * 70) % 1100, "feet_y": 600, "platform": 1}
-            if self.resources:
+            if self.resources or self._route:
                 point = points[sweep["index"]]
                 platform = next(p for p in topology["platforms"] if p["id"] == point["platform_id"])
                 x = point["x"]
@@ -219,7 +254,7 @@ class DemoBackend:
                       "pose": pose, "capture_fps": 10., "map_id": self.config["bot"]["map_id"], "map_title": self.map_title}
             combat = {"running": self._running, "action_running": False,
                       "state": "运行中" if self._running else "已停止", "stop_reason": self._reason,
-                      "strategy": self._strategy, "stats": stats, "elapsed_s": elapsed,
+                      "strategy": self._strategy, "stats": stats, "events": list(self._combat_events), "session_id": self._session_id, "elapsed_s": elapsed,
                       "last_tick_ms": 8.2, "max_tick_ms": 14.6,
                       "route": points, "visited": [], "skipped": [], "route_index": sweep["index"]}
             if self._strategy == "sweep":

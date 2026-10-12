@@ -1,0 +1,129 @@
+"""M7 离线路线；不读写正式 data/maps。"""
+import copy
+import hashlib
+import json
+import math
+import re
+import uuid
+from m7.offline import topology_check
+
+
+def signature(topology):
+    return hashlib.sha256(json.dumps(topology, sort_keys=True).encode()).hexdigest()
+
+
+def text_key(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[\w\-一-龥 ]{1,64}", value) or not value.strip():
+        raise ValueError("名称只能含文字、数字、空格、下划线或短横线")
+    return value
+
+
+def finite(value):
+    return type(value) in (int,float) and math.isfinite(value)
+
+
+def check(route):
+    if not isinstance(route, dict) or type(route.get("version")) is not int or route["version"] != 1:
+        raise ValueError("路线版本错误")
+    for key in ("map_id", "name"):
+        text_key(route.get(key))
+    if not isinstance(route.get("topology_signature"), str):
+        raise ValueError("缺少拓扑签名")
+    ps, mode = route.get("platforms"), route.get("patrol_mode")
+    if not isinstance(ps, list) or len(ps) > 100 or not ((mode == "single" and len(ps) == 1) or (mode == "multi" and len(ps) >= 2)):
+        raise ValueError("固定平台须选 1 个，多平台须选至少 2 个")
+    ids = set()
+    for p in ps:
+        if not isinstance(p,dict) or type(p.get("platform_id")) is not int or p["platform_id"] in ids:
+            raise ValueError("平台编号错误或重复")
+        ids.add(p["platform_id"])
+        pick = p.get("pick")
+        if not isinstance(pick,list) or len(pick) != 2 or not all(finite(n) for n in pick):
+            raise ValueError("点选坐标错误")
+        span = p.get("x_range")
+        if span is not None and (not isinstance(span,list) or len(span) != 2 or not all(finite(n) for n in span) or span[0] >= span[1]):
+            raise ValueError("平台范围错误")
+
+
+def validate_route(route, topology, map_id):
+    check(route); topology_check(topology)
+    if route["map_id"] != map_id:
+        raise ValueError("路线地图不匹配")
+    if route["topology_signature"] != signature(topology):
+        raise ValueError("拓扑签名变化，请重新点选平台")
+    platforms = {p["id"]: p for p in topology.get("platforms", [])}
+    for p in route["platforms"]:
+        platform = platforms.get(p["platform_id"])
+        if not platform:
+            raise ValueError("平台不存在")
+        segments = platform["segments"]
+        if not any(a <= p["pick"][0] <= c for a,b,c,d in segments):
+            raise ValueError("点选不在平台内")
+        span = p.get("x_range")
+        if span and (span[0] < min(s[0] for s in segments) or span[1] > max(s[2] for s in segments)):
+            raise ValueError("范围超出平台")
+    edges = topology.get("edges")
+    verified = len(route["platforms"]) == 1
+    if edges is not None:
+        if not isinstance(edges,list) or len(edges)>10000:
+            raise ValueError("模拟边数据错误")
+        graph = {pid: set() for pid in platforms}
+        for edge in edges:
+            if not isinstance(edge,list) or len(edge)!=2 or any(type(v) is not int or v not in graph for v in edge):
+                raise ValueError("模拟边数据错误")
+            graph[edge[0]].add(edge[1])
+        ids = [p["platform_id"] for p in route["platforms"]]
+        for start, end in zip(ids, ids[1:]+ids[:1]):
+            todo, seen = [start], set()
+            while todo:
+                n = todo.pop()
+                if n not in seen:
+                    seen.add(n); todo.extend(graph[n]-seen)
+            if end not in seen:
+                raise ValueError(f"P{start} → P{end} 不可达（含闭环末段）")
+        verified = True
+    return {"verified": verified, "message": "模拟拓扑可达；掉落回归与耗时未验证" if verified else "未验证：缺少有向路径接口；耗时暂无"}
+
+
+class PatrolStore:
+    def __init__(self, paths):
+        self.paths = paths
+        self.root = paths.checked(paths.root / "patrol_routes")
+
+    def _path(self, map_id, name):
+        key = hashlib.sha256((text_key(map_id)+"/"+text_key(name)).encode()).hexdigest()
+        return self.paths.checked(self.root / (key+".json"))
+
+    def save(self, route):
+        check(route)
+        target = self._path(route["map_id"], route["name"])
+        self.root.mkdir(parents=True,exist_ok=True)
+        pending = self.paths.checked(self.root / (uuid.uuid4().hex+".pending"))
+        try:
+            pending.write_text(json.dumps(route,ensure_ascii=False,indent=2),encoding="utf-8")
+            pending.replace(target)
+        finally:
+            pending.unlink(missing_ok=True)
+        return copy.deepcopy(route)
+
+    def load(self, map_id, name):
+        p = self._path(map_id,name)
+        if p.stat().st_size > 1024*1024:
+            raise ValueError("路线文件过大")
+        r = json.loads(p.read_text(encoding="utf-8")); check(r)
+        if r["map_id"] != map_id or r["name"] != name:
+            raise ValueError("路线身份不匹配")
+        return r
+
+    def list(self, map_id):
+        result = []
+        for p in sorted(self.root.glob("*.json"))[:100]:
+            if p.stat().st_size > 1024*1024:
+                continue
+            try:
+                r = json.loads(p.read_text(encoding="utf-8")); check(r)
+                if r["map_id"] == map_id:
+                    result.append(r)
+            except (ValueError,OSError):
+                continue
+        return result

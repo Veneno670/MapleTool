@@ -26,17 +26,21 @@ def main():
     app = QApplication([])
     load_fonts()
     resources = load_resources(root / "m7/fixtures/resources-v1.json")
-    for name in ("replay", "resources"):
+    for name in ("replay", "resources", "resume"):
+        from m7.demo import DemoBackend
         backend = ReplayBackend(report["case"]) if name == "replay" else None
         if backend:
             backend.seek(4000)
+        if name == "resume":
+            backend = DemoBackend("running", clock=lambda: 0.)
+            backend.simulate_m6("active"); backend.simulate_m6("idle")
         w = M7Window(backend, PreviewPaths(output / (name+"-session")), resources if name == "resources" else None)
         try:
             w.show()
             for _ in range(30):
                 app.processEvents()
                 time.sleep(.01)
-            for page in ((0, 4) if name == "replay" else (2, 3)):
+            for page in ((0, 4) if name == "replay" else (0, 5, 6) if name == "resume" else (2, 3)):
                 w.nav.setCurrentRow(page)
                 for _ in range(5):
                     app.processEvents()

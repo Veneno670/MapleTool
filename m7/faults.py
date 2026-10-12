@@ -17,7 +17,7 @@ class FaultBackend(DemoBackend):
         self._wake = threading.Event()
         self._sample_wake = threading.Event()
 
-    def start_combat(self, strategy, request_id):
+    def start_combat(self, strategy, request_id, route=None):
         with self._lock:
             if self._closed or request_id <= self._cancelled_through:
                 raise RuntimeError("启动已取消")
@@ -28,7 +28,7 @@ class FaultBackend(DemoBackend):
                 raise RuntimeError("启动已取消")
             if self.reject_start:
                 raise RuntimeError("离线注入：启动被拒绝")
-            return super().start_combat(strategy, request_id)
+            return super().start_combat(strategy, request_id, route)
 
     def cancel_start(self, request_id):
         super().cancel_start(request_id)

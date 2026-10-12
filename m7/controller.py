@@ -29,7 +29,7 @@ class SessionController(QObject):
     def _system(self):
         return self.latest.system if self.latest else self.backend.snapshot().system
 
-    def request_start(self, strategy):
+    def request_start(self, strategy, route=None):
         if getattr(self.backend, "read_only", False):
             self.message = "离线回放只读，请使用播放控件"
             self.changed.emit()
@@ -44,8 +44,22 @@ class SessionController(QObject):
             self.message = "上个动作尚未退出"
             self.changed.emit()
             return
+        try:
+            result = self.backend.cancel_auto_resume()
+            if result.get("cancelled") is not True:
+                raise RuntimeError("未确认取消待恢复，请先处理本次恢复")
+        except (AttributeError, NotImplementedError):
+            if ((self._system().get("anticheat") or {}).get("resume") or {}).get("pending"):
+                self.message = "待恢复时手动启动需要取消接口，当前未接入"
+                self.changed.emit()
+                return
+        except Exception as exc:
+            self.message = "无法启动：" + str(exc)
+            self.changed.emit()
+            return
         self._generation += 1
         self.strategy = strategy
+        self.route = route
         self.deadline = self.clock() + 3
         self.state = "countdown"
         self.tick()
@@ -66,7 +80,8 @@ class SessionController(QObject):
                     self.message = "准备模拟路线…"
                     self.prepare_deadline = self.clock() + self.prepare_timeout_s
                     self._future = self._pool.submit(
-                        self.backend.start_combat, self.strategy, self._generation)
+                        self.backend.start_combat, self.strategy, self._generation,
+                        **({"route": self.route} if self.route is not None else {}))
         if self.state == "preparing" and self.clock() >= self.prepare_deadline:
             self.cancel_pending()
             self.backend.stop_combat()

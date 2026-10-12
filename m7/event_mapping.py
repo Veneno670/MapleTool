@@ -1,0 +1,45 @@
+"""保留事件源时间；滚动战斗事件与 sink 分开处理。"""
+from collections import Counter
+import json
+from m7.contracts import UiEvent
+
+
+def normalize_event(event, received_at):
+    payload = dict(event)
+    kind = str(payload.get("type", "unknown"))
+    if kind == "lie_detector_resume":
+        payload["message"] = "已按原策略恢复战斗" if payload.get("ok") is True else "恢复失败：" + str(payload.get("error", "暂无原因"))
+    else:
+        payload.setdefault("message", payload.get("message") or payload.get("reason") or payload.get("state") or kind)
+    return UiEvent(received_at, kind, payload)
+
+
+class CombatEvents:
+    def __init__(self):
+        self.session = None
+        self.previous = Counter()
+
+    def consume(self, combat, received_at):
+        session = combat.get("event_log", combat.get("session_id"))
+        if session != self.session:
+            self.session, self.previous = session, Counter()
+        current, result = Counter(), []
+        events = combat.get("events") or []
+        if not isinstance(events, list):
+            return []
+        for event in events[-20:]:
+            if not isinstance(event,dict): continue
+            key = json.dumps(event,sort_keys=True,ensure_ascii=False)
+            current[key] += 1
+            if current[key] > self.previous[key]:
+                result.append(normalize_event(dict(event, source="combat"), received_at))
+        self.previous = current
+        return result
+
+
+REASONS = {"user_stop":"已停止", "external_stop_or_focus_lost":"游戏失焦或急停", "perception_timeout":"画面或定位丢失", "hp_below_threshold":"血量过低", "possible_stuck":"可能卡住", "sweep_navigation_failed":"路线导航失败", "sweep_no_path":"路线走不通", "lie_detector_countdown":"测谎预告，已暂停", "lie_detector_active":"测谎中，已暂停", "core_shutdown":"程序退出", "patrol_return_failed":"掉落后无法返回所选平台"}
+
+
+def stop_reason(reason):
+    if reason and reason.startswith("rope_recovery_"): return "挂绳脱困失败："+reason
+    return REASONS.get(reason,reason or "模拟数据正常 · 未连接游戏")

@@ -53,6 +53,8 @@ class OverviewPanel(QWidget):
         self.caption = label("选择策略并确认运行条件，准备开始模拟。", "muted")
         layout.addWidget(self.session_label)
         layout.addWidget(self.caption)
+        self.resume_banner = label("恢复状态未接入", "badge")
+        layout.addWidget(self.resume_banner)
         metrics = QHBoxLayout()
         metrics.setSpacing(18)
         for i, (key, title, asset) in enumerate([
@@ -146,6 +148,8 @@ class OverviewPanel(QWidget):
         self.events.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.events.resized.connect(self._render_events)
         recent_layout.addWidget(self.events, 1)
+        self.system_info = label("HP：未知", "muted")
+        recent_layout.addWidget(self.system_info)
         self.detail_label = label("模拟状态待机 · 未连接游戏", "muted")
         recent_layout.addWidget(self.detail_label)
         body.addWidget(right, 4)
@@ -195,6 +199,10 @@ class OverviewPanel(QWidget):
         self.session_label.setText("会话运行中" if c.get("running") else "会话待机")
         self.caption.setText("正在执行模拟巡逻，可随时停止或急停。" if c.get("running")
                              else "选择策略并确认运行条件，准备开始模拟。")
+        ac = s.get("anticheat") or {}
+        if (ac.get("resume") or {}).get("pending"):
+            self.session_label.setText("等待恢复战斗" if ac.get("state") == "IDLE" else "测谎中，战斗暂停")
+            self.caption.setText("恢复由模拟后端按原策略执行，可在 M6 页面取消本次恢复。")
         stats = c.get("stats") or {}
         def number(value):
             return "暂无" if value is None else str(value)
@@ -215,4 +223,10 @@ class OverviewPanel(QWidget):
             state.setStyleSheet("color: " + color)
         ready = all(s.get(k) for k in self.check_rows)
         self.readiness.setText("全部就绪，可开始模拟" if ready else "检查下方未就绪条件")
-        self.detail_label.setText(c.get("stop_reason") or "模拟数据正常 · 未连接游戏")
+        from m7.event_mapping import stop_reason
+        self.detail_label.setText("正在停止… 等待动作线程退出" if c.get("action_running") else stop_reason(c.get("stop_reason")))
+        hp = "未知（不会仅因此停止）" if c.get("hp") is None else str(c["hp"])
+        admin = "管理员权限就绪" if s.get("admin") is True else "管理员权限未就绪"
+        size = "客户区尺寸不符" if s.get("client_size_ok") is False else ""
+        self.system_info.setText(f"HP：{hp}  ·  {admin}\n{size}")
+        self.system_info.setStyleSheet("color: #ff8d9c" if s.get("admin") is not True or c.get("hp_warning") else "")

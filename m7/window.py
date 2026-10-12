@@ -1,6 +1,8 @@
 """M7 独立控制台，布局对应用户选定的 Product Design 方案1。"""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import time
+from m7.event_mapping import CombatEvents
 from PySide6.QtCore import QTimer, QSize, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout,
     QListWidget, QListWidgetItem, QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget, QSlider)
@@ -8,7 +10,7 @@ from m7.controller import SessionController
 from m7.demo import DemoBackend
 from m7.polling import SnapshotPoller
 from m7.theme import STYLE, label
-from m7.preview import PreviewPanel
+from m7.preview import PreviewPanel, anticheat_overlay
 from m7.map_panel import MapPanel
 from m7.config_store import PreviewConfigStore, defaults
 from m7.settings_panel import SettingsPanel
@@ -17,12 +19,16 @@ from m7.diagnostics import DiagnosticsPanel, save_event_log
 from m7.recording import PreviewRecorder, save_snapshot
 from m7.icons import icon
 from m7.offline import save_case
+from m7.tools_panel import ToolsPanel
+from m7.patrol_store import PatrolStore
+from m7.patrol_editor import PatrolEditor
 from m7.anticheat_panel import AnticheatPanel, resume_text
 
 
 class M7Window(QMainWindow):
     def __init__(self, backend, paths, resources=None):
         super().__init__()
+        self.combat_events = CombatEvents()
         self.resources = getattr(backend, "resources", resources)
         self.config_store = PreviewConfigStore(paths, self.resources,
             backend.config if getattr(backend, "read_only", False) else None)
@@ -70,7 +76,7 @@ class M7Window(QMainWindow):
         self.nav = QListWidget()
         self.nav.setIconSize(QSize(23, 23))
         for title, asset in [("01   总览", "home"), ("02   感知画面", "photo"),
-                             ("03   地图路线", "map"), ("04   配置", "settings"), ("05   诊断", "activity"), ("06   M6 测谎", "activity")]:
+                             ("03   地图路线", "map"), ("04   配置", "settings"), ("05   诊断", "activity"), ("06   M6 测谎", "activity"), ("07   工具记录", "settings")]:
             self.nav.addItem(QListWidgetItem(icon(asset), title))
         self.nav.setFixedWidth(180)
         side.addWidget(self.nav, 1)
@@ -110,11 +116,19 @@ class M7Window(QMainWindow):
         self.metrics = self.overview.metrics
         self.preview = PreviewPanel()
         self.map_panel = MapPanel()
+        if isinstance(self.backend, DemoBackend):
+            self.backend.patrol_store = PatrolStore(paths)
+        self.patrol = PatrolEditor(self.backend)
+        self.map_panel.layout().addWidget(self.patrol)
+        self.map_panel.platform_clicked.connect(self.patrol.pick)
+        self.patrol.pick_box.toggled.connect(lambda v: setattr(self.map_panel, "selection_enabled", v))
+        self.patrol.selection_changed.connect(self._route_selection)
+        self.patrol.start_requested.connect(lambda route: self.controller.request_start("sweep", route))
         self.settings = SettingsPanel(self.config_store, self.startup)
         self.diagnostics = DiagnosticsPanel(paths)
         self.anticheat = AnticheatPanel()
-        self.resume_banner = label("恢复状态未接入", "muted")
-        self.overview.layout().insertWidget(1, self.resume_banner)
+        self.tools_panel = ToolsPanel(paths)
+        self.resume_banner = self.overview.resume_banner
         self.anticheat.cancel_resume_requested.connect(self._cancel_resume)
         self.anticheat.simulate_requested.connect(self._m6)
         if self.read_only:
@@ -122,7 +136,7 @@ class M7Window(QMainWindow):
             self.settings.message.setText("离线回放使用包内配置；此页仅供查看，不保存历史配置")
             self.diagnostics.m6_box.setEnabled(False)
             self.diagnostics.m6_emit.setEnabled(False)
-        for page in (self.overview, self.preview, self.map_panel, self.settings, self.diagnostics, self.anticheat):
+        for page in (self.overview, self.preview, self.map_panel, self.settings, self.diagnostics, self.anticheat, self.tools_panel):
             self.pages.addWidget(page)
         body.addWidget(self.pages, 1)
         outer.addLayout(body, 1)
@@ -179,6 +193,11 @@ class M7Window(QMainWindow):
         self.tick_timer.start()
         self.poller.start()
         self._controls()
+
+    def _route_selection(self, points):
+        self.map_panel.selection = points
+        if self.latest and self.pages.currentIndex() == 2:
+            self.map_panel.set_snapshot(self.latest)
 
     def _page(self, index):
         self.pages.setCurrentIndex(index)
@@ -299,6 +318,7 @@ class M7Window(QMainWindow):
 
     def _replay_seek(self):
         self.backend.seek(self.replay_slider.value())
+        self.combat_events = CombatEvents()
         self.overview.clear()
         self.diagnostics.clear()
         self.diagnostics.m6_status.setText("离线回放 · 此位置暂无 M6 事件")
@@ -315,6 +335,7 @@ class M7Window(QMainWindow):
 
     def _controls(self):
         state = self.controller.state
+        self.patrol.set_editable(not self.read_only and state == "idle")
         self.action_label.setText(self.controller.message)
         self.allow_box.setEnabled(not self.read_only)
         self.stop_btn.setEnabled(not self.read_only)
@@ -351,9 +372,11 @@ class M7Window(QMainWindow):
         if self._closed:
             return
         self.latest = snapshot
-        self.preview.set_frame(snapshot.frame, bool(snapshot.perception.get("stale")))
+        preview_frame = anticheat_overlay(snapshot.frame, snapshot.system.get("anticheat"), snapshot.system.get("m7_anticheat_frame_id"), bool(snapshot.perception.get("stale")))
+        self.preview.set_frame(preview_frame, bool(snapshot.perception.get("stale")))
         if self.pages.currentIndex() == 2:
             self.map_panel.set_snapshot(snapshot)
+        self.patrol.set_snapshot(snapshot)
         self.controller.observe(snapshot)
         self.allow_box.blockSignals(True)
         self.allow_box.setChecked(bool(snapshot.system.get("allowed")))
@@ -364,6 +387,7 @@ class M7Window(QMainWindow):
                 self.strategy_box.setCurrentIndex(index)
         self.overview.set_snapshot(snapshot, self.startup)
         self.diagnostics.set_snapshot(snapshot)
+        self._events(self.combat_events.consume(snapshot.combat, time.time()))
         caps = self.backend.capabilities() if hasattr(self.backend, "capabilities") else {}
         self.anticheat.set_snapshot(snapshot, caps)
         self.resume_banner.setText(("历史记录 · " if self.read_only else "") + resume_text(snapshot))

@@ -24,3 +24,9 @@ def test_capabilities_do_not_claim_production_available():
     assert capabilities()["cancel_auto_resume"] == "simulated"
     assert capabilities()["reconnect"] == "unavailable"
     assert capabilities(True)["cancel_auto_resume"] == "read_only"
+
+
+@pytest.mark.parametrize("ac", [{"mouse":"bad"},{"error":7},{"mouse":{"moves":-1}},{"state":[]},{"resume":{"pending":"yes"}},{"target":[float("nan"),2]}])
+def test_bad_anticheat_payload_rejected_before_view(ac):
+    with pytest.raises(ValueError):
+        normalize_snapshot({"anticheat":ac}, {}, {}, {}, timestamp=1)
