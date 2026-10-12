@@ -141,6 +141,9 @@ class OverviewPanel(QWidget):
         self.events.setWordWrap(True)
         self.events.setSpacing(0)
         self.events.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Reserve scrollbar width: rebuilding rows must not toggle viewport width
+        # and recursively schedule another layout of the same event history.
+        self.events.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.events.resized.connect(self._render_events)
         recent_layout.addWidget(self.events, 1)
         self.detail_label = label("模拟状态待机 · 未连接游戏", "muted")
@@ -199,9 +202,10 @@ class OverviewPanel(QWidget):
         self.metrics["kills"].setText(number(stats.get("total_kills")))
         tick = c.get("last_tick_ms")
         self.metrics["tick"].setText("暂无" if tick is None else f"{tick:.1f} ms")
-        self.map_button.setText("演示地图\n" + MAPS.get(s.get("map_id"), "暂无"))
+        self.map_button.setText("演示地图\n" + (s.get("map_title") or MAPS.get(s.get("map_id"), "暂无")))
         skill = config["combat"]["skill"]
-        self.skill_button.setText("战斗技能\n" + {"thunderbolt": "雷电术", "arrow": "方向技能"}.get(skill, skill))
+        self.skill_button.setText("战斗技能\n" + (config["skills"][skill].get("title") or
+            {"thunderbolt": "雷电术", "arrow": "方向技能"}.get(skill, skill)))
         for key, (status_icon, title, state, name) in self.check_rows.items():
             ready = bool(s.get(key))
             color = "#5cd5b7" if ready else "#d8aa71"

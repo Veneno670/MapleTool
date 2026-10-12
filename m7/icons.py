@@ -1,8 +1,8 @@
 """本地 Tabler SVG 图标，字体使用系统微软雅黑。"""
 from functools import lru_cache
 from pathlib import Path
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QIcon, QPixmap, QPainter, QFontDatabase
+from PySide6.QtCore import QByteArray, Qt, QRectF
+from PySide6.QtGui import QIcon, QPixmap, QPainter, QFontDatabase, QGuiApplication
 from PySide6.QtSvg import QSvgRenderer
 
 
@@ -18,9 +18,12 @@ def load_fonts():
 def icon(name, color="#a9bfce", size=24):
     raw = (Path(__file__).parent / "assets/icons" / (name + ".svg")).read_bytes()
     renderer = QSvgRenderer(QByteArray(raw.replace(b"currentColor", color.encode("ascii"))))
-    pixmap = QPixmap(size, size)
+    screen = QGuiApplication.primaryScreen()
+    ratio = screen.devicePixelRatio() if screen else 1.
+    pixmap = QPixmap(round(size * ratio), round(size * ratio))
+    pixmap.setDevicePixelRatio(ratio)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
-    renderer.render(painter)
+    renderer.render(painter, QRectF(0, 0, size, size))
     painter.end()
     return QIcon(pixmap)

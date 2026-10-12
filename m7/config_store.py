@@ -57,9 +57,9 @@ def _merge(base, changes, prefix=""):
     return result
 
 
-def validate(values):
+def validate(values, maps=None):
     try:
-        if values["bot"]["map_id"] not in MAPS:
+        if values["bot"]["map_id"] not in (MAPS if maps is None else maps):
             raise ConfigValidationError("地图不在演示资源清单内")
         skill = values["combat"]["skill"]
         if skill not in values["skills"]:
@@ -72,6 +72,8 @@ def validate(values):
             raise ConfigValidationError("模拟按键不可重复")
         if values["skills"][skill]["key"] not in keys:
             raise ConfigValidationError("技能引用的逻辑按键不存在")
+        if values["skills"][skill].get("title") is not None and not isinstance(values["skills"][skill]["title"], str):
+            raise ConfigValidationError("技能显示名称须为文本")
         if values["sweep"]["tower_trigger"] not in ("laps", "adaptive"):
             raise ConfigValidationError("补环方式无效")
         frequency = values["sweep"]["tower_every_laps"]
@@ -82,18 +84,32 @@ def validate(values):
 
 
 class PreviewConfigStore:
-    def __init__(self, paths):
+    def __init__(self, paths, resources=None, read_only_config=None):
         self.paths = paths
+        self.resources = resources
+        self.read_only_config = copy.deepcopy(read_only_config)
+        self.map_titles = {k: v["title"] for k, v in resources["maps"].items()} if resources else MAPS
+        self.skill_titles = {k: v["title"] for k, v in resources["skills"].items()} if resources else SKILLS
+
+    def make_defaults(self):
+        values = defaults()
+        if self.resources:
+            values["bot"]["map_id"] = next(iter(self.resources["maps"]))
+            values["skills"] = copy.deepcopy(self.resources["skills"])
+            values["combat"]["skill"] = next(iter(values["skills"]))
+        return values
 
     @property
     def path(self):
         return self.paths.checked(self.paths.config_dir / "local.yaml")
 
     def load(self):
+        if self.read_only_config is not None:
+            return ConfigSnapshot(copy.deepcopy(self.read_only_config), "read-only-replay")
         path = self.path
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
-            raw = yaml.safe_dump(defaults(), allow_unicode=True, sort_keys=False).encode("utf-8")
+            raw = yaml.safe_dump(self.make_defaults(), allow_unicode=True, sort_keys=False).encode("utf-8")
             try:
                 with path.open("xb") as stream:
                     stream.write(raw)
@@ -108,15 +124,30 @@ class PreviewConfigStore:
             raise ConfigValidationError("YAML格式错误，原文件已保留") from exc
         if not isinstance(values, dict):
             raise ConfigValidationError("配置顶层必须是对象")
-        validate(values)
+        validate(values, self.map_titles)
         return ConfigSnapshot(copy.deepcopy(values), revision(raw))
 
     def save(self, changes, expected_revision):
+        if self.read_only_config is not None:
+            raise ConfigValidationError("回放配置只读")
+        path = self.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = self.paths.checked(path.with_suffix(".write-lock"))
+        try:
+            lock.mkdir()
+        except FileExistsError as exc:
+            raise ConfigConflictError("其他 M7 实例正在保存；异常退出残留须确认后清理") from exc
+        try:
+            return self._save_locked(changes, expected_revision)
+        finally:
+            lock.rmdir()
+
+    def _save_locked(self, changes, expected_revision):
         snapshot = self.load()
         if snapshot.revision != expected_revision:
             raise ConfigConflictError("文件已被其他操作修改，请重新加载后再保存")
         values = _merge(snapshot.values, changes)
-        validate(values)
+        validate(values, self.map_titles)
         payload = yaml.safe_dump(values, allow_unicode=True, sort_keys=False).encode("utf-8")
         path = self.path
         original = path.read_bytes()

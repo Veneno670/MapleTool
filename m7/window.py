@@ -1,8 +1,9 @@
 """M7 独立控制台，布局对应用户选定的 Product Design 方案1。"""
 from concurrent.futures import ThreadPoolExecutor
-from PySide6.QtCore import QTimer, QSize
+from dataclasses import replace
+from PySide6.QtCore import QTimer, QSize, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout,
-    QListWidget, QListWidgetItem, QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+    QListWidget, QListWidgetItem, QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget, QSlider)
 from m7.controller import SessionController
 from m7.demo import DemoBackend
 from m7.polling import SnapshotPoller
@@ -15,17 +16,21 @@ from m7.overview import OverviewPanel
 from m7.diagnostics import DiagnosticsPanel, save_event_log
 from m7.recording import PreviewRecorder, save_snapshot
 from m7.icons import icon
+from m7.offline import save_case
 
 
 class M7Window(QMainWindow):
-    def __init__(self, backend, paths):
+    def __init__(self, backend, paths, resources=None):
         super().__init__()
-        self.config_store = PreviewConfigStore(paths)
+        self.resources = getattr(backend, "resources", resources)
+        self.config_store = PreviewConfigStore(paths, self.resources,
+            backend.config if getattr(backend, "read_only", False) else None)
         try:
             startup = self.config_store.load().values
         except (OSError, ValueError):
-            startup = defaults()
-        self.backend = backend or DemoBackend(config=startup)
+            startup = self.config_store.make_defaults()
+        self.backend = backend or DemoBackend(config=startup, resources=self.resources)
+        self.read_only = bool(getattr(self.backend, "read_only", False))
         self.startup = getattr(self.backend, "config", startup)
         self.paths, self.latest = paths, None
         self._closed = False
@@ -52,6 +57,9 @@ class M7Window(QMainWindow):
         header.addStretch()
         badge = label("独立预览 · 模拟数据 · 未连接游戏", "badge")
         badge.setWordWrap(False)
+        if self.read_only:
+            badge.setText("离线回放 · 历史数据 · 未连接游戏")
+            self.setWindowTitle("MapleTool M7 · 离线回放 · 历史数据")
         header.addWidget(badge)
         outer.addLayout(header)
         body = QHBoxLayout()
@@ -65,7 +73,8 @@ class M7Window(QMainWindow):
             self.nav.addItem(QListWidgetItem(icon(asset), title))
         self.nav.setFixedWidth(180)
         side.addWidget(self.nav, 1)
-        side.addWidget(label("演示场景", "muted"))
+        scenario_label = label("演示场景", "muted")
+        side.addWidget(scenario_label)
         self.scenario_box = QComboBox()
         for title, value in [("待机就绪", "idle"), ("正在巡逻", "running"), ("窗口缺失", "no_window"),
                              ("失去前台", "focus_lost"), ("感知过期", "stale"), ("感知异常", "error")]:
@@ -73,7 +82,27 @@ class M7Window(QMainWindow):
         if getattr(self.backend, "scenario", "idle") in getattr(self.backend, "scenarios", ()):
             self.scenario_box.setCurrentIndex(self.scenario_box.findData(self.backend.scenario))
         side.addWidget(self.scenario_box)
-        side.addWidget(label("操作仅影响模拟会话。\nM5 / M6 主程序保持独立。", "muted"))
+        self.scenario_box.setEnabled(not self.read_only)
+        if self.read_only:
+            scenario_label.hide()
+            self.scenario_box.hide()
+            self.replay_play = QPushButton("播放 / 暂停")
+            self.replay_play.clicked.connect(self._replay_toggle)
+            side.addWidget(self.replay_play)
+            self.replay_slider = QSlider(Qt.Orientation.Horizontal)
+            self.replay_slider.setRange(0, int(self.backend.duration_ms))
+            self.replay_slider.sliderReleased.connect(self._replay_seek)
+            side.addWidget(self.replay_slider)
+            self.replay_speed = QComboBox()
+            for value in (.5, 1., 2., 4.):
+                self.replay_speed.addItem(f"{value:g} 倍速", value)
+            self.replay_speed.setCurrentIndex(1)
+            self.replay_speed.currentIndexChanged.connect(lambda: self.backend.set_speed(self.replay_speed.currentData()))
+            side.addWidget(self.replay_speed)
+            self.replay_info = label("回放已暂停", "muted")
+            side.addWidget(self.replay_info)
+        side.addWidget(label("仅查看离线历史数据。\n不会启动任何会话。" if self.read_only else
+                             "操作仅影响模拟会话。\nM5 / M6 主程序保持独立。", "muted"))
         body.addLayout(side)
         self.pages = QStackedWidget()
         self.overview = OverviewPanel()
@@ -82,6 +111,11 @@ class M7Window(QMainWindow):
         self.map_panel = MapPanel()
         self.settings = SettingsPanel(self.config_store, self.startup)
         self.diagnostics = DiagnosticsPanel(paths)
+        if self.read_only:
+            self.settings.setEnabled(False)
+            self.settings.message.setText("离线回放使用包内配置；此页仅供查看，不保存历史配置")
+            self.diagnostics.m6_box.setEnabled(False)
+            self.diagnostics.m6_emit.setEnabled(False)
         for page in (self.overview, self.preview, self.map_panel, self.settings, self.diagnostics):
             self.pages.addWidget(page)
         body.addWidget(self.pages, 1)
@@ -129,6 +163,7 @@ class M7Window(QMainWindow):
         self.poller.events.connect(self._events)
         self.diagnostics.shot_requested.connect(self._screenshot)
         self.diagnostics.export_requested.connect(self._export_events)
+        self.diagnostics.case_requested.connect(self._export_case)
         self.diagnostics.record_requested.connect(self._record)
         self.diagnostics.record_stop_requested.connect(self.recorder.stop)
         self.diagnostics.m6_requested.connect(self._m6)
@@ -146,6 +181,11 @@ class M7Window(QMainWindow):
 
     def _tick(self):
         self.controller.tick()
+        if self.read_only:
+            if not self.replay_slider.isSliderDown():
+                self.replay_slider.setValue(self.backend.position_ms)
+            state = "播放中" if self.backend.playing else "已暂停"
+            self.replay_info.setText(f"{state} · {self.backend.position_ms/1000:.1f} / {self.backend.duration_ms/1000:.1f} 秒")
         if self._shot and self._shot.done():
             future, self._shot = self._shot, None
             try:
@@ -172,6 +212,8 @@ class M7Window(QMainWindow):
             self.diagnostics.accept_events(events)
 
     def _scenario(self):
+        if self.read_only:
+            return
         self.controller.stop()
         self.backend.set_scenario(self.scenario_box.currentData())
         self.poller.invalidate()
@@ -198,6 +240,8 @@ class M7Window(QMainWindow):
         self.poller.request()
 
     def _m6(self, state):
+        if self.read_only:
+            return
         if state != "idle":
             self.controller.stop()
         self.backend.simulate_m6(state)
@@ -218,6 +262,30 @@ class M7Window(QMainWindow):
             self._io_label = "事件日志"
             self._shot = self._io.submit(save_event_log, self.paths, tuple(self.diagnostics.history))
 
+    def _export_case(self):
+        if self._shot is None and self.latest is not None:
+            self._io_label = "离线回放包"
+            events = [{"at_ms": 0, "timestamp": e.timestamp, "kind": e.kind, "payload": e.payload}
+                      for e in self.diagnostics.history]
+            self._shot = self._io.submit(save_case, self.paths, [(0, self.latest)], self.startup, events, self.resources)
+
+    def _replay_toggle(self):
+        if self.backend.playing:
+            self.backend.pause()
+        else:
+            if self.backend.position_ms >= self.backend.duration_ms:
+                self.replay_slider.setValue(0)
+                self._replay_seek()
+            self.backend.play()
+
+    def _replay_seek(self):
+        self.backend.seek(self.replay_slider.value())
+        self.overview.clear()
+        self.diagnostics.clear()
+        self.diagnostics.m6_status.setText("离线回放 · 此位置暂无 M6 事件")
+        self.poller.invalidate(drop_events=True)
+        self.poller.request()
+
     def _record(self, duration):
         try:
             self.recorder.start(duration)
@@ -229,8 +297,18 @@ class M7Window(QMainWindow):
     def _controls(self):
         state = self.controller.state
         self.action_label.setText(self.controller.message)
-        self.start_btn.setEnabled(self.latest is not None and state == "idle")
-        self.strategy_box.setEnabled(state == "idle" and not (
+        self.allow_box.setEnabled(not self.read_only)
+        self.stop_btn.setEnabled(not self.read_only)
+        self.emergency_btn.setEnabled(not self.read_only)
+        self.start_btn.setEnabled(not self.read_only and self.latest is not None and state == "idle")
+        if self.read_only:
+            self.action_label.setText("只读历史回放 · 使用左侧播放、暂停和进度控件")
+            self.start_btn.setText("回放只读")
+            if self.latest:
+                self.overview.session_label.setText("历史状态：" + ("运行中" if self.latest.combat.get("running") else "已停止"))
+            self.overview.caption.setText("正在查看离线记录，画面与状态不代表当前会话。")
+            self.overview.readiness.setText("历史条件记录")
+        self.strategy_box.setEnabled(not self.read_only and state == "idle" and not (
             self.latest and self.latest.combat.get("action_running")))
         if state == "countdown":
             self.overview.session_label.setText("即将开始模拟")
@@ -238,6 +316,13 @@ class M7Window(QMainWindow):
             self.overview.session_label.setText("准备模拟路线")
 
     def _error(self, text):
+        if not self.read_only and self.controller.state in ("countdown", "preparing", "running"):
+            self.controller.stop()
+        if self.latest:
+            self.apply_snapshot(replace(self.latest,
+                system=dict(self.latest.system, navigation_ready=False),
+                combat=self.latest.combat if self.read_only else dict(self.latest.combat, running=False, action_running=False),
+                perception=dict(self.latest.perception, stale=True, error=text)))
         self.controller.message = "数据读取失败：" + text
         self.action_label.setText(self.controller.message)
 

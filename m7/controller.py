@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Signal
 class SessionController(QObject):
     changed = Signal()
 
-    def __init__(self, backend, clock=time.monotonic):
+    def __init__(self, backend, clock=time.monotonic, prepare_timeout_s=5):
         super().__init__()
         self.backend, self.clock = backend, clock
         self.state, self.message = "idle", "等待模拟操作"
@@ -18,6 +18,8 @@ class SessionController(QObject):
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="M7Start")
         self.strategy = "sweep"
         self.latest = None
+        self.prepare_timeout_s = prepare_timeout_s
+        self.prepare_deadline = 0.
 
     def observe(self, snapshot):
         self.latest = snapshot
@@ -28,6 +30,10 @@ class SessionController(QObject):
         return self.latest.system if self.latest else self.backend.snapshot().system
 
     def request_start(self, strategy):
+        if getattr(self.backend, "read_only", False):
+            self.message = "离线回放只读，请使用播放控件"
+            self.changed.emit()
+            return
         if self.state != "idle" or (self._future and not self._future.done()):
             return
         if not self._system().get("allowed"):
@@ -58,8 +64,13 @@ class SessionController(QObject):
                 else:
                     self.state = "preparing"
                     self.message = "准备模拟路线…"
+                    self.prepare_deadline = self.clock() + self.prepare_timeout_s
                     self._future = self._pool.submit(
                         self.backend.start_combat, self.strategy, self._generation)
+        if self.state == "preparing" and self.clock() >= self.prepare_deadline:
+            self.cancel_pending()
+            self.backend.stop_combat()
+            self.message = "启动准备超时，已取消；请检查诊断"
         if self._future and self._future.done():
             future, self._future = self._future, None
             try:

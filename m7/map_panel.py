@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QPen, QBrush, QPainter
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGraphicsView, QGraphicsScene
 from m7.theme import label
 from m7.route_view import route_view
+from m7.offline import topology_check
 
 
 def surface(platform, x):
@@ -47,9 +48,16 @@ class MapPanel(QWidget):
     def set_snapshot(self, snapshot):
         scene = self.canvas.scene()
         scene.clear()
+        try:
+            topology_check(snapshot.topology)
+        except ValueError as exc:
+            self.info.setText("地图数据异常：" + str(exc))
+            self._map_signature = None
+            return
         platforms = {p["id"]: p for p in snapshot.topology.get("platforms", [])}
         if not platforms:
             self.info.setText("暂无地图数据")
+            self._map_signature = None
             return
         for pid, platform in platforms.items():
             for x1, y1, x2, y2 in platform["segments"]:

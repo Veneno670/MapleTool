@@ -26,3 +26,9 @@
 - Self-review: no production imports/network/control bridge; protected paths absent from task diff. Original m5-combat checkout and M6 changes remain outside this branch. Remote origin/main still41305f3 at final pre-push fetch.
 - Limitations: synthetic fixture is not captured M5 evidence; native DPI variants and real game integration unverified; config final-check/replace race documented; backend operations must be bounded.
 - Delivery: independent launcher and usage/report/integration docs. User authorization permits publishing branch and fast-forwarding remote main; this is code delivery only, not changing the production launcher.
+
+## 后续离线增量
+
+用户授权先完成不依赖M5/M6接口的离线流程。已完成版本化会话包与资源包、只读ReplayBackend及独立入口、播放/暂停/定位/倍速、历史配置只读、资源目录专属配置、协作保存锁、模拟M6准入、启动与采样超时、可取消故障后端、一键验收报告。
+
+最终79项测试通过；13个快照、43条事件的样例重新解析通过。Qt 100%/125%/150%离线渲染通过。该轮发现并修复事件列表滚动条viewport振荡导致布局循环，并增加带进程超时的回归；高DPI SVG改为显式逻辑绘制边界。真实接口、真实挂死驱动、线上实测与入口切换继续延期。

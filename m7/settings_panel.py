@@ -21,10 +21,10 @@ class SettingsPanel(QWidget):
         form = QFormLayout(content)
         form.setVerticalSpacing(12)
         self.map_box, self.skill_box, self.mode = QComboBox(), QComboBox(), QComboBox()
-        for key, title in MAPS.items():
+        for key, title in store.map_titles.items():
             self.map_box.addItem(title, key)
-        for key in defaults()["skills"]:
-            self.skill_box.addItem(SKILLS.get(key, key), key)
+        for key, title in store.skill_titles.items():
+            self.skill_box.addItem(title, key)
         self.mode.addItem("固定圈数", "laps")
         self.mode.addItem("自适应（模拟展示）", "adaptive")
         self.frequency = QSpinBox()
@@ -82,8 +82,8 @@ class SettingsPanel(QWidget):
 
     def _compare(self):
         def brief(cfg):
-            return (f"地图：{MAPS.get(cfg['bot']['map_id'], '暂无')}  ·  "
-                    f"技能：{SKILLS.get(cfg['combat']['skill'], cfg['combat']['skill'])}  ·  "
+            return (f"地图：{self.store.map_titles.get(cfg['bot']['map_id'], '暂无')}  ·  "
+                    f"技能：{self.store.skill_titles.get(cfg['combat']['skill'], cfg['combat']['skill'])}  ·  "
                     f"补环：{'固定圈数' if cfg['sweep']['tower_trigger'] == 'laps' else '自适应'}，"
                     f"每 {cfg['sweep']['tower_every_laps']} 圈  ·  "
                     "按键：" + "/".join(cfg['input']['keys'][k] for k in LOGICAL_KEYS))

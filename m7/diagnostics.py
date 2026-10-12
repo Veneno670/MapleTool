@@ -53,6 +53,7 @@ class DiagnosticsPanel(QWidget):
     record_stop_requested = Signal()
     m6_requested = Signal(str)
     export_requested = Signal()
+    case_requested = Signal()
 
     def __init__(self, paths):
         super().__init__()
@@ -86,8 +87,12 @@ class DiagnosticsPanel(QWidget):
                             ("人工处理结束", "idle"), ("掉线", "disconnected")]:
             self.m6_box.addItem(text, value)
         emit = QPushButton("发送模拟 M6 事件")
+        self.m6_emit = emit
         m6.addWidget(self.m6_box)
         m6.addWidget(emit)
+        case = QPushButton("导出离线回放包")
+        case.clicked.connect(self.case_requested.emit)
+        m6.addWidget(case)
         m6.addStretch()
         layout.addLayout(m6)
         filters = QHBoxLayout()

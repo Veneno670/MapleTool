@@ -9,9 +9,10 @@ from m7.contracts import UiSnapshot, UiEvent
 class DemoBackend:
     scenarios = ("no_window", "idle", "running", "focus_lost", "stale", "error")
 
-    def __init__(self, scenario="idle", config=None):
+    def __init__(self, scenario="idle", config=None, resources=None):
         from m7.config_store import defaults, MAPS, SKILLS
         self.config = copy.deepcopy(config or defaults())
+        self.resources = resources
         self._lock = threading.RLock()
         self._events = deque(maxlen=2000)
         self.dropped_events = 0
@@ -23,11 +24,13 @@ class DemoBackend:
         self._elapsed = 0.
         self._strategy = "sweep"
         self._reason = ""
+        self._m6_state = "idle"
         self._frame_id = 0
         self._frame = None
         self._event("init", message="M7 模拟后端初始化完成")
         self._event("config", message="已加载独立演示配置")
-        self._event("map", message="已加载演示地图：" + MAPS[self.config["bot"]["map_id"]])
+        self.map_title = resources["maps"][self.config["bot"]["map_id"]]["title"] if resources else MAPS[self.config["bot"]["map_id"]]
+        self._event("map", message="已加载演示地图：" + self.map_title)
         self._event("skill", message="战斗技能：" + SKILLS.get(self.config["combat"]["skill"], self.config["combat"]["skill"]))
         self.set_scenario(scenario)
 
@@ -41,6 +44,7 @@ class DemoBackend:
             raise ValueError("未知模拟场景")
         with self._lock:
             self.scenario = name
+            self._m6_state = "idle"
             self._running = name == "running"
             self._allowed = name == "running"
             self._started, self._elapsed = time.monotonic(), 0.
@@ -66,6 +70,8 @@ class DemoBackend:
                 raise ValueError("未知策略")
             if not self._allowed or self.scenario in ("no_window", "focus_lost", "error", "stale"):
                 raise RuntimeError("模拟窗口、前台、感知或控制条件未就绪")
+            if self._m6_state != "idle":
+                raise RuntimeError("模拟 M6 事件尚未解除")
             if self._running:
                 raise RuntimeError("会话已运行")
             self._strategy, self._running = strategy, True
@@ -97,6 +103,7 @@ class DemoBackend:
         if state not in ("countdown", "active", "idle", "disconnected"):
             raise ValueError("未知事件")
         with self._lock:
+            self._m6_state = state
             if state != "idle":
                 self.stop_combat()
             self._event("lie_detector" if state != "disconnected" else "disconnect",
@@ -130,16 +137,28 @@ class DemoBackend:
                      "phase": "main", "index": int(elapsed / 4) % 3, "tower_index": 0,
                      "laps": int(elapsed / 12), "tower_runs": int(elapsed / 24),
                      "skipped": 0, "arrivals": int(elapsed / 4)}
+            if self.resources:
+                resource = self.resources["maps"][self.config["bot"]["map_id"]]
+                topology = copy.deepcopy(resource["topology"])
+                points = copy.deepcopy(resource["points"])
+                sweep.update(points=points, tower=copy.deepcopy(resource.get("tower", [])),
+                             index=int(elapsed / 4) % len(points))
             stats = None if self.scenario == "no_window" else {
                 "casts": int(elapsed / 1.2), "total_kills": int(elapsed / 2.8),
                 "avg_kills_per_minute": (int(elapsed / 2.8) * 60 / elapsed if elapsed else 0)}
             pose = {"ok": self.scenario not in ("no_window", "stale", "error"),
                     "x": -600 + (elapsed * 70) % 1100, "feet_y": 600, "platform": 1}
+            if self.resources:
+                point = points[sweep["index"]]
+                platform = next(p for p in topology["platforms"] if p["id"] == point["platform_id"])
+                x = point["x"]
+                a, b, c, d = next(s for s in platform["segments"] if s[0] <= x <= s[2])
+                pose.update(x=x, feet_y=b+(x-a)*(d-b)/(c-a), platform=point["platform_id"])
             system = {"demo": True, "admin": True, "allowed": self._allowed,
                       "window": None if self.scenario == "no_window" else "模拟游戏窗口",
                       "foreground": self.scenario != "focus_lost",
-                      "navigation_ready": self.scenario not in ("no_window", "error"),
-                      "pose": pose, "capture_fps": 10., "map_id": self.config["bot"]["map_id"]}
+                      "navigation_ready": self.scenario not in ("no_window", "error", "stale") and self._m6_state == "idle",
+                      "pose": pose, "capture_fps": 10., "map_id": self.config["bot"]["map_id"], "map_title": self.map_title}
             combat = {"running": self._running, "action_running": False,
                       "state": "运行中" if self._running else "已停止", "stop_reason": self._reason,
                       "strategy": self._strategy, "stats": stats, "elapsed_s": elapsed,
@@ -150,7 +169,7 @@ class DemoBackend:
             perception = {"stale": self.scenario == "stale", "fps": 12.,
                           "processing_ms": 36.8, "error": self._reason if self.scenario == "error" else "",
                           "player_found": pose["ok"], "mob_count": 3}
-            frame = self._make_frame(now, pose) if self.scenario != "no_window" else None
+            frame = self._make_frame(now, pose) if self.scenario != "no_window" and not self.resources else None
             return UiSnapshot(now, copy.deepcopy(system), copy.deepcopy(combat),
                               copy.deepcopy(perception), copy.deepcopy(topology), frame)
 

@@ -15,6 +15,7 @@ QPushButton:hover { background: #344e61; }
 QPushButton:disabled { color: #6c7e8f; background: #1b2936; border-color: #2b3c4d; }
 QPushButton#primary { background: #54c9ac; color: #10251f; border: none; font-weight: 700; }
 QPushButton#danger { background: #59303d; color: #ffbfca; border: 1px solid #a65364; font-weight: 700; }
+QPushButton#primary:disabled, QPushButton#danger:disabled { color: #6c7e8f; background: #1b2936; border: 1px solid #2b3c4d; }
 QComboBox, QSpinBox, QLineEdit { background: #111e2a; border: 1px solid #3b5064; border-radius: 6px; padding: 7px; min-height: 22px; }
 QComboBox QAbstractItemView { background: #1b2b3b; color: #dfe8f1; selection-background-color: #325c66; }
 QListWidget { background: #13202c; border: none; border-radius: 10px; outline: none; }

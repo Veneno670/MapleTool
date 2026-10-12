@@ -2,6 +2,8 @@
 
 本版是独立的 PySide6 模拟预览，不连接游戏、管理员宿主、桥接或真实 M6。界面采用用户选定的 Product Design 方案 1。
 
+后续离线开发已完成：双击 `run_m7_offline_check.cmd` 验收，再双击 `run_m7_replay.cmd` 回放。新增资源导入、数据格式与限制见 [M7_OFFLINE.md](M7_OFFLINE.md)。
+
 ## 启动
 
 在 M7 工作目录双击 `run_m7_preview.cmd`。当前本机入口：

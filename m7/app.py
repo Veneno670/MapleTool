@@ -6,8 +6,36 @@ from pathlib import Path
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="M7 独立控制台 · 仅模拟预览")
-    parser.add_argument("--demo", action="store_true", help="使用模拟数据（唯一后端）")
-    parser.parse_args(argv)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--demo", action="store_true", help="使用模拟数据")
+    mode.add_argument("--replay", type=Path, help="只读回放M7离线session.json")
+    mode.add_argument("--replay-latest", action="store_true", help="回放最近一次离线验收生成的会话")
+    mode.add_argument("--validate-case", type=Path, help="校验离线包后退出，不打开界面")
+    mode.add_argument("--resources", type=Path, help="用离线地图/技能资源包建立独立演示配置")
+    args = parser.parse_args(argv)
+    backend = None
+    resources = None
+    try:
+        if args.replay_latest:
+            import json
+            output = Path(__file__).resolve().parents[1] / ".runtime/m7"
+            report = json.loads((output / "offline-report.json").read_text(encoding="utf-8"))
+            args.replay = Path(report["case"]).resolve()
+            if not args.replay.is_relative_to(output.resolve()):
+                raise ValueError("最近验收包超出M7目录，请重新运行离线验收")
+        if args.validate_case:
+            from m7.offline import load_case
+            data = load_case(args.validate_case)
+            print(f"OK: version={data['version']} snapshots={len(data['records'])}")
+            return 0
+        if args.replay:
+            from m7.replay import ReplayBackend
+            backend = ReplayBackend(args.replay)
+        if args.resources:
+            from m7.resources import load_resources
+            resources = load_resources(args.resources)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        parser.error(str(exc))
     from PySide6.QtWidgets import QApplication
     from m7.icons import load_fonts
     from m7.paths import PreviewPaths
@@ -15,7 +43,14 @@ def main(argv=None) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     load_fonts()
     paths = PreviewPaths(Path(__file__).resolve().parents[1] / ".runtime" / "m7")
-    window = M7Window(None, paths)
+    if resources:
+        import hashlib
+        import json
+        identity = hashlib.sha256(json.dumps(resources, sort_keys=True).encode()).hexdigest()[:16]
+        paths = PreviewPaths(paths.checked(paths.root / "profiles" / identity))
+    elif args.replay:
+        paths = PreviewPaths(paths.checked(paths.root / "replay"))
+    window = M7Window(backend, paths, resources)
     window.show()
     try:
         return app.exec()

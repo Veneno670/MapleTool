@@ -55,11 +55,13 @@ class PreviewPanel(QWidget):
         self.overlay_box.setChecked(enabled)
 
     def set_frame(self, frame, stale):
+        if frame is not self.frame:
+            self._rendered = None
         self.frame, self.stale = frame, stale
         if frame is None:
             self.canvas.image = QImage()
             self._rendered = None
-            self.info.setText("暂无画面 · 模拟窗口未就绪")
+            self.info.setText("暂无画面 · 当前数据源未提供图像")
             self.canvas.update()
         else:
             self.info.setText(f"帧 #{frame.frame_id}  ·  时间戳 {frame.timestamp:.2f}  ·  " +
