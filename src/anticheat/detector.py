@@ -34,8 +34,9 @@ class LieDetectorMonitor:
 
     def __init__(self, on_event: Callable[[DetectionEvent], None] | None = None,
                  idle_fps: float = 5.0, active_fps: float = 30.0,
-                 enable_dialog_sentinel: bool = True):
-        self.on_event = on_event
+                 enable_dialog_sentinel: bool = True,
+                 on_track: Callable[[float, float], None] | None = None):
+        self.on_event, self.on_track = on_event, on_track
         self.idle_period = 1.0 / idle_fps
         self.active_period = 1.0 / active_fps
         self._lock = threading.Lock()
@@ -73,6 +74,9 @@ class LieDetectorMonitor:
             self._pending.clear()
             if events:
                 self.last_event = events[-1]
+            tr = result.track_result
+            target = ((tr.x, tr.y) if result.state == DetectorState.ACTIVE and tr is not None
+                      and tr.initialized else None)
         for event in events:
             log.warning("[M6] 测谎状态 %s → %s：%s", event.old_state.value, event.state.value, event.message)
             if self.on_event is not None:
@@ -80,6 +84,12 @@ class LieDetectorMonitor:
                     self.on_event(event)
                 except Exception:
                     log.exception("测谎事件回调失败")
+        # 事件先派发（ACTIVE 时开启跟随），再送本帧目标
+        if target is not None and self.on_track is not None:
+            try:
+                self.on_track(*target)
+            except Exception:
+                log.exception("测谎目标回调失败")
         return events
 
     @property

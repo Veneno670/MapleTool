@@ -27,6 +27,7 @@ from src.perception.observation import ObservationStore
 from src.perception.engine import PerceptionEngine, PerceptionLoop
 from src.combat.loop import CombatLoop
 from src.anticheat.detector import AntiCheatLoop, DetectionEvent, LieDetectorMonitor
+from src.anticheat.mouse import MouseFollower
 
 log = logging.getLogger(__name__)
 
@@ -92,9 +93,13 @@ class ConsoleCore:
         self._resume_lock = threading.RLock()
         self._resume_at = self._resume_deadline = self._resume_strategy = None
         self._resume_pending = False      # 被测谎打断、等待恢复的会话
+        self.mouse = MouseFollower(lambda: self.windows.find() or 0,
+                                   lambda: self.allowed and self._game_foreground(),
+                                   str(ac.get("interrupt_key", "F7")))
         self.lie_detector = LieDetectorMonitor(
             self._on_lie_detector_event, float(ac.get("idle_fps", 5)),
-            float(ac.get("active_fps", 30)), bool(ac.get("dialog_sentinel", True)))
+            float(ac.get("active_fps", 60)), bool(ac.get("dialog_sentinel", True)),
+            on_track=self.mouse.follow if ac.get("auto_solve", True) else None)
         self.anticheat = AntiCheatLoop(self.capture, self.lie_detector, on_tick=self._anticheat_tick)
 
     # ---- 状态 ----
@@ -124,6 +129,10 @@ class ConsoleCore:
         ac = self.cfg.get("anticheat", {})
         self.emit({"type": "lie_detector", "from": event.old_state.value,
                    "state": event.state.value, "message": event.message})
+        if event.state.value == "ACTIVE":
+            self.mouse.begin()
+        elif event.old_state.value == "ACTIVE":
+            self.mouse.end()
         with self._resume_lock:
             if event.should_pause_combat():
                 self._resume_at = None
@@ -168,6 +177,7 @@ class ConsoleCore:
     def emergency_stop(self, reason: str = "急停") -> None:
         if hasattr(self, '_resume_lock'):
             self._cancel_lie_detector_resume()
+            self.mouse.interrupt(reason)
         if hasattr(self, 'combat'):
             self.combat.stop_session(reason, emergency=True)
         self.executor.cancel.set()
@@ -194,7 +204,8 @@ class ConsoleCore:
             "vision_fps": round(self.vision.fps, 1),
             "pose": self.pose(),
             "perception": {"fps": round(self.perception.fps, 1), "error": self.perception.last_error},
-            "anticheat": dict(self.lie_detector.status(), error=self.anticheat.last_error),
+            "anticheat": dict(self.lie_detector.status(), error=self.anticheat.last_error,
+                              mouse=self.mouse.status()),
         }
 
     def perception_status(self) -> dict:

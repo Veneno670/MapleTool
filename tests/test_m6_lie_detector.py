@@ -111,7 +111,9 @@ def _fake_core(combat, **ac):
                                                    "resume_timeout_s": 30.0}, **ac)},
                            emitted=[], combat=combat, _resume_lock=threading.RLock(),
                            _resume_at=None, _resume_deadline=None, _resume_strategy=None, _resume_pending=False,
-                           lie_detector=SimpleNamespace(is_active=lambda: False))
+                           lie_detector=SimpleNamespace(is_active=lambda: False),
+                           mouse=SimpleNamespace(begin=lambda: None, end=lambda: None,
+                                                 interrupt=lambda r: None))
     core.emit = core.emitted.append
     for name in ("_on_lie_detector_event", "_anticheat_tick", "_cancel_lie_detector_resume"):
         setattr(core, name, getattr(ConsoleCore, name).__get__(core))
@@ -203,3 +205,83 @@ def test_countdown_cancelled_without_minigame_still_resumes():
     core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COUNTDOWN))
     core._anticheat_tick()
     assert core.combat.starts == [None]
+
+
+# ---- 自动通关：鼠标跟随 ----
+
+class _FakeMouse:
+    def __init__(self):
+        self.moves, self.keys = [], set()
+
+    def client_to_screen(self, hwnd, x, y):
+        return None if not hwnd else (x + 100, y + 50)
+
+    def move(self, sx, sy):
+        self.moves.append((sx, sy))
+
+    def key_down(self, name):
+        return name in self.keys
+
+
+def _follower(allowed=True, hwnd=7):
+    from src.anticheat.mouse import MouseFollower
+    backend = _FakeMouse()
+    flag = {"allowed": allowed}
+    return MouseFollower(lambda: hwnd, lambda: flag["allowed"], "F7", backend), backend, flag
+
+
+def test_follower_moves_only_while_active_and_dedups():
+    f, b, _ = _follower()
+    assert not f.follow(10, 20) and b.moves == []
+    f.begin()
+    assert f.follow(10.4, 20.6) and f.follow(10.2, 21.0) and f.follow(30, 40)
+    assert b.moves == [(110, 71), (130, 90)] and f.status()["moves"] == 2
+    f.end()
+    assert not f.follow(50, 50) and len(b.moves) == 2
+
+
+def test_follower_respects_allow_control_and_window():
+    f, b, flag = _follower(allowed=False)
+    f.begin()
+    assert not f.follow(10, 10)
+    flag["allowed"] = True
+    assert f.follow(10, 10)
+    f2, b2, _ = _follower(hwnd=0)
+    f2.begin()
+    assert not f2.follow(10, 10) and b2.moves == []
+
+
+def test_follower_interrupt_key_stops_round_until_next_game():
+    f, b, _ = _follower()
+    f.begin()
+    f.follow(1, 1)
+    b.keys.add("F7")
+    assert not f.follow(2, 2)
+    b.keys.clear()
+    assert not f.follow(3, 3) and f.status()["interrupted"]
+    f.end(); f.begin()
+    assert f.follow(4, 4) and b.moves == [(101, 51), (104, 54)]
+
+
+def test_monitor_feeds_tracked_target_to_follower_on_real_frames():
+    f, b, _ = _follower()
+    m = LieDetectorMonitor(on_event=lambda e: f.begin() if e.state == DetectorState.ACTIVE else None,
+                           on_track=f.follow)
+    _feed(m, _frame("dialog.jpg"), 0.0, 0.5)
+    assert b.moves == []                       # 预告阶段不动鼠标
+    _feed(m, _frame("minigame.jpg"), 0.5, 1.0)
+    assert b.moves, "小游戏中应移动鼠标"
+    x, y = b.moves[-1][0] - 100, b.moves[-1][1] - 50
+    assert abs(x - 683) < 25 and abs(y - 373) < 25   # F162帧中白色菱形中心约(683,373)
+
+
+def test_core_routes_minigame_events_to_mouse():
+    calls = []
+    core = _fake_core(_FakeCombat())
+    core.mouse = SimpleNamespace(begin=lambda: calls.append("begin"), end=lambda: calls.append("end"),
+                                 interrupt=lambda r: calls.append("interrupt"))
+    core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE, DetectorState.COUNTDOWN))
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE))
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    assert calls == ["begin", "end"]
