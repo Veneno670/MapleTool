@@ -172,10 +172,63 @@ class SweepRoute:
             return self.tower[self.tower_index+1] if self.tower_index+1 < len(self.tower) else None
         return self.main[self.index+1] if self.index+1 < len(self.main) else None
 
+    def _chaining(self):
+        return (self.flow and self.cfg['sweep'].get('chain_descents', False)
+                and self.cfg['sweep'].get('continuous_descents', False))
+
+    def _descent_chain(self, pid, x, goal):
+        """从当前位置朝goal按规划逐边展开同方向连续下降/接缝边，返回[(边, 落点x)]。"""
+        from src.combat.sweep_motion import is_continuous_edge
+        chain, plat, here = [], pid, x
+        while plat != goal.platform_id and len(chain) < 12:
+            plan = self._plan(plat, here, goal)
+            if plan is None or not plan.steps:
+                break
+            edge = plan.steps[0].edge
+            if (not is_continuous_edge(self.graph, edge, self._joint_px())
+                    or (chain and edge.direction != chain[0][0].direction)):
+                break
+            here = sum(edge.landing)/2
+            chain.append((edge, here))
+            plat = edge.target
+        return chain
+
+    def _chain_then_x(self, chain, point):
+        """末台上的路线点位于落点前方（同向）时返回其x，落地后不松键继续走到该点。"""
+        edge, land = chain[-1]
+        if not self._on_surface(edge.target, point):
+            return None
+        sign = 1 if edge.direction == 'right' else -1
+        return point.x if sign*(point.x-land) > self.cfg['motion']['walk_tolerance'] else None
+
+    def _chain_sweeps(self, chain, point, following=None):
+        """下降链途经各台的地面区间内是否包含point：中间台从落点走到下一出边，末台走到following。"""
+        sign = 1 if chain[0][0].direction == 'right' else -1
+        for j, (edge, land) in enumerate(chain):
+            if not self._on_surface(edge.target, point):
+                continue
+            if j+1 < len(chain):
+                nxt = chain[j+1][0]
+                platform = self.graph.platforms[nxt.source]
+                end = platform.x_max if sign > 0 else platform.x_min
+            elif following is not None and self._on_surface(edge.target, following):
+                end = following.x
+            else:
+                continue
+            slack = self.cfg['sweep'].get('arrive_slack_px', 0.)
+            if sign*(point.x-land) >= -slack and sign*(end-point.x) >= 0 and sign*(end-land) > 0:
+                return True
+        return False
+
     def _passes(self, pid, x, point):
         """去下一点的第一段地面移动本来就会经过当前点时，不在该点停下（途经即覆盖）。"""
         following = self._peek()
-        if not self.flow or following is None or not self._on_surface(pid, point):
+        if not self.flow or following is None:
+            return False
+        if self._chaining() and not self._on_surface(pid, point):
+            chain = self._descent_chain(pid, x, following)
+            return bool(chain) and self._chain_sweeps(chain, point, following)
+        if not self._on_surface(pid, point):
             return False
         if self._on_surface(pid, following):
             end = following.x
@@ -184,9 +237,12 @@ class SweepRoute:
             if plan is None or not plan.steps:
                 return False
             end = plan.steps[0].walk_to_x
+            staged = self._staging_x(plan.steps[0].edge, x, following)
+            if isinstance(staged, (int, float)):
+                end = staged
         return (point.x-x)*(end-point.x) >= 0 and abs(end-x) > abs(point.x-x)
 
-    def _staging_x(self, edge, x):
+    def _staging_x(self, edge, x, goal=None):
         """M3动作前用连续行走直接走进其起跳/抓绳位置，免去M3走位的刹车点按；
         None表示已就位或该动作不适合预置（窄窗口、退化区间仍走原预走规则）。"""
         motion, graph = self.cfg['motion'], self.graph
@@ -209,7 +265,9 @@ class SweepRoute:
             lo, hi = edge.takeoff[0]+5, edge.takeoff[1]-5
             if hi-lo < 2*motion['min_tolerance']:
                 return 'legacy'
-            target = min(max(x, lo+tol), hi-tol)
+            # 下跳竖直落下：目的点就在目标台时，起跳点取最接近目的点处，避免落地后回走。
+            desired = goal.x if goal is not None and goal.platform_id == edge.target else x
+            target = min(max(desired, lo+tol), hi-tol)
             tops = [r.x for r in graph.ropes if (sy := src.surface_y_at(r.x)) is not None and abs(r.y1-sy) <= 20]
             gap = motion['rope_clear_px']+4
             if any(abs(target-t) <= gap for t in tops):
@@ -217,7 +275,7 @@ class SweepRoute:
                          if lo <= c <= hi and all(abs(c-u) > gap for u in tops)]
                 if not cands:
                     return 'legacy'
-                target = min(cands, key=lambda c: abs(c-x))
+                target = min(cands, key=lambda c: abs(c-desired))
             if abs(target-x) <= motion['min_tolerance'] and lo <= x <= hi:
                 return None
         elif edge.action == 'walk_off':
@@ -264,6 +322,24 @@ class SweepRoute:
         if sweep.get('continuous_descents', False):
             from src.combat.sweep_motion import is_continuous_edge
             edge = plan.steps[0].edge
+            chain = self._descent_chain(pid, x, point) if self._chaining() else []
+            if chain and chain[0][0].id == edge.id and (len(chain) > 1 or self._chain_then_x(chain, point) is not None):
+                # 同方向连续下台阶：一次动作全程按住方向键；末台路线点在前方时继续走到该点。
+                then_x = self._chain_then_x(chain, point)
+                final, land = chain[-1]
+                walk_px, here = 0., x
+                for step, landing in chain:
+                    exit_x = (self.graph.platforms[step.source].x_max if step.direction == 'right'
+                              else self.graph.platforms[step.source].x_min)
+                    walk_px += abs(exit_x-here)
+                    here = landing
+                walk_px += abs((then_x if then_x is not None else land)-here)
+                estimate = walk_px/speed+sum(step.cost for step, _ in chain)
+                timeout = max(sweep['nav_timeout_min_s'],
+                              sweep['nav_timeout_k']*estimate+sweep['nav_timeout_margin_s'])
+                return CombatAction('navigate', final.target, then_x if then_x is not None else land,
+                                    timeout_s=timeout, edge_id=edge.id,
+                                    edge_ids=tuple(step.id for step, _ in chain), then_x=then_x), 'navigate'
             if is_continuous_edge(self.graph, edge, self._joint_px()):
                 estimate = (self.costs.predict_leg(pid, x, edge.target, sum(edge.landing)/2)
                             if self.costs else plan.steps[0].est_time)
@@ -291,7 +367,7 @@ class SweepRoute:
             nav = find_path(self.graph, pid, x, navigation_point.platform_id, speed,
                             penalty=lambda e: penalties.get(e.id, 0.))
             if nav is not None and nav.steps:
-                staging = self._staging_x(nav.steps[0].edge, x)
+                staging = self._staging_x(nav.steps[0].edge, x, navigation_point)
         if staging not in ('legacy', None):
             return CombatAction('walk', pid, staging, timeout_s=abs(staging-x)/speed*2.+5.), 'prewalk'
         if staging == 'legacy' and abs(takeoff-x) > sweep['prewalk_min_px']:

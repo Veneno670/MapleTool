@@ -136,6 +136,77 @@ def test_joint_execution_never_releases_on_source_and_skips_landing_wait():
     assert result.elapsed < 1.4
 
 
+# ---- 连续下台阶 ----
+
+def stairs():
+    """向右逐级下降的台阶：P1→P2→P3各高60px、宽90px，P4为底层长平台。"""
+    import threading
+    from src.input.input_driver import InputDriver
+    from src.motion.controller import MotionController
+    from tests.test_motion import KEYS, MP, World
+    ys = {1: 100, 2: 160, 3: 220, 4: 280}
+    spans = {1: (0, 200), 2: (200, 290), 3: (290, 380), 4: (380, 1200)}
+    platforms = {i: Platform(i, [Foothold(i, 0, 0, a, ys[i], b, ys[i], 0, 0)]) for i, (a, b) in spans.items()}
+    edges = [Edge(i, i, i+1, 'walk_off', 'right', (spans[i][1]-20, spans[i][1]),
+                  (spans[i][1]+30, spans[i][1]+36), .34) for i in (1, 2, 3)]
+    graph = TopologyGraph('stairs', platforms, [], [], edges)
+    world = World(graph, 100., 100.)
+    driver = InputDriver(KEYS, world, gate=lambda: True)
+    motion = MotionController(driver, world.pose, graph, 135, MP, threading.Event(),
+                              clock=lambda: world.t, sleep=world.sleep)
+    events = []
+    driver.add_listener(lambda key, down, ts: events.append((key, down, world.t, world.platform.id if world.platform else None)))
+    return graph, world, motion, events
+
+
+def test_descent_chain_holds_direction_down_every_step():
+    from src.combat.sweep_motion import execute_descent_chain
+    graph, world, motion, events = stairs()
+    result, steps = execute_descent_chain(motion, graph.edges)
+    assert result.ok and result.landed == 4 and [s['ok'] for s in steps] == [True]*3
+    rights = [e for e in events if e[0] == 'right']
+    # 只按一次、只在末台松一次：中间台阶不空中松键、不等落地确认。
+    assert [e[1] for e in rights] == [True, False] and rights[-1][3] in (None, 4)
+    assert not motion.driver.active
+
+
+def test_descent_chain_is_faster_than_step_by_step():
+    from src.combat.sweep_motion import execute_descent, execute_descent_chain
+    graph, world, motion, events = stairs()
+    chained, _ = execute_descent_chain(motion, graph.edges)
+    graph, world, motion, events = stairs()
+    separate = sum(execute_descent(motion, edge).elapsed for edge in graph.edges)
+    assert chained.elapsed < separate-.6
+
+
+def test_descent_chain_continues_to_then_x_on_last_platform():
+    from src.combat.sweep_motion import CoastModel, execute_descent_chain
+    graph, world, motion, events = stairs()
+    result, _ = execute_descent_chain(motion, graph.edges, then_x=900., coast=CoastModel(10.))
+    world.sleep(.5)
+    assert result.ok and world.platform.id == 4 and abs(world.x-900) <= 16
+    assert [e[1] for e in events if e[0] == 'right'] == [True, False]
+
+
+def test_descent_chain_unexpected_landing_stops_and_releases():
+    from dataclasses import replace
+    from src.combat.sweep_motion import execute_descent_chain
+    graph, world, motion, events = stairs()
+    # 规划认为P1可直接落到P3再接P3→P4，实际先落在P2：中间台读到非目标平台即停止并松键。
+    edges = [replace(graph.edges[0], target=3, landing=(300, 306)), graph.edges[2]]
+    result, steps = execute_descent_chain(motion, edges)
+    assert not result.ok and not motion.driver.active
+    assert steps[-1]['ok'] is False and steps[-1]['landed'] == 2 and len(steps) == 1
+
+
+def test_descent_chain_rejects_mixed_direction_or_gap():
+    from dataclasses import replace
+    from src.combat.sweep_motion import execute_descent_chain
+    graph, world, motion, events = stairs()
+    result, _ = execute_descent_chain(motion, [graph.edges[0], graph.edges[2]])
+    assert not result.ok and not any(e[1] for e in events)
+
+
 # ---- 路线：合成图 ----
 
 def overlap_graph():
@@ -287,6 +358,71 @@ def test_real_map_small_landing_offsets_are_arrivals(real):
     assert r.next_action({'platform': 20, 'x': 153.3})[1] == 'arrived'
     r = real_route(real, [(15, 1426.), (17, 1509.)])
     assert r.next_action({'platform': 15, 'x': 1405.2})[1] == 'arrived'
+
+
+STAIR_POINTS = [(13, 1255.5), (15, 1426.), (17, 1509.), (21, 1722.), (21, 2297.), (8, 2021.)]
+
+
+def test_real_map_staircase_is_one_held_descent_to_far_end(real):
+    # 实测P13→P15→P17→P19→P21逐台派发，四步共8.9秒，每台落地松键约0.5秒。
+    r = real_route(real, STAIR_POINTS)
+    action, kinds = drive(r, {'platform': 13, 'x': 1169.})
+    assert kinds == ['passed']*4+['navigate'] and r.current == SweepPoint(21, 2297.)
+    assert action.edge_ids == (25, 27, 29, 31) and action.then_x == 2297.
+    assert action.platform_id == 21 and action.timeout_s >= 8.
+
+
+def test_real_map_staircase_chain_can_be_disabled(real):
+    cfg = flow_cfg()
+    cfg['sweep']['chain_descents'] = False
+    r = SweepRoute([SweepPoint(*p) for p in STAIR_POINTS], real, cfg, 0, 1)
+    action, kinds = drive(r, {'platform': 13, 'x': 1169.})
+    assert not action.edge_ids and action.edge_id == 25
+
+
+def test_real_map_down_jump_takes_off_toward_destination(real):
+    # 实测P10@210下跳去P20@135：避绳选到右侧237，落地后回走约100px。
+    r = real_route(real, [(20, 135.), (20, 693.)])
+    action, kind = r.next_action({'platform': 10, 'x': 210.})
+    assert kind == 'prewalk' and action.x < 199-30
+
+
+def test_chain_ground_allows_walking_casts_on_intermediate_steps(tmp_path):
+    import time
+    from tests.test_combat_sweep import scene, frame
+    combat, core = scene(tmp_path)
+    try:
+        core.motion.graph.edges = [Edge(7, 1, 2, 'walk_off', 'right', (980, 1000), (1030, 1040), .3),
+                                   Edge(8, 2, 3, 'walk_off', 'right', (980, 1000), (1030, 1040), .3)]
+        now = time.perf_counter()
+        frame(core, now); combat.tick(now)
+        combat._action_kind, combat._action_edge_id = 'navigate', 7
+        combat._action_ground = {1, 2}
+        combat._sweep_start_pose = {'platform': 1, 'x': 100.}
+        combat.worker = SimpleNamespace(is_alive=lambda: True)
+        combat._owner = 'sweep'
+        assert combat._sweep_walking({'pose': {'platform': 2, 'rope': None}})
+        assert not combat._sweep_walking({'pose': {'platform': 3, 'rope': None}})
+        assert not combat._sweep_walking({'pose': {'platform': None, 'rope': None}})
+    finally:
+        combat.stop_session()
+
+
+def test_worker_executes_descent_chain_with_then_x(tmp_path):
+    from src.combat.loop import CombatLoop
+    from src.combat.models import CombatAction
+    from tests.test_combat_integration import TestCore
+    graph, world, motion, events = stairs()
+    core = TestCore(tmp_path)
+    core.motion, core.driver = motion, motion.driver
+    core.navigator = SimpleNamespace(navigate=lambda *a: pytest.fail('下降链不应走M3导航'))
+    combat = CombatLoop(core, core.map_doc)
+    motion.sleep = world.sleep  # CombatLoop改用实时等待；模拟世界须由模拟时钟推进
+    combat._submit(CombatAction('navigate', 4, 900., edge_id=1, edge_ids=(1, 2, 3), then_x=900.), 'sweep', 0.)
+    combat.worker.join(5.)
+    assert combat._result['ok'], combat._result
+    assert [s['edge'] for s in combat._result['motion_steps']] == [1, 2, 3]
+    assert combat._action_ground == {1, 2, 3, 4}
 
 
 def test_real_map_multi_hop_navigation_returns_control_each_platform(real):

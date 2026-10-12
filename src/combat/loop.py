@@ -447,6 +447,12 @@ class CombatLoop(threading.Thread):
         self._owner, self._result, self._cancel_reason = owner, None, ''
         self._action_kind = action.kind
         self._action_edge_id = action.edge_id
+        # 下降链可施法的地面：各边源平台，及需继续前行的末台；空中仍按导航门控不施法。
+        graph = getattr(getattr(self.core, 'motion', None), 'graph', None)
+        by_id = {e.id: e for e in graph.edges} if graph is not None and action.edge_ids else {}
+        self._action_ground = {by_id[i].source for i in action.edge_ids if i in by_id}
+        if action.edge_ids and action.then_x is not None:
+            self._action_ground.add(action.platform_id)
         self._action_platform = action.platform_id
         self._action_x = action.x
         self._action_started, self._action_timeout = now, action.timeout_s
@@ -475,7 +481,20 @@ class CombatLoop(threading.Thread):
                         if action.kind == 'navigate':
                             stages['navigate_start'] = time.perf_counter()
                             try:
-                                if owner == 'sweep' and action.edge_id is not None:
+                                if owner == 'sweep' and action.edge_ids:
+                                    from src.combat.sweep_motion import execute_descent_chain
+                                    graph = self.core.motion.graph
+                                    by_id = {e.id: e for e in graph.edges}
+                                    chain = [by_id.get(i) for i in action.edge_ids]
+                                    if any(e is None for e in chain) or chain[-1].target != action.platform_id:
+                                        raise ValueError('下降链已失效')
+                                    sweep_cfg = self.cfg['sweep']
+                                    joint_px = (float(sweep_cfg.get('surface_match_px', 0.))
+                                                if sweep_cfg.get('continuous_joints', False) else 0.)
+                                    nav, motion_steps = execute_descent_chain(
+                                        self.core.motion, chain, joint_px=joint_px, then_x=action.then_x,
+                                        coast=flow_options.get('coast'))
+                                elif owner == 'sweep' and action.edge_id is not None:
                                     from src.combat.sweep_motion import execute_descent
                                     edge = next((e for e in self.core.motion.graph.edges
                                                  if e.id == action.edge_id), None)
@@ -1238,9 +1257,10 @@ class CombatLoop(threading.Thread):
         if self._action_kind == 'walk':
             return True
         pose = perception.get('pose', {})
+        ground = getattr(self, '_action_ground', None) or {self._sweep_start_pose.get('platform')}
         return (self._action_kind == 'navigate' and getattr(self, '_action_edge_id', None) is not None
                 and isinstance(pose.get('platform'), int) and pose.get('rope') is None
-                and pose['platform'] == self._sweep_start_pose.get('platform'))
+                and pose['platform'] in ground)
 
     def _sweep_tick(self, perception, now):
         """蛇形扫荡：范围外怪只记录不追；平地行走中直接施法，不取消移动、不设额度。"""
