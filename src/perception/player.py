@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 import math
+import time
 
 import cv2
 import numpy as np
@@ -55,6 +56,8 @@ class PlayerDetector:
         self.parts = []
         self.missing = []
         self._last_center = None
+        self._pending_search = []
+        self._search_shape = None
         medal_dx, medal_dy = cfg.get("medal_offset", [0, 22])
         for name, delta in (("nametag", (0, 0)), ("medal", (medal_dx, medal_dy))):
             path = Path(template_dir) / f"{name}.png"
@@ -117,15 +120,24 @@ class PlayerDetector:
             local = (max(0, int(px-tx)), max(0, int(py-ty)), min(w, int(px+tx)), min(h, int(py+ty)))
             if local[0] < local[2] and local[1] < local[3]:
                 boxes.insert(0, local)
-        for box in boxes:
-            votes = self._votes(frame, gray, box, coarse=True)
+        budget = float(self.cfg.get('search_budget_ms', 0))
+        if budget > 0 and self._pending_search and self._search_shape == (h, w):
+            stages = self._pending_search
+        else:
+            stages = [(box, coarse) for box in boxes for coarse in (True, False)]
+        self._pending_search = []
+        self._search_shape = (h, w)
+        started = time.perf_counter()
+        for index, (box, coarse) in enumerate(stages):
+            votes = self._votes(frame, gray, box, coarse=coarse)
             best = self._consensus(votes, (w / 2, h / 2), math.hypot(w, h))
             if best is None:
-                # 极小文字/遮挡可能在缩小后丢失，原尺度回退保持检出能力。
-                votes = self._votes(frame, gray, box, coarse=False)
-                best = self._consensus(votes, (w / 2, h / 2), math.hypot(w, h))
-                if best is None:
-                    continue
+                # 扩大搜索的粗检/原尺度回退保留，但不在一帧内叠加全部慢路径。
+                # 只保存未搜索区域；下一帧重新投票，绝不复用旧图、旧分数或旧几何。
+                if budget > 0 and (time.perf_counter()-started)*1000 >= budget and index+1 < len(stages):
+                    self._pending_search = stages[index+1:]
+                    return PlayerView(False, facing=facing, reason='player search deferred', ts=ts)
+                continue
             center, score, count = best
             self._last_center = center
             dx, dy = self.cfg.get("feet_offset", [0, -9])
@@ -155,7 +167,7 @@ class PlayerDetector:
             response = cv2.matchTemplate(source, template, method)
             if method == cv2.TM_SQDIFF_NORMED:
                 response = 1 - response
-            response = np.nan_to_num(response, nan=-1, posinf=-1, neginf=-1)
+            response = np.nan_to_num(response, copy=False, nan=-1, posinf=-1, neginf=-1)
             threshold = float(self.cfg.get("min_score", 0.72) if part.full else self.cfg.get("part_score", 0.75))
             locations = []
             for _ in range(limit):

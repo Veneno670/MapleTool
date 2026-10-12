@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from tests.test_combat import perception
 from tests.test_combat_integration import TestCore
 from src.combat.loop import CombatLoop
+import pytest
 
 
 def recovery_loop(tmp_path, x=100., platform=1, rope=None, pose_t=1.2):
@@ -117,5 +118,57 @@ def test_recovery_cancels_on_platform_change_even_when_perception_stays_invalid(
         loop.tick(1.4)
         assert loop._action_cancel.is_set()
         loop.worker.join(1.)
+    finally:
+        loop.stop_session()
+
+
+@pytest.mark.parametrize('x,target', [(10., 130.), (990., 870.)])
+def test_sweep_edge_recovery_moves_inward_from_confirmed_platform(tmp_path, x, target):
+    loop, core, calls = recovery_loop(tmp_path, x=x)
+    loop.strategy = 'sweep'
+    loop.cfg['sweep']['recovery_from_edge'] = True
+    try:
+        loop.tick(1.2)
+        assert loop.worker is not None
+        loop.worker.join(1.)
+        assert calls[0][0] == target
+        assert loop._last_valid == 0. and not core.driver.downs
+    finally:
+        loop.stop_session()
+
+
+@pytest.mark.parametrize('x,enabled', [(10., False), (-5., True), (1005., True)])
+def test_edge_recovery_can_be_disabled_and_never_starts_outside_platform(tmp_path, x, enabled):
+    loop, core, calls = recovery_loop(tmp_path, x=x)
+    loop.strategy = 'sweep'
+    loop.cfg['sweep']['recovery_from_edge'] = enabled
+    try:
+        loop.tick(1.2)
+        assert loop.worker is None and not calls
+    finally:
+        loop.stop_session()
+
+
+def test_sweep_fresh_frames_without_player_still_recover_and_timeout(tmp_path):
+    loop, core, calls = recovery_loop(tmp_path)
+    loop.strategy = 'sweep'
+    loop.cfg['sweep']['require_player_evidence'] = True
+    core.snapshot['stale'] = False
+    sweep_ticks = []
+    loop._sweep_tick = lambda *args: sweep_ticks.append(args)
+    try:
+        loop.tick(1.2)
+        assert loop._last_valid == 0. and loop.worker is not None
+        assert not sweep_ticks
+        loop.worker.join(1.)
+        loop._poll_worker(1.4)
+        # 新帧只证明图像更新，识别仍失败，不能不断重置五秒期限。
+        core.snapshot['timestamp'] = 1.4
+        loop.tick(1.4)
+        assert loop._last_valid == 0. and len(calls) == 1
+        core.snapshot['timestamp'] = 5.
+        loop.tick(5.)
+        assert not loop.running and loop.stop_reason == 'perception_timeout'
+        assert not core.driver.downs
     finally:
         loop.stop_session()

@@ -146,6 +146,8 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   tower_crowd_ttl_laps: 1.0    # 拥挤观测最多保留最近一圈主环耗时；0关闭时效对照
   tower_max_age_s: 300.0      # 补环出生点最长未清时间兜底
   hazard_enabled: true       # 风险点记录与路线规避；false关闭
+  recovery_from_edge: true   # 已确认站在平台边缘缓冲区时允许向内横移恢复；false保留旧规则
+  require_player_evidence: true # 扫荡须有当前帧玩家识别才刷新感知期限；false保留仅看帧新鲜度的旧口径
   hazard_clear_px: 60         # 路线点避开风险簇的安全距离
   hazard_jump_ahead_px: 30    # 已记录台阶前方提示距离
   hazard_stall_s: 0.3         # 已记录台阶处补跳前的停滞时长
@@ -243,6 +245,7 @@ perception:
     cluster_px: 6             # 同一名牌投票最大距离
     roi_half_size: [400, 300] # 首选中心 ROI，失败才全屏寻找
     tracking_roi_half_size: [140, 90] # 后续帧先在最近名牌附近真实投票，失败回退
+    search_budget_ms: 80     # 扩大搜索的阶段间软预算；剩余区域下一帧重搜，0保留单帧全回退
     center_weight: 0.08       # 离屏幕中心距离的先验权重
     color_weight: 0.10        # 模板颜色指纹权重
     feet_offset: [-4.5, -14.5] # 名牌中心到脚底；20帧视觉鞋底核对最大误差2.5px

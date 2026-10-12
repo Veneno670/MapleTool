@@ -568,7 +568,11 @@ class CombatLoop(threading.Thread):
             if site.platform_id == pose.platform_id:
                 lo, hi = max(lo, site.window[0]), min(hi, site.window[1])
         if not lo <= pose.x <= hi:
-            return
+            # 扫荡落在边缘缓冲区时，只允许从已确认的平台范围向安全区内恢复。
+            # 平台外、未落地、绳上及旧策略仍按原规则拒绝，不能向边缘外横移。
+            if (self.strategy != 'sweep' or not self.cfg['sweep'].get('recovery_from_edge', False)
+                    or not platform.x_min <= pose.x <= platform.x_max or lo > hi):
+                return
         step = self.cfg['combat']['perception_recovery_px']
         target = max(lo, pose.x-step) if pose.x-lo > hi-pose.x else min(hi, pose.x+step)
         targets = rope_safe_positions([target], platform, self.core.motion.graph, self.cfg)
@@ -1269,6 +1273,9 @@ class CombatLoop(threading.Thread):
                          and not perception.get('stale', True) and not perception.get('error')
                          and perception.get('pose', {}).get('ok')
                          and finite_position((perception['pose'].get('x'), perception['pose'].get('feet_y'))))
+                if self.strategy == 'sweep' and self.cfg['sweep'].get('require_player_evidence', False):
+                    # 新帧不代表已看清角色；搜索分帧或遮挡时仍走恢复分支，保留原五秒期限。
+                    valid = valid and perception.get('player', {}).get('found') is True
                 if valid and (self._last_perception_ts is None or timestamp > self._last_perception_ts):
                     self._last_valid, self._last_perception_ts = now, timestamp
                     self._recovery_attempted = False
