@@ -1,0 +1,477 @@
+"""Standalone native HD patrol editor. Reads map assets, writes M7 drafts only."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+from html import escape
+
+from PySide6.QtCore import Qt, Signal, QRectF, QTimer
+from PySide6.QtGui import QColor, QPen, QPainter, QPainterPath, QFont
+from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
+    QPushButton, QLineEdit, QListWidget, QListWidgetItem, QGraphicsView, QGraphicsScene,
+    QAbstractItemView, QFileDialog, QButtonGroup, QTabWidget)
+
+from m7.map_media import load_scene
+from m7.patrol_store import PatrolStore
+from m7.render_routes import load_bundle, generate, ACTION_NAMES
+from m7.theme import STYLE, label
+from m7.icons import icon
+
+
+class RenderCanvas(QGraphicsView):
+    picked = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.graphics_scene = QGraphicsScene(self)
+        self.setScene(self.graphics_scene)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setMouseTracking(True)
+        self.setBackgroundBrush(QColor("#10202b"))
+        self.bundle = None
+        self.image = None
+        self.selected = []
+        self.plan = None
+        self.active = None
+        self.hover = None
+        self.world_rect = QRectF()
+
+    def pen(self, color, width=2, dash=False):
+        pen = QPen(QColor(color), width)
+        pen.setCosmetic(True)
+        if dash:
+            pen.setStyle(Qt.PenStyle.DashLine)
+        return pen
+
+    def line(self, points, color, width=2, dash=False):
+        path = QPainterPath()
+        path.moveTo(*points[0])
+        for point in points[1:]:
+            path.lineTo(*point)
+        return self.scene().addPath(path, self.pen(color, width, dash))
+
+    def caption(self, text, x, y, color="#dfe8f1", align_right=False):
+        item = self.scene().addText(text)
+        item.setFont(QFont("Microsoft YaHei UI", 12))
+        item.setHtml(f'<span style="background-color:#10222b;color:{color};">{escape(text)}</span>')
+        item.setDefaultTextColor(QColor(color))
+        item.setFlag(item.GraphicsItemFlag.ItemIgnoresTransformations)
+        offset = item.boundingRect().width()/max(self.transform().m11(), .01) if align_right else 0
+        item.setPos(x-offset, y)
+        item.setZValue(10)
+
+    def redraw(self):
+        self.scene().clear()
+        if not self.bundle:
+            return
+        graph = self.bundle.graph
+        if self.image:
+            pix, origin = self.image
+            item = self.scene().addPixmap(pix)
+            item.setPos(*origin)
+            item.setOpacity(.82)
+            self.world_rect = QRectF(*origin, pix.width(), pix.height())
+        else:
+            coords = [(s.x1, s.y1, s.x2, s.y2) for p in graph.platforms.values() for s in p.segments]
+            self.world_rect = QRectF(min(s[0] for s in coords)-60, min(s[1] for s in coords)-80,
+                max(s[2] for s in coords)-min(s[0] for s in coords)+120,
+                max(s[3] for s in coords)-min(s[1] for s in coords)+180)
+        for p in graph.platforms.values():
+            chosen = p.id in self.selected
+            hover = p.id == self.hover
+            points = [(p.segments[0].x1, p.segments[0].y1), *((s.x2, s.y2) for s in p.segments)]
+            self.line(points, "#8048e0c2" if chosen else "#f6d979" if hover else "#6d9baf", 12 if chosen else 6 if hover else 1)
+            if chosen or hover:
+                self.line(points, "#b4ffee" if chosen else "#ffe59a", 2)
+                for x, y in (points[0], points[-1]):
+                    self.line([(x, y-18), (x, y+18)], "#c2fff1", 3)
+                order = f"{self.selected.index(p.id)+1} · " if chosen else ""
+                cx = (p.x_min+p.x_max)/2
+                self.caption(f"{order}P{p.id} · {p.x_max-p.x_min:g} px", cx, p.surface_y_at(cx)-85, "#aaffea")
+                if hover or (self.selected and p.id == self.selected[0]):
+                    self.caption(f"x={p.x_min:g}", *points[0])
+                    self.caption(f"x={p.x_max:g}", *points[-1], align_right=True)
+        if self.plan:
+            for index, action in enumerate(self.plan.actions):
+                self.line(action.points, "#ffeac1" if index == self.active else "#ffca55",
+                          5 if index == self.active else 2, action.kind not in ("walk", "sweep"))
+            if self.active is not None and self.active < len(self.plan.actions):
+                a = self.plan.actions[self.active]
+                self.caption(f"{self.active+1} · {ACTION_NAMES[a.kind]}", *a.points[0], "#fff1ca")
+        self.scene().setSceneRect(self.world_rect)
+
+    def fit(self):
+        if not self.world_rect.isEmpty():
+            self.fitInView(self.world_rect, Qt.AspectRatioMode.KeepAspectRatio)
+            self.redraw()
+
+    def zoom(self, factor):
+        if .08 <= self.transform().m11()*factor <= 4:
+            self.scale(factor, factor)
+            self.redraw()
+
+    def locate(self, pid):
+        p = self.bundle.graph.platforms[pid]
+        ys = [y for s in p.segments for y in (s.y1, s.y2)]
+        self.fitInView(QRectF(p.x_min-100, min(ys)-180, p.x_max-p.x_min+200, max(ys)-min(ys)+360), Qt.AspectRatioMode.KeepAspectRatio)
+        self.redraw()
+
+    def hit(self, pos):
+        if not self.bundle:
+            return None
+        point = self.mapToScene(pos)
+        tolerance = 12 / max(self.transform().m11(), .01)
+        options = []
+        for p in self.bundle.graph.platforms.values():
+            sy = p.surface_y_at(point.x())
+            if sy is not None and abs(sy-point.y()) <= tolerance:
+                options.append((abs(sy-point.y()), p.id))
+        return min(options)[1] if options else None
+
+    def mousePressEvent(self, event):
+        self.press = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        point = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton and (point-getattr(self, "press", point)).manhattanLength() < 5:
+            pid = self.hit(point)
+            if pid is not None:
+                self.picked.emit(pid)
+        super().mouseReleaseEvent(event)
+
+    def mouseMoveEvent(self, event):
+        pid = self.hit(event.position().toPoint())
+        if pid != self.hover and not event.buttons():
+            self.hover = pid
+            self.redraw()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self.hover = None
+        self.redraw()
+        super().leaveEvent(event)
+
+    def wheelEvent(self, event):
+        factor = 1.2 if event.angleDelta().y() > 0 else 1/1.2
+        scale = self.transform().m11()*factor
+        if .08 <= scale <= 4:
+            self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+            self.zoom(factor)
+        event.accept()
+
+
+class RenderEditor(QMainWindow):
+    def __init__(self, paths, map_path=None):
+        super().__init__()
+        self.setWindowTitle("MapleTool · 高清巡逻编辑器 · 离线")
+        self.resize(1586, 992)
+        self.setMinimumSize(1080, 720)
+        self.setStyleSheet(STYLE + "QWidget {font-size:16px;} QMainWindow {background:#0c1b26;} QGraphicsView {border:1px solid #395867;} QPushButton:checked {background:#58dbc2;color:#09211c;} QListWidget::item {padding:14px; margin:4px; border:1px solid #294454; background:#142633;} QTabWidget::pane {border:1px solid #294454;} QTabBar::tab {background:#172a37;padding:10px;} QTabBar::tab:selected {color:#79e1c8;} QScrollBar:horizontal {background:#15232f;height:10px;} QScrollBar::handle:horizontal {background:#3b5668;min-width:28px;} QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal {width:0;} QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal {background:transparent;}")
+        self.store = PatrolStore(paths)
+        self.bundle = None
+        self.plan = None
+        self.revision = 0
+        self.future = None
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="m7-route-preview")
+        self.root = QWidget()
+        self.setCentralWidget(self.root)
+        outer = QVBoxLayout(self.root)
+        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setSpacing(16)
+        header = QHBoxLayout()
+        title = label("MapleTool  |  高清巡逻编辑器", "hero")
+        title.setTextFormat(Qt.TextFormat.RichText)
+        title.setText('Maple<span style="color:#58dbc2">Tool</span>  |  高清巡逻编辑器')
+        title.setWordWrap(False)
+        header.addWidget(title)
+        badge = label("离线编辑", "badge")
+        badge.setFixedWidth(112)
+        badge.setWordWrap(False)
+        header.addWidget(badge)
+        header.addStretch(1)
+        self.map_label = label("请选择地图")
+        self.map_label.setWordWrap(False)
+        header.addWidget(self.map_label)
+        self.button(header, "打开地图", self.open_map)
+        self.button(header, "打开 Render", self.open_render)
+        outer.addLayout(header)
+        body = QHBoxLayout()
+        left = QVBoxLayout()
+        modes = QHBoxLayout()
+        modes.addWidget(label("巡逻模式", "section"))
+        self.group = QButtonGroup(self)
+        for i, text in enumerate(("单平台", "多平台闭环")):
+            b = self.button(modes, text, self.mode_changed)
+            b.setCheckable(True)
+            self.group.addButton(b, i)
+        self.group.button(1).setChecked(True)
+        helper = label("点击选择整个平台 · 悬停预览范围", "muted")
+        helper.setWordWrap(False)
+        modes.addWidget(helper)
+        modes.addStretch()
+        left.addLayout(modes)
+        self.canvas = RenderCanvas()
+        self.canvas.picked.connect(self.pick)
+        left.addWidget(self.canvas, 1)
+        controls = QHBoxLayout()
+        self.button(controls, "−", lambda: self.canvas.zoom(1/1.2)).setFixedWidth(50)
+        self.button(controls, "+", lambda: self.canvas.zoom(1.2)).setFixedWidth(50)
+        self.button(controls, "适应窗口", self.canvas.fit).setFixedWidth(140)
+        controls.addWidget(label("滚轮缩放 · 拖动画布 · 动作连线为示意", "muted"))
+        controls.addStretch()
+        left.addLayout(controls)
+        body.addLayout(left, 3)
+        inspector = QWidget()
+        inspector.setMinimumWidth(340)
+        inspector.setMaximumWidth(380)
+        right = QVBoxLayout(inspector)
+        right.setContentsMargins(12, 0, 0, 0)
+        right.addWidget(label("巡逻路线", "title"))
+        right.addWidget(label("路线名称", "muted"))
+        self.name = QLineEdit("工地平台巡逻")
+        self.name.setMaxLength(64)
+        self.name.textChanged.connect(self.invalidate)
+        right.addWidget(self.name)
+        self.tabs = QTabWidget()
+        selection_page = QWidget()
+        sl = QVBoxLayout(selection_page)
+        self.selection = QListWidget()
+        self.selection.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.selection.model().rowsMoved.connect(self.invalidate)
+        self.selection.itemDoubleClicked.connect(lambda i: self.canvas.locate(i.data(Qt.ItemDataRole.UserRole)))
+        sl.addWidget(label("拖动排序 · 双击定位整个平台", "muted"))
+        sl.addWidget(self.selection)
+        row = QHBoxLayout()
+        self.button(row, "移除", self.remove)
+        self.button(row, "清空列表", self.clear)
+        sl.addLayout(row)
+        self.tabs.addTab(selection_page, "已选平台")
+        self.actions = QListWidget()
+        self.actions.setWordWrap(True)
+        self.actions.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.actions.currentRowChanged.connect(self.preview_action)
+        self.tabs.addTab(self.actions, "逐段动作")
+        right.addWidget(self.tabs, 1)
+        self.order_label = label("尚未选择平台", "section")
+        right.addWidget(self.order_label)
+        self.result = label("可达性：待生成\n末段闭环：待生成\n掉落回归：待实测\n预计每圈：暂无")
+        self.result.setStyleSheet("background:#132735; border:1px solid #294454; border-radius:8px; padding:14px; line-height:1.6;")
+        right.addWidget(self.result)
+        right.addWidget(label("默认物理参数 · 端点留距 20 px\n覆盖留距内的平台范围；不含战斗停留时间", "muted"))
+        saved = QHBoxLayout()
+        self.button(saved, "读取草稿", self.load_saved)
+        right.addLayout(saved)
+        body.addWidget(inspector, 1)
+        outer.addLayout(body, 1)
+        footer = QHBoxLayout()
+        self.status = label("已选择 0 个平台 · 未保存", "section")
+        footer.addWidget(self.status, 1)
+        self.generate_btn = self.button(footer, "生成路线", self.generate_route)
+        self.save_btn = self.button(footer, "保存路线", self.save)
+        self.save_btn.setObjectName("primary")
+        self.save_btn.setIcon(icon("device-floppy", "#10251f"))
+        self.save_btn.setEnabled(False)
+        start = self.button(footer, "启动巡逻 · 未接入", lambda: None)
+        start.setEnabled(False)
+        for button in (self.generate_btn, self.save_btn, start):
+            button.setMinimumSize(178, 50)
+        outer.addLayout(footer)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(50)
+        if map_path:
+            self.set_map(map_path)
+
+    def button(self, layout, text, fn):
+        b = QPushButton(text)
+        names = {"打开地图": "map", "打开 Render": "folder-open", "单平台": "square", "多平台闭环": "repeat",
+                 "生成路线": "check", "保存路线": "device-floppy", "启动巡逻 · 未接入": "player-play"}
+        if text in names:
+            b.setIcon(icon(names[text]))
+        b.clicked.connect(fn)
+        layout.addWidget(b)
+        return b
+
+    def mode(self):
+        return "single" if self.group.checkedId() == 0 else "multi"
+
+    def ids(self):
+        return [self.selection.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.selection.count())]
+
+    def set_map(self, path):
+        try:
+            bundle = load_bundle(path)
+            try:
+                image = load_scene(path)
+            except (ValueError, OSError, KeyError, TypeError):
+                image = None
+            self.bundle = bundle
+            self.canvas.bundle, self.canvas.image = bundle, image
+            self.map_label.setText(f"地图 {bundle.graph.map_id}")
+            self.clear()
+            self.canvas.fit()
+            if image is None:
+                self.status.setText("已加载拓扑 · 高清图片缺失，可打开 Render")
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            self.status.setText(f"地图加载失败：{exc}")
+
+    def open_map(self):
+        path, _ = QFileDialog.getOpenFileName(self, "打开地图 map.json", "", "地图 (map.json)")
+        if path:
+            self.set_map(path)
+
+    def open_render(self):
+        path, _ = QFileDialog.getOpenFileName(self, "打开对应地图的 Render 报告", "", "JSON (*.json)")
+        if path:
+            try:
+                if not self.bundle:
+                    raise ValueError("请先加载地图拓扑")
+                image = load_scene(path)
+                # Geometry must agree with the current map; never silently align a different Render.
+                import json
+                doc = json.loads(self.bundle.path.read_text(encoding="utf-8"))
+                bounds = doc.get("scene", {}).get("world_bounds")
+                pix, origin = image
+                if bounds != [origin[0], origin[1], origin[0]+pix.width(), origin[1]+pix.height()]:
+                    raise ValueError("Render 世界边界与当前地图不匹配")
+                self.canvas.image = image
+                self.canvas.redraw()
+                self.canvas.fit()
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                self.status.setText(f"Render 加载失败：{exc}")
+
+    def pick(self, pid):
+        if not self.bundle or pid not in self.bundle.graph.platforms or pid in self.ids():
+            return
+        if self.mode() == "single":
+            self.selection.clear()
+        if self.selection.count() >= 32:
+            self.status.setText("最多选择 32 个平台")
+            return
+        p = self.bundle.graph.platforms[pid]
+        item = QListWidgetItem(f"P{pid}\nX: {p.x_min:g} → {p.x_max:g}\n水平跨度: {p.x_max-p.x_min:g} px")
+        item.setData(Qt.ItemDataRole.UserRole, pid)
+        self.selection.addItem(item)
+        self.invalidate()
+
+    def mode_changed(self):
+        if self.mode() == "single":
+            while self.selection.count() > 1:
+                self.selection.takeItem(self.selection.count()-1)
+        self.invalidate()
+
+    def clear(self):
+        self.selection.clear()
+        self.invalidate()
+
+    def remove(self):
+        if self.selection.currentRow() >= 0:
+            self.selection.takeItem(self.selection.currentRow())
+            self.invalidate()
+
+    def invalidate(self, *_):
+        self.revision += 1
+        self.plan = None
+        self.canvas.plan = None
+        self.canvas.active = None
+        self.canvas.selected = self.ids()
+        self.canvas.redraw()
+        self.actions.clear()
+        self.save_btn.setEnabled(False)
+        ids = self.ids()
+        if self.bundle:
+            for index, pid in enumerate(ids):
+                p = self.bundle.graph.platforms[pid]
+                self.selection.item(index).setText(f"{index+1} · P{pid}\nX: {p.x_min:g} → {p.x_max:g}\n水平跨度: {p.x_max-p.x_min:g} px")
+        self.order_label.setText(" → ".join(f"P{i}" for i in [*ids, *ids[:1]]) if ids else "尚未选择平台")
+        self.result.setText("可达性：待生成\n末段闭环：待生成\n掉落回归：待实测\n预计每圈：暂无")
+        self.status.setText(f"已选择 {len(ids)} 个平台 · 未保存")
+
+    def generate_route(self):
+        if not self.bundle or self.future:
+            return
+        ids, mode = self.ids(), self.mode()
+        self.job_revision = self.revision
+        self.future = self.pool.submit(generate, self.bundle.graph, ids, self.bundle.walk_speed, mode)
+        self.generate_btn.setEnabled(False)
+        self.status.setText("正在生成路线…")
+
+    def poll(self):
+        if not self.future or not self.future.done():
+            return
+        future, self.future = self.future, None
+        self.generate_btn.setEnabled(True)
+        if self.job_revision != self.revision:
+            return
+        try:
+            self.accept_plan(future.result())
+        except (ValueError, KeyError, TypeError) as exc:
+            self.status.setText(str(exc))
+
+    def accept_plan(self, plan):
+        self.plan = plan
+        self.canvas.plan = plan
+        self.canvas.redraw()
+        self.actions.clear()
+        for i, action in enumerate(plan.actions):
+            self.actions.addItem(f"{i+1:02d}  {ACTION_NAMES[action.kind]}  · {action.seconds:.2f}s\nP{action.source} → P{action.target}  x {action.points[0][0]:.1f} → {action.points[-1][0]:.1f}" + (" · 闭环末段" if action.closure else ""))
+        valid = plan.closed and not plan.error
+        self.save_btn.setEnabled(valid)
+        self.result.setText(f"可达性：{'拓扑通过' if valid else '未通过'}\n末段闭环：{'通过' if plan.closed else '未通过'}\n掉落回归：待实测\n预计每圈：{plan.seconds:.1f} 秒" + ("（部分路线）" if not valid else ""))
+        self.status.setText(plan.error or f"已生成 {len(plan.actions)} 段动作 · 未保存")
+
+    def preview_action(self, index):
+        self.canvas.active = index if index >= 0 else None
+        self.canvas.redraw()
+        if self.plan and 0 <= index < len(self.plan.actions):
+            a = self.plan.actions[index]
+            xs, ys = zip(*a.points)
+            self.canvas.fitInView(QRectF(min(xs)-120, min(ys)-160, max(xs)-min(xs)+240, max(ys)-min(ys)+320), Qt.AspectRatioMode.KeepAspectRatio)
+            self.canvas.redraw()
+
+    def save(self):
+        if not self.plan or not self.plan.closed or self.plan.error:
+            return
+        try:
+            route = {"version": 1, "map_id": self.bundle.graph.map_id, "name": self.name.text(),
+                "patrol_mode": self.mode(), "topology_signature": self.bundle.signature,
+                "platforms": [{"platform_id": pid, "pick": [(p.x_min+p.x_max)/2, p.surface_y_at((p.x_min+p.x_max)/2)], "x_range": None}
+                    for pid in self.ids() for p in [self.bundle.graph.platforms[pid]]],
+                "preview": {"version": 1, "offline": True, "physics_source": "config/default.yaml",
+                    "walk_speed": self.bundle.walk_speed, "endpoint_margin": 20, "closed": True,
+                    "seconds": self.plan.seconds, "actions": [asdict(a) for a in self.plan.actions]}}
+            import json
+            if len(json.dumps(route, ensure_ascii=False, indent=2).encode("utf-8")) > 2**20:
+                raise ValueError("草稿超过 1 MiB，请减少平台数量")
+            self.store.save(route)
+            self.status.setText("路线已保存到 M7 草稿目录")
+        except (ValueError, OSError) as exc:
+            self.status.setText(f"保存失败：{exc}")
+
+    def load_saved(self):
+        if not self.bundle:
+            return
+        try:
+            route = self.store.load(self.bundle.graph.map_id, self.name.text())
+            if route["topology_signature"] != self.bundle.signature:
+                raise ValueError("拓扑或物理参数已变化，请重新选择平台")
+            if len(route["platforms"]) > 32 or any(p["platform_id"] not in self.bundle.graph.platforms for p in route["platforms"]):
+                raise ValueError("草稿平台不存在或数量超出限制")
+            self.group.button(0 if route["patrol_mode"] == "single" else 1).setChecked(True)
+            self.clear()
+            for point in route["platforms"]:
+                self.pick(point["platform_id"])
+            self.generate_route()
+        except (ValueError, OSError) as exc:
+            self.status.setText(f"读取失败：{exc}")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self.canvas.fit)
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        super().closeEvent(event)

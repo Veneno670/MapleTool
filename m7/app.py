@@ -12,6 +12,8 @@ def main(argv=None) -> int:
     mode.add_argument("--replay-latest", action="store_true", help="回放最近一次离线验收生成的会话")
     mode.add_argument("--validate-case", type=Path, help="校验离线包后退出，不打开界面")
     mode.add_argument("--resources", type=Path, help="用离线地图/技能资源包建立独立演示配置")
+    mode.add_argument("--patrol-editor", action="store_true", help="离线高清巡逻路线编辑器")
+    parser.add_argument("--map", type=Path, help="高清编辑器只读加载的 map.json")
     args = parser.parse_args(argv)
     backend = None
     resources = None
@@ -53,7 +55,11 @@ def main(argv=None) -> int:
         paths = PreviewPaths(paths.checked(paths.root / "profiles" / identity))
     elif args.replay:
         paths = PreviewPaths(paths.checked(paths.root / "replay"))
-    window = M7Window(backend, paths, resources)
+    if args.patrol_editor:
+        from m7.render_editor import RenderEditor
+        window = RenderEditor(paths, args.map)
+    else:
+        window = M7Window(backend, paths, resources)
     window.show()
     try:
         return app.exec()

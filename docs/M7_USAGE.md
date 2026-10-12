@@ -2,6 +2,8 @@
 
 本版是独立的 PySide6 模拟预览，不连接游戏、管理员宿主、桥接或真实 M6。界面采用用户选定的 Product Design 方案 1。
 
+高清巡逻编辑器另用 `run_m7_patrol_editor.cmd` 启动（请求管理员权限）。使用真实地图的只读拓扑和高清素材生成单平台/多平台标准路线，含逐段动作和末段闭环校验；操作与限制见 [M7_RENDER_EDITOR.md](M7_RENDER_EDITOR.md)。启动巡逻仍未接入。
+
 后续离线开发已完成：双击 `run_m7_offline_check.cmd` 验收，再双击 `run_m7_replay.cmd` 回放。新增资源导入、数据格式与限制见 [M7_OFFLINE.md](M7_OFFLINE.md)。
 
 ## 启动
@@ -10,13 +12,13 @@
 
 `C:\Users\49703\.codex\worktrees\m7-console\MapleTool\run_m7_preview.cmd`
 
-脚本优先使用环境变量 `MAPLETOOL_PYTHON` 指定的 Python，否则使用本目录 `.venv\Scripts\python.exe`。所需 PySide6、OpenCV、NumPy、PyYAML 沿用项目环境；脚本不会自动安装依赖或提权。也可以在工作目录执行：
+脚本优先使用环境变量 `MAPLETOOL_PYTHON` 指定的 Python，否则使用本目录 `.venv\Scripts\python.exe`。所需 PySide6、OpenCV、NumPy、PyYAML 沿用项目环境；脚本不自动安装依赖，UI 启动经 launcher 请求管理员授权。也可以在工作目录执行：
 
 ```powershell
 .\.venv\Scripts\python.exe -m m7.app --demo
 ```
 
-M5 继续使用原目录的 `run_console.cmd`。推送 M7 到远程 main 不会切换原目录的 m5-combat 分支或覆盖其他 Agent 的未提交文件。
+M5 继续使用原目录的 `run_console.cmd`。当前增量只推送 `codex/m7-console`，不更新 main、m5 或 m6，也不覆盖其他 Agent 的未提交文件。
 
 ## 推荐检查顺序
 

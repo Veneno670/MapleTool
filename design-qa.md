@@ -62,3 +62,40 @@ P3后续：可针对Windows不同DPI提高图标像素密度并验证系统字�
 ## 2026-10-12 接口对齐版复核
 
 沿用方案 1 的原生 Qt 风格，新增 M6 与工具记录页面。100%/125%/150% 离屏截图已生成，检查 M6 倒计时/取消、工具占位、地图编辑和总览。修复总览恢复提示错误插入横向布局导致独立窄列的问题，现为左侧内容中的提示条；底部急停持续可见。自动测试 110 项通过。截图目录 `.runtime/m7/qa/offline-resume-*` 与 `offline-resources-*`。真实 UAC 和游戏控制未实测。
+
+## 2026-10-12 高清巡逻编辑器 QA
+
+Source visual truth: `C:/Users/49703/.codex/generated_images/01a12f72-e9fb-7f60-a8af-b8845dc2843f/exec-f4bee1ec-ccfa-42a0-aeda-3ab08544fc77.png`。
+Implementation screenshot: `C:/Users/49703/.codex/worktrees/m7-console/MapleTool/.runtime/m7/qa/render/selection.png`。
+
+源图与 Qt 客户区均 1586×992 像素；Qt 逻辑 viewport 1586×992，devicePixelRatio=1。不是浏览器页面，无 CSS viewport。比较不含系统窗框，使用同一三平台选择、尚未生成的状态；不做密度缩放。真实地图编号/坐标与示意图不同，此内容差异在下文明确记录。
+
+Full-view comparison evidence: `.runtime/m7/qa/render/comparison-final.png`（3172×992，同图左右并排，已打开检查）。
+Focused comparison evidence: `.runtime/m7/qa/render/inspector-comparison-final.png`（802×910，右栏与底部动作区，同图并排，已打开检查）。另外打开检查 `generated.png`、`action.png`、`compact.png`（1080×720）、`single.png`。
+
+### Findings and comparison history
+
+1. 初版 `comparison.png` / `inspector-comparison.png`：P2 标题折行、模式说明挤窄；字号过小、平台信息缺少视觉分组、选中范围过亮。修复为标题不折行、字号 16px、右栏卡片分组、较低透明度的完整地板高亮，并加入真实编号/访问序号。
+2. `comparison-v2.png` / `inspector-comparison-v2.png`：P2 离线徽章折行；逐段动作小数过长出现水平滚动条；端点文字重叠。修复徽章宽度、动作 X 显示到 0.1px（保存保持原数值）、动作列表换行与禁用水平滚动、仅首选平台/悬停平台显示端点文字。横向画布滚动条统一深色，补充 Tabler 保存/打开/循环图标。
+3. 最终 `comparison-final.png` / `inspector-comparison-final.png`：上述问题已修复。紧凑态复查发现缩放后的右端点文字偏移使用旧比例；每次 fit/zoom 后重绘文字锚点，重新捕获 `compact.png` 确认 x=1700 完整可见。整体和局部均重新打开检查，无剩余 P0/P1/P2。
+
+### Required fidelity surfaces
+
+- Fonts/typography：微软雅黑 UI，系统字体加载；标题 34px、章节 25/19px、正文 16px。标题与徽章不折行；实际动作列表小数长度受控，紧凑布局无操作文本截断。生成示意图的字体以原生系统字体近似，不追求生成文字的位图形状。
+- Spacing/layout rhythm：地图主区、右栏、常驻底部生成/保存/启动布局保留；最大 380px 右栏、20px 外边距。为新增逐段动作预览，右栏采用“平台/动作”标签页；保存/生成固定底部，最小 1080×720 时仍可见。
+- Colors/tokens：深蓝底、薄蓝边界、薄荷选中/主操作、琥珀动作线、灰色未接入控件。MapleTool 的 Tool 薄荷色；平台高亮降低透明度避免遮蔽原素材，文字增加深底以保证可读。
+- Image quality/asset fidelity：真实 `scene.png` 4670×2123 原素材、等比显示，不用代码重画地图。设计图是示意地图，实际全图更宽，因此 fit 状态有纵向留白；不裁掉真实 P50 的全宽。实际 P39/P27 与示意图不同，全部按真实地板链编号/坡面显示，属于正确数据替换。按钮图标使用现有 Tabler MIT 系列、同一固定提交的 SVG；不手绘替代素材。
+- Copy/content：明确“离线编辑”“拓扑通过”“末段闭环”“掉落回归待实测”“预计每圈”；完整范围与巡逻端点留距分开说明。生成之前保存禁用，生成成功才启用；启动始终显示未接入。
+
+有意交互调整：真实 Qt 列表原生拖动排序、双击定位，移除/清空使用列表下方按钮；循环顺序显示实际平台编号，替代示意的圆形序号。完整地图 fit/拖动/缩放替代源图中的装饰性缩略导航；新增动作页以支持当前用户要求。以上不阻碍整平台选择或路线预览。
+
+### Implementation checklist / functional evidence
+
+- [x] 空选择、三平台选择、生成成功、单平台、逐段定位、紧凑布局已捕获。
+- [x] 真实 P50 范围/坡面、终点步行计价、末段不可达、排序失效、迟到结果丢弃、草稿隔离与源地图不写缓存有自动验证。
+- [x] 123 项 M7 测试通过；最新原生截图工具运行无未处理异常。无需浏览器控制台检查，因为交付是 PySide6。
+- [x] 真实 UAC、游戏实测与新编辑器在 125%/150% 的系统缩放仍未验证；既有主控制台高 DPI 验收不能替代这项。
+
+P3 follow-up polish：可追加真实地图视口缩略导航、键盘选平台及动作预览动画；静态跨平台连线仍只是端点示意。
+
+final result: passed

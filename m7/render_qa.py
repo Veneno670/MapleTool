@@ -1,0 +1,59 @@
+"""Repeatable offscreen captures for the native patrol editor; no elevation/control."""
+import os
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+from pathlib import Path
+import time
+from PySide6.QtWidgets import QApplication
+from m7.icons import load_fonts
+from m7.paths import PreviewPaths
+from m7.render_editor import RenderEditor
+from m7.render_routes import generate
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--map", type=Path, required=True)
+    args = parser.parse_args()
+    app = QApplication.instance() or QApplication([])
+    load_fonts()
+    root = Path(__file__).resolve().parents[1]/".runtime/m7/qa/render"
+    root.mkdir(parents=True, exist_ok=True)
+    w = RenderEditor(PreviewPaths(root/"session"), args.map)
+    try:
+        w.show()
+        for _ in range(10):
+            app.processEvents()
+            time.sleep(.01)
+        w.grab().save(str(root/"empty.png"))
+        for pid in (50,39,27):
+            w.pick(pid)
+        app.processEvents()
+        w.canvas.fit()
+        w.grab().save(str(root/"selection.png"))
+        w.accept_plan(generate(w.bundle.graph,w.ids(),w.bundle.walk_speed))
+        app.processEvents()
+        w.grab().save(str(root/"generated.png"))
+        w.tabs.setCurrentIndex(1)
+        w.actions.setCurrentRow(5)
+        app.processEvents()
+        w.grab().save(str(root/"action.png"))
+        w.resize(1080,720)
+        w.canvas.fit()
+        app.processEvents()
+        w.grab().save(str(root/"compact.png"))
+        w.resize(1586,992)
+        w.group.button(0).setChecked(True)
+        w.mode_changed()
+        w.tabs.setCurrentIndex(0)
+        w.accept_plan(generate(w.bundle.graph,w.ids(),w.bundle.walk_speed,"single"))
+        w.canvas.fit()
+        app.processEvents()
+        w.grab().save(str(root/"single.png"))
+    finally:
+        w.close()
+    print(root)
+
+
+if __name__ == "__main__":
+    main()

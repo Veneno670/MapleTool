@@ -10,6 +10,7 @@
 用户要求 M5 继续通过 `C:\Users\49703\Documents\Claude\MapleTool\run_console.cmd` 运行，M7 暂不接入主要程序。
 
 - M7 新代码全部放在根目录 `m7/`，独立测试放在 `tests_m7/`。
+- 2026-10-12 用户授权高清 Render 标准路线预览复用现有拓扑/寻路接口：允许只读导入纯 `src.topology` 模型、内存构图、序列化与规划函数，以及配置物理派生函数；不调用写缓存函数或真实执行器、不改 `src/`。新增管理员入口 `run_m7_patrol_editor.cmd`，说明见 [M7_RENDER_EDITOR.md](M7_RENDER_EDITOR.md)。
 - 独立入口为 `run_m7_preview.cmd`，执行 `python -m m7.launcher --demo`；按用户最新要求请求 Windows 管理员权限（UAC），拒绝授权则不启动 UI。仅增加启动提权，不连接桥接、不捕获游戏、不发送输入；离线测试和包校验不提权。
 - 窗口常驻显示“独立预览 · 模拟数据 · 未连接游戏”，启动/停止/急停仅操作模拟后端。
 - 不修改 `run_console.cmd`、`src/app.py`、`src/ui/` 或任何现有主程序源码，也不修改共享依赖、pytest 配置和正式配置。
@@ -41,7 +42,7 @@
 ## 3. 实现方案选择
 
 采用独立 PySide6 多页控制台，通过可替换 Backend 契约消费数据与请求操作；当前仅提供模拟后端。
-`run_console.cmd` 和主程序保持原样，M7 使用独立普通权限预览入口；未来接入时再实现 ConsoleCore 适配器。
+`run_console.cmd` 和主程序保持原样，M7 使用独立请求管理员权限的 UI 入口；离线校验普通权限运行，未来接入时再实现 ConsoleCore 适配器。
 
 不采用独立 Web 控制台：需要增加服务和权限边界，重复已有本地界面能力。
 不把全部功能堆入原单个主窗口：分离后台采样、配置持久化和绘图，便于隔离测试及并行开发。
