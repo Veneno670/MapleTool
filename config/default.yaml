@@ -157,6 +157,13 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   prewalk_stop_px: 60         # 预走停在起跳点前该距离，保留M3助跑空间
   continuous_descents: true  # 明确walk_off到低平台时连续走出；false保留边缘停稳对照
   replan_with_penalties: true  # 失败改道后，预走与超时预算沿用执行器选路惩罚；false保留旧对照
+  flow_walk: true             # 扫荡行走连续按住、按滑行提前松键，不刹车点按、不回头；false用M3 walk_to_x对照
+  flow_coast_px: 30           # 满速松键后滑行距离初值（F30实测≈30px），预走停稳时在线修正
+  flow_route: true            # 到点余量/重叠地面/途经点/M3动作预置走位；false保留旧逐点到达对照
+  arrive_slack_px: 40         # 同一地面上距路线点不超过此值即算到达，不为几十px回头（技能半宽169）
+  surface_match_px: 10        # 两平台在同一x处表面高差不超过此值视为同一地面（重叠foothold）
+  continuous_joints: true     # 同高无缝衔接的walk_off按连续行走穿过，不在接缝停稳/落地等待
+  stop_grace_s: 0.5           # flow_route下行走动作开始后此时长内不因未确认落地而停步施法
   max_stop_s: 2.0             # 斜坡无法通过300ms落地确认时停下等待施法的上限；超时后同样时长内不再停
   max_nav_failures: 3         # 连续导航失败/无路径次数上限，达到即停止会话
   nav_timeout_k: 2.0          # 导航超时=k×规划耗时+margin，且不低于min；实测跳边约为规划3倍

@@ -42,8 +42,16 @@ def test_level_or_upward_jump_keeps_runup_prewalk(target_y):
 
 def test_disabling_continuous_descents_keeps_legacy_prewalk():
     route, edge = descent_route(enabled=False)
+    route.cfg['sweep']['flow_route'] = False
     action, kind = route.next_action({'platform': 1, 'x': 500.})
     assert kind == 'prewalk' and action.x == 939.
+
+
+def test_disabled_descent_with_flow_route_stages_at_m3_walk_off_point():
+    route, edge = descent_route(enabled=False)
+    action, kind = route.next_action({'platform': 1, 'x': 500.})
+    # M3 _walk_off 先走到端点前15px；预置到该点后M3无需再刹车点按。
+    assert kind == 'prewalk' and action.x == 985.
 
 
 def test_descent_uses_local_surface_height_on_slopes():

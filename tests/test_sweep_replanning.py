@@ -15,6 +15,8 @@ def real_route(online=False):
     cfg['sweep']['replan_with_penalties'] = True
     # 单独验证导航预算，不让源平台长接近段提前返回prewalk。
     cfg['sweep']['prewalk_min_px'] = 10000.
+    # 预算对照沿用旧逐点路线；连贯行走的M3预置走位另见下方及test_sweep_flow。
+    cfg['sweep']['flow_route'] = False
     graph = load_or_build(Path('data/maps/106000130'),
                          Physics.from_cfg(cfg['physics']), BuildParams.from_cfg(cfg['topology']))
     route = SweepRoute([SweepPoint(18, 826.)], graph, cfg, 0., 1)
@@ -43,6 +45,14 @@ def test_retry_prewalk_aligns_with_detour_not_failed_jump():
     action, kind = route.next_action({'platform': 20, 'x': 626.7})
     assert kind == 'prewalk'
     assert action.x == 259.  # 绳x199前保留60px；不是继续走向失败跳点x747。
+
+
+def test_flow_retry_prewalk_goes_to_rope_start_of_detour():
+    route = real_route()
+    route.cfg['sweep']['flow_route'] = True
+    action, kind = route.next_action({'platform': 20, 'x': 626.7})
+    # 连贯模式直接走到M3斜跳抓绳起点（绳x199+rope_approach），仍是改道路线而非失败跳点。
+    assert kind == 'prewalk' and action.x == 199.+route.cfg['motion']['rope_approach']
 
 
 def test_disabling_penalty_alignment_keeps_original_path_and_budget():

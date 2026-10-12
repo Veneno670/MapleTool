@@ -19,13 +19,116 @@ def is_continuous_descent(graph, edge):
             and math.isfinite(source_y) and math.isfinite(target_y) and target_y > source_y)
 
 
-def execute_descent(motion, edge):
-    """到源平台边缘前不松键停稳；墙、取消、失焦及定位丢失仍有界退出。"""
+def is_seamless_joint(graph, edge, match_px):
+    """同一地面被拆成两个平台：走出端点即踏上相邻平台，高差与水平间隙都在容差内。"""
+    if (match_px <= 0 or edge.action != 'walk_off' or edge.direction not in ('left', 'right')
+            or edge.source == edge.target):
+        return False
+    source, target = graph.platforms.get(edge.source), graph.platforms.get(edge.target)
+    if source is None or target is None:
+        return False
+    exit_x = source.x_max if edge.direction == 'right' else source.x_min
+    land = sum(edge.landing)/2
+    source_y, target_y = source.surface_y_at(exit_x), target.surface_y_at(land)
+    return (source_y is not None and target_y is not None and math.isfinite(source_y)
+            and math.isfinite(target_y) and abs(target_y-source_y) <= match_px
+            and abs(land-exit_x) <= match_px)
+
+
+def is_continuous_edge(graph, edge, joint_px=0.):
+    return is_continuous_descent(graph, edge) or is_seamless_joint(graph, edge, joint_px)
+
+
+def same_surface(graph, pid, point_pid, x, match_px):
+    """当前平台在x处与目标平台表面重合（重叠foothold），可直接在当前平台上走到该点。"""
+    if pid == point_pid:
+        return True
+    here, there = graph.platforms.get(pid), graph.platforms.get(point_pid)
+    if here is None or there is None or match_px <= 0 or not here.x_min <= x <= here.x_max:
+        return False
+    a, b = here.surface_y_at(x), there.surface_y_at(x)
+    return a is not None and b is not None and abs(a-b) <= match_px
+
+
+class CoastModel:
+    """满速松键后的滑行距离；停稳复核时在线修正，范围受限。"""
+
+    def __init__(self, coast_px, alpha=.3, low=0., high=80.):
+        self.value, self.alpha, self.low, self.high = float(coast_px), alpha, low, high
+        self.samples = 0
+
+    def update(self, measured):
+        if math.isfinite(measured):
+            measured = min(max(measured, self.low), self.high)
+            self.value += self.alpha*(measured-self.value)
+            self.samples += 1
+
+
+def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=False, match_px=0.):
+    """扫荡行走：满速按住到预计滑行可达目标处松键；不刹车点按、不回头，余差由路线到点余量吸收。
+    settle=True 时松键后等停稳（随后的M3动作本来也要停稳），并用实测滑行修正模型。"""
+    p = motion.p
+    coast = coast or CoastModel(30.)
+    if bounds is not None:
+        lo, hi = bounds[0]+p.edge_margin, bounds[1]-p.edge_margin
+        target = min(max(target, lo), hi) if lo <= hi else (bounds[0]+bounds[1])/2
+    pose = motion._pose()
+    source = motion.graph.platforms.get(pose.platform_id)
+    if source is None or pose.rope_id is not None:
+        return False
+    if abs(target-pose.x) <= p.walk_tolerance:
+        return True
+    sign = 1 if target > pose.x else -1
+    key, other = ('right', 'left') if sign > 0 else ('left', 'right')
+    limit = timeout or abs(target-pose.x)/motion.walk_speed*1.6+2.
+    # 静止起步约100ms才动（F23）：至少按住该时长，避免短距离一下都不走。
+    min_hold = max(p.pulse_on_ms/1000, .1)
+    start = motion.clock()
+    released = airborne = None
+    try:
+        motion._release(other)
+        motion.driver.key_down(key)
+        while motion.clock()-start < limit:
+            pose = motion._pose()
+            if pose.platform_id is None and pose.rope_id is None and source.x_min <= pose.x <= source.x_max:
+                # 台阶补跳/击退的短暂腾空仍在源平台上方，不当作走出平台。
+                airborne = motion.clock() if airborne is None else airborne
+                if motion.clock()-airborne > 1.:
+                    return False
+                motion._tick()
+                continue
+            airborne = None
+            if pose.rope_id is not None or pose.platform_id is None or (
+                    pose.platform_id != source.id
+                    and not same_surface(motion.graph, source.id, pose.platform_id, pose.x, match_px)):
+                return False
+            # 定位帧滞后：只补偿本段持续按键期间的帧龄。
+            age = max(0., min(motion.clock()-pose.t, motion.clock()-start))
+            current = pose.x+sign*motion.walk_speed*age
+            if (motion.clock()-start >= min_hold
+                    and sign*(target-current) <= coast.value):
+                released = current
+                break
+            motion._tick()
+        else:
+            return False
+    finally:
+        motion._release(key)
+    if settle:
+        stopped = motion._wait_still()
+        coast.update(sign*(stopped-released))
+    return True
+
+
+def execute_descent(motion, edge, joint_px=0.):
+    """到源平台边缘前不松键停稳；墙、取消、失焦及定位丢失仍有界退出。
+    同高无缝衔接边（joint_px>0）踏上相邻平台即完成，不做空中松键和落地等待。"""
     motion.samples = []
     start = motion.clock()
     landed, reason = None, ''
     try:
-        if not is_continuous_descent(motion.graph, edge):
+        joint = is_seamless_joint(motion.graph, edge, joint_px)
+        if not joint and not is_continuous_descent(motion.graph, edge):
             raise MotionAborted('不是可连续走出的下降边')
         if motion.cancel.is_set():
             raise MotionAborted('急停')
@@ -37,8 +140,17 @@ def execute_descent(motion, edge):
         # 沿用M3步行距离预算，直接走出时同时覆盖接近端点和出边两段。
         limit = abs(exit_x-pose.x)/motion.walk_speed*1.6+2.
         motion.driver.key_down(edge.direction)
+        gap_since = None
         while True:
             pose = motion._pose()
+            if joint and pose.platform_id is None and pose.rope_id is None:
+                # 接缝处定位可能有一两帧不在任何平台；短时继续按住等踏上相邻平台，超时按普通走出处理。
+                gap_since = motion.clock() if gap_since is None else gap_since
+                if motion.clock()-gap_since <= .3:
+                    motion._tick()
+                    continue
+            elif pose.platform_id is not None:
+                gap_since = None
             if pose.platform_id != edge.source:
                 sign = 1 if edge.direction == 'right' else -1
                 surface_y = source.surface_y_at(min(max(pose.x, source.x_min), source.x_max))
@@ -49,8 +161,11 @@ def execute_descent(motion, edge):
             if motion.clock()-start > limit:
                 raise MotionAborted('走不出平台（可能有墙）')
             motion._tick()
-        motion._hold_until_over(edge.direction, edge, timeout=edge.cost+2., after=0.)
-        landed = motion.wait_landing(timeout=1.5, exclude=edge.source)
+        if joint and pose.platform_id == edge.target:
+            landed = edge.target
+        else:
+            motion._hold_until_over(edge.direction, edge, timeout=edge.cost+2., after=0.)
+            landed = motion.wait_landing(timeout=1.5, exclude=edge.source)
         if landed != edge.target:
             reason = f'落在 P{landed}，目标 P{edge.target}'
     except (MotionAborted, InputBlocked) as exc:

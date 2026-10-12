@@ -109,6 +109,9 @@ class CombatLoop(threading.Thread):
         self._sweep_failures = 0
         self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
         self._sweep_still = self._sweep_jump_at = None
+        from src.combat.sweep_motion import CoastModel
+        # 滑行模型跨会话保留：同一角色移速下的实测值，不随路线重置。
+        self._sweep_coast = CoastModel(float(self.cfg['sweep'].get('flow_coast_px', 30.)))
         self._status_now = None
         self.running = False
         self.state, self.stop_reason = 'stopped', ''
@@ -428,7 +431,9 @@ class CombatLoop(threading.Thread):
                     **(self._dynamic_status() if self.mode == 'dynamic' and self.memory and self.strategy != 'sweep' else {}),
                     **({'sweep': dict(self.sweep.status(), **self._sweep_counts,
                                       **self._sweep_extra_status(),
-                                      holding=self._sweep_hold_until is not None)}
+                                      holding=self._sweep_hold_until is not None,
+                                      flow_coast_px=round(self._sweep_coast.value, 2),
+                                      flow_coast_samples=self._sweep_coast.samples)}
                        if self.strategy == 'sweep' and self.sweep else {})}
 
     def _cancel_action(self, reason):
@@ -450,6 +455,11 @@ class CombatLoop(threading.Thread):
         self._action_cancel.clear()
         stages = {'dispatch':time.perf_counter(), 'transition':
                   getattr(self.patrol,'last_transition',None) if owner=='patrol' else now}
+        flow_options = {}
+        if owner == 'sweep' and self.sweep is not None:
+            # 派发时固定参数；预走后接M3动作本来要停稳，借此校准滑行距离。
+            flow_options = dict(coast=self._sweep_coast, settle=self._sweep_kind == 'prewalk',
+                                match_px=self.sweep._match_px())
 
         def execute():
             result = {'ok': False, 'reason': 'cancelled'}
@@ -471,7 +481,11 @@ class CombatLoop(threading.Thread):
                                                  if e.id == action.edge_id), None)
                                     if edge is None or edge.target != action.platform_id:
                                         raise ValueError('下降边已失效')
-                                    step = execute_descent(self.core.motion, edge)
+                                    sweep_cfg = self.cfg['sweep']
+                                    joint_px = (float(sweep_cfg.get('surface_match_px', 0.))
+                                                if sweep_cfg.get('flow_route', False)
+                                                and sweep_cfg.get('continuous_joints', False) else 0.)
+                                    step = execute_descent(self.core.motion, edge, joint_px=joint_px)
                                     motion_steps = [dict(edge=edge.id, action=edge.action,
                                         dir=edge.direction, **{'from': edge.source, 'to': edge.target},
                                         ok=step.ok, landed=step.landed, reason=step.reason, elapsed=step.elapsed)]
@@ -492,8 +506,16 @@ class CombatLoop(threading.Thread):
                                 platform = self.core.motion.graph.platforms[action.platform_id]
                                 stages['walk_start'] = time.perf_counter()
                                 try:
-                                    ok = self.core.motion.walk_to_x(action.x, bounds=(platform.x_min, platform.x_max),
-                                                                    timeout=remaining)
+                                    if (owner == 'sweep' and action.kind == 'walk'
+                                            and self.cfg['sweep'].get('flow_walk', False)):
+                                        # 扫荡行走不追求精确停点：连续按住、提前松键，不刹车点按、不回头。
+                                        from src.combat.sweep_motion import flow_walk
+                                        ok = flow_walk(self.core.motion, action.x,
+                                                       bounds=(platform.x_min, platform.x_max), timeout=remaining,
+                                                       **flow_options)
+                                    else:
+                                        ok = self.core.motion.walk_to_x(action.x, bounds=(platform.x_min, platform.x_max),
+                                                                        timeout=remaining)
                                 finally:
                                     stages['walk_end'] = time.perf_counter()
                         else:
@@ -1271,7 +1293,9 @@ class CombatLoop(threading.Thread):
                 if self._sweep_cast(perception, now, mode):
                     self._sweep_hold_until = None
             elif (walking and not self._action_cancel.is_set()
-                  and (self._sweep_no_stop_until is None or now >= self._sweep_no_stop_until)):
+                  and (self._sweep_no_stop_until is None or now >= self._sweep_no_stop_until)
+                  and now-self._action_started >= (cfg.get('stop_grace_s', 0.) if self.sweep.flow else 0.)):
+                # 刚落地/起步的落地确认约300ms，平地上很快就能边走边打，不必立即停步。
                 # 斜坡raw_y持续变化无法通过300ms落地确认，停下后等确认再打，等待有上限。
                 self._sweep_hold_until = now+cfg['max_stop_s']
                 self._record({'timestamp': now, 'kind': 'sweep_stop_for_cast', 'platform_id': pose.get('platform')})
@@ -1284,8 +1308,12 @@ class CombatLoop(threading.Thread):
             # 动作线程已经回收，再取M3改道惩罚快照；预走和预算须对应同一路径。
             self.sweep.navigation_penalties = dict(getattr(self.core.navigator, 'penalty', {}))
             action, kind = self.sweep.next_action(pose)
-            if kind == 'arrived':
-                self._sweep_arrived(now, 'pose')
+            # 途经点可能连续出现；每tick最多推进一整圈，避免退化环在同一位置无限计圈。
+            for _ in range(len(self.sweep.main)+len(self.sweep.tower)
+                           if self.sweep.flow else 1):
+                if kind not in ('arrived', 'passed'):
+                    break
+                self._sweep_arrived(now, 'pose' if kind == 'arrived' else 'pass_through')
                 action, kind = self.sweep.next_action(pose)
             if action:
                 self._sweep_kind = kind

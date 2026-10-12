@@ -145,6 +145,99 @@ class SweepRoute:
         self.skipped += 1
         self._next()
 
+    @property
+    def flow(self):
+        return bool(self.cfg['sweep'].get('flow_route', False))
+
+    def _match_px(self):
+        return float(self.cfg['sweep'].get('surface_match_px', 0.)) if self.flow else 0.
+
+    def _joint_px(self):
+        return self._match_px() if self.cfg['sweep'].get('continuous_joints', False) else 0.
+
+    def _on_surface(self, pid, point):
+        from src.combat.sweep_motion import same_surface
+        return same_surface(self.graph, pid, point.platform_id, point.x, self._match_px())
+
+    def _reached(self, pid, x, point):
+        if pid == point.platform_id and abs(x-point.x) <= self.cfg['motion']['walk_tolerance']:
+            return True
+        # 落点/停步与路线点差几十px时不再回头补走；技能框半宽远大于该余量。
+        return (self.flow and abs(x-point.x) <= self.cfg['sweep'].get('arrive_slack_px', 0.)
+                and self._on_surface(pid, point))
+
+    def _peek(self):
+        """当前点之后的下一点；圈边界是否补环由loop决定，不预判。"""
+        if self.phase == 'tower':
+            return self.tower[self.tower_index+1] if self.tower_index+1 < len(self.tower) else None
+        return self.main[self.index+1] if self.index+1 < len(self.main) else None
+
+    def _passes(self, pid, x, point):
+        """去下一点的第一段地面移动本来就会经过当前点时，不在该点停下（途经即覆盖）。"""
+        following = self._peek()
+        if not self.flow or following is None or not self._on_surface(pid, point):
+            return False
+        if self._on_surface(pid, following):
+            end = following.x
+        else:
+            plan = self._plan(pid, x, following)
+            if plan is None or not plan.steps:
+                return False
+            end = plan.steps[0].walk_to_x
+        return (point.x-x)*(end-point.x) >= 0 and abs(end-x) > abs(point.x-x)
+
+    def _staging_x(self, edge, x):
+        """M3动作前用连续行走直接走进其起跳/抓绳位置，免去M3走位的刹车点按；
+        None表示已就位或该动作不适合预置（窄窗口、退化区间仍走原预走规则）。"""
+        motion, graph = self.cfg['motion'], self.graph
+        src = graph.platforms[edge.source]
+        tol = motion['walk_tolerance']
+        target = None
+        if edge.action == 'jump':
+            a, b = edge.takeoff[0]-4, edge.takeoff[1]+4   # 与M3对位相同的放宽与端点约束
+            if edge.direction == 'right':
+                b = min(b, src.x_max-motion['takeoff_edge_px'])
+            else:
+                a = max(a, src.x_min+motion['takeoff_edge_px'])
+            if b-a < motion['min_tolerance']:
+                return 'legacy'
+            if a <= x <= b:
+                return None
+            m = min((b-a)/2, tol+2)
+            target = min(max(x, a+m), b-m)
+        elif edge.action == 'down_jump':
+            lo, hi = edge.takeoff[0]+5, edge.takeoff[1]-5
+            if hi-lo < 2*motion['min_tolerance']:
+                return 'legacy'
+            target = min(max(x, lo+tol), hi-tol)
+            tops = [r.x for r in graph.ropes if (sy := src.surface_y_at(r.x)) is not None and abs(r.y1-sy) <= 20]
+            gap = motion['rope_clear_px']+4
+            if any(abs(target-t) <= gap for t in tops):
+                cands = [c for t in tops for c in (t-gap-4, t+gap+4)
+                         if lo <= c <= hi and all(abs(c-u) > gap for u in tops)]
+                if not cands:
+                    return 'legacy'
+                target = min(cands, key=lambda c: abs(c-x))
+            if abs(target-x) <= motion['min_tolerance'] and lo <= x <= hi:
+                return None
+        elif edge.action == 'walk_off':
+            exit_x = edge.takeoff[1] if edge.direction == 'right' else edge.takeoff[0]
+            target = exit_x-(15 if edge.direction == 'right' else -15)
+        elif edge.action == 'climb_up':
+            rope = next((r for r in graph.ropes if r.id == edge.rope_id), None)
+            if rope is None:
+                return 'legacy'
+            side = -1 if x < rope.x else 1
+            lo, hi = src.x_min+motion['edge_margin'], src.x_max-motion['edge_margin']
+            target = min(max(rope.x+side*motion['rope_approach'], lo), hi)
+            if (target-rope.x)*side <= 0 or abs(target-rope.x) < motion['rope_min_approach']:
+                return 'legacy'
+            if abs(target-x) <= 12:
+                return None
+        else:
+            return 'legacy'
+        return None if abs(target-x) <= tol else target
+
     def next_action(self, pose):
         """到点即推进；同平台直接行走，跨平台先把长助跑拆成可施法的行走。"""
         pid, x = pose.get('platform'), pose.get('x')
@@ -152,12 +245,15 @@ class SweepRoute:
             return None, 'no_platform'
         sweep, speed = self.cfg['sweep'], self.cfg['physics']['walk_speed']
         point = self.current
-        if pid == point.platform_id and abs(x-point.x) <= self.cfg['motion']['walk_tolerance']:
+        if self._reached(pid, x, point):
             if len(self.main) == 1 and self.phase == 'main':
                 return None, 'holding'
             self.advance()
             return None, 'arrived'
-        if pid == point.platform_id:
+        if self._passes(pid, x, point):
+            self.advance()
+            return None, 'passed'
+        if pid == point.platform_id or (self.flow and self._on_surface(pid, point)):
             return CombatAction('walk', pid, point.x, timeout_s=abs(point.x-x)/speed*2.+5.), 'walk'
         plan = self._plan(pid, x, point)
         if plan is None or not plan.steps:
@@ -166,9 +262,9 @@ class SweepRoute:
         selected_steps = plan.steps
         aligned = self.cfg['sweep'].get('replan_with_penalties', True) and bool(self.navigation_penalties)
         if sweep.get('continuous_descents', False):
-            from src.combat.sweep_motion import is_continuous_descent
+            from src.combat.sweep_motion import is_continuous_edge
             edge = plan.steps[0].edge
-            if is_continuous_descent(self.graph, edge):
+            if is_continuous_edge(self.graph, edge, self._joint_px()):
                 estimate = (self.costs.predict_leg(pid, x, edge.target, sum(edge.landing)/2)
                             if self.costs else plan.steps[0].est_time)
                 if aligned:
@@ -177,13 +273,28 @@ class SweepRoute:
                               sweep['nav_timeout_k']*estimate+sweep['nav_timeout_margin_s'])
                 return CombatAction('navigate', edge.target, sum(edge.landing)/2,
                                     timeout_s=timeout, edge_id=edge.id), 'navigate'
-            if any(is_continuous_descent(self.graph, step.edge) for step in plan.steps[1:]):
+            if any(is_continuous_edge(self.graph, step.edge, self._joint_px()) for step in plan.steps[1:]):
                 # 后续还有下降边：先执行当前换台，交回实际Pose再派发连续下降。
                 navigation_point = SweepPoint(edge.target, sum(edge.landing)/2)
                 estimate = plan.steps[0].est_time
                 selected_steps = plan.steps[:1]
+        if self.flow and len(selected_steps) > 1:
+            # 逐跳交回实际Pose：中间平台上的长步行改为可施法的连贯行走，而不是M3导航内部走位。
+            first = selected_steps[0]
+            navigation_point = SweepPoint(first.edge.target, landing_x(first.edge, first.walk_to_x))
+            estimate, selected_steps = first.est_time, selected_steps[:1]
         takeoff = plan.steps[0].walk_to_x
-        if abs(takeoff-x) > sweep['prewalk_min_px']:
+        staging = 'legacy'
+        if self.flow:
+            # Navigator按平台规划且不带goal_x；预置位置须对应它将执行的同一条边。
+            penalties = self.navigation_penalties if sweep.get('replan_with_penalties', True) else {}
+            nav = find_path(self.graph, pid, x, navigation_point.platform_id, speed,
+                            penalty=lambda e: penalties.get(e.id, 0.))
+            if nav is not None and nav.steps:
+                staging = self._staging_x(nav.steps[0].edge, x)
+        if staging not in ('legacy', None):
+            return CombatAction('walk', pid, staging, timeout_s=abs(staging-x)/speed*2.+5.), 'prewalk'
+        if staging == 'legacy' and abs(takeoff-x) > sweep['prewalk_min_px']:
             # 预走停在起跳点前，保留M3助跑距离；navigate内部移动期间不施法。
             stop = takeoff-math.copysign(sweep['prewalk_stop_px'], takeoff-x)
             return CombatAction('walk', pid, stop, timeout_s=abs(stop-x)/speed*2.+5.), 'prewalk'
