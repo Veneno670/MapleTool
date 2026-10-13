@@ -231,6 +231,23 @@ def test_malformed_route_file_rejected(mutate, tmp_path):
         load_route(path)
 
 
+def test_m7_editor_draft_is_accepted_and_remapped_by_pick(real, tmp_path):
+    # M7编辑器草稿：无created_at、带editor_source/preview附加字段、签名为M7自己的拓扑哈希，
+    # 点选y取平台表面高度。控制台按点选重新定位，不依赖M7签名。
+    from src.combat.patrol_route import load_route, resolve_route
+    draft = {'version': 1, 'map_id': '103010000', 'name': '演示路线single', 'patrol_mode': 'single',
+             'topology_signature': '81e92b9b578f8e6e9472cbf2b67d31025d11281305958c79edc5278dfda33b25',
+             'platforms': [{'platform_id': 50, 'pick': [-585.0, 1386.0], 'x_range': None}],
+             'editor_source': {'version': 1, 'render_path': None}, 'preview': {'seconds': 67.1}}
+    path = tmp_path/'8bacf462.json'
+    path.write_text(json.dumps(draft, ensure_ascii=False), encoding='utf-8')
+    route = load_route(path)
+    assert route.created_at == '' and route.name == '演示路线single'
+    graph, cfg = real
+    resolved = resolve_route(route, graph, '103010000', 'console-signature', cfg)
+    assert resolved.platform_ids == [50] and resolved.remapped is True
+
+
 def test_corrupt_or_missing_route_file_rejected(tmp_path):
     from src.combat.patrol_route import RouteError, load_route
     (tmp_path/'bad.json').write_text('{', encoding='utf-8')

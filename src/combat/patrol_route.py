@@ -198,8 +198,9 @@ def route_from_dict(data):
             x_range = entry.get('x_range')
             platforms.append(PatrolPlatform(entry['platform_id'], _finite_pair(entry['pick'], '点选位置'),
                                             None if x_range is None else _finite_pair(x_range, '巡逻范围')))
+        # M7编辑器草稿没有created_at，且带editor_source/preview等附加字段；附加字段只读忽略。
         route = PatrolRoute(data['version'], data['map_id'], data['name'], data['patrol_mode'],
-                            data['topology_signature'], tuple(platforms), data['created_at'])
+                            data['topology_signature'], tuple(platforms), data.get('created_at', ''))
     except (KeyError, TypeError) as exc:
         raise RouteError(f'路线文件缺少字段或格式错误：{exc}') from exc
     if not isinstance(route.created_at, str):
