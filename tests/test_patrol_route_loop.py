@@ -429,3 +429,14 @@ def test_cli_route_argument_sends_name_or_file(tmp_path, monkeypatch):
     path = save_route(route_obj(name='文件'), tmp_path)
     cli.main(['combat-start', '--approved', '--strategy', 'sweep', '--route', str(path)])
     assert sent[-1]['route']['name'] == '文件'
+
+
+
+def test_session_remembers_route_source_for_lie_detector_resume(tmp_path):
+    # 测谎打断后 core 按 route_source 恢复同一条路线（见 test_m6_lie_detector）。
+    route = route_obj()
+    loop, core = scene(tmp_path, route=route)
+    try:
+        assert loop.route_source is route
+    finally:
+        loop.stop_session()

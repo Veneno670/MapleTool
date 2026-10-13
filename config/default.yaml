@@ -347,6 +347,17 @@ runtime:
   dir: .runtime
   storage_limit_gb: 5          # 截图/实验/日志总上限，超出按时间删除最旧文件
 
+anticheat:                     # M6 测谎小游戏检测（identity-v6d，用户 liedetect_0930）
+  idle_fps: 5                  # 待机检测频率；1366×768 实测每次约5.5ms，弹窗显示约3秒
+  active_fps: 60               # 预告/小游戏期间的跟踪频率（受捕获帧率限制，原包按60）
+  dialog_sentinel: true        # 检测“N秒后，测谎小游戏开始”预告弹窗
+  stop_combat: true            # 预告或小游戏出现即停止战斗并释放按键
+  auto_solve: true             # 小游戏中鼠标自动跟随图形中心（需允许控制+游戏前台）
+  interrupt_key: F7            # 小游戏中按下立即停止本轮鼠标跟随，交回手动
+  auto_resume: true            # 小游戏结束回到待机后，按被打断时的strategy自动重启战斗
+  resume_delay_s: 2.0          # 回到待机后等待该时长再恢复（弹窗淡出、角色落地）
+  resume_timeout_s: 30.0       # 未就绪（失焦/动作未退出）时每秒重试，超时放弃并报告
+
 physics:                       # 原版基础值 × 角色面板百分比（M3 实测吻合，F16/F17）
   speed_percent: 108           # 角色能力 → 移动速度（换装备/技能后改这里）
   jump_percent: 100            # 角色能力 → 跳跃力

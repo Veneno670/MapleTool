@@ -114,6 +114,7 @@ class CombatLoop(threading.Thread):
         self._action_chain = False
         self.routes_dir = None
         self._custom_route = None
+        self.route_source = None
         self._patrol_leg = self._patrol_off_since = self._patrol_returning_since = None
         self._patrol_off_count, self._patrol_last_off = 0, None
         from src.combat.sweep_motion import CoastModel
@@ -209,6 +210,7 @@ class CombatLoop(threading.Thread):
             raise ValueError('必须显式 approved=true')
         if route is not None and strategy != 'sweep':
             raise ValueError('route 只能与 strategy=sweep 一起使用')
+        route_source = route      # 下方 route 变量会被复用为巡逻点；原始来源供测谎后恢复同一路线
         prepared = None
         if strategy == 'sweep':
             with self._lock:
@@ -245,6 +247,7 @@ class CombatLoop(threading.Thread):
                 directory.mkdir(parents=True, exist_ok=True)
                 self.mode = patrol_mode(self.cfg)
                 self.strategy = strategy or 'dynamic'
+                self.route_source = route_source
                 if self.strategy != 'sweep':
                     self.caster.skill_name = 'thunderbolt'
                     self.caster.interval_s = max(870., float(self.cfg['skills']['thunderbolt']['cast_interval_ms']),

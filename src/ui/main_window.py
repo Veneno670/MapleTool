@@ -37,6 +37,11 @@ def _fmt_event(e: dict) -> str:
         return f"[{e['ts']}] ■ 急停：{e['reason']}"
     if kind == "allow":
         return f"[{e['ts']}] 允许控制 = {'开' if e['value'] else '关'}"
+    if kind == "lie_detector":
+        return f"[{e['ts']}] ◆ 测谎 {e['from']} → {e['state']}  {e.get('message', '')}"
+    if kind == "lie_detector_resume":
+        ok = f"已恢复战斗 strategy={e.get('strategy')}" if e.get("ok") else f"恢复失败：{e.get('error')}"
+        return f"[{e['ts']}] ◆ 测谎结束，{ok}"
     return f"[{e['ts']}] {e}"
 
 
@@ -58,7 +63,8 @@ class MainWindow(QMainWindow):
         rows = [("admin", "管理员权限"), ("window", "游戏窗口"), ("client", "Client Area"),
                 ("dpi", "DPI"), ("foreground", "游戏前台"), ("capture", "捕获"),
                 ("keys", "按下的键"), ("facing", "朝向"), ("pose", "世界坐标"),
-                ("platform", "平台 / 绳"), ("minimap", "小地图对齐"), ("storage", "运行文件")]
+                ("platform", "平台 / 绳"), ("minimap", "小地图对齐"), ("anticheat", "测谎"),
+                ("storage", "运行文件")]
         for i, (key, title) in enumerate(rows):
             grid.addWidget(QLabel(title), i, 0)
             label = QLabel("-")
@@ -150,6 +156,14 @@ class MainWindow(QMainWindow):
             self._set("pose", p.get("reason", "-"), BAD)
             self._set("platform", "-")
             self._set("minimap", f"视觉 {s['vision_fps']} FPS")
+        a = s["anticheat"]
+        mouse = a["mouse"]
+        text = f"{a['state']}  已遇到 {a['sessions']} 次"
+        if mouse["active"]:
+            text += f"  鼠标{'已中断' if mouse['interrupted'] else '跟随中'} {mouse['moves']} 次（{mouse['interrupt_key']} 中断）"
+        if a["error"] or mouse["error"]:
+            text += f"  错误：{a['error'] or mouse['error']}"
+        self._set("anticheat", text, BAD if a["error"] else (WARN if a["active"] else OK))
         if self.allow_box.isChecked() != s["allowed"]:
             self.allow_box.blockSignals(True)
             self.allow_box.setChecked(s["allowed"])
