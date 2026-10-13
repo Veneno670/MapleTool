@@ -806,8 +806,8 @@ class RenderEditor(QMainWindow):
         self._loaded_identity = (route["map_id"],route["name"])
         self._loaded_revision = self.store.revision(route)
         self.name.setText(route["name"])
-        if route["topology_signature"] != self.bundle.signature:
-            raise ValueError("拓扑或物理参数已变化，请重新选择平台")
+        from m7.render_library import remap_route
+        route, remapped = remap_route(route, self.bundle)
         if len(route["platforms"]) > 32 or any(p["platform_id"] not in self.bundle.graph.platforms for p in route["platforms"]):
             raise ValueError("草稿平台不存在或数量超出限制")
         self.group.button(0 if route["patrol_mode"] == "single" else 1).setChecked(True)

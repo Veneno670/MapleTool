@@ -159,3 +159,41 @@ def test_generate_uses_direction_chosen_by_production_planner():
     plan = generate(g, [1, 2, 3], 100, "multi", cfg=cfg)
     sweep_first = next(a for a in plan.actions if a.kind == "sweep")
     assert sweep_first.points[0][0] == first
+
+
+# ---- 签名不同的路线：按点选重新定位，而不是拒绝 ----
+
+def test_console_route_with_foreign_signature_is_remapped_by_pick(paths, tmp_path):
+    """控制台创建的路线（无 preview、签名来自换行符不同的 checkout）也能在编辑器里打开。"""
+    from m7.patrol_store import PatrolStore
+    from m7.render_library import RenderLibrary
+    data = tmp_path / "maps"
+    (data / "103010000").mkdir(parents=True)
+    src_map = ROOT / "data" / "maps" / "103010000" / "map.json"
+    (data / "103010000" / "map.json").write_bytes(src_map.read_bytes())
+    route = json.loads((ROOT / "data/maps/103010000/patrol_routes/P50固定平台.json").read_text(encoding="utf-8"))
+    route["topology_signature"] = "from-another-checkout"
+    store = PatrolStore(paths, data)
+    store.save(route)
+    library = RenderLibrary(paths)
+    library.store = store
+    selected, bundle, plan, image, stamp, warning = library.prepare(("103010000", "P50固定平台"))
+    assert selected["platforms"][0]["platform_id"] == 50
+    assert selected["topology_signature"] == bundle.signature
+    assert plan.closed and not plan.error
+    assert "重新定位" in warning
+
+
+def test_foreign_signature_with_unpickable_point_is_rejected(paths, tmp_path):
+    from m7.patrol_store import PatrolStore
+    from m7.render_library import RenderLibrary
+    data = tmp_path / "maps"
+    (data / "103010000").mkdir(parents=True)
+    (data / "103010000" / "map.json").write_bytes((ROOT / "data/maps/103010000/map.json").read_bytes())
+    store = PatrolStore(paths, data)
+    store.save({"version": 1, "map_id": "103010000", "name": "空白点", "patrol_mode": "single",
+                "topology_signature": "old", "platforms": [{"platform_id": 50, "pick": [99999, 99999], "x_range": None}]})
+    library = RenderLibrary(paths)
+    library.store = store
+    with pytest.raises(ValueError, match="无法重新定位"):
+        library.prepare(("103010000", "空白点"))

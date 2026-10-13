@@ -6,6 +6,32 @@ import uuid
 from m7.patrol_store import PatrolStore, text_key
 
 
+def remap_route(route, bundle):
+    """签名不一致时按点选位置重新定位平台（与控制台 resolve_route 同一规则）。
+
+    签名对 builder.py/model.py 的原始字节取哈希，换行符不同的 checkout 之间也会不同；
+    控制台遇到这种情况按 pick 重新定位后照常执行，编辑器也应如此，而不是直接拒绝。
+    返回 (路线副本, 是否重新定位)。
+    """
+    if route["topology_signature"] == bundle.signature:
+        return route, False
+    import copy
+    from src.combat.patrol_route import pick_platform
+    from src.common.config import load_config
+    cfg = bundle.cfg or load_config()
+    remapped, ids = copy.deepcopy(route), []
+    for point in remapped["platforms"]:
+        pid = pick_platform(bundle.graph, point["pick"][0], point["pick"][1], cfg)
+        if pid is None:
+            raise ValueError(f"拓扑已变化，点选位置 {point['pick']} 无法重新定位（原 P{point['platform_id']}），请重新编辑路线")
+        point["platform_id"] = pid
+        ids.append(pid)
+    if len(set(ids)) != len(ids):
+        raise ValueError("拓扑已变化，重新定位后平台重复，请重新编辑路线")
+    remapped["topology_signature"] = bundle.signature
+    return remapped, True
+
+
 def is_hd(route):
     """编辑器可打开并校验的路线。
 
@@ -89,8 +115,8 @@ class RenderLibrary:
         bundle = load_bundle(path)
         if route["map_id"] != bundle.graph.map_id:
             raise ValueError("地图 ID 不匹配，请重新选择地图")
-        if route["topology_signature"] != bundle.signature:
-            raise ValueError("拓扑或物理参数已变化，请重新编辑路线")
+        stored = route
+        route, remapped = remap_route(route, bundle)
         ids = [p["platform_id"] for p in route["platforms"]]
         for point in route["platforms"]:
             p = bundle.graph.platforms.get(point["platform_id"])
@@ -111,6 +137,9 @@ class RenderLibrary:
                     raise ValueError("Render 与地图边界不匹配")
         except (ValueError, OSError, KeyError, TypeError):
             image, warning = None, "高清图片缺失或不匹配，可在编辑器重新加载 Render"
-        if before != self.stamp(route,path) or self.store.revision(route) != self.store.revision(self.store.load(*identity)):
+        if before != self.stamp(stored,path) or self.store.revision(stored) != self.store.revision(self.store.load(*identity)):
             raise ValueError("校验期间地图或草稿发生变化，请重新载入")
+        if remapped:
+            note = "拓扑签名不同，已按点选位置重新定位平台；保存后更新签名"
+            warning = f"{warning}；{note}" if warning else note
         return route, bundle, plan, image, before, warning

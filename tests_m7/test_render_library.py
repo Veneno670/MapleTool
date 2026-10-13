@@ -23,6 +23,13 @@ def draft():
             "preview":{"offline":True,"seconds":-999,"actions":[]}}
 
 
+def stale(draft, **changes):
+    """真正失效的草稿：拓扑变化且点选位置已不在任何平台上，无法按 pick 重新定位。"""
+    broken = copy.deepcopy(dict(draft, topology_signature="old", **changes))
+    broken["platforms"][0]["pick"] = [99999, 99999]
+    return broken
+
+
 def settle(app, w, predicate, timeout=8):
     until = time.monotonic()+timeout
     while time.monotonic()<until:
@@ -89,9 +96,13 @@ def test_prepare_recalculates_and_rejects_wrong_signature(app,paths,draft):
     library=RenderLibrary(paths);library.store.save(draft)
     route,bundle,plan,image,stamp,warning=library.prepare((draft["map_id"],draft["name"]))
     assert plan.closed and plan.seconds>0 and len(plan.actions)==2
-    changed=dict(draft,topology_signature="old")
-    library.store.save(changed)
-    with pytest.raises(ValueError,match="参数已变化"):
+    # 只是签名不同（例如换行符不同的 checkout）：按点选重新定位，仍可使用。
+    library.store.save(dict(draft,topology_signature="old"))
+    route,bundle,plan,image,stamp,warning=library.prepare((draft["map_id"],draft["name"]))
+    assert plan.closed and route["topology_signature"]==bundle.signature and "重新定位" in warning
+    # 点选位置也定位不到：拒绝。
+    library.store.save(stale(draft))
+    with pytest.raises(ValueError,match="无法重新定位"):
         library.prepare((draft["map_id"],draft["name"]))
 
 
@@ -124,12 +135,12 @@ def test_file_change_invalidates_and_bad_load_preserves_other_selection(app,path
     try:
         w.load_render_route((draft["map_id"],draft["name"]))
         settle(app,w,lambda:w.render_panel.plan is not None)
-        bad=dict(draft,name="损坏签名",topology_signature="old")
+        bad=stale(draft,name="损坏签名")
         library.store.save(bad);w.refresh_render_catalog()
         w.load_render_route((bad["map_id"],bad["name"]))
         settle(app,w,lambda:w._render_future is None)
         assert w.render_panel.route["name"]==draft["name"] and w.render_panel.plan
-        library.store.save(dict(draft,topology_signature="changed"))
+        library.store.save(stale(draft))
         w._render_watch_at=0;w._poll_render_library()
         assert w.render_panel.plan is None and "失效" in w.render_panel.message.text()
         assert w.render_panel.views.currentIndex()==0
@@ -149,7 +160,7 @@ def test_missing_source_and_map_mismatch(app,paths,draft,tmp_path):
 
 def test_invalid_draft_can_be_repaired_in_editor(app,paths,draft):
     library=RenderLibrary(paths)
-    bad=dict(draft,topology_signature="old")
+    bad=stale(draft)
     library.store.save(bad)
     w=M7Window(None,paths)
     try:
