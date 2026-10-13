@@ -1,4 +1,4 @@
-"""预览数据契约；真实适配器延期，不依赖主程序。"""
+"""M7 数据契约；模拟后端和注入式核心适配准备层共享，不依赖主程序。"""
 from dataclasses import dataclass
 from typing import Protocol
 import numpy as np
