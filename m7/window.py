@@ -85,6 +85,7 @@ class M7Window(QMainWindow):
         side = QVBoxLayout()
         side.setSpacing(14)
         self.nav = QListWidget()
+        self.nav.setObjectName("navigation")
         self.nav.setIconSize(QSize(23, 23))
         for title, asset in [("01   总览", "home"), ("02   感知画面", "photo"),
                              ("03   地图路线", "map"), ("04   配置", "settings"), ("05   诊断", "activity"), ("06   M6 测谎", "activity"), ("07   工具记录", "settings")]:

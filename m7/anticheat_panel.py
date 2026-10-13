@@ -33,7 +33,7 @@ class AnticheatPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(label("测谎与自动恢复", "title"))
         layout.addWidget(label("离线模拟 / 历史状态 · 未连接 M6 服务", "muted"))
-        self.status = label("恢复状态未接入", "title")
+        self.status = label("恢复状态未接入", "module")
         layout.addWidget(self.status)
         self.details = label("M6 状态未接入", "muted")
         layout.addWidget(self.details)
@@ -54,7 +54,7 @@ class AnticheatPanel(QWidget):
         self.error = label("", "muted")
         layout.addWidget(self.error)
         layout.addStretch()
-        layout.addWidget(label("断线重连 · 未接入", "title"))
+        layout.addWidget(label("断线重连 · 未接入", "section"))
         layout.addWidget(label("暂无连接状态与重连接口。运行时 auto_solve / auto_resume 开关尚未接入，配置修改需重启。", "muted"))
 
     def set_snapshot(self, snapshot, capabilities):

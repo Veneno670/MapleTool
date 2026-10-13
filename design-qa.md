@@ -200,3 +200,18 @@ User-selected default: both windows 1280 × 800 logical pixels. Latest editor ev
 Verification: 139 tests passed; after final padding/default-viewport/hint refinement, 9 app/handoff tests passed and native captures rerun. No actual high-DPI display, screen-reader or online-game validation claimed.
 
 final result: passed
+
+
+## 2026-10-13 User-provided typography specification
+
+Source: docs/m7-design/typography-spec.png, supplied by the user. This replaces the earlier 28/24/18px heading recommendation. Both default windows remain 1280 × 800 logical pixels. Full specification and eight-step inspection: docs/M7_TYPOGRAPHY.md.
+
+Fonts: actual Segoe UI Latin and Microsoft YaHei UI Chinese glyph runs verified. Actual Qt sizes/weights: page 20/600, region 18/600, module 16/600, body 14/400, navigation and buttons 14/500, inputs 14/400, helpers 12/400, badges 12/500. Native table/list body uses 14px. The editor no longer overrides body size. Map captions use 14px screen-size text. QLabel fixed line spacing is implemented through Qt rich text, with escaped source text and original text getters; body 21px, headings 26–28px, helper/status 18px.
+
+Spacing/layout: action gaps and click areas preserved; full and focused same-viewport comparisons inspected in .runtime/m7/qa/type-spec/: overview-comparison, single-comparison, overview-focus, single-focus. Other six pages inspected in remaining-pages with original captures retained. 1280 × 800 is primary; 1000 × 680 main and 1080 × 720 editor are compatibility checks.
+
+Colors: existing theme tokens retained. Images: original map assets retained, scaled proportionally. Copy: offline states, names, coordinates and route directions retained. Native captures cover single/multi/actions and save-return handoff. No visual P0/P1/P2 issue found within this typography scope.
+
+Verification: 141 tests passed in 76.69s; includes literal markup safety, dynamic updates, newline preservation and fixed-line-height coverage. Native screenshot scripts, compileall and diff-check passed. Real display DPI, screen-reader and online control remain outside this offline check.
+
+final result: passed
