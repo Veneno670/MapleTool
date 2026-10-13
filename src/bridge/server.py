@@ -3,6 +3,10 @@
 GET  /status                       状态 JSON
 GET  /pose                         定位结果（世界坐标、平台、小地图对齐信息）
 GET  /perception                   自身、怪物、世界判定盒、耗时（只读）
+GET  /combat/status                战斗/巡逻状态、统计、HP 告警（只读）
+POST /combat/start {"approved": true} 自动战斗（非只读；需明确批准及「允许控制」）
+POST /combat/stop                  停止战斗，始终允许带令牌调用
+GET  /patrol/routes                当前地图的指定平台巡逻路线及校验结果（只读）
 GET  /frame[?roi=x,y,w,h&overlay=1&metadata=1] PNG；overlay/metadata 使用同帧快照
 POST /screenshot {"roi": [...]}    存到 .runtime/shots，返回路径
 POST /actions    {"steps": [...]}  执行动作序列（需在控制台勾选「允许控制」）
@@ -94,6 +98,8 @@ def make_handler(core, token: str):
                     self._json(200, core.pose())
                 elif method == "GET" and url.path == "/perception":
                     self._json(200, core.perception_status())
+                elif method == "GET" and url.path == "/combat/status":
+                    self._json(200, core.combat_status())
                 elif method == "GET" and url.path == "/frame":
                     query = parse_qs(url.query)
                     headers = {}
@@ -133,6 +139,22 @@ def make_handler(core, token: str):
                 elif method == "POST" and url.path == "/stop":
                     core.emergency_stop("桥接 /stop")
                     self._json(200, {"ok": True})
+                elif method == "POST" and url.path == "/combat/start":
+                    body = self._body()
+                    if not core.allowed or body.get('approved') is not True:
+                        raise Forbidden('启动自动战斗需「允许控制」及 approved=true 明确批准')
+                    kwargs = {'strategy': body['strategy']} if 'strategy' in body else {}
+                    if body.get('route') is not None:
+                        # 指定平台巡逻：路线名或路线对象；不带route即全图巡逻，行为不变。
+                        kwargs['route'] = body['route']
+                    self._json(200, core.start_combat(approved=True, **kwargs))
+                elif method == "GET" and url.path == "/patrol/routes":
+                    self._json(200, core.patrol_routes())
+                elif method == "POST" and url.path == "/combat/stop":
+                    result = core.stop_combat()
+                    # 先停止，再读取有界正文；未消费正文可能使关闭连接丢失响应。
+                    self._body()
+                    self._json(200, result)
                 elif method == "POST" and url.path in ("/navigate", "/walk_to"):
                     if not core.allowed:
                         raise Forbidden("控制台未勾选「允许控制」")

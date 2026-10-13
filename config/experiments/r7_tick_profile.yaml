@@ -1,0 +1,10 @@
+# R7慢峰值诊断：固定离线路线，每圈补环；保留真实200ms性能门限。
+combat:
+  profile_tick_details: true
+sweep:
+  online_costs: false
+  hazard_enabled: false
+  tower_trigger: laps
+  tower_every_laps: 1
+  rebuild_threshold: 0
+  calibration_laps: 0

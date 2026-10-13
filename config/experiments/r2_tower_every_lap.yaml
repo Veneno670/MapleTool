@@ -1,0 +1,8 @@
+# 与r2_main_only的规划输入相同，只把补环改为每圈一次。
+sweep:
+  online_costs: false
+  hazard_enabled: false
+  tower_trigger: laps
+  tower_every_laps: 1
+  rebuild_threshold: 0
+  calibration_laps: 0

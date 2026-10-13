@@ -7,6 +7,11 @@ python scripts/bridge.py screenshot
 python scripts/bridge.py actions '[{"tap":"right","ms":300}]'
 python scripts/bridge.py experiment exp.json      # 文件内容为 /experiment 请求体
 python scripts/bridge.py stop
+python scripts/bridge.py combat-start --approved  # 明确批准启动；仍需控制台允许控制
+python scripts/bridge.py combat-start --approved --strategy sweep --route <路线名或json路径>
+python scripts/bridge.py patrol-routes
+python scripts/bridge.py combat-stop
+python scripts/bridge.py combat-status
 """
 
 from __future__ import annotations
@@ -41,6 +46,13 @@ def main(argv=None) -> int:
     sub.add_parser("status")
     sub.add_parser("pose")
     sub.add_parser("perception")
+    cs = sub.add_parser('combat-start')
+    cs.add_argument('--approved', action='store_true', required=True)
+    cs.add_argument('--strategy', choices=('dynamic', 'three_anchor', 'sweep'))
+    cs.add_argument('--route', help='指定平台巡逻：路线名，或路线JSON文件路径（需 --strategy sweep）')
+    sub.add_parser('patrol-routes')
+    sub.add_parser('combat-stop')
+    sub.add_parser('combat-status')
     f = sub.add_parser("frame")
     f.add_argument("out")
     f.add_argument("--roi")
@@ -63,6 +75,21 @@ def main(argv=None) -> int:
         code, body, _ = call("GET", "/status")
     elif args.cmd in ("pose", "perception"):
         code, body, _ = call("GET", "/"+args.cmd)
+    elif args.cmd == 'patrol-routes':
+        code, body, _ = call('GET', '/patrol/routes')
+    elif args.cmd == 'combat-status':
+        code, body, _ = call('GET', '/combat/status')
+    elif args.cmd == 'combat-start':
+        body = {'approved': args.approved}
+        if args.strategy is not None:
+            body['strategy'] = args.strategy
+        if args.route is not None:
+            route = Path(args.route)
+            body['route'] = (json.loads(route.read_text(encoding='utf-8'))
+                             if route.suffix == '.json' and route.is_file() else args.route)
+        code, body, _ = call('POST', '/combat/start', body)
+    elif args.cmd == 'combat-stop':
+        code, body, _ = call('POST', '/combat/stop', {})
     elif args.cmd == "frame":
         query = ([f"roi={args.roi}"] if args.roi else [])
         query += ["overlay=1"] if args.overlay else []

@@ -1,0 +1,8 @@
+# R2固定离线成本与风险配置；两段仅改变补环频率，不用于G2在线学习验收。
+sweep:
+  online_costs: false
+  hazard_enabled: false
+  tower_trigger: laps
+  tower_every_laps: 0
+  rebuild_threshold: 0
+  calibration_laps: 0

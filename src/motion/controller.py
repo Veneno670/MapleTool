@@ -48,10 +48,15 @@ class MotionParams:
     release_margin: float
     release_lead_ms: float
     leave_ms: float
+    rope_extreme_distance: float = 50
+    rope_extreme_run_ms: float = 125
+    rope_extreme_retry_run_ms: float = 100
+    rope_short_run_ms: float = 150
+    rope_walk_probe_ms: float = 200
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
-        return cls(**{k: float(c[k]) for k in cls.__dataclass_fields__})
+        return cls(**{k: float(c[k]) for k in cls.__dataclass_fields__ if k in c})
 
 
 @dataclass
@@ -70,7 +75,8 @@ class MotionController:
                  walk_speed: float, params: MotionParams, cancel,
                  climb_speed: float = 100.0,
                  clock: Callable[[], float] = time.perf_counter,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 narrow_jump_runup: bool = True):
         self.driver = driver
         self.get_pose = get_pose
         self.graph = graph
@@ -80,7 +86,19 @@ class MotionController:
         self.cancel = cancel
         self.clock = clock
         self.sleep = sleep
+        self.narrow_jump_runup = narrow_jump_runup
         self.samples: list = []
+        self._narrow_retries: dict[int, int] = {}
+        self._narrow_retry_limits: dict[int, int] = {}
+
+    def reset_narrow_retries(self) -> None:
+        """每次导航开始/结束清空；掉到别的平台再回来时保留本次导航的档位。"""
+        self._narrow_retries.clear()
+        self._narrow_retry_limits.clear()
+
+    def narrow_retries_remaining(self, edge: Edge) -> int | None:
+        completed = self._narrow_retries.get(edge.id)
+        return None if completed is None else max(0, self._narrow_retry_limits[edge.id] - completed)
 
     # ---- 基础 ----
     def _tick(self) -> None:
@@ -231,22 +249,31 @@ class MotionController:
             a = max(a, src.x_min + self.p.takeoff_edge_px)
         if a > b:
             return None, "起跳区间离平台端点太近"
-        for _ in range(3):
-            # F30：松键后滑行 ≈30px 持续 ≈0.3s；未停稳时读到的 x 会继续变，助跑位移也是满速 16px
-            x = self._wait_still()
-            if a <= x <= b:
-                break
-            # F32：walk_to_x 容差下限 8，窗口窄时「距中点 ≤8」仍可能在窗口外 → 永远判为已到位。
-            # 目标改为从越界一侧往回退一个容差：从越界侧接近时，一进入 goal±m 就停，第一个停点 ≤ b（或 ≥ a）。
-            # 窗口窄于 2m 时可能越过另一端，下一轮从另一侧再来
-            m = self.p.min_tolerance
-            goal = b - m if x > b else a + m
-            self.walk_to_x(goal, tolerance=m)
+        if self._pose().platform_id != edge.source:
+            return None, "起跳源平台已改变"
+        running = self.narrow_jump_runup and b-a < self.p.min_tolerance
+        if running:
+            reason = self._narrow_jump_approach(edge, a, b)
+            if reason:
+                return None, reason
         else:
-            if not a <= self._wait_still() <= b:
-                return None, "走不到起跳点"
+            for _ in range(3):
+                # F30：松键后滑行 ≈30px 持续 ≈0.3s；未停稳时读到的 x 会继续变，助跑位移也是满速 16px
+                x = self._wait_still()
+                if a <= x <= b:
+                    break
+                # F32：walk_to_x 容差下限 8，窗口窄时「距中点 ≤8」仍可能在窗口外 → 永远判为已到位。
+                # 目标改为从越界一侧往回退一个容差：从越界侧接近时，一进入 goal±m 就停，第一个停点 ≤ b（或 ≥ a）。
+                # 窗口窄于 2m 时可能越过另一端，下一轮从另一侧再来
+                m = self.p.min_tolerance
+                goal = b - m if x > b else a + m
+                self.walk_to_x(goal, tolerance=m)
+            else:
+                if not a <= self._wait_still() <= b:
+                    return None, "走不到起跳点"
         self.driver.key_down(key)
-        self.sleep(self.p.pre_run_ms / 1000)
+        if not running:
+            self.sleep(self.p.pre_run_ms / 1000)
         self._tap("jump", 0.08)
         self._hold_until_over(key, edge, timeout=edge.cost + 1.5, after=self.p.leave_ms / 1000)
         landed = self.wait_landing(timeout=1.5, exclude=None)
@@ -254,6 +281,39 @@ class MotionController:
         if landed == edge.source and edge.target != edge.source:
             landed = self.wait_landing(timeout=1.0, exclude=edge.source) or landed
         return landed, ""
+
+    def _narrow_jump_approach(self, edge: Edge, a: float, b: float) -> str:
+        """窄窗口用连续助跑触发；窗口空、起点改变或错过安全端点时退出。"""
+        sign = 1 if edge.direction == 'right' else -1
+        entry, safe_end = (a, b) if sign == 1 else (b, a)
+        run_px = max(self.p.brake_distance+2*self.p.min_tolerance,
+                     self.walk_speed*self.p.pre_run_ms/1000+2*self.p.min_tolerance)
+        if not self.walk_to_x(entry-sign*run_px, tolerance=self.p.min_tolerance,
+                              bounds=self._src_bounds(edge)):
+            return '走不到窄窗口助跑起点'
+        self._wait_still()
+        pose = self._pose()
+        if pose.platform_id != edge.source or pose.rope_id is not None:
+            return '起跳源平台已改变'
+        # 控制循环的下一步距离作前瞻，避免两个相邻观测跳过整个亚像素窗口。
+        trigger = entry-sign*self.walk_speed/self.p.loop_hz
+        limit = abs(entry-pose.x)/self.walk_speed*1.6+2.
+        start = self.clock()
+        self.driver.key_down(edge.direction)
+        while self.clock()-start < limit:
+            pose = self._pose()
+            if pose.platform_id != edge.source or pose.rope_id is not None:
+                return '窄窗口助跑离开源平台'
+            # latest.x对应该视觉帧；仅在本段持续持方向时补偿帧龄，不重复计入起步前时间。
+            age = max(0., min(self.clock()-pose.t, self.clock()-start))
+            current_x = pose.x+sign*self.walk_speed*age
+            if sign*(current_x-safe_end) > 0:
+                return '错过窄窗口安全起跳点'
+            if (sign*(current_x-trigger) >= 0
+                    and self.clock()-start >= self.p.pre_run_ms/1000):
+                return ''
+            self._tick()
+        return '窄窗口助跑受阻'
 
     def _hold_until_over(self, key: str, edge: Edge, timeout: float, after: float) -> None:
         """按住方向直到（预测的）x 越过目标平台上的松键点，然后在空中松键竖直落下。
@@ -348,14 +408,46 @@ class MotionController:
         return landed
 
     def _can_walk(self) -> bool:
-        """点按左右各一次看 x 是否变化：挂在绳上时左右键不产生位移。"""
-        x0 = self._pose().x
-        moved = 0.0
-        for key in ("right", "left"):
-            self._tap(key, self.p.pulse_on_ms / 1000)
+        """在当前平台安全区内短走，克服起步延迟/量化；挂绳时仍不能横移。"""
+        initial = self._pose()
+        platform = self.graph.platforms.get(initial.platform_id)
+        if platform is None or initial.rope_id is not None:
+            return False
+        lo, hi = platform.x_min + self.p.edge_margin, platform.x_max - self.p.edge_margin
+        if lo >= hi:
+            return False
+        x0 = initial.x
+        lead = self.walk_speed * self.p.release_lead_ms / 1000
+        directions = sorted((("right", 1, hi-x0), ("left", -1, x0-lo)),
+                            key=lambda item: item[2], reverse=True)
+        for key, sign, _ in directions:
+            pose = self._pose()
+            if pose.platform_id != initial.platform_id or pose.rope_id is not None:
+                return False
+            predicted_x = pose.x + sign * lead
+            if not lo < predicted_x < hi:
+                continue
+            self.driver.key_down(key)
+            t0 = self.clock()
+            try:
+                while self.clock() - t0 < self.p.rope_walk_probe_ms / 1000:
+                    pose = self._pose()
+                    if pose.platform_id != initial.platform_id or pose.rope_id is not None:
+                        return False
+                    predicted_x = pose.x + sign * lead
+                    if (abs(pose.x-x0) >= self.p.walk_probe_px
+                            or predicted_x <= lo or predicted_x >= hi):
+                        break
+                    self._tick()
+            finally:
+                self._release(key)
             self.sleep(self.p.settle_ms / 1000)
-            moved = max(moved, abs(self._pose().x - x0))
-        return moved >= self.p.walk_probe_px
+            pose = self._pose()
+            if pose.platform_id != initial.platform_id or pose.rope_id is not None:
+                return False
+            if abs(pose.x-x0) >= self.p.walk_probe_px:
+                return True
+        return False
 
     def _on_rope_steady(self, rope, duration: float) -> bool:
         """持续 duration 秒都在该绳上（横跳路过的不会这么久停在绳 x）。"""
@@ -368,36 +460,107 @@ class MotionController:
 
     def _climb_up(self, edge: Edge, rope):
         """F24：斜跳抓绳——助跑后按住↑+跳，抛物线穿过绳 x 时抓住。不依赖精确对准。
-        窄平台备用：正对绳下方按↑+跳垂直抓绳（F24 方法①）。"""
+        极窄平台：依次缩短助跑间隔，次数耗尽后返回失败。"""
         lo, hi = self._src_bounds(edge)
         lo, hi = lo + self.p.edge_margin, hi - self.p.edge_margin
         x = self._pose().x
         first = -1 if x < rope.x else 1
         # F36：R14 对照实验——离绳 50px 0/4、60px 2/4、≥70px 全部抓住。理想 rope_approach，
         # 空间不够时钳到平台内，但不得小于 rope_min_approach
-        starts = {}
+        starts, short_starts = {}, {}
         for s in (first, -first):
+            if lo > hi:
+                break
             ideal_start = rope.x + s * self.p.rope_approach
             # 检查理想起点钳制到平台内后，是否仍满足最小助跑距离
             clamped_start = min(max(ideal_start, lo), hi)
             actual_distance = abs(clamped_start - rope.x)
-            if actual_distance >= self.p.rope_min_approach and (clamped_start - rope.x) * s > 0:
-                starts[s] = clamped_start
-        sides = [s for s in (first, -first) if s in starts]
+            if (clamped_start - rope.x) * s > 0:
+                short_starts[s] = clamped_start
+                if actual_distance >= self.p.rope_min_approach:
+                    starts[s] = clamped_start
+        if starts:
+            return self._climb_up_diagonal(edge, rope, starts, self.p.rope_run_ms)
+        # 只有两侧都达不到常规最小距离时才启用短间隔策略。
+        # 优先使用空间更大的一侧；失败时交替尝试另一侧。
+        short_starts = dict(sorted(short_starts.items(),
+                                   key=lambda item: abs(item[1] - rope.x), reverse=True))
+        if short_starts:
+            available_distance = max(abs(start - rope.x) for start in short_starts.values())
+            if available_distance < self.p.rope_extreme_distance:
+                runs = (self.p.rope_extreme_run_ms, self.p.rope_extreme_retry_run_ms)
+            else:
+                # 50~70px 用150ms，不交替使用不足50px的另一侧。
+                runs = (self.p.rope_short_run_ms,)
+                short_starts = {s: start for s, start in short_starts.items()
+                                if abs(start - rope.x) >= self.p.rope_extreme_distance}
+            # 在绳附近结束横移，而不是一直走到窄台另一端；给定位误差和落地滑行留余量。
+            cross_margin = 2 * self.p.min_tolerance
+            cross_bounds = (max(lo, rope.x - cross_margin), min(hi, rope.x + cross_margin))
+            attempts = int(self.p.climb_attempts)
+            self._narrow_retries.setdefault(edge.id, 0)
+            self._narrow_retry_limits[edge.id] = len(runs) * attempts
+            for stage, run_ms in enumerate(runs):
+                base = stage * attempts
+                offset = max(0, self._narrow_retries[edge.id] - base)
+                if offset >= attempts:
+                    continue
+                landed, reason = self._climb_up_diagonal(edge, rope, short_starts, run_ms,
+                                                        cross_bounds=cross_bounds,
+                                                        attempt_start=offset, retry_base=base)
+                if landed != edge.source or reason != "多次斜跳仍未抓住绳梯":
+                    return landed, reason
+            return edge.source, "斜跳抓绳重试已耗尽"
+        return edge.source, "没有安全的斜跳起点"
+
+    def _climb_up_diagonal(self, edge: Edge, rope, starts: dict, run_ms: float,
+                           cross_bounds: tuple[float, float] | None = None,
+                           attempt_start: int = 0, retry_base: int | None = None):
+        """每档 climb_attempts 次；重试前重新站到安全起点并确认仍在源平台。"""
+        sides = list(starts)
         if not sides:
-            # 平台太窄，无法满足最小助跑距离 → 切换到垂直抓绳
-            return self._climb_up_vertical(edge, rope)
-        for attempt in range(int(self.p.climb_attempts)):
+            return edge.source, "没有可用的斜跳起点"
+        for attempt in range(attempt_start, int(self.p.climb_attempts)):
+            if self.cancel.is_set():
+                raise MotionAborted("急停")
+            pose = self._pose()
+            if pose.platform_id != edge.source or pose.rope_id is not None:
+                return pose.platform_id, "抓绳重试时未停留在源平台"
+            if retry_base is not None:
+                self._narrow_retries[edge.id] = retry_base + attempt + 1
             side = sides[attempt % len(sides)]
             start = starts[side]
             if not self.walk_to_x(start, tolerance=12, bounds=self._src_bounds(edge)):
                 continue
+            x = self._wait_still()
+            pose = self._pose()
+            if pose.platform_id != edge.source or pose.rope_id is not None:
+                return pose.platform_id, "走到抓绳起点时离开了源平台"
+            if (x - rope.x) * side <= 0:
+                continue  # 走位误差越过绳子，不能继续向平台外起跳。
             key = "left" if side > 0 else "right"
             self.driver.key_down(key)
-            self.sleep(self.p.rope_run_ms / 1000)
+            self.sleep(run_ms / 1000)
+            if self.cancel.is_set():
+                raise MotionAborted("急停")
             self.driver.key_down("up")
             self._tap("jump", 0.08)
-            self.sleep(self.p.rope_cross_ms / 1000)
+            if cross_bounds is None:
+                self.sleep(self.p.rope_cross_ms / 1000)
+            else:
+                # 极窄平台不能照搬 500ms 横移：抓绳失败时会越过另一端并掉下。
+                # 沿用定位滞后提前量，在安全区边缘前松方向，保持↑尝试抓绳。
+                t0 = self.clock()
+                sign = -side
+                lead = self.walk_speed * self.p.release_lead_ms / 1000
+                while self.clock() - t0 < self.p.rope_cross_ms / 1000:
+                    pose = self._pose()
+                    predicted_x = pose.x + sign * lead
+                    if (predicted_x <= cross_bounds[0] or predicted_x >= cross_bounds[1]
+                            or pose.rope_id == rope.id):
+                        self._release(key)
+                    # 松方向只结束横移；仍按住↑等待完整抓绳窗口，不能立即判失败并松↑。
+                    self._tick()
             self._release(key)
             if self._on_rope_steady(rope, 0.3):
                 return self._hold_until_platform("up", rope, edge.target), ""
@@ -406,27 +569,6 @@ class MotionController:
             if landed != edge.source:
                 return landed, "抓绳失败并落到其他平台"
         return edge.source, "多次斜跳仍未抓住绳梯"
-
-    def _climb_up_vertical(self, edge: Edge, rope):
-        """窄平台备用方案：正对绳下方按↑+跳垂直抓绳（F24 方法①）。
-        平台宽度 < 2*rope_min_approach 时触发。"""
-        # 正对绳 x，容差放宽到 rope_align_tolerance（小地图精度限制）
-        if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance,
-                              bounds=self._src_bounds(edge)):
-            return None, "无法对准绳梯下方"
-
-        for attempt in range(int(self.p.climb_attempts)):
-            # 按住↑ + 跳：垂直起跳，在绳 x 处被吸附
-            self.driver.key_down("up")
-            self._tap("jump", 0.08)
-            self.sleep(0.5)  # 等待跳跃顶点
-            if self._on_rope_steady(rope, 0.3):
-                return self._hold_until_platform("up", rope, edge.target), ""
-            self._release("up")
-            landed = self.wait_landing()
-            if landed != edge.source:
-                return landed, "垂直抓绳失败并落到其他平台"
-        return edge.source, "多次垂直跳跃仍未抓住绳梯"
 
     def _climb_down(self, edge: Edge, rope):
         """对准后按↓抓绳下爬。小地图精度 ±8、最小点按位移 ≈10~16px（F25），
