@@ -41,3 +41,19 @@ def test_background_is_placed_for_a_map_centre_camera():
     item = {"type": 0, "rx": 0, "ry": 0, "x": -5, "y": -5}
     draw_background(canvas, Frame(10, 10), item, bounds, "follow", 0)
     assert canvas.getpixel((1000, 900))[3] == 255           # rx=0：跟随相机，位于画面中心
+
+
+def test_mosaic_is_an_opaque_checkerboard():
+    from tools.bundle_parser.render_map import mosaic
+    image = mosaic((100, 70), cell=32)
+    assert image.size == (100, 70)
+    assert image.getpixel((5, 5)) != image.getpixel((40, 5)) == image.getpixel((5, 40))
+    assert all(image.getpixel((x, y))[3] == 255 for x in (0, 99) for y in (0, 69))
+
+
+def test_editor_scene_render_omits_backgrounds(tmp_path, monkeypatch):
+    import scripts.import_map as importer
+    seen = {}
+    monkeypatch.setattr(importer.subprocess, "run", lambda cmd, **kw: seen.update(cmd=cmd))
+    assert importer.render_scene("106000130", tmp_path, tmp_path) is None
+    assert "--no-backgrounds" in seen["cmd"]

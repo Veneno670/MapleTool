@@ -75,7 +75,7 @@
 
 标题栏输入地图 ID（最多 9 位数字，不足补零）后点「导入地图」或回车：
 
-- 没有 `data/maps/<id>/map.json`：从游戏 Bundle（`tools/bundle_parser/maple_bundle.DEFAULT_SOURCE`）导入 map.json/minimap.png，再渲染高清 `scene.png`。
+- 没有 `data/maps/<id>/map.json`：从游戏 Bundle（`tools/bundle_parser/maple_bundle.DEFAULT_SOURCE`）导入 map.json/minimap.png，再渲染高清 `scene.png`（不画视差背景，地图底下是马赛克格）。
 - 已有 map.json 但缺高清图：只渲染 `scene.png` 并在 map.json 补 `scene` 字段，平台、绳梯等原数据逐项保留。
 - 已完整：直接打开。
 

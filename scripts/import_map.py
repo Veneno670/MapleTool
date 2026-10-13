@@ -5,7 +5,7 @@ python scripts/import_map.py 103010000 [--source <Bundle目录>] [--no-render]
 输出 data/maps/<id>/：
   map.json     info / miniMap 元数据 / foothold / ladderRope / portal / life（原始世界坐标）
   minimap.png  miniMap canvas 原图（真实解码尺寸）
-  scene.png    无标注原生场景图（用于拓扑可视化底图），scene 的世界边界写入 map.json
+  scene.png    无标注原生场景图（用于拓扑可视化底图，不含视差背景、底下为马赛克格），scene 的世界边界写入 map.json
 """
 
 from __future__ import annotations
@@ -76,14 +76,18 @@ def import_map(map_id: str, source: Path, render: bool, maps_root: Path | None =
 
 
 def render_scene(map_id: str, source: Path, out: Path) -> dict | None:
-    """渲染无标注原生场景图到 out/scene.png，返回写入 map.json 的 scene 字段；失败返回 None。"""
+    """渲染无标注原生场景图到 out/scene.png，返回写入 map.json 的 scene 字段；失败返回 None。
+
+    视差背景在静态图里摆不准（不同地图偏移各异），只画地砖和物件，底下铺马赛克格。
+    """
     tmp = ROOT / ".runtime" / f"render_tmp_{map_id}"
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
     try:
         subprocess.run([sys.executable, "-m", "tools.bundle_parser.render_map",
-                        "--source", str(source), "--output", str(tmp), "--map-id", map_id],
+                        "--source", str(source), "--output", str(tmp), "--map-id", map_id,
+                        "--no-backgrounds"],
                        cwd=ROOT, check=False)
         reports = list(tmp.rglob("render-report.json"))
         if not reports:

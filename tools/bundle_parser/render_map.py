@@ -135,6 +135,23 @@ def draw_background(canvas, frame, item: dict, bounds, label: str, time_ms: int)
     }
 
 
+def mosaic(size, cell=32, colors=((29, 42, 51, 255), (36, 51, 61, 255))) -> Image.Image:
+    """Neutral checkerboard used instead of parallax backgrounds.
+
+    A static image cannot place parallax backgrounds the way the client does
+    for every camera position, so --no-backgrounds draws only the map itself
+    (tiles and objects) over this pattern.
+    """
+    tile = Image.new("RGBA", (cell * 2, cell * 2), colors[0])
+    tile.paste(colors[1], (cell, 0, cell * 2, cell))
+    tile.paste(colors[1], (0, cell, cell, cell * 2))
+    image = Image.new("RGBA", size)
+    for y in range(0, size[1], cell * 2):
+        for x in range(0, size[0], cell * 2):
+            image.paste(tile, (x, y))
+    return image
+
+
 def normalize_map_id(value: str) -> str:
     if not re.fullmatch(r"[0-9]{1,9}", value):
         raise ValueError("地图 ID 必须为 1–9 位数字")
@@ -332,11 +349,12 @@ def reconstruct(args) -> int:
     size = (bounds[2] - bounds[0], bounds[3] - bounds[1])
     if size[0] * size[1] * args.scale**2 > 100_000_000:
         raise ValueError(f"渲染尺寸过大: {size} x {args.scale}，请先检查锚点/地图边界")
-    background = Image.new("RGBA", size, (0, 0, 0, 0))
+    no_backgrounds = getattr(args, "no_backgrounds", False)
+    background = mosaic(size) if no_backgrounds else Image.new("RGBA", size, (0, 0, 0, 0))
     foreground = Image.new("RGBA", size, (0, 0, 0, 0))
     background_records = []
     for index, item in numeric_items(data.get("back", {})):
-        if not item.get("bS"):
+        if not item.get("bS") or no_backgrounds:
             continue
         label = f"back/{index}"
         try:
@@ -455,7 +473,8 @@ def reconstruct(args) -> int:
              if maprender else "Static scene: NPCs and monsters are not drawn"),
             "Reactor instances and animated portal effects are not drawn",
             "Life is an offline preview pass over the static scene, not observed game positions",
-            "Backgrounds use one fixed reference camera at the map centre with rx/ry parallax",
+            ("Backgrounds omitted; checkerboard mosaic behind the map" if no_backgrounds else
+             "Backgrounds use one fixed reference camera at the map centre with rx/ry parallax"),
             ("Painter order: layer, objects before tiles, z, zM, numeric instance ID; "
              "not verified against live client pixels"),
         ],
@@ -476,6 +495,8 @@ def main(argv=None) -> int:
     parser.add_argument("--map-id", default="107000200")
     parser.add_argument("--time-ms", type=int, default=0, help="物件动画取样时间")
     parser.add_argument("--scale", type=int, default=1, help="1为原生像素，2–4为最近邻放大")
+    parser.add_argument("--no-backgrounds", action="store_true",
+                        help="不画视差背景（含前景背景层），地图底下铺马赛克格")
     parser.add_argument("--maprender", action="store_true",
                         help="原始场景+黄色原始平台线/梯绳；其余展示默认关闭，非实时游戏")
     parser.add_argument("--show-life", action="store_true", help="显示静态贴地怪物/NPC")
