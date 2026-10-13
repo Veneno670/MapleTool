@@ -2,6 +2,8 @@
 
 日期：2026-10-14。写给接手的开发 Agent。所有内容基于 `main` 的 `d5628e3`。
 
+> **2026-10-14 UI定稿更新：** 先读 [M7_UI_APPROVED.md](M7_UI_APPROVED.md)。用户已确定五页导航、总览手动连接与同帧识别叠加、嵌入路线编辑器、可编辑且重启生效的正式配置、分段性能统计及北京时间测谎记录工具。本文旧的七页结构、配置只读、独立M6页和另开编辑器描述由该定稿覆盖。视觉稿已完成，PySide6重构与真实接入尚未实现。`run_mapletool.cmd` 已存在，目前仍打开原预览窗口，接入后需切换到 `m7.host`。
+
 ## 0. 目标与范围
 
 **目标：** V1 的最小闭环只用一个程序：M7 主窗口。管理员启动 M7 主窗口后，它在**同一个进程**里运行真实的 `ConsoleCore`，主窗口显示的就是真实状态、画面和事件。用户在主窗口勾选允许控制，选路线（全图巡逻，或高清编辑器保存的单/多平台路线），点开始、停止或急停，真实控制游戏。M6 测谎检测、暂停和自动恢复照常工作。
@@ -176,7 +178,7 @@ def cancel_auto_resume(self) -> dict    # {"cancelled": bool, "pending_was": boo
 - **感知画面**：同一帧的原图和标注叠加（`FrameView` 已保证）；感知过期时显示历史画面并标明。
 - **M6 测谎**：`anticheat.state`、`sessions`、`resume`（步骤 1 新增）、倒计时横幅、「取消本次恢复」按钮（调 `cancel_auto_resume`）。事件 `lie_detector_resume` 带 `transient: true` 时显示「瞬时误触发，原巡逻继续」（`src/ui/main_window.py::_fmt_event` 已有同样写法）。
 - **诊断**：事件流、`dropped_events`、`max_tick_ms`、事件文件路径 `combat.event_log`。
-- **配置页**：真实模式下**只读显示**合并后的配置（`default.yaml` + `local.yaml`），不允许保存。配置只在启动时读取，运行中改了也不生效。`PreviewConfigStore` 写的是 M7 预览目录，不是正式配置，真实模式下禁用保存，并提示「修改 config/local.yaml 后重启」。
+- **配置页（用户修订）**：真实模式可编辑合并后的配置并保存覆盖项到 `config/local.yaml`，保留未编辑字段；只在启动时读取，保存不改变当前会话。显示未保存/已保存待重启状态，提示「保存后重启生效」。正式配置存储不能沿用写入预览目录的 `PreviewConfigStore`；新增字段与验收见 `M7_UI_APPROVED.md`。
 
 ### 步骤 7：录制、截图、离线回放包
 
