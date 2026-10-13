@@ -187,6 +187,15 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
   optimize_max_exact: 8       # 多平台“优化顺序”不超过此平台数时全排列，否则贪心+2-opt（P2）
   off_route_confirm_s: 0.5    # 落到路线外平台持续此时长才确认掉落，避免落地抖动（P1接入阶段使用）
   rejoin_nearest: true        # 掉落后回到最近的路线点；false回到原来的下一个目标点（对照）
+  edge_guard:                 # 防击落端点内缩（docs/M5_EDGE_MARGIN_PLAN.md）；平台无出生点/墙端/掉下回路线很快时不收
+    enabled: true
+    knockback_px: 80          # 端点附近有出生点时内缩（按击退距离）；出生点都较远时收一半
+    near_spawn_px: 200        # 端点此距离内有出生点视为“附近”
+    free_return_s: 1.5        # 掉下去回到路线不超过此秒数视为不亏，不内缩
+    keep_hit_px: 30           # 内缩上限=技能半宽-此值：站在新端点仍能打到平台边缘外此距离
+    runtime_after_falls: 2    # 同一端在一次会话里被击落达到此次数，本会话再加收一次
+    runtime_step_px: 40       # 每次运行时加收量
+    runtime_max_px: 40        # 运行时加收总量上限（不写回路线文件，下一次启动重新计算）
 
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms

@@ -266,6 +266,17 @@ class RenderCanvas(QGraphicsView):
         event.accept()
 
 
+def guard_lines(plan):
+    """防击落内缩说明：只列实际内缩的端。"""
+    lines = []
+    for g in getattr(plan, "guards", ()):
+        for side, name in (("left", "左"), ("right", "右")):
+            end = g[side]
+            if end["inset"]:
+                lines.append(f"P{g['platform_id']}{name}端内缩 {end['inset']:g}px：{end['reason']}")
+    return ("\n防击落：\n" + "\n".join(lines)) if lines else "\n防击落：无需内缩"
+
+
 class RenderEditor(QMainWindow):
     route_saved = Signal(object, object, object)
     closed = Signal()
@@ -700,7 +711,8 @@ class RenderEditor(QMainWindow):
             return
         ids, mode = self.ids(), self.mode()
         self.job_revision = self.revision
-        self.future = self.pool.submit(generate, self.bundle.graph, ids, self.bundle.walk_speed, mode)
+        self.future = self.pool.submit(generate, self.bundle.graph, ids, self.bundle.walk_speed, mode,
+                                       cfg=self.bundle.cfg, guard=self.bundle.guard)
         self.generate_btn.setEnabled(False)
         self.status.setText("正在预览平台内巡逻…" if mode == "single" else "正在生成路线…")
 
@@ -747,7 +759,7 @@ class RenderEditor(QMainWindow):
         self.save_btn.setEnabled(valid)
         self._saved_name = None
         self.start_btn.setEnabled(False)
-        self.result.setText(f"可达性：{'拓扑通过' if valid else '未通过'}\n末段闭环：{'通过' if plan.closed else '未通过'}\n掉落回归：待实测\n预计每圈：{plan.seconds:.1f} 秒" + ("（部分路线）" if not valid else ""))
+        self.result.setText(f"可达性：{'拓扑通过' if valid else '未通过'}\n末段闭环：{'通过' if plan.closed else '未通过'}\n掉落回归：待实测\n预计每圈：{plan.seconds:.1f} 秒" + ("（部分路线）" if not valid else "") + guard_lines(plan))
         if self.mode() == "single":
             self.single_note.setText(f"预计往返 {plan.seconds:.1f} 秒" if valid else f"预览未通过：{plan.error}")
             self.details_btn.setEnabled(valid)

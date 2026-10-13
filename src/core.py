@@ -252,7 +252,7 @@ class ConsoleCore:
             return {"map_id": map_id, "routes": [], "error": self.map_error}
         combat = self.combat
         routes = list_routes(combat._routes_directory(), self.motion.graph, map_id,
-                             combat._topology_signature(), self.cfg)
+                             combat._topology_signature(), self.cfg, combat.edge_guard_context())
         return {"map_id": map_id, "directory": str(combat._routes_directory()), "routes": routes}
 
     def stop_combat(self) -> dict:

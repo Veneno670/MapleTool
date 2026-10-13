@@ -104,6 +104,9 @@ class CombatLoop(threading.Thread):
         self._sweep_occluded_since = None
         self._sweep_occlusion_reported = False
         self._sweep_holding_since = None
+        self._edge_guard = None
+        self._patrol_last_on = None
+        self._edge_falls = {}
         self._sweep_tower_returning = False
         self._sweep_kind = None
         self._sweep_hold_until = self._sweep_no_stop_until = None
@@ -1113,7 +1116,7 @@ class CombatLoop(threading.Thread):
 
     def _prepare_patrol_route(self, source):
         """用户指定平台的巡逻路线：替换自动规划的点序，执行仍由SweepRoute完成（规格§4.4）。"""
-        from src.combat.patrol_route import (PatrolRoute, RouteError, load_route,
+        from src.combat.patrol_route import (PatrolRoute, RouteError, guard_summary, load_route,
                                              resolve_route, route_from_dict)
         from src.combat.sweep import SweepRoute, _static_spawns
         graph = self.core.motion.graph
@@ -1126,7 +1129,9 @@ class CombatLoop(threading.Thread):
         else:
             raise RouteError(f'route 必须是路线名或路线对象：{type(source).__name__}')
         map_id = str(self.cfg['bot']['map_id'])
-        resolved = resolve_route(route, graph, map_id, self._topology_signature(), self.cfg)
+        self._edge_guard = self.edge_guard_context()
+        resolved = resolve_route(route, graph, map_id, self._topology_signature(), self.cfg,
+                                 self._edge_guard)
         if route.patrol_mode not in ('single', 'multi'):
             raise RouteError(f'巡逻模式必须是 single 或 multi：{route.patrol_mode!r}')
         plan = resolved.plan
@@ -1154,13 +1159,83 @@ class CombatLoop(threading.Thread):
                               'legs': [{'from_platform': leg.from_platform, 'to_platform': leg.to_platform,
                                         'seconds': leg.seconds, 'via': list(leg.platforms)}
                                        for leg in (plan.legs if plan else [])],
-                              'loop_seconds': round(seconds, 3) if math.isfinite(seconds) else None}
+                              'loop_seconds': round(seconds, 3) if math.isfinite(seconds) else None,
+                              'edge_guard': guard_summary(plan)}
         return spawns, sweep, costs
+
+    def edge_guard_context(self):
+        """防击落内缩所需的出生点；每次解析路线新建，运行时加收只在本次会话内有效。"""
+        from src.combat.edge_guard import context_from_map
+        graph = getattr(self.core.motion, 'graph', None)
+        if graph is None:
+            return None
+        try:
+            return context_from_map(self.map_doc, graph, self.cfg)
+        except ValueError:
+            log.exception('出生点无法归属平台，防击落内缩不启用')
+            return None
+
+    def _edge_guard_fall(self, now):
+        """离开路线前最后站在某路线平台的端点附近：记一次该端被击落，满次数后本会话加收一次。"""
+        from src.combat.edge_guard import platform_guard, settings
+        last, context = self._patrol_last_on, self._edge_guard
+        if last is None or context is None:
+            return
+        pid, x = last
+        graph = self.core.motion.graph
+        platform = graph.platforms.get(pid)
+        opts = settings(self.cfg)
+        if platform is None or not opts['enabled']:
+            return
+        side = 'left' if x-platform.x_min <= platform.x_max-x else 'right'
+        if abs(x-(platform.x_min if side == 'left' else platform.x_max)) > opts['near_spawn_px']:
+            return  # 不是在端点附近掉的（跳跃失败等），不算击落
+        key = (pid, side)
+        self._edge_falls[key] = self._edge_falls.get(key, 0)+1
+        extra = context.runtime_extra.get(key, 0.)
+        if (self._edge_falls[key] < opts['runtime_after_falls']
+                or extra+opts['runtime_step_px'] > opts['runtime_max_px']):
+            return
+        route = self._custom_route
+        before = platform_guard(graph, pid, self.cfg, route['platforms'], context)
+        context.runtime_extra[key] = extra+opts['runtime_step_px']
+        after = platform_guard(graph, pid, self.cfg, route['platforms'], context)
+        old, new = getattr(before, side).inset, getattr(after, side).inset
+        if new <= old:
+            context.runtime_extra[key] = extra   # 已到上限，不再记加收
+            return
+        self._edge_falls[key] = 0
+        self._apply_edge_guard(pid, after)
+        self._record({'timestamp': now, 'kind': 'edge_guard_adjust', 'platform_id': pid, 'side': side,
+                      'inset_px': new, 'previous_px': old, 'cap_px': after.cap,
+                      'runtime_extra_px': context.runtime_extra[key]})
+
+    def _apply_edge_guard(self, pid, guard):
+        """只改该平台路线点的 x，点序与圈数统计不变；跨度不足以分两端时不改。"""
+        from src.combat.patrol_route import guard_entry, single_platform_points
+        route = self._custom_route
+        index = route['platforms'].index(pid)
+        x_range = route['x_ranges'][index] if route.get('x_ranges') else None
+        points = single_platform_points(self.core.motion.graph, pid, self.cfg, x_range,
+                                        (guard.left.inset, guard.right.inset))
+        mine = [i for i, p in enumerate(self.sweep.main) if p.platform_id == pid]
+        if len(points) != 2 or len(mine) != 2:
+            return
+        a, b = mine
+        left_first = self.sweep.main[a].x <= self.sweep.main[b].x
+        self.sweep.main[a], self.sweep.main[b] = (points[0], points[1]) if left_first else (points[1], points[0])
+        if self.patrol:
+            self.patrol.route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.main]
+        for entry in route.get('edge_guard', []):
+            if entry['platform_id'] == pid:
+                entry.update(guard_entry(pid, guard))
 
     # ---- 指定路线掉落回归（规格§4.6） ----
 
     def _patrol_reset(self, pose):
         self._patrol_off_since = self._patrol_returning_since = None
+        self._patrol_last_on = None
+        self._edge_falls = {}
         self._patrol_leg = None
         self._patrol_off_count, self._patrol_last_off = 0, None
         if self._custom_route and isinstance(pose.get('platform'), int) and pose.get('rope') is None:
@@ -1188,6 +1263,8 @@ class CombatLoop(threading.Thread):
             return
         if self._patrol_on_route(pid, x):
             self._patrol_off_since = None
+            if pid in self._custom_route['platforms'] and self._patrol_returning_since is None:
+                self._patrol_last_on = (pid, x)
             if self._patrol_returning_since is not None:
                 self._record({'timestamp': now, 'kind': 'patrol_rejoined', 'platform': pid,
                               'seconds': round(now-self._patrol_returning_since, 3)})
@@ -1210,6 +1287,8 @@ class CombatLoop(threading.Thread):
         self._patrol_off_since = None
         if self.worker:
             self._cancel_action('patrol_off_route')
+        if self._patrol_returning_since is None:
+            self._edge_guard_fall(now)
         if self.cfg['patrol_route'].get('rejoin_nearest', True):
             self.sweep.start({'platform': pid, 'x': x})
         target = self.sweep.current

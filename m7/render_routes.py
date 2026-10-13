@@ -21,6 +21,7 @@ class MapBundle:
     walk_speed: float
     signature: str
     cfg: dict | None = None
+    guard: object = None    # src.combat.edge_guard.GuardContext：与控制台同口径的出生点
 
 
 def load_bundle(path, config=None):
@@ -41,7 +42,12 @@ def load_bundle(path, config=None):
     params = BuildParams.from_cfg(cfg["topology"])
     graph = build_graph(doc, phys, params)
     validate_graph(graph, phys.walk_speed)
-    return MapBundle(path, graph, phys.walk_speed, signature(path, phys, params), cfg)
+    from src.combat.edge_guard import context_from_map
+    try:
+        guard = context_from_map(doc, graph, cfg)
+    except ValueError:
+        guard = None    # 出生点无法归属平台时与控制台一样不内缩
+    return MapBundle(path, graph, phys.walk_speed, signature(path, phys, params), cfg, guard)
 
 
 def route_config(bundle, speed):
@@ -111,6 +117,7 @@ class PatrolPlan:
     error: str = ""
     loop_seconds: float = 0.
     legs: tuple = ()
+    guards: tuple = ()      # patrol_route.guard_summary：每平台两端防击落内缩
 
     @property
     def seconds(self):
@@ -155,7 +162,7 @@ def endpoint_reachable(graph, a, b, speed):
     return find_path(graph, a.platform_id, a.x, b.platform_id, speed, goal_x=b.x) is not None
 
 
-def generate(graph, selected, speed, mode="multi", margin=20, cfg=None):
+def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=None):
     """用生产规划器（P2）决定进入方向与可达性，再展开为可播放的动作段。
 
     方向选择、每圈秒数与"哪一段不通"都来自 src.combat.patrol_route.plan_multi_platform，
@@ -170,7 +177,7 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None):
     if not math.isfinite(margin) or margin < 0:
         raise ValueError("平台端点留距无效")
     planning = planner_config(speed, cfg=cfg)
-    plan = plan_multi_platform(graph, ids, planning)
+    plan = plan_multi_platform(graph, ids, planning, guard=guard)
     if plan.errors:
         return PatrolPlan(ids, (), False, _first_unreachable(graph, ids, speed, planning))
     bounds = {}
@@ -221,8 +228,9 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None):
         closed = True
     else:
         closed = bool(actions[-1].target == ids[0] and actions[-1].points[-1] == start)
+    from src.combat.patrol_route import guard_summary
     return PatrolPlan(ids, tuple(actions), closed, "" if closed else "闭环终点不匹配",
-                      loop_seconds=plan.loop_seconds, legs=tuple(plan.legs))
+                      loop_seconds=plan.loop_seconds, legs=tuple(plan.legs), guards=tuple(guard_summary(plan)))
 
 
 ACTION_NAMES = {"sweep": "平台内巡逻", "walk": "步行到目标", "jump": "跳跃", "down_jump": "下跳", "walk_off": "走出平台下落", "climb_up": "向上爬绳", "climb_down": "向下爬绳"}

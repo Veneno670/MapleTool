@@ -73,8 +73,11 @@ def _nearest_safe(x, platform, graph, cfg, lo, hi):
     return min(safe, key=lambda c: abs(c-x)) if safe else x
 
 
-def single_platform_points(graph, platform_id, cfg, x_range=None):
-    """整个平台（扣防跌落边距、避开绳顶）两端往返；跨度不超过point_span_px时原地守点。"""
+def single_platform_points(graph, platform_id, cfg, x_range=None, inset=(0., 0.)):
+    """整个平台（扣防跌落边距、避开绳顶）两端往返；跨度不超过point_span_px时原地守点。
+
+    inset 为防击落内缩（左、右，见 edge_guard），在 x_range 之内再往平台内侧收。
+    """
     platform = graph.platforms.get(platform_id)
     if platform is None:
         raise RouteError(f'P{platform_id} 不在当前拓扑中')
@@ -89,6 +92,10 @@ def single_platform_points(graph, platform_id, cfg, x_range=None):
         lo, hi = max(lo, a), min(hi, b)
         if lo > hi:
             raise RouteError(f'P{platform_id} 巡逻范围 {x_range} 与平台可走区间不重叠，范围太窄')
+    if inset[0] or inset[1]:
+        # 内缩上限已保证跨度不低于守点阈值；x_range 很窄时内缩无处可收就保持原范围。
+        if hi-lo-inset[0]-inset[1] >= 0:
+            lo, hi = lo+inset[0], hi-inset[1]
     left = _nearest_safe(lo, platform, graph, cfg, lo, hi)
     right = _nearest_safe(hi, platform, graph, cfg, lo, hi)
     if right-left <= cfg['sweep'].get('point_span_px', 160.):
@@ -251,7 +258,7 @@ def topology_signature(map_dir, cfg):
     return signature(Path(map_dir)/'map.json', Physics.from_cfg(cfg['physics']), BuildParams.from_cfg(cfg['topology']))
 
 
-def resolve_route(route, graph, map_id, signature, cfg):
+def resolve_route(route, graph, map_id, signature, cfg, guard=None):
     """按当前地图和拓扑解析路线；签名变化时用点选位置重新定位平台。"""
     validate_route(route)
     if route.map_id != str(map_id):
@@ -272,7 +279,7 @@ def resolve_route(route, graph, map_id, signature, cfg):
         raise RouteError(f'平台重复：{ids}' + ('（重新定位后）' if remapped else ''))
     ranges = [entry.x_range for entry in route.platforms]
     resolved = ResolvedRoute(route, ids, ranges, [], remapped)
-    plan = _plan_route(graph, route, ids, ranges, cfg)
+    plan = _plan_route(graph, route, ids, ranges, cfg, guard=guard)
     if plan.errors:
         raise RouteError('；'.join(plan.errors))
     resolved.points = list(plan.points)
@@ -323,6 +330,7 @@ class PatrolRoutePlan:
     loop_seconds: float = 0.
     errors: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
+    guards: dict = field(default_factory=dict)   # pid -> edge_guard.PlatformGuard
 
 
 def leg_cost(graph, cfg, a, b, cost=None):
@@ -362,11 +370,12 @@ def _leg_detail(graph, cfg, a, b):
     return platforms, tuple(step.edge.action for step in path.steps)
 
 
-def plan_multi_platform(graph, platform_ids, cfg, x_ranges=None, cost=None):
+def plan_multi_platform(graph, platform_ids, cfg, x_ranges=None, cost=None, guard=None):
     """按点选顺序为每个平台选进入方向，使环线 A→B→…→A 移动总时间最短（规格§4.3）。
 
     DP状态 best[i][o] 表示覆盖前i个平台且第i个平台按方向o结束的最小移动耗时；
     平台内部横扫与方向无关，因此只需决定每台从哪一端进入。复杂度O(4n)。
+    guard 为 edge_guard.GuardContext 时按出生点与掉落代价内缩端点；None 保持原端点。
     """
     pids = list(platform_ids)
     ranges = list(x_ranges) if x_ranges is not None else [None]*len(pids)
@@ -380,7 +389,13 @@ def plan_multi_platform(graph, platform_ids, cfg, x_ranges=None, cost=None):
             plan.errors.append(f'P{pid} 不在当前拓扑中')
             continue
         try:
-            ends.append(_endpoint_directions(single_platform_points(graph, pid, cfg, x_range)))
+            inset = (0., 0.)
+            if guard is not None:
+                from src.combat.edge_guard import platform_guard
+                pg = platform_guard(graph, pid, cfg, pids, guard)
+                plan.guards[pid] = pg
+                inset = (pg.left.inset, pg.right.inset)
+            ends.append(_endpoint_directions(single_platform_points(graph, pid, cfg, x_range, inset)))
         except RouteError as exc:
             plan.errors.append(str(exc))
     if plan.errors:
@@ -456,19 +471,19 @@ def plan_multi_platform(graph, platform_ids, cfg, x_ranges=None, cost=None):
     return plan
 
 
-def _plan_route(graph, route, ids, ranges, cfg, cost=None):
+def _plan_route(graph, route, ids, ranges, cfg, cost=None, guard=None):
     """single 与 multi 共用同一规划：单平台时方向DP退化为固定 L→R 往返。"""
-    return plan_multi_platform(graph, ids, cfg, ranges, cost=cost)
+    return plan_multi_platform(graph, ids, cfg, ranges, cost=cost, guard=guard)
 
 
-def list_routes(directory, graph, map_id, signature, cfg):
+def list_routes(directory, graph, map_id, signature, cfg, guard=None):
     """列出目录下全部路线及其在当前拓扑上的校验结果；损坏文件也列出原因。"""
     result = []
     for path in sorted(Path(directory).glob('*.json')) if Path(directory).is_dir() else []:
         entry = {'name': path.stem, 'file': str(path)}
         try:
             route = load_route(path)
-            resolved = resolve_route(route, graph, map_id, signature, cfg)
+            resolved = resolve_route(route, graph, map_id, signature, cfg, guard)
             seconds, _ = loop_seconds(resolved.points, graph, cfg)
             entry.update(name=route.name, patrol_mode=route.patrol_mode, platforms=resolved.platform_ids,
                          remapped=resolved.remapped, valid=True, executable=True,
@@ -476,11 +491,23 @@ def list_routes(directory, graph, map_id, signature, cfg):
                          legs=[{'from_platform': leg.from_platform, 'to_platform': leg.to_platform,
                                 'seconds': leg.seconds, 'via': list(leg.platforms)}
                                for leg in (resolved.plan.legs if resolved.plan else [])],
+                         edge_guard=guard_summary(resolved.plan),
                          warnings=resolved.warnings)
         except RouteError as exc:
             entry.update(valid=False, executable=False, error=str(exc))
         result.append(entry)
     return result
+
+
+def guard_entry(pid, guard):
+    return {'platform_id': pid, 'cap': guard.cap,
+            'left': {'inset': guard.left.inset, 'reason': guard.left.reason},
+            'right': {'inset': guard.right.inset, 'reason': guard.right.reason}}
+
+
+def guard_summary(plan):
+    """各平台两端内缩，供 /patrol/routes、状态和编辑器显示。"""
+    return [guard_entry(pid, g) for pid, g in plan.guards.items()] if plan is not None else []
 
 
 def with_platforms(route, platforms):
