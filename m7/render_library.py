@@ -7,7 +7,15 @@ from m7.patrol_store import PatrolStore, text_key
 
 
 def is_hd(route):
+    """编辑器可打开并校验的路线。
+
+    编辑器自己保存的草稿带 preview 块；控制台按路线名创建的路线没有这一块
+    （P39/P50 固定平台那样），但它们同样写在正式路线目录里，必须能载入编辑。
+    因此缺少 preview 时按控制台路线接受，只有明确标成非离线草稿的才排除。
+    """
     preview = route.get("preview")
+    if preview is None:
+        return True
     return isinstance(preview, dict) and preview.get("offline") is True
 
 

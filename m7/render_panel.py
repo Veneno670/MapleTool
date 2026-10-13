@@ -17,6 +17,7 @@ class RenderRoutePanel(QWidget):
     refresh_requested = Signal()
     rename_requested = Signal(object, str)
     delete_requested = Signal(object)
+    start_requested = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -24,6 +25,7 @@ class RenderRoutePanel(QWidget):
         self.catalog = {}
         self.invalid_identity = None
         self.manage_enabled = False
+        self.read_only = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
@@ -78,8 +80,11 @@ class RenderRoutePanel(QWidget):
         self.fit_btn.setEnabled(False)
         row.addWidget(self.fit_btn)
         row.addWidget(label("离线预览 · 滚轮缩放 / 拖动画布 · 箭头表示行进方向", "muted"), 1)
-        self.start_btn = QPushButton("用此路线启动 · 未接入")
+        self.start_btn = QPushButton("用此路线启动巡逻")
+        self.start_btn.setIcon(icon("player-play"))
+        self.start_btn.setToolTip("通过桥接让管理员控制台按此路线启动；需已保存且控制台允许控制")
         self.start_btn.setEnabled(False)
+        self.start_btn.clicked.connect(self._request_start)
         row.addWidget(self.start_btn)
         layout.addLayout(row)
 
@@ -90,6 +95,13 @@ class RenderRoutePanel(QWidget):
     def _demo_frame(self, frame):
         if self.canvas:
             self.canvas.set_demo_frame(frame)
+
+    def _request_start(self):
+        if self.route:
+            self.start_requested.emit(self.route["name"])
+
+    def set_start_enabled(self, enabled):
+        self.start_btn.setEnabled(bool(enabled))
 
     def set_catalog(self, routes, selected=None):
         selected = selected or self.saved_box.currentData()
@@ -143,6 +155,8 @@ class RenderRoutePanel(QWidget):
         self.name.setText("待校验路线：" + self.route["name"] if self.route else "路线未载入")
         self.details.setText("旧预览已隐藏；请重新载入或进入编辑器重新选择平台。")
         self.fit_btn.setEnabled(False)
+        # 预览已失效就不能再启动：必须重新校验通过后按钮才恢复。
+        self.start_btn.setEnabled(False)
 
     def clear_selection(self):
         self.demo.set_plan(None)
@@ -154,6 +168,7 @@ class RenderRoutePanel(QWidget):
         self.details.setText("单平台往返 / 多平台闭环 · 草稿仅保存在 M7")
         self.edit_btn.setText("打开高清编辑器")
         self.fit_btn.setEnabled(False)
+        self.start_btn.setEnabled(False)
 
     def set_selection(self, route, bundle, plan, image):
         check(route)
@@ -184,9 +199,10 @@ class RenderRoutePanel(QWidget):
             order += f" → P{ids[0]}"
         self.name.setText("已选路线：" + route["name"])
         self.details.setText(f"地图 {route['map_id']} · {mode} · {order}\n预计每圈 {plan.seconds:.1f} 秒 · {len(plan.actions)} 段动作 · 掉落回归待实测")
-        self.message.setText("已保存并选为待用路线 · 真实巡逻启动未接入")
+        self.message.setText("已保存并选为待用路线 · 可通过桥接启动真实巡逻")
         self.edit_btn.setText("继续编辑路线")
         self.fit_btn.setEnabled(True)
+        self.start_btn.setEnabled(not self.read_only)
         QTimer.singleShot(0, self.fit)
 
     def fit(self):

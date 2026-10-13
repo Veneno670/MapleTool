@@ -30,7 +30,7 @@ from m7.render_library import RenderLibrary
 
 
 class M7Window(QMainWindow):
-    def __init__(self, backend, paths, resources=None, *, render_map=None):
+    def __init__(self, backend, paths, resources=None, *, render_map=None, data_root=None):
         super().__init__()
         self.combat_events = CombatEvents()
         self.resources = getattr(backend, "resources", resources)
@@ -44,6 +44,9 @@ class M7Window(QMainWindow):
         self.read_only = bool(getattr(self.backend, "read_only", False))
         self.startup = getattr(self.backend, "config", startup)
         self.paths, self.latest = paths, None
+        # 编辑器保存到控制台正式路线目录；测试/演示传 None 时退回 M7 预览目录。
+        self.data_root = data_root
+        self.root_dir = Path(__file__).resolve().parents[1]
         self.render_editor = None
         self.render_map = render_map
         self.render_library = RenderLibrary(paths)
@@ -150,6 +153,7 @@ class M7Window(QMainWindow):
         self.render_panel.refresh_requested.connect(self.refresh_render_catalog)
         self.render_panel.rename_requested.connect(self.rename_render_route)
         self.render_panel.delete_requested.connect(self.delete_render_route)
+        self.render_panel.start_requested.connect(self.start_render_route)
         self.map_workspace.currentChanged.connect(lambda _: self._controls())
         self.settings = SettingsPanel(self.config_store, self.startup)
         self.diagnostics = DiagnosticsPanel(paths)
@@ -256,7 +260,8 @@ class M7Window(QMainWindow):
             candidate = Path(__file__).resolve().parents[1]/"data/maps"/str(self.latest.system.get("map_id"))/"map.json"
             if candidate.is_file():
                 map_path = candidate
-        editor = RenderEditor(self.paths, map_path, parent=self, return_to_main=True)
+        editor = RenderEditor(self.paths, map_path, parent=self, return_to_main=True,
+                              data_root=self.data_root)
         self.render_editor = editor
         editor.route_saved.connect(self._render_saved)
         editor.closed.connect(self._render_closed)
@@ -428,6 +433,23 @@ class M7Window(QMainWindow):
             panel.message.setToolTip(str(backup))
         except (ValueError,OSError) as exc:
             self.render_panel.message.setText("未删除：" + str(exc))
+
+    def start_render_route(self, name):
+        """让管理员控制台按已保存的高清路线启动巡逻；原因原样显示。"""
+        panel = self.render_panel
+        if self.read_only:
+            panel.message.setText("离线回放只读，不能启动真实巡逻")
+            return
+        from m7.bridge_client import BridgeError, start_patrol
+        try:
+            result = start_patrol(self.root_dir, name)
+        except BridgeError as exc:
+            panel.message.setText(f"未启动：{exc}")
+            return
+        if not result.get("running"):
+            panel.message.setText(f"未启动：{result.get('stop_reason') or result}")
+            return
+        panel.message.setText(f"控制台已按「{name}」启动巡逻")
 
     def _render_closed(self):
         editor, self.render_editor = self.render_editor, None

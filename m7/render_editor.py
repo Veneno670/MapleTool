@@ -270,7 +270,7 @@ class RenderEditor(QMainWindow):
     route_saved = Signal(object, object, object)
     closed = Signal()
 
-    def __init__(self, paths, map_path=None, *, parent=None, return_to_main=False):
+    def __init__(self, paths, map_path=None, *, parent=None, return_to_main=False, data_root=None):
         super().__init__(parent)
         self.return_to_main = return_to_main
         self._closed = False
@@ -278,7 +278,11 @@ class RenderEditor(QMainWindow):
         self.resize(1280, 800)
         self.setMinimumSize(1080, 720)
         self.setStyleSheet(STYLE + "QMainWindow {background:#0c1b26;} QGraphicsView {border:1px solid #395867;} QPushButton:checked {background:#58dbc2;color:#09211c;} QListWidget::item {padding:14px; margin:4px; border:1px solid #294454; background:#142633;} QTabWidget::pane {border:1px solid #294454;} QTabBar::tab {background:#172a37;padding:10px;} QTabBar::tab:selected {color:#79e1c8;} QScrollBar:horizontal {background:#15232f;height:10px;} QScrollBar::handle:horizontal {background:#3b5668;min-width:28px;} QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal {width:0;} QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal {background:transparent;}")
-        self.store = PatrolStore(paths)
+        # data_root 给定时写入控制台正式路线目录（data/maps），否则用 M7 预览目录（测试/演示）。
+        self.store = PatrolStore(paths, data_root)
+        # 仓库根目录：桥接信息与控制台共用 .runtime/bridge.json。
+        self.root_dir = Path(__file__).resolve().parents[1]
+        self._saved_name = None
         self.render_source = None
         self._loaded_identity = self._loaded_revision = None
         self._map_stamp = None
@@ -448,9 +452,10 @@ class RenderEditor(QMainWindow):
         self.save_btn.setObjectName("primary")
         self.save_btn.setIcon(icon("device-floppy", "#10251f"))
         self.save_btn.setEnabled(False)
-        start = self.button(footer, "启动巡逻 · 未接入", lambda: None)
-        start.setEnabled(False)
-        for button in (self.generate_btn, self.save_btn, start):
+        self.start_btn = self.button(footer, "用此路线启动巡逻", self.start_patrol)
+        self.start_btn.setIcon(icon("player-play"))
+        self.start_btn.setEnabled(False)
+        for button in (self.generate_btn, self.save_btn, self.start_btn):
             button.setMinimumSize(178, 50)
         outer.addLayout(footer)
         self.timer = QTimer(self)
@@ -694,6 +699,8 @@ class RenderEditor(QMainWindow):
                 self.single_actions.addItem(f"{index+1} · {phase} · {action.seconds:.1f} 秒\n{direction} · X: {action.points[0][0]:g} → {action.points[-1][0]:g}")
         valid = plan.closed and not plan.error
         self.save_btn.setEnabled(valid)
+        self._saved_name = None
+        self.start_btn.setEnabled(False)
         self.result.setText(f"可达性：{'拓扑通过' if valid else '未通过'}\n末段闭环：{'通过' if plan.closed else '未通过'}\n掉落回归：待实测\n预计每圈：{plan.seconds:.1f} 秒" + ("（部分路线）" if not valid else ""))
         if self.mode() == "single":
             self.single_note.setText(f"预计往返 {plan.seconds:.1f} 秒" if valid else f"预览未通过：{plan.error}")
@@ -722,6 +729,23 @@ class RenderEditor(QMainWindow):
             self.canvas.fitInView(QRectF(min(xs)-120, min(ys)-160, max(xs)-min(xs)+240, max(ys)-min(ys)+320), Qt.AspectRatioMode.KeepAspectRatio)
             self.canvas.redraw()
 
+    def start_patrol(self):
+        """按已保存的路线让管理员控制台启动战斗；失败原因原样显示。"""
+        name = getattr(self, "_saved_name", None)
+        if not name:
+            self.status.setText("请先保存路线，再启动巡逻")
+            return
+        from m7.bridge_client import BridgeError, start_patrol
+        try:
+            result = start_patrol(self.root_dir, name)
+        except BridgeError as exc:
+            self.status.setText(f"启动失败：{exc}")
+            return
+        if not result.get("running"):
+            self.status.setText(f"启动未生效：{result.get('stop_reason') or result}")
+            return
+        self.status.setText(f"已在控制台按「{name}」启动巡逻（{self.mode()}）")
+
     def save(self):
         if not self.plan or not self.plan.closed or self.plan.error:
             return
@@ -745,6 +769,8 @@ class RenderEditor(QMainWindow):
             self.store.save(route, expected_revision=expected, protect_existing=True)
             self._loaded_identity = identity
             self._loaded_revision = self.store.revision(route)
+            self._saved_name = route["name"]
+            self.start_btn.setEnabled(True)
             self.refresh_saved(route["name"])
             self.status.setText("路线已保存到 M7 草稿目录")
             self.route_saved.emit(route, self.bundle, self.plan)

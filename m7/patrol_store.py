@@ -1,4 +1,10 @@
-"""M7 离线路线；不读写正式 data/maps。"""
+"""M7 巡逻路线存储。
+
+默认（data_root=None）写入 M7 预览目录 `.runtime/m7`，用于离线测试与演示；
+传入 data_root（正式是仓库的 data/maps）时改用控制台的正式布局
+`<data_root>/<地图id>/patrol_routes/<名称>.json`，文件名即路线名，控制台可按名启动。
+两条路径共用同一套校验、锁与原子写入。
+"""
 import copy
 import hashlib
 import json
@@ -6,6 +12,7 @@ import math
 import re
 import uuid
 from contextlib import contextmanager
+from pathlib import Path
 from m7.offline import topology_check
 
 
@@ -87,11 +94,32 @@ def validate_route(route, topology, map_id):
 
 
 class PatrolStore:
-    def __init__(self, paths):
+    """data_root=None 用预览目录；给了 data_root 就用控制台正式布局。"""
+
+    def __init__(self, paths, data_root=None):
         self.paths = paths
-        self.root = paths.checked(paths.root / "patrol_routes")
+        self.data_root = None if data_root is None else Path(data_root).resolve()
+        self.root = (self.data_root if self.data_root is not None
+                     else paths.checked(paths.root / "patrol_routes"))
+
+    @property
+    def formal(self):
+        return self.data_root is not None
+
+    def _dir(self, map_id):
+        """正式模式按 `<data_root>/<地图>/patrol_routes` 分目录（与控制台一致）。"""
+        if not self.formal:
+            return self.root
+        target = (self.root / text_key(map_id) / "patrol_routes").resolve()
+        if not target.is_relative_to(self.root):
+            raise ValueError("路线目录超出地图根目录")
+        return target
 
     def _path(self, map_id, name):
+        if self.formal:
+            from src.combat.patrol_route import check_name
+            check_name(name)          # 与控制台同名的合法性判定，避免存了却读不回来
+            return self._dir(map_id) / (name + ".json")
         key = hashlib.sha256((text_key(map_id)+"/"+text_key(name)).encode()).hexdigest()
         return self.paths.checked(self.root / (key+".json"))
 
@@ -108,9 +136,14 @@ class PatrolStore:
             return self._save(route)
 
     @contextmanager
-    def mutation(self):
-        self.root.mkdir(parents=True, exist_ok=True)
-        lock = self.paths.checked(self.root / ".write-lock")
+    def mutation(self, map_id=None):
+        """写入锁：正式模式按地图分目录，预览模式留在预览根目录。"""
+        if self.formal and map_id is not None:
+            target = self._dir(map_id)
+        else:
+            target = self.root
+        target.mkdir(parents=True, exist_ok=True)
+        lock = target / ".write-lock"
         try:
             lock.mkdir()
         except FileExistsError as exc:
@@ -126,8 +159,8 @@ class PatrolStore:
         if len(raw.encode("utf-8")) > 1024*1024:
             raise ValueError("路线文件过大")
         target = self._path(route["map_id"], route["name"])
-        self.root.mkdir(parents=True,exist_ok=True)
-        pending = self.paths.checked(self.root / (uuid.uuid4().hex+".pending"))
+        target.parent.mkdir(parents=True,exist_ok=True)
+        pending = target.parent / (uuid.uuid4().hex+".pending")
         try:
             pending.write_text(raw,encoding="utf-8")
             pending.replace(target)
@@ -148,13 +181,16 @@ class PatrolStore:
         return [r for r in self.catalog()[0] if r["map_id"] == map_id]
 
     def catalog(self):
+        """列出全部路线；正式模式扫 `<地图>/patrol_routes/`，预览模式扫单个目录。"""
         result, errors = [], []
-        files = sorted(self.root.glob("*.json"))
+        files = (sorted(self.root.glob("*/patrol_routes/*.json")) if self.formal
+                 else sorted(self.root.glob("*.json")))
         if len(files) > 1000:
             errors.append("路线超过 1000 个，仅列出前 1000 个")
         for p in files[:1000]:
             try:
-                p = self.paths.checked(p)
+                if not self.formal:
+                    p = self.paths.checked(p)
                 if p.stat().st_size > 1024*1024:
                     raise ValueError("路线文件过大")
                 r = json.loads(p.read_text(encoding="utf-8")); check(r)
@@ -174,16 +210,17 @@ class PatrolStore:
             raise ValueError("路线已被其他操作修改，请刷新后重试")
 
     def _archive(self, map_id, name):
+        """删除走归档目录，不直接销毁用户路线（与控制台同目录时也保留可恢复副本）。"""
         source = self._path(map_id, name)
-        trash = self.paths.checked(self.root / ".trash")
+        trash = (self._dir(map_id) if self.formal else self.paths.checked(self.root)) / ".trash"
         trash.mkdir(exist_ok=True)
-        target = self.paths.checked(trash / (source.stem+"-"+uuid.uuid4().hex+".json"))
+        target = trash / (source.stem+"-"+uuid.uuid4().hex+".json")
         source.replace(target)
         return target
 
     def rename(self, map_id, name, new_name, expected=None):
         text_key(new_name)
-        with self.mutation():
+        with self.mutation(map_id):
             route = self.load(map_id, name)
             self._check_revision(route, expected)
             if new_name == name:
@@ -201,7 +238,7 @@ class PatrolStore:
             return route
 
     def delete(self, map_id, name, expected=None):
-        with self.mutation():
+        with self.mutation(map_id):
             route = self.load(map_id, name)
             self._check_revision(route, expected)
             return self._archive(map_id, name)

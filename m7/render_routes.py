@@ -1,15 +1,16 @@
-"""Offline patrol preview. Only pure topology/config functions are reused; no executor."""
+"""Offline patrol preview. Planning is delegated to the production patrol planner; no executor."""
+import copy
 from dataclasses import asdict, dataclass
-import hashlib
 import json
 import math
 from pathlib import Path
 
 import yaml
-from src.common.config import derive_physics
+from src.combat.patrol_route import plan_multi_platform
+from src.common.config import derive_physics, load_config
 from src.topology.builder import Physics, BuildParams, build_graph
-from src.topology.cache import to_dict
-from src.topology.model import Edge, TopologyGraph
+from src.topology.cache import signature
+from src.topology.model import TopologyGraph
 from src.topology.planner import find_path, landing_x
 
 
@@ -19,23 +20,35 @@ class MapBundle:
     graph: TopologyGraph
     walk_speed: float
     signature: str
+    cfg: dict | None = None
 
 
 def load_bundle(path, config=None):
-    """Build in memory from map.json and explicit/default physics. Never write a cache."""
+    """Build in memory from map.json and the merged runtime config. Never write a cache.
+
+    物理参数取 default.yaml 叠加 local.yaml（与控制台一致），签名也用控制台的
+    src.topology.cache.signature，这样编辑器写出的路线控制台无需重新定位即可执行。
+    """
     path = Path(path).resolve()
     if path.stat().st_size > 4 * 2**20:
         raise ValueError("地图文件过大")
     doc = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(doc, dict) or len(doc.get("footholds", [])) > 10000:
         raise ValueError("地图数据错误")
-    config = Path(config) if config else Path(__file__).resolve().parents[1] / "config/default.yaml"
-    cfg = yaml.safe_load(config.read_text(encoding="utf-8"))
+    cfg = (load_config() if config is None
+           else yaml.safe_load(Path(config).read_text(encoding="utf-8")))
     phys = Physics.from_cfg(derive_physics(cfg["physics"]))
-    graph = build_graph(doc, phys, BuildParams.from_cfg(cfg["topology"]))
+    params = BuildParams.from_cfg(cfg["topology"])
+    graph = build_graph(doc, phys, params)
     validate_graph(graph, phys.walk_speed)
-    digest = hashlib.sha256(json.dumps([to_dict(graph), asdict(phys)], sort_keys=True).encode()).hexdigest()
-    return MapBundle(path, graph, phys.walk_speed, digest)
+    return MapBundle(path, graph, phys.walk_speed, signature(path, phys, params), cfg)
+
+
+def route_config(bundle, speed):
+    """规划用配置：走速以界面/预览传入口径为准，其余沿用地图绑定配置。"""
+    cfg = copy.deepcopy(bundle.cfg) if bundle.cfg else load_config()
+    cfg.setdefault("physics", {})["walk_speed"] = speed
+    return cfg
 
 
 def validate_graph(graph, speed):
@@ -96,32 +109,58 @@ class PatrolPlan:
     actions: tuple
     closed: bool
     error: str = ""
+    loop_seconds: float = 0.
+    legs: tuple = ()
 
     @property
     def seconds(self):
         return sum(a.seconds for a in self.actions)
 
+    @property
+    def transition_seconds(self):
+        """跨平台移动耗时（不含平台内往返），来自生产规划器。"""
+        return sum(getattr(leg, "seconds", 0.) for leg in self.legs)
 
-def endpoint_path(graph, pid, x, target, goal, speed):
-    """Use existing Dijkstra with a virtual terminal to price the final walk *before* ranking.
 
-    The virtual edge exists only in this temporary graph and is stripped from the preview.
-    Production planner's incoming-edge state approximation remains; no global optimum claim.
+def planner_config(speed, bundle=None, cfg=None):
+    """规划器配置：走速用传入值，其余取地图绑定配置（含 local.yaml 叠加）。"""
+    base = copy.deepcopy(cfg if cfg is not None else (bundle.cfg if bundle and bundle.cfg else load_config()))
+    base.setdefault("physics", {})["walk_speed"] = speed
+    return base
+
+
+def _first_unreachable(graph, ids, speed, cfg):
+    """P2 拒绝成环时定位第一段断点，沿用 M7 原有的分段措辞。
+
+    成环失败意味着不存在任何方向组合能让整圈连通，所以对每一段只要四种端点组合
+    都不可达，该段就是断点（守卫点平台两端相同，组合会自然去重）。
     """
-    if pid == target:
-        return find_path(graph, pid, x, target, speed, goal)
-    virtual = min([0, *graph.platforms]) - 1
-    edge_id = min([0, *(e.id for e in graph.edges)]) - 1
-    terminal = Edge(edge_id, target, virtual, "preview_terminal", "none", (goal, goal), (goal, goal), 0)
-    temp = TopologyGraph(graph.map_id, graph.platforms, graph.ropes, graph.walls, [*graph.edges, terminal])
-    plan = find_path(temp, pid, x, virtual, speed)
-    if plan is None:
-        return None
-    from src.topology.planner import Plan
-    return Plan(plan.steps[:-1], plan.total_time, plan.rope_count)
+    from src.combat.patrol_route import single_platform_points
+    ends = []
+    for pid in ids:
+        pts = single_platform_points(graph, pid, cfg, None)
+        ends.append((pts[0], pts[-1]))
+    for index in range(len(ids)):
+        nxt = ids[(index+1) % len(ids)]
+        here, there = ends[index], ends[(index+1) % len(ids)]
+        if any(endpoint_reachable(graph, a, b, speed) for a in here for b in there):
+            continue
+        closing = index == len(ids)-1
+        return f"P{ids[index]} → P{nxt} 不可达" + ("（末段闭环）" if closing else "")
+    return "环线无法闭合"
 
 
-def generate(graph, selected, speed, mode="multi", margin=20):
+def endpoint_reachable(graph, a, b, speed):
+    from src.topology.planner import find_path
+    return find_path(graph, a.platform_id, a.x, b.platform_id, speed, goal_x=b.x) is not None
+
+
+def generate(graph, selected, speed, mode="multi", margin=20, cfg=None):
+    """用生产规划器（P2）决定进入方向与可达性，再展开为可播放的动作段。
+
+    方向选择、每圈秒数与"哪一段不通"都来自 src.combat.patrol_route.plan_multi_platform，
+    与战斗循环实际执行的路线完全一致；这里只额外把每段拆成走位/跳跃动作供预览播放。
+    """
     validate_graph(graph, speed)
     ids = tuple(selected)
     if len(set(ids)) != len(ids) or any(n not in graph.platforms for n in ids):
@@ -130,45 +169,60 @@ def generate(graph, selected, speed, mode="multi", margin=20):
         raise ValueError("单平台选 1 个，多平台选 2–32 个")
     if not math.isfinite(margin) or margin < 0:
         raise ValueError("平台端点留距无效")
+    planning = planner_config(speed, cfg=cfg)
+    plan = plan_multi_platform(graph, ids, planning)
+    if plan.errors:
+        return PatrolPlan(ids, (), False, _first_unreachable(graph, ids, speed, planning))
     bounds = {}
-    for pid in ids:
-        p = graph.platforms[pid]
-        inset = min(margin, (p.x_max - p.x_min) / 4)
-        bounds[pid] = (p.x_min + inset, p.x_max - inset)
+    for index, pid in enumerate(ids):
+        pts = [p.x for p in plan.points if p.platform_id == pid]
+        # 端点在路线点里已按所选方向排好；这里保留其最小/最大以便画范围。
+        bounds[pid] = (min(pts), max(pts))
     actions = []
 
     def walk(pid, a, b, leg, kind="walk", closure=False):
         if abs(a-b) > 1e-6:
             actions.append(Action(leg, kind, pid, pid, surface_points(graph.platforms[pid], a, b), abs(a-b)/speed, closure=closure))
 
+    ordered = []
+    for pid in ids:
+        ordered.append([p for p in plan.points if p.platform_id == pid])
     for index, pid in enumerate(ids):
-        left, right = bounds[pid]
-        walk(pid, left, right, index+1, "sweep")
+        legs = ordered[index]
+        leg, closing = index+1, index == len(ids)-1
+        # 平台内横扫按规划器选定的方向往返。
+        walk(pid, legs[0].x, legs[-1].x, leg, "sweep", closing)
         target = ids[(index+1) % len(ids)]
-        goal = bounds[target][0]
-        closing = index == len(ids)-1
-        plan = endpoint_path(graph, pid, right, target, goal, speed)
-        if plan is None:
+        goal = ordered[(index+1) % len(ids)][0].x
+        current, x = pid, legs[-1].x
+        path = find_path(graph, pid, x, target, speed, goal_x=goal)
+        if path is None:
             return PatrolPlan(ids, tuple(actions), False, f"P{pid} → P{target} 不可达" + ("（末段闭环）" if closing else ""))
-        current, x = pid, right
-        for step in plan.steps:
+        for step in path.steps:
             e, tx = step.edge, step.walk_to_x
             # walk_off triggers can be outside the surface; walk to the edge, then show fall.
             p = graph.platforms[current]
             surface_tx = min(max(tx, p.x_min), p.x_max)
-            walk(current, x, surface_tx, index+1, closure=closing)
+            walk(current, x, surface_tx, leg, closure=closing)
             lx = landing_x(e, tx)
             y = graph.platforms[e.target].surface_y_at(lx)
-            actions.append(Action(index+1, e.action, e.source, e.target,
+            # 落点动作只计动作本身的时间：走到起跳区已由上面的 walk 计过，
+            # 触发区在平台外时人物是走出边缘下落，不存在额外的走位时间。
+            actions.append(Action(leg, e.action, e.source, e.target,
                                   ((surface_tx, p.surface_y_at(surface_tx)), (lx, y)),
-                                  e.cost + abs(tx-surface_tx)/speed, e.id, closing))
+                                  e.cost, e.id, closing))
             current, x = e.target, lx
-        walk(target, x, goal, index+1, closure=closing)
+        walk(target, x, goal, leg, closure=closing)
         if len(actions) > 5000:
             raise ValueError("预览超过 5000 段，请减少平台数量")
-    start = (bounds[ids[0]][0], graph.platforms[ids[0]].surface_y_at(bounds[ids[0]][0]))
-    closed = bool(actions and actions[-1].target == ids[0] and actions[-1].points[-1] == start)
-    return PatrolPlan(ids, tuple(actions), closed, "" if closed else "闭环终点不匹配")
+    start = (ordered[0][0].x, graph.platforms[ids[0]].surface_y_at(ordered[0][0].x))
+    if not actions:
+        # 全部平台都折叠为守点时不需要移动，闭环天然成立。
+        closed = True
+    else:
+        closed = bool(actions[-1].target == ids[0] and actions[-1].points[-1] == start)
+    return PatrolPlan(ids, tuple(actions), closed, "" if closed else "闭环终点不匹配",
+                      loop_seconds=plan.loop_seconds, legs=tuple(plan.legs))
 
 
 ACTION_NAMES = {"sweep": "平台内巡逻", "walk": "步行到目标", "jump": "跳跃", "down_jump": "下跳", "walk_off": "走出平台下落", "climb_up": "向上爬绳", "climb_down": "向下爬绳"}

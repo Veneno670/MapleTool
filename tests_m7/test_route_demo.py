@@ -127,8 +127,9 @@ def test_host_demo_does_not_control_backend_and_invalidation_cleans_marker(app, 
         assert not backend.snapshot().combat['running']
         assert backend.snapshot().topology == before.topology
         assert files == {p:p.read_bytes() for p in paths.root.rglob('*.json')}
-        assert not panel.start_btn.isEnabled()
+        assert panel.start_btn.isEnabled()   # 演示播放不会改动启动按钮，路线本身仍可启动
         panel.invalidate_selection("地图已变化")
+        assert not panel.start_btn.isEnabled()
         assert panel.demo.timeline is None and panel.canvas.demo_marker is None
         assert not panel.demo.timer.isActive()
     finally:

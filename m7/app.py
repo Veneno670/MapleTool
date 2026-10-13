@@ -55,11 +55,13 @@ def main(argv=None) -> int:
         paths = PreviewPaths(paths.checked(paths.root / "profiles" / identity))
     elif args.replay:
         paths = PreviewPaths(paths.checked(paths.root / "replay"))
+    # 正式路线写入控制台读取的目录；--demo/--replay 等纯预览模式仍写 M7 目录。
+    data_root = None if (args.demo or args.replay or args.replay_latest) else Path(__file__).resolve().parents[1] / "data" / "maps"
     if args.patrol_editor:
         from m7.render_editor import RenderEditor
-        window = RenderEditor(paths, args.map)
+        window = RenderEditor(paths, args.map, data_root=data_root)
     else:
-        window = M7Window(backend, paths, resources, render_map=args.map)
+        window = M7Window(backend, paths, resources, render_map=args.map, data_root=data_root)
     window.show()
     try:
         return app.exec()

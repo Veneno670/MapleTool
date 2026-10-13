@@ -3,27 +3,20 @@ import time
 import pytest
 
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
-from m7.render_routes import generate, surface_points, load_bundle, endpoint_path
+from m7.render_routes import generate, surface_points, load_bundle
 
 
-def platform(pid, y=0):
-    return Platform(pid, [Foothold(pid, 0, 0, 0, y, 100, y, 0, 0)])
+def platform(pid, y=0, width=1000):
+    """宽平台：生产规划器把跨度≤point_span_px(160)的平台折叠为守点，这里默认用宽平台。"""
+    return Platform(pid, [Foothold(pid, 0, 0, 0, y, width, y, 0, 0)])
 
 
-def graph(edges=()):
-    return TopologyGraph("test", {1: platform(1), 2: platform(2, 100), 3: platform(3, 200)}, [], [], list(edges))
+def graph(edges=(), width=1000):
+    return TopologyGraph("test", {i: platform(i, (i-1)*100, width) for i in (1, 2, 3)}, [], [], list(edges))
 
 
 def edge(eid, source, target, cost=1, land=20):
     return Edge(eid, source, target, "jump", "right", (80, 80), (land, land), cost)
-
-
-def test_final_walk_is_priced_before_path_selection():
-    g = graph([edge(1, 1, 2, 1, 0), edge(2, 1, 2, 2, 100)])
-    plan = endpoint_path(g, 1, 80, 2, 100, 10)
-    assert plan.steps[0].edge.id == 2
-    assert plan.total_time == 2
-    assert len(g.edges) == 2  # virtual terminal must not mutate source graph
 
 
 def test_closure_is_a_real_directed_leg():
@@ -40,23 +33,34 @@ def test_closure_is_a_real_directed_leg():
 
 
 def test_single_sweep_and_slopes():
-    p = Platform(1, [Foothold(1, 0, 0, 0, 0, 50, 20, 0, 2), Foothold(2, 0, 0, 50, 20, 100, 0, 1, 0)])
+    p = Platform(1, [Foothold(1, 0, 0, 0, 0, 500, 20, 0, 2), Foothold(2, 0, 0, 500, 20, 1000, 0, 1, 0)])
     g = TopologyGraph("single", {1:p}, [], [])
     plan = generate(g, [1], 100, "single")
+    # 生产规划器端点留距为 motion.edge_margin(20)，不是旧的固定20px。
     assert plan.closed and len(plan.actions) == 2
-    assert plan.seconds == pytest.approx(1.2)
-    assert plan.actions[0].points == ((20,8), (50,20), (80,8))
-    assert surface_points(p, 80,20) == ((80,8),(50,20),(20,8))
+    assert plan.seconds == pytest.approx(19.2)
+    assert plan.actions[0].points == ((20, 0.8), (500, 20.0), (980, 0.8000000000000007))
+    assert surface_points(p, 80, 20) == ((80, 3.2), (20, 0.8))
+
+
+def test_narrow_platform_collapses_to_hold_point():
+    # 宽度≤sweep.point_span_px(160) → 生产规划器折叠为原地守点，不再左右往返。
+    g = TopologyGraph("narrow", {1: platform(1, width=100)}, [], [])
+    plan = generate(g, [1], 100, "single")
+    assert plan.closed and not plan.error
+    assert plan.actions == () or all(a.kind != "sweep" for a in plan.actions)
 
 
 def test_walk_off_preview_accounts_for_trigger_outside_surface():
-    g = graph([Edge(1,1,2,"walk_off","right",(104,104),(20,20),.5), edge(2,2,1)])
-    plan = generate(g,[1,2],100)
+    # 触发区在平台外(1200>1000)：先走到平台边1000，再显示下落。
+    g = graph([Edge(1, 1, 2, "walk_off", "right", (1200, 1200), (20, 20), .5), edge(2, 2, 1)])
+    plan = generate(g, [1, 2], 100)
     fall = next(a for a in plan.actions if a.kind == "walk_off")
     assert plan.closed
-    assert fall.points == ((100,0),(20,100))
-    assert fall.seconds == pytest.approx(.54)
-    assert plan.actions[1].points[-1] == (100,0)
+    assert fall.points == ((1000, 0), (20, 100))
+    assert fall.seconds == pytest.approx(.5)
+    walk = next(a for a in plan.actions if a.kind == "walk" and a.points[-1][0] == 1000)
+    assert walk.points[-1] == (1000, 0)
 
 
 @pytest.mark.parametrize("ids,mode,speed", [([1],"multi",100), ([1,2],"single",100), ([1,1],"multi",100), ([99],"single",100), ([1],"single",0)])
@@ -76,9 +80,13 @@ def test_real_map_p50_and_standard_three_platforms(bundle):
     before = tuple(bundle.graph.edges)
     plan = generate(bundle.graph,[50,39,27],bundle.walk_speed)
     assert plan.closed and not plan.error
-    assert len(plan.actions) == 18
+    # 动作段数由生产规划器的端点与固定行距决定；这里只固定必须成立的语义。
+    assert plan.actions[0].kind == "sweep" and plan.actions[0].source == 50
     assert plan.actions[-1].points[-1][0] == -2850
     assert len(plan.actions[0].points) > 20
+    # 展开的动作时间与规划器每圈时间一致，只差 find_path 对 total_time 的3位小数进位。
+    assert plan.seconds == pytest.approx(plan.loop_seconds, abs=.01)
+    assert [a.to_platform for a in plan.legs] == [39, 27, 50]
     assert tuple(bundle.graph.edges) == before
 
 
@@ -100,13 +108,16 @@ def test_editor_invalidates_reorder_mode_name_and_saved_plan(app, paths, bundle)
     for pid in (50,39,27):
         w.pick(pid)
     assert "4570" in w.selection.item(0).text()
-    w.accept_plan(generate(bundle.graph,w.ids(),bundle.walk_speed))
+    prepared = generate(bundle.graph,w.ids(),bundle.walk_speed)
+    plan_seconds = prepared.seconds
+    w.accept_plan(prepared)
     assert w.save_btn.isEnabled()
     w.save()
     saved = w.store.load(bundle.graph.map_id,w.name.text())
     assert saved["preview"]["closed"]
     assert saved["preview"]["offline"]
-    assert len(saved["preview"]["actions"]) == 18
+    assert saved["preview"]["actions"]
+    assert saved["preview"]["seconds"] == pytest.approx(plan_seconds)
     item = w.selection.takeItem(2)
     w.selection.insertItem(0,item)
     w.invalidate()
@@ -169,7 +180,8 @@ def test_single_auto_preview_replacement_rename_and_reload(app, paths):
     w.pick(1)
     ready(w)  # Single mode has no generation button; preview must become saveable itself.
     assert w.plan.platforms == (1,)
-    assert w.plan.seconds == pytest.approx(1.2)
+    # 生产端点留距为20px：宽1000的平台往返 (20→980) 共 19.2 秒。
+    assert w.plan.seconds == pytest.approx(19.2)
     assert w.save_btn.isEnabled() and w.generate_btn.isHidden()
     w.details_btn.setChecked(True)
     assert w.single_actions.count() == 2

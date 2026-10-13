@@ -61,8 +61,12 @@ def test_save_returns_to_host_and_reopens_same_route(app, paths, mode, ids):
         assert w.render_panel.route["name"] == "高清离线草稿"
         assert w.render_panel.canvas.selected == ids
         assert w.render_panel.canvas.plan.closed
-        assert ("104.3" if mode == "multi" else "67.1") in w.render_panel.details.text()
-        assert not w.start_btn.isEnabled() and not w.render_panel.start_btn.isEnabled()
+        # 每圈秒数由生产规划器给出，断言显示值与规划结果一致，不写死历史数值。
+        expected = generate(w.render_panel.canvas.bundle.graph, ids,
+                            w.render_panel.canvas.bundle.walk_speed, mode).loop_seconds
+        assert f"{expected:.1f}" in w.render_panel.details.text()
+        # 启动按钮现在可用（走桥接）；主控制台自身的启动按钮仍需真实后端才启用。
+        assert w.render_panel.start_btn.isEnabled() and not w.start_btn.isEnabled()
         assert w.backend.snapshot().topology == original.topology
         assert w.backend.snapshot().system["map_id"] == original.system["map_id"]
         assert not w.backend.snapshot().combat["running"]
