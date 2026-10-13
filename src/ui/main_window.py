@@ -40,6 +40,8 @@ def _fmt_event(e: dict) -> str:
     if kind == "lie_detector":
         return f"[{e['ts']}] ◆ 测谎 {e['from']} → {e['state']}  {e.get('message', '')}"
     if kind == "lie_detector_resume":
+        if e.get("transient"):
+            return f"[{e['ts']}] ◆ 测谎瞬时误触发，原巡逻继续"
         ok = f"已恢复战斗 strategy={e.get('strategy')}" if e.get("ok") else f"恢复失败：{e.get('error')}"
         return f"[{e['ts']}] ◆ 测谎结束，{ok}"
     return f"[{e['ts']}] {e}"

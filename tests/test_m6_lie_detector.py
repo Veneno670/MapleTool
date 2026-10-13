@@ -405,3 +405,9 @@ def test_real_frames_minigame_flash_is_transient_and_full_game_is_not():
     _feed(m, _frame("normal.jpg"), 5.0, 2.0)
     ended = [e for e in seen if e.old_state == DetectorState.ACTIVE]
     assert len(ended) == 1 and not ended[0].transient
+
+
+def test_console_log_line_for_transient_pulse():
+    from src.ui.main_window import _fmt_event
+    line = _fmt_event({"ts": "00:43:29.830", "type": "lie_detector_resume", "ok": True, "transient": True})
+    assert "瞬时误触发" in line and "strategy" not in line
