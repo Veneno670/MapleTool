@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
 from m7.icons import icon
 from m7.patrol_store import check
 from m7.theme import label
+from m7.route_demo import RouteDemo
 
 
 class RenderRoutePanel(QWidget):
@@ -35,6 +36,7 @@ class RenderRoutePanel(QWidget):
         self.edit_btn.clicked.connect(self.edit_requested)
         row.addWidget(self.edit_btn)
         layout.addLayout(row)
+
         self.message = label("选择平台并保存后，路线会自动回到这里。", "muted")
         layout.addWidget(self.message)
         row = QHBoxLayout()
@@ -81,6 +83,14 @@ class RenderRoutePanel(QWidget):
         row.addWidget(self.start_btn)
         layout.addLayout(row)
 
+        self.demo = RouteDemo()
+        self.demo.frame_changed.connect(self._demo_frame)
+        layout.addWidget(self.demo)
+
+    def _demo_frame(self, frame):
+        if self.canvas:
+            self.canvas.set_demo_frame(frame)
+
     def set_catalog(self, routes, selected=None):
         selected = selected or self.saved_box.currentData()
         self.catalog = {(r["map_id"],r["name"]):r for r in routes}
@@ -124,6 +134,7 @@ class RenderRoutePanel(QWidget):
             self.delete_requested.emit(identity)
 
     def invalidate_selection(self, message, identity=None):
+        self.demo.set_plan(None)
         self.plan = None
         self.invalid_identity = identity or ((self.route["map_id"],self.route["name"]) if self.route else None)
         self.views.setCurrentIndex(0)
@@ -134,6 +145,7 @@ class RenderRoutePanel(QWidget):
         self.fit_btn.setEnabled(False)
 
     def clear_selection(self):
+        self.demo.set_plan(None)
         self.route = self.bundle = self.plan = None
         self.invalid_identity = None
         self.views.setCurrentIndex(0)
@@ -163,6 +175,7 @@ class RenderRoutePanel(QWidget):
         self.canvas.selected = list(ids)
         self.canvas.single_mode = route["patrol_mode"] == "single"
         self.canvas.active = None
+        self.demo.set_plan(plan)
         self.views.setCurrentWidget(self.canvas)
         self.canvas.redraw()
         mode = "单平台往返" if self.canvas.single_mode else "多平台闭环"

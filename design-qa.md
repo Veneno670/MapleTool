@@ -215,3 +215,14 @@ Colors: existing theme tokens retained. Images: original map assets retained, sc
 Verification: 141 tests passed in 76.69s; includes literal markup safety, dynamic updates, newline preservation and fixed-line-height coverage. Native screenshot scripts, compileall and diff-check passed. Real display DPI, screen-reader and online control remain outside this offline check.
 
 final result: passed
+
+
+## 2026-10-13 Offline route demonstration functional increment
+
+User deferred further beautification; this increment retains existing typography, colors, icon assets, action spacing and default 1280 × 800 dimensions. Added shared playback controls and a screen-size position/direction data marker. Main and editor show the same plan time, action number, source/target and direction. Map shrinks vertically to make room for two playback rows; it remains proportional, zoomable and pannable. At 1000 × 680 the main map is small, while controls remain reachable; 1280 × 800 remains the primary design viewport. This is a functional acceptance, not a new visual style approval.
+
+Captured and inspected .runtime/m7/qa/demo/: editor-single-playing, editor-multi-compact, host-multi-playing, host-multi-compact, host-transition, host-single-complete and host-invalid. Native QA covers empty/playing/paused/complete/invalid single and multi plans at primary and compact sizes. Typography tokens follow the provided spec; spacing is 8px between actions; colors and original map assets retained; copy consistently distinguishes offline animation and schematic movement from real patrol.
+
+Functional verification: full 151 tests passed, then 15 demo/handoff tests passed after final list-selection sync; compileall and diff-check passed. Marker is reused within an action, recreated after canvas redraw; invalidation removes marker and disables controls. Backend and saved files remain unchanged by playback. Source polling, hide/close and stop/reset lifecycle covered. No game-input or real trajectory validation claimed.
+
+final result: passed (offline demonstration scope)

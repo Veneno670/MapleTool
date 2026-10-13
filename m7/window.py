@@ -234,6 +234,7 @@ class M7Window(QMainWindow):
             self.latest and (self.latest.combat.get("running") or self.latest.combat.get("action_running")))
 
     def open_render_editor(self):
+        self.render_panel.demo.pause()
         if not self._can_edit_render():
             return
         if self.render_editor is not None:
@@ -490,11 +491,15 @@ class M7Window(QMainWindow):
         self.poller.request()
 
     def _stop(self):
+        self.render_panel.demo.reset()
         self.controller.stop()
         self.poller.invalidate()
         self.poller.request()
 
     def _emergency(self):
+        self.render_panel.demo.reset()
+        if self.render_editor:
+            self.render_editor.demo.reset()
         self.controller.emergency_stop()
         self.allow_box.blockSignals(True)
         self.allow_box.setChecked(False)
@@ -651,6 +656,7 @@ class M7Window(QMainWindow):
     def closeEvent(self, event):
         if not self._closed:
             self._closed = True
+            self.render_panel.demo.pause()
             if self.render_editor:
                 self.render_editor.close()
             self._route_pool.shutdown(wait=False, cancel_futures=True)

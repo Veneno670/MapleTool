@@ -4,6 +4,7 @@ from dataclasses import asdict
 from pathlib import Path
 from html import escape
 import math
+import time
 
 from PySide6.QtCore import Qt, Signal, QRectF, QTimer, QPointF
 from PySide6.QtGui import QColor, QPen, QPainter, QPainterPath, QFont, QPolygonF, QBrush
@@ -16,6 +17,7 @@ from m7.patrol_store import PatrolStore, check
 from m7.render_routes import load_bundle, generate, ACTION_NAMES
 from m7.theme import STYLE, UI_FONT_FAMILIES, label
 from m7.icons import icon
+from m7.route_demo import RouteDemo
 
 
 class RenderCanvas(QGraphicsView):
@@ -40,6 +42,8 @@ class RenderCanvas(QGraphicsView):
         self.hover = None
         self.single_mode = False
         self.world_rect = QRectF()
+        self.demo_frame = None
+        self.demo_marker = None
 
     def pen(self, color, width=2, dash=False):
         pen = QPen(QColor(color), width)
@@ -114,6 +118,7 @@ class RenderCanvas(QGraphicsView):
 
     def redraw(self):
         self.scene().clear()
+        self.demo_marker = None
         self._caption_rects = []
         if not self.bundle:
             return
@@ -174,6 +179,31 @@ class RenderCanvas(QGraphicsView):
                 a = self.plan.actions[self.active]
                 self.caption(f"{self.active+1} · {ACTION_NAMES[a.kind]}", *a.points[0], "#fff1ca")
         self.scene().setSceneRect(self.world_rect)
+        self.draw_demo_marker()
+
+    def draw_demo_marker(self):
+        if self.demo_frame is None:
+            return
+        if self.demo_marker is None:
+            self.demo_marker = self.scene().addEllipse(-7,-7,14,14,self.pen("#f7a8f0",3),QBrush(QColor("#ffffff")))
+            self.demo_marker.setFlag(self.demo_marker.GraphicsItemFlag.ItemIgnoresTransformations)
+            self.demo_marker.setZValue(20)
+            arrow = self.scene().addPolygon(QPolygonF([QPointF(17,0),QPointF(10,-4),QPointF(10,4)]),
+                                           self.pen("#f7a8f0",1),QBrush(QColor("#f7a8f0")))
+            arrow.setParentItem(self.demo_marker)
+        self.demo_marker.setPos(*self.demo_frame.position)
+        dx,dy = self.demo_frame.direction
+        self.demo_marker.setRotation(math.degrees(math.atan2(dy,dx)))
+        self.demo_marker.setToolTip(f"离线模拟点 · X {self.demo_frame.position[0]:.1f} · Y {self.demo_frame.position[1]:.1f}")
+
+    def set_demo_frame(self, frame):
+        changed = (frame.index if frame else None) != self.active
+        self.demo_frame = frame
+        self.active = frame.index if frame else None
+        if changed or frame is None:
+            self.redraw()
+        else:
+            self.draw_demo_marker()
 
     def fit(self):
         if not self.world_rect.isEmpty():
@@ -252,6 +282,7 @@ class RenderEditor(QMainWindow):
         self.render_source = None
         self._loaded_identity = self._loaded_revision = None
         self._map_stamp = None
+        self._demo_source_check = 0.
         self.bundle = None
         self.plan = None
         self.revision = 0
@@ -308,6 +339,9 @@ class RenderEditor(QMainWindow):
         self.canvas_hint = label("滚轮缩放 · 拖动画布 · 动作连线为示意", "muted")
         controls.addWidget(self.canvas_hint, 1)
         left.addLayout(controls)
+        self.demo = RouteDemo()
+        self.demo.frame_changed.connect(self.show_demo_frame)
+        left.addWidget(self.demo)
         body.addLayout(left, 3)
         inspector = QWidget()
         inspector.setMinimumWidth(340)
@@ -565,6 +599,7 @@ class RenderEditor(QMainWindow):
             self.invalidate()
 
     def invalidate(self, *_):
+        self.demo.set_plan(None)
         self.revision += 1
         self.plan = None
         self.canvas.plan = None
@@ -620,6 +655,14 @@ class RenderEditor(QMainWindow):
         self.status.setText("正在预览平台内巡逻…" if mode == "single" else "正在生成路线…")
 
     def poll(self):
+        if self.plan and time.monotonic()-self._demo_source_check >= 1:
+            self._demo_source_check = time.monotonic()
+            try:
+                if self._map_stamp != self.source_stamp(self.bundle.path):
+                    raise ValueError("地图或物理参数已变化，请重新打开地图并校验")
+            except (OSError,ValueError) as exc:
+                self.invalidate()
+                self.status.setText(str(exc))
         if not self.future or not self.future.done():
             return
         future, self.future = self.future, None
@@ -638,6 +681,7 @@ class RenderEditor(QMainWindow):
         self.single_timer.stop()
         self.plan = plan
         self.canvas.plan = plan
+        self.demo.set_plan(plan)
         self.canvas.redraw()
         self.actions.clear()
         for i, action in enumerate(plan.actions):
@@ -658,7 +702,18 @@ class RenderEditor(QMainWindow):
         else:
             self.status.setText(plan.error or f"已生成 {len(plan.actions)} 段动作 · 未保存")
 
+    def show_demo_frame(self, frame):
+        self.canvas.set_demo_frame(frame)
+        if frame:
+            for actions in (self.actions, self.single_actions):
+                if actions.currentRow() != frame.index:
+                    actions.blockSignals(True)
+                    actions.setCurrentRow(frame.index)
+                    actions.blockSignals(False)
+
     def preview_action(self, index):
+        if self.demo.timeline and 0 <= index < len(self.demo.timeline.actions):
+            self.demo.seek(self.demo.timeline.ends[index-1] if index else 0.)
         self.canvas.active = index if index >= 0 else None
         self.canvas.redraw()
         if self.plan and 0 <= index < len(self.plan.actions):
@@ -751,6 +806,7 @@ class RenderEditor(QMainWindow):
             self._closed = True
             self.timer.stop()
             self.single_timer.stop()
+            self.demo.pause()
             self.pool.shutdown(wait=False, cancel_futures=True)
             self.closed.emit()
         super().closeEvent(event)
