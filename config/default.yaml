@@ -180,6 +180,14 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   tower_max_s_per_spawn: 15.0 # 塔楼中单位出生点额外路程超过此值的平台剔除（如P4需爬绳且只有1个出生点）
   edge_overhead_s: {jump: 3.0, climb_up: 3.0, climb_down: 3.0, down_jump: 1.0, walk_off: 1.0, default: 2.0} # 第十一轮42段拟合的执行开销
 
+patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；不带路线启动时sweep行为不变
+  pick_above_px: 20           # 点选位置在平台表面下方此距离内仍可命中（权重加倍）
+  pick_below_px: 80           # 点选位置在平台表面上方此距离内命中（人站的位置）
+  routes_dir: patrol_routes   # 路线文件存于 data/maps/<地图>/patrol_routes/<名称>.json
+  optimize_max_exact: 8       # 多平台“优化顺序”不超过此平台数时全排列，否则贪心+2-opt（P2）
+  off_route_confirm_s: 0.5    # 落到路线外平台持续此时长才确认掉落，避免落地抖动（P1接入阶段使用）
+  rejoin_nearest: true        # 掉落后回到最近的路线点；false回到原来的下一个目标点（对照）
+
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms
   post_ms: 1100               # 覆盖按键后0~1000ms，留一帧余量
