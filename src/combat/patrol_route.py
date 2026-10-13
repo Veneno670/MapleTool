@@ -126,6 +126,7 @@ class ResolvedRoute:
     points: list
     remapped: bool = False
     warnings: list = field(default_factory=list)
+    plan: object = None          # PatrolRoutePlan；固定平台模式为单点计划
 
 
 def new_route(map_id, name, patrol_mode, topology_signature, platforms):
@@ -270,9 +271,13 @@ def resolve_route(route, graph, map_id, signature, cfg):
     if len(set(ids)) != len(ids):
         raise RouteError(f'平台重复：{ids}' + ('（重新定位后）' if remapped else ''))
     ranges = [entry.x_range for entry in route.platforms]
-    # 多平台的进入方向优化属于P2（§4.3）；当前按点选顺序、每台左→右拼接。
-    points = [p for pid, x_range in zip(ids, ranges) for p in single_platform_points(graph, pid, cfg, x_range)]
-    resolved = ResolvedRoute(route, ids, ranges, points, remapped)
+    resolved = ResolvedRoute(route, ids, ranges, [], remapped)
+    plan = _plan_route(graph, route, ids, ranges, cfg)
+    if plan.errors:
+        raise RouteError('；'.join(plan.errors))
+    resolved.points = list(plan.points)
+    resolved.plan = plan
+    resolved.warnings.extend(plan.warnings)
     if remapped:
         resolved.warnings.append('拓扑签名已变化，平台按点选位置重新定位，请在编辑界面核对')
     return resolved
@@ -294,6 +299,168 @@ def loop_seconds(points, graph, cfg):
     return total, transition
 
 
+# ---- 多平台环线：进入方向DP与可达性（规格§4.3） ----
+
+@dataclass
+class PatrolLeg:
+    """环线的一段移动；platforms/actions 为该段规划的实际途经平台与动作。"""
+    from_platform: int
+    from_x: float
+    to_platform: int
+    to_x: float
+    seconds: float
+    platforms: tuple = ()
+    actions: tuple = ()
+
+
+@dataclass
+class PatrolRoutePlan:
+    """环线规划结果；errors 非空时 points 为空，界面直接展示原因。"""
+    points: list = field(default_factory=list)
+    legs: list = field(default_factory=list)
+    walk_seconds: float = 0.
+    transition_seconds: float = 0.
+    loop_seconds: float = 0.
+    errors: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+
+
+def leg_cost(graph, cfg, a, b, cost=None):
+    """a→b 的预计耗时；无路径返回inf。带CostModel时用其预测值，与自动规划口径一致。"""
+    if isinstance(cost, dict):
+        key = ((a.platform_id, a.x), (b.platform_id, b.x))
+        if key not in cost:
+            cost[key] = leg_cost(graph, cfg, a, b)
+        return cost[key]
+    if cost is not None and hasattr(cost, 'predict_leg'):
+        value = cost.predict_leg(a.platform_id, a.x, b.platform_id, b.x)
+        return math.inf if value is None or not math.isfinite(float(value)) else float(value)
+    if callable(cost):
+        value = cost(a, b)
+        return math.inf if value is None or not math.isfinite(float(value)) else float(value)
+    from src.topology.planner import find_path
+    path = find_path(graph, a.platform_id, a.x, b.platform_id, cfg['physics']['walk_speed'], goal_x=b.x)
+    return math.inf if path is None else path.total_time
+
+
+def _endpoint_directions(points):
+    """单个平台的两种进入方向；守点平台只有一个点时两个方向相同。"""
+    if len(points) == 1:
+        return (tuple(points), tuple(points))
+    return (tuple(points), tuple(reversed(points)))
+
+
+def _leg_detail(graph, cfg, a, b):
+    """一段移动的途经平台与动作；用于界面画虚线和说明使用了绳梯。"""
+    from src.topology.planner import find_path
+    if a.platform_id == b.platform_id:
+        return (a.platform_id, b.platform_id), ()
+    path = find_path(graph, a.platform_id, a.x, b.platform_id, cfg['physics']['walk_speed'], goal_x=b.x)
+    if path is None:
+        return (), ()
+    platforms = (a.platform_id, *[step.edge.target for step in path.steps])
+    return platforms, tuple(step.edge.action for step in path.steps)
+
+
+def plan_multi_platform(graph, platform_ids, cfg, x_ranges=None, cost=None):
+    """按点选顺序为每个平台选进入方向，使环线 A→B→…→A 移动总时间最短（规格§4.3）。
+
+    DP状态 best[i][o] 表示覆盖前i个平台且第i个平台按方向o结束的最小移动耗时；
+    平台内部横扫与方向无关，因此只需决定每台从哪一端进入。复杂度O(4n)。
+    """
+    pids = list(platform_ids)
+    ranges = list(x_ranges) if x_ranges is not None else [None]*len(pids)
+    plan = PatrolRoutePlan()
+    if not pids:
+        plan.errors.append('路线没有选择平台')
+        return plan
+    ends = []
+    for pid, x_range in zip(pids, ranges):
+        if pid not in graph.platforms:
+            plan.errors.append(f'P{pid} 不在当前拓扑中')
+            continue
+        try:
+            ends.append(_endpoint_directions(single_platform_points(graph, pid, cfg, x_range)))
+        except RouteError as exc:
+            plan.errors.append(str(exc))
+    if plan.errors:
+        return plan
+    if len(ends) == 1:
+        # 单平台没有方向可优化：固定按[左,右]往返；一圈=去+回两段。
+        points = list(ends[0][0])
+        plan.points = points
+        if len(points) < 2:
+            return plan
+        speed = cfg['physics']['walk_speed']
+        plan.walk_seconds = abs(points[-1].x-points[0].x)/speed
+        plan.legs.append(PatrolLeg(pids[0], points[-1].x, pids[0], points[0].x,
+                                   round(plan.walk_seconds, 3), (pids[0],), ()))
+        # 同平台往返不计跨平台移动，与 loop_seconds 口径一致。
+        plan.loop_seconds = 2*plan.walk_seconds
+        return plan
+
+    cache = {}
+    n = len(ends)
+    best = [[math.inf]*2 for _ in range(n)]
+    parent = [[None]*2 for _ in range(n)]
+    best[0] = [0., 0.]
+    for i in range(1, n):
+        for o in (0, 1):
+            start = ends[i][o][0]
+            for po in (0, 1):
+                if best[i-1][po] == math.inf:
+                    continue
+                step = leg_cost(graph, cfg, ends[i-1][po][-1], start, cache)
+                if best[i-1][po]+step < best[i][o]:
+                    best[i][o] = best[i-1][po]+step
+                    parent[i][o] = po
+    totals = []
+    for first in (0, 1):
+        for o in (0, 1):
+            if best[n-1][o] == math.inf:
+                continue
+            back = leg_cost(graph, cfg, ends[n-1][o][-1], ends[0][first][0], cache)
+            totals.append((best[n-1][o]+back, first, o))
+    if not totals:
+        plan.errors.append(f'环线无法闭合：{" → ".join(f"P{p}" for p in pids)} 之间没有可用路径')
+        return plan
+    total, first, last = min(totals)
+    chosen = [last]
+    for i in range(n-1, 0, -1):
+        chosen.append(parent[i][chosen[-1]])
+    chosen.reverse()
+    chosen[0] = first
+
+    for i, (pid, o) in enumerate(zip(pids, chosen)):
+        plan.points.extend(ends[i][o])
+        if len(ends[i][o]) > 1:
+            plan.walk_seconds += abs(ends[i][o][-1].x-ends[i][o][0].x)/cfg['physics']['walk_speed']
+    for i, pid in enumerate(pids):
+        nxt = (i+1) % n
+        a, b = ends[i][chosen[i]][-1], ends[nxt][chosen[nxt]][0]
+        seconds = leg_cost(graph, cfg, a, b, cache)
+        if not math.isfinite(seconds):
+            plan.errors.append(f'P{pid} → P{pids[nxt]} 无路径（可能只能下跳不能上去）')
+            continue
+        platforms, actions = _leg_detail(graph, cfg, a, b)
+        if 'climb_up' in actions or 'climb_down' in actions:
+            plan.warnings.append(f'P{pid} → P{pids[nxt]} 使用绳梯')
+        plan.legs.append(PatrolLeg(pid, a.x, pids[nxt], b.x, round(seconds, 3),
+                                   tuple(platforms), actions))
+        plan.transition_seconds += seconds
+    if plan.errors:
+        plan.points = []
+        return plan
+    plan.transition_seconds = round(plan.transition_seconds, 3)
+    plan.loop_seconds = plan.walk_seconds + plan.transition_seconds
+    return plan
+
+
+def _plan_route(graph, route, ids, ranges, cfg, cost=None):
+    """single 与 multi 共用同一规划：单平台时方向DP退化为固定 L→R 往返。"""
+    return plan_multi_platform(graph, ids, cfg, ranges, cost=cost)
+
+
 def list_routes(directory, graph, map_id, signature, cfg):
     """列出目录下全部路线及其在当前拓扑上的校验结果；损坏文件也列出原因。"""
     result = []
@@ -304,10 +471,12 @@ def list_routes(directory, graph, map_id, signature, cfg):
             resolved = resolve_route(route, graph, map_id, signature, cfg)
             seconds, _ = loop_seconds(resolved.points, graph, cfg)
             entry.update(name=route.name, patrol_mode=route.patrol_mode, platforms=resolved.platform_ids,
-                         remapped=resolved.remapped, valid=True, executable=route.patrol_mode == 'single',
+                         remapped=resolved.remapped, valid=True, executable=True,
                          loop_seconds=round(seconds, 3) if math.isfinite(seconds) else None,
-                         warnings=resolved.warnings+([] if route.patrol_mode == 'single'
-                                                     else ['多平台环线（P2）尚未实现，暂不能启动']))
+                         legs=[{'from_platform': leg.from_platform, 'to_platform': leg.to_platform,
+                                'seconds': leg.seconds, 'via': list(leg.platforms)}
+                               for leg in (resolved.plan.legs if resolved.plan else [])],
+                         warnings=resolved.warnings)
         except RouteError as exc:
             entry.update(valid=False, executable=False, error=str(exc))
         result.append(entry)

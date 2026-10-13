@@ -1,4 +1,5 @@
-"""指定平台巡逻纯算法（M5_FIXED_PATROL_SPEC §3、§4.1、§4.2）；离线，不依赖游戏或桥接。"""
+"""指定平台巡逻纯算法（M5_FIXED_PATROL_SPEC §3、§4.1、§4.2、§4.3）；离线，不依赖游戏或桥接。"""
+import itertools
 import json
 import math
 from dataclasses import replace
@@ -8,7 +9,7 @@ import pytest
 
 from src.common.config import load_config
 from src.combat.sweep import SweepPoint
-from src.topology.model import Foothold, LadderRope, Platform, TopologyGraph
+from src.topology.model import Edge, Foothold, LadderRope, Platform, TopologyGraph
 
 ROOT = Path(__file__).resolve().parents[1]
 BOUNDS = (-2920, -85, 1750, 2038)   # 103010000 map.json scene.world_bounds
@@ -338,3 +339,94 @@ def test_config_section_present():
     assert cfg['pick_above_px'] == 20 and cfg['pick_below_px'] == 80
     assert cfg['routes_dir'] == 'patrol_routes' and cfg['optimize_max_exact'] == 8
     assert cfg['off_route_confirm_s'] == .5 and cfg['rejoin_nearest'] is True
+
+
+# ---- 多平台环线：方向DP与可达性（规格§4.3） ----
+
+def ring(n=3, down_only=()):
+    """n个平台各宽一单位并连成环；down_only里的(source,target)只有单向下降边。"""
+    platforms = {i: Platform(i, [Foothold(i, 0, 0, 0, i*1000, 1000, i*1000, 0, 0)]) for i in range(1, n+1)}
+    edges = []
+    for i in range(1, n+1):
+        j = i % n + 1
+        if (i, j) not in down_only:
+            edges.append(Edge(10*i, i, j, 'jump', 'right', (0, 1000), (0, 1000), 1.))
+        if (j, i) not in down_only:
+            edges.append(Edge(10*i+1, j, i, 'jump', 'left', (0, 1000), (0, 1000), 1.))
+    return TopologyGraph('t', platforms, [], [], edges)
+
+
+def brute_force(dirs, cost):
+    """枚举2^n种进入方向，取环线总耗时最小者（与DP对照的标准答案，允许段不可达）。"""
+    best = (math.inf, None)
+    for combo in itertools.product((0, 1), repeat=len(dirs)):
+        total = 0.
+        for k, (i, o) in enumerate(zip(dirs, combo)):
+            j = (k+1) % len(dirs)
+            total += cost(i[o][-1], dirs[j][combo[j]][0])
+        if total < best[0]:
+            best = (total, combo)
+    return best
+
+
+def test_multi_plan_visits_platforms_in_selected_order():
+    from src.combat.patrol_route import plan_multi_platform
+    cfg = load_config()
+    plan = plan_multi_platform(ring(3), [1, 2, 3], cfg)
+    assert plan.errors == []
+    assert [(p.platform_id) for p in plan.points] == [1, 1, 2, 2, 3, 3]
+    assert len(plan.legs) == 3                       # A→B、B→C、C→A
+    assert [leg.to_platform for leg in plan.legs] == [2, 3, 1]
+    assert plan.loop_seconds > 0
+
+
+def test_multi_plan_single_platform_degenerates_to_single():
+    from src.combat.patrol_route import plan_multi_platform, single_platform_points
+    cfg = load_config()
+    graph = ring(3)
+    plan = plan_multi_platform(graph, [2], cfg)
+    assert plan.points == single_platform_points(graph, 2, cfg)
+    assert plan.errors == []
+
+
+def test_multi_plan_direction_dp_matches_brute_force():
+    from src.combat.patrol_route import plan_multi_platform
+    cfg = load_config()
+    graph = ring(4)
+    for pids in ([1, 2, 3, 4], [2, 4, 1], [3, 1, 2]):
+        plan = plan_multi_platform(graph, pids, cfg)
+        assert plan.errors == []
+        ends = [tuple(sorted((p.x for p in plan.points if p.platform_id == pid)))
+                for pid in pids]
+        dirs = [((SweepPoint(pid, e[0]), SweepPoint(pid, e[1])),
+                 (SweepPoint(pid, e[1]), SweepPoint(pid, e[0])))
+                for pid, e in zip(pids, ends)]
+        # 环线总耗时等于各段规划耗时之和，且不劣于任何暴力方向组合。
+        total = sum(leg.seconds for leg in plan.legs)
+        assert total == pytest.approx(plan.loop_seconds - plan.walk_seconds)
+        assert total <= brute_force(dirs, lambda a, b: leg_cost(graph, cfg, a, b))[0] + 1e-6
+
+
+def leg_cost(graph, cfg, a, b):
+    from src.topology.planner import find_path
+    plan = find_path(graph, a.platform_id, a.x, b.platform_id, cfg['physics']['walk_speed'], goal_x=b.x)
+    return math.inf if plan is None else plan.total_time
+
+
+def test_multi_plan_reports_unreachable_leg_and_refuses():
+    from src.combat.patrol_route import plan_multi_platform
+    cfg = load_config()
+    # P3没有出边（只能被到达）→ 环线在 P3→P1 断开，必须拒绝并指出该段。
+    graph = ring(3, down_only={(3, 1), (3, 2)})
+    plan = plan_multi_platform(graph, [1, 2, 3], cfg)
+    assert plan.points == []
+    assert plan.errors and 'P3' in plan.errors[0] and 'P1' in plan.errors[0]
+
+
+def test_multi_plan_records_missing_platform():
+    from src.combat.patrol_route import plan_multi_platform
+    cfg = load_config()
+    plan = plan_multi_platform(ring(3), [1, 9], cfg)
+    assert plan.points == [] and any('P9' in e for e in plan.errors)
+
+

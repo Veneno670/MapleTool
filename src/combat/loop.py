@@ -1079,7 +1079,7 @@ class CombatLoop(threading.Thread):
 
     def _prepare_patrol_route(self, source):
         """用户指定平台的巡逻路线：替换自动规划的点序，执行仍由SweepRoute完成（规格§4.4）。"""
-        from src.combat.patrol_route import (PatrolRoute, RouteError, load_route, loop_seconds,
+        from src.combat.patrol_route import (PatrolRoute, RouteError, load_route,
                                              resolve_route, route_from_dict)
         from src.combat.sweep import SweepRoute, _static_spawns
         graph = self.core.motion.graph
@@ -1093,9 +1093,13 @@ class CombatLoop(threading.Thread):
             raise RouteError(f'route 必须是路线名或路线对象：{type(source).__name__}')
         map_id = str(self.cfg['bot']['map_id'])
         resolved = resolve_route(route, graph, map_id, self._topology_signature(), self.cfg)
-        if route.patrol_mode != 'single':
-            raise RouteError('多平台环线（P2）尚未实现，当前只能启动固定平台路线')
-        seconds, transition = loop_seconds(resolved.points, graph, self.cfg)
+        if route.patrol_mode not in ('single', 'multi'):
+            raise RouteError(f'巡逻模式必须是 single 或 multi：{route.patrol_mode!r}')
+        plan = resolved.plan
+        seconds = plan.loop_seconds if plan and not plan.errors else math.inf
+        transition = plan.transition_seconds if plan and not plan.errors else 0.
+        if not math.isfinite(seconds):
+            raise RouteError('路线无法闭环：每圈预计耗时不可用，请检查各段是否有路径')
         spawns = load_spawns(self.map_doc, graph, self.cfg)
         costs = None
         if self.cfg['sweep'].get('online_costs', False):
@@ -1112,6 +1116,9 @@ class CombatLoop(threading.Thread):
         sweep.patrol_route = {'name': route.name, 'patrol_mode': route.patrol_mode,
                               'platforms': list(resolved.platform_ids), 'x_ranges': resolved.x_ranges,
                               'remapped': resolved.remapped, 'warnings': list(resolved.warnings),
+                              'legs': [{'from_platform': leg.from_platform, 'to_platform': leg.to_platform,
+                                        'seconds': leg.seconds, 'via': list(leg.platforms)}
+                                       for leg in (plan.legs if plan else [])],
                               'loop_seconds': round(seconds, 3) if math.isfinite(seconds) else None}
         return spawns, sweep, costs
 

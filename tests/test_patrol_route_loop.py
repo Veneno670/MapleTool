@@ -112,11 +112,25 @@ def test_route_requires_sweep_strategy_and_existing_file(tmp_path):
     assert not loop.running and not core.driver.active
 
 
-def test_multi_platform_route_not_yet_executable(tmp_path):
+def test_multi_platform_route_starts_and_covers_every_platform(tmp_path):
+    loop, core = scene(tmp_path, route=route_obj((1, 2), 'multi'))
+    try:
+        assert sorted({p.platform_id for p in loop.sweep.main}) == [1, 2]
+        info = loop.status()['sweep']['patrol_route']
+        assert info['patrol_mode'] == 'multi' and info['platforms'] == [1, 2]
+        assert info['loop_seconds'] > 0 and len(info['legs']) == 2
+        assert [leg['to_platform'] for leg in info['legs']] == [2, 1]
+    finally:
+        loop.stop_session()
+
+
+def test_multi_platform_route_refused_when_ring_cannot_close(tmp_path):
+    # P1→P2有边、P2→P1没有（只能下跳）→ 环线无法闭合，启动必须被拒绝并指出该段。
+    edges = [Edge(1, 1, 2, 'jump', 'right', (0, 100), (0, 100), 1)]
     core = TestCore(tmp_path)
-    core.motion.graph = three_platforms()
+    core.motion.graph = three_platforms(edges)
     loop = CombatLoop(core, core.map_doc)
-    with pytest.raises(RouteError, match='P2'):
+    with pytest.raises(RouteError, match='P2 → P1'):
         loop.start_session(True, strategy='sweep', route=route_obj((1, 2), 'multi'))
 
 
@@ -185,6 +199,29 @@ def test_start_from_other_platform_navigates_without_off_route(tmp_path):
             loop.tick(t+.2*k)
         assert loop.dispatched[0][0].kind == 'navigate' and loop.dispatched[0][0].platform_id == 2
         assert 'patrol_off_route' not in kinds(loop)
+    finally:
+        loop.stop_session()
+
+
+def test_multi_route_navigates_between_platforms_then_returns_to_first(tmp_path):
+    loop, core = scene(tmp_path, route=route_obj((1, 2), 'multi'), start_pid=1, start_x=50.)
+    try:
+        t, pid, x = time.perf_counter(), 1, 50.
+        targets = []
+        # 按派发结果驱动Pose：走位到达目标点，导航则按成功完成交回。
+        for _ in range(14):
+            t += .3
+            frame(core, t, pid=pid, x=x)
+            loop.worker = None
+            loop.tick(t)
+            action, owner = loop.dispatched[-1]
+            targets.append((action.kind, action.platform_id))
+            pid, x = action.platform_id, action.x
+            if action.kind == 'navigate':
+                finish(loop, True)
+        assert ('navigate', 2) in targets          # P1→P2 跨平台导航
+        assert ('navigate', 1) in targets          # 环线最后一段 P2→P1
+        assert loop.sweep.laps >= 1                 # 回到 A 后圈数增加
     finally:
         loop.stop_session()
 
@@ -280,6 +317,30 @@ def test_return_failures_stop_with_patrol_return_failed(tmp_path):
         loop.stop_session()
 
 
+def test_multi_route_fall_rejoins_nearest_route_point(tmp_path):
+    # 环线P1→P2→P1，掉到路线外的P3；回归目标应是成本最低的路线点，之后继续环线。
+    edges = [Edge(1, 1, 2, 'jump', 'right', (0, 1000), (0, 1000), 1),
+             Edge(2, 2, 1, 'jump', 'left', (0, 1000), (0, 1000), 1),
+             Edge(3, 3, 1, 'jump', 'left', (0, 1000), (0, 1000), 1),
+             Edge(4, 3, 2, 'jump', 'right', (0, 1000), (0, 1000), 1)]
+    loop, core = scene(tmp_path, route=route_obj((1, 2), 'multi'),
+                       graph=three_platforms(edges), start_pid=1, start_x=50.)
+    try:
+        t = time.perf_counter()
+        frame(core, t); loop.worker = None; loop.tick(t)
+        for k in range(1, 8):
+            frame(core, t+.1*k, pid=3, x=500.)
+            loop.tick(t+.1*k)
+        event = next(e for e in loop.events if e['kind'] == 'patrol_off_route')
+        assert event['from_platform'] == 3
+        assert event['to_point']['platform_id'] in (1, 2)
+        info = loop.status()['sweep']['patrol_route']
+        assert info['returning'] is True and info['off_route_count'] == 1
+        assert info['last_off_route']['platform'] == 3
+    finally:
+        loop.stop_session()
+
+
 def test_rejoin_nearest_false_keeps_original_target(tmp_path):
     loop, core = scene(tmp_path, cfg_update={})
     loop.cfg['patrol_route']['rejoin_nearest'] = False
@@ -344,6 +405,19 @@ def test_list_routes_reports_validity(tmp_path):
     assert listed['好']['valid'] is True and listed['好']['platforms'] == [2]
     assert listed['坏']['valid'] is False and listed['坏']['error']
     assert listed['损坏']['valid'] is False
+
+
+def test_list_routes_marks_multi_route_executable_with_legs(tmp_path):
+    from src.combat.patrol_route import list_routes
+    from src.common.config import load_config
+    graph = three_platforms()
+    save_route(route_obj((1, 2), 'multi', name='环'), tmp_path)
+    listed = {r['name']: r for r in list_routes(tmp_path, graph, '103010000', 'sig-new', load_config())}
+    entry = listed['环']
+    assert entry['valid'] is True and entry['executable'] is True
+    assert entry['patrol_mode'] == 'multi' and entry['platforms'] == [1, 2]
+    assert [leg['to_platform'] for leg in entry['legs']] == [2, 1]
+    assert entry['loop_seconds'] > 0
 
 
 def test_cli_route_argument_sends_name_or_file(tmp_path, monkeypatch):
