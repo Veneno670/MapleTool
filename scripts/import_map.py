@@ -42,8 +42,8 @@ def flatten_footholds(fh: dict) -> list[dict]:
     return sorted(out, key=lambda f: f["id"])
 
 
-def import_map(map_id: str, source: Path, render: bool) -> Path:
-    out = ROOT / "data" / "maps" / map_id
+def import_map(map_id: str, source: Path, render: bool, maps_root: Path | None = None) -> Path:
+    out = Path(maps_root or ROOT / "data" / "maps") / map_id
     out.mkdir(parents=True, exist_ok=True)
     assets = MapAssets(source)
     data = assets.load_map(map_id)
@@ -67,24 +67,77 @@ def import_map(map_id: str, source: Path, render: bool) -> Path:
     }
 
     if render:
-        tmp = ROOT / ".runtime" / "render_tmp"
-        if tmp.exists():
-            shutil.rmtree(tmp)
-        tmp.mkdir(parents=True)
+        scene = render_scene(map_id, source, out)
+        if scene:
+            doc["scene"] = scene
+
+    (out / "map.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    return out
+
+
+def render_scene(map_id: str, source: Path, out: Path) -> dict | None:
+    """渲染无标注原生场景图到 out/scene.png，返回写入 map.json 的 scene 字段；失败返回 None。"""
+    tmp = ROOT / ".runtime" / f"render_tmp_{map_id}"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True)
+    try:
         subprocess.run([sys.executable, "-m", "tools.bundle_parser.render_map",
                         "--source", str(source), "--output", str(tmp), "--map-id", map_id],
                        cwd=ROOT, check=False)
         reports = list(tmp.rglob("render-report.json"))
-        if reports:
-            report = json.loads(reports[0].read_text(encoding="utf-8"))
-            clean = reports[0].parent / f"{map_id}.clean.png"
-            if clean.is_file():
-                shutil.copy(clean, out / "scene.png")
-                doc["scene"] = {"file": "scene.png", "world_bounds": report["world_bounds"]}
+        if not reports:
+            return None
+        report = json.loads(reports[0].read_text(encoding="utf-8"))
+        clean = reports[0].parent / f"{map_id}.clean.png"
+        if not clean.is_file():
+            return None
+        shutil.copy(clean, out / "scene.png")
+        return {"file": "scene.png", "world_bounds": report["world_bounds"]}
+    finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    (out / "map.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
-    return out
+
+def has_scene(doc: dict, out: Path) -> bool:
+    scene = doc.get("scene")
+    return (isinstance(scene, dict) and isinstance(scene.get("file"), str)
+            and (out / scene["file"]).is_file())
+
+
+def ensure_map(map_id: str, source: Path = Path(DEFAULT_SOURCE), maps_root: Path | None = None,
+               render=render_scene) -> tuple[Path, str]:
+    """保证 data/maps/<id>/ 有 map.json 和高清 scene.png；返回 (map.json 路径, 做了什么)。
+
+    已有 map.json 只补 scene 字段，平台/绳梯等原数据逐项保留（拓扑不变）；
+    写入 map.json 会改变拓扑签名，控制台需重启才会用新签名（旧签名路线按 pick 重新定位）。
+    """
+    map_id = str(map_id).strip()
+    if not map_id.isdigit() or len(map_id) > 9:
+        raise ValueError("地图 ID 必须是最多 9 位数字")
+    map_id = map_id.zfill(9)
+    out = Path(maps_root or ROOT / "data" / "maps") / map_id
+    path = out / "map.json"
+    if not path.is_file():
+        if not Path(source).exists():
+            raise ValueError(f"找不到游戏 Bundle 目录：{source}")
+        import_map(map_id, Path(source), False, maps_root)
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        scene = render(map_id, Path(source), out)
+        if scene:
+            doc["scene"] = scene
+            path.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+        return path, "imported" if scene else "imported_no_scene"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if has_scene(doc, out):
+        return path, "complete"
+    if not Path(source).exists():
+        raise ValueError(f"找不到游戏 Bundle 目录：{source}")
+    scene = render(map_id, Path(source), out)
+    if not scene:
+        return path, "no_scene"
+    doc["scene"] = scene
+    path.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    return path, "scene_added"
 
 
 def main(argv=None) -> int:
@@ -93,7 +146,12 @@ def main(argv=None) -> int:
     p.add_argument("map_id")
     p.add_argument("--source", default=DEFAULT_SOURCE)
     p.add_argument("--no-render", action="store_true")
+    p.add_argument("--ensure", action="store_true", help="已有 map.json 时只补高清 scene，不重写原数据")
     args = p.parse_args(argv)
+    if args.ensure:
+        path, done = ensure_map(args.map_id, Path(args.source))
+        print(f"{done}: {path}")
+        return 0
     out = import_map(args.map_id.zfill(9), Path(args.source), not args.no_render)
     print(f"导入完成: {out}")
     return 0

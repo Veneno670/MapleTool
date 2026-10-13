@@ -70,3 +70,13 @@
 原生截图位于 `.runtime/m7/qa/render/`，包含空选择、三平台、已生成、逐段动作、1080×720 与单平台状态。截图/测试不读取游戏、不发键。真实 UAC 弹窗、实机导航、角色物理标定和掉落回归仍待线上阶段。
 
 主界面衔接截图：`python -m m7.render_handoff_qa --map <map.json>`，输出 `.runtime/m7/qa/handoff/`。本轮完整 M7 回归 129 项通过；紧凑显示修正后，主界面衔接/地图/路线专项 21 项通过。覆盖单平台/多平台保存返回、重复打开、继续编辑、取消、保存失败、回填不一致、运行/只读禁用及关闭回收。
+
+## 按地图 ID 导入（2026-10-14）
+
+标题栏输入地图 ID（最多 9 位数字，不足补零）后点「导入地图」或回车：
+
+- 没有 `data/maps/<id>/map.json`：从游戏 Bundle（`tools/bundle_parser/maple_bundle.DEFAULT_SOURCE`）导入 map.json/minimap.png，再渲染高清 `scene.png`。
+- 已有 map.json 但缺高清图：只渲染 `scene.png` 并在 map.json 补 `scene` 字段，平台、绳梯等原数据逐项保留。
+- 已完整：直接打开。
+
+导入在后台线程运行（渲染约 20 秒），完成后自动打开该地图。写入 map.json 会改变拓扑签名：控制台需重启才会用新签名，旧签名路线按 pick 重新定位。命令行等价：`python scripts/import_map.py <id> --ensure`。

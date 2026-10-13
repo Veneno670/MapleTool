@@ -292,6 +292,8 @@ class RenderEditor(QMainWindow):
         self.revision = 0
         self.future = None
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="m7-route-preview")
+        self.import_future = None
+        self.import_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="m7-map-import")
         self.root = QWidget()
         self.setCentralWidget(self.root)
         outer = QVBoxLayout(self.root)
@@ -313,6 +315,13 @@ class RenderEditor(QMainWindow):
         self.map_label = label("请选择地图")
         self.map_label.setWordWrap(False)
         header.addWidget(self.map_label)
+        self.map_id_edit = QLineEdit()
+        self.map_id_edit.setPlaceholderText("地图 ID")
+        self.map_id_edit.setFixedWidth(140)
+        self.map_id_edit.setToolTip("输入地图 ID 后导入：缺 map.json 时从游戏 Bundle 生成，缺高清图时补渲染")
+        self.map_id_edit.returnPressed.connect(self.import_map_id)
+        header.addWidget(self.map_id_edit)
+        self.import_btn = self.button(header, "导入地图", self.import_map_id)
         self.button(header, "打开地图", self.open_map)
         self.button(header, "打开 Render", self.open_render)
         outer.addLayout(header)
@@ -471,7 +480,7 @@ class RenderEditor(QMainWindow):
 
     def button(self, layout, text, fn):
         b = QPushButton(text)
-        names = {"打开地图": "map", "打开 Render": "folder-open", "单平台": "square", "多平台闭环": "repeat",
+        names = {"导入地图": "download", "打开地图": "map", "打开 Render": "folder-open", "单平台": "square", "多平台闭环": "repeat",
                  "生成路线": "check", "保存路线": "device-floppy", "启动巡逻 · 未接入": "player-play"}
         if text in names:
             b.setIcon(icon(names[text]))
@@ -518,6 +527,41 @@ class RenderEditor(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "打开地图 map.json", "", "地图 (map.json)")
         if path:
             self.set_map(path)
+
+    def import_map_id(self):
+        """按地图 ID 生成/补全 data/maps/<id>/ 的 map.json 与高清 scene.png，完成后自动打开。"""
+        if self.import_future:
+            return
+        map_id = self.map_id_edit.text().strip()
+        if not map_id.isdigit() or len(map_id) > 9:
+            self.status.setText("地图 ID 必须是最多 9 位数字")
+            return
+        from scripts.import_map import ensure_map
+        self.import_future = self.import_pool.submit(ensure_map, map_id, maps_root=self.root_dir/"data"/"maps")
+        self.import_btn.setEnabled(False)
+        self.map_id_edit.setEnabled(False)
+        self.status.setText(f"正在导入地图 {map_id.zfill(9)}（渲染高清图约需 20 秒）…")
+
+    IMPORT_RESULTS = {"complete": "地图已有高清图，直接打开",
+                      "scene_added": "已补渲染高清图；控制台需重启才会使用更新后的地图",
+                      "imported": "已从游戏 Bundle 生成地图与高清图；控制台需改 map_id 并重启才会使用",
+                      "imported_no_scene": "已生成地图，但高清图渲染失败（仅显示拓扑）",
+                      "no_scene": "高清图渲染失败，仅显示拓扑"}
+
+    def poll_import(self):
+        if not self.import_future or not self.import_future.done():
+            return
+        future, self.import_future = self.import_future, None
+        self.import_btn.setEnabled(True)
+        self.map_id_edit.setEnabled(True)
+        try:
+            path, done = future.result()
+        except Exception as exc:  # 导入在后台线程，任何失败都要回到界面显示
+            self.status.setText(f"导入失败：{exc}")
+            return
+        self.set_map(path)
+        if self.bundle and Path(self.bundle.path).resolve() == Path(path).resolve():
+            self.status.setText(f"地图 {self.bundle.graph.map_id} · {self.IMPORT_RESULTS.get(done, done)}")
 
     def open_render(self):
         path, _ = QFileDialog.getOpenFileName(self, "打开对应地图的 Render 报告", "", "JSON (*.json)")
@@ -661,6 +705,7 @@ class RenderEditor(QMainWindow):
         self.status.setText("正在预览平台内巡逻…" if mode == "single" else "正在生成路线…")
 
     def poll(self):
+        self.poll_import()
         if self.plan and time.monotonic()-self._demo_source_check >= 1:
             self._demo_source_check = time.monotonic()
             try:
@@ -835,5 +880,6 @@ class RenderEditor(QMainWindow):
             self.single_timer.stop()
             self.demo.pause()
             self.pool.shutdown(wait=False, cancel_futures=True)
+            self.import_pool.shutdown(wait=False, cancel_futures=True)
             self.closed.emit()
         super().closeEvent(event)
