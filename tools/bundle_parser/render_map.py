@@ -95,9 +95,14 @@ def draw_background(canvas, frame, item: dict, bounds, label: str, time_ms: int)
     kind = int(item.get("type", 0))
     if kind not in (0, 1, 2, 3, 4):
         raise ValueError(f"Background {label}: scrolling type {kind} not implemented")
-    # A fixed reference camera at world (0,0) avoids pretending a single
-    # panorama can match every in-game parallax camera position.
-    placed = position_sprite(frame, item, (), label)
+    # One fixed reference camera at the map centre: a single panorama cannot
+    # match every in-game parallax position. rx/ry are the client parallax
+    # factors (0 follows the camera, -100 is fixed to the world).
+    camera = ((bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2)
+    shifted = dict(item,
+                   x=float(item.get("x", 0)) + camera[0] * (1 + float(item.get("rx", 0)) / 100),
+                   y=float(item.get("y", 0)) + camera[1] * (1 + float(item.get("ry", 0)) / 100))
+    placed = position_sprite(frame, shifted, (), label)
     image = placed.image
     alpha = max(0, min(255, int(item.get("a", 255))))
     if alpha != 255:
@@ -107,8 +112,12 @@ def draw_background(canvas, frame, item: dict, bounds, label: str, time_ms: int)
     py = int(item.get("cy", 0)) or image.height
     # Type 4 is a horizontally scrolling layer. At the renderer's reference
     # time (0 ms), its static footprint is the same horizontal tiling as type 1.
+    # A wide type-0 layer that nearly follows the camera (sky panorama) is
+    # always on screen in game; tile it horizontally so the static map has no
+    # bare fill colour at the sides. Small parallax props stay single copies.
+    panorama = kind == 0 and float(item.get("rx", 0)) > -50 and image.width >= 600
     xs = repetition_positions(
-        placed.x, image.width, px, bounds[0], bounds[2], kind in (1, 3, 4)
+        placed.x, image.width, px, bounds[0], bounds[2], kind in (1, 3, 4) or panorama
     )
     ys = repetition_positions(placed.y, image.height, py, bounds[1], bounds[3], kind in (2, 3))
     if len(xs) * len(ys) > 100000:
@@ -117,10 +126,11 @@ def draw_background(canvas, frame, item: dict, bounds, label: str, time_ms: int)
     return {
         "id": label,
         "type": kind,
+        "panorama_tiled": panorama,
         "copies": copies,
         "period": [px, py],
         "frame": frame.path,
-        "reference_camera": [0, 0],
+        "reference_camera": [round(camera[0], 1), round(camera[1], 1)],
         "time_ms": time_ms,
     }
 
@@ -302,7 +312,7 @@ def reconstruct(args) -> int:
                 tile_set = layer_data["info"]["tS"]
                 path = f"{item['u']}/{item['no']}"
                 frame = assets.frame(f"Map/Tile/{tile_set}", path, args.time_ms)
-                order = (layer, int(frame.node.get("z", 0)), int(item.get("zM", 0)), 0, int(index))
+                order = (layer, 1, int(frame.node.get("z", 0)), int(item.get("zM", 0)), int(index))
                 placed.append(position_sprite(frame, item, order, label))
                 counts["tiles"] += 1
             except Exception as exc:  # noqa: BLE001 - keep missing sprite identity and diagnostic
@@ -312,7 +322,7 @@ def reconstruct(args) -> int:
             try:
                 path = "/".join(str(item[key]) for key in ("l0", "l1", "l2"))
                 frame = assets.frame(f"Map/Obj/{item['oS']}", path, args.time_ms)
-                order = (layer, int(item.get("z", 0)), int(item.get("zM", 0)), 1, int(index))
+                order = (layer, 0, int(item.get("z", 0)), int(item.get("zM", 0)), int(index))
                 placed.append(position_sprite(frame, item, order, label))
                 counts["objects"] += 1
             except Exception as exc:  # noqa: BLE001 - keep missing sprite identity and diagnostic
@@ -445,8 +455,8 @@ def reconstruct(args) -> int:
              if maprender else "Static scene: NPCs and monsters are not drawn"),
             "Reactor instances and animated portal effects are not drawn",
             "Life is an offline preview pass over the static scene, not observed game positions",
-            "Backgrounds use a fixed reference camera at world (0,0)",
-            ("Painter order: layer, z, zM, kind, numeric instance ID; "
+            "Backgrounds use one fixed reference camera at the map centre with rx/ry parallax",
+            ("Painter order: layer, objects before tiles, z, zM, numeric instance ID; "
              "not verified against live client pixels"),
         ],
         "elapsed_seconds": round(time.monotonic() - started, 2),
