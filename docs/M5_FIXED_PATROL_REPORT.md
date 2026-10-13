@@ -26,3 +26,21 @@
 **与规格示例的差异**：规格§3示例 P50 `pick: [-600, 1500]`、“y≈1515”是平台平均高度；P50 为坡面，x=-600 处表面 y=1386，点击 (-600, 1500) 在地面以下114px，按§4.1不会命中。测试改用表面上方10px的 (-600, 1376)。编辑界面点选取真实鼠标位置，不受影响。
 
 **下一步（P1）**：接入战斗循环（`start_session(route=...)`、`_prepare_sweep`，自定义路线时关闭后台重建/自适应补环/风险计划调整，§4.4）、桥接与命令行（§4.5）、掉落回归（§4.6），然后做路线编辑界面（§5），最后请用户重启控制台做 L1/L2/L5 实机。
+
+## 2026-10-13：P1 第二步——接入战斗循环、桥接与掉落回归（离线）
+
+**战斗循环（§4.4）**：`CombatLoop.start_session(approved, strategy=None, route=None)`；`route` 可为路线名（从 `data/maps/<地图>/patrol_routes/` 读取）、路线 JSON 对象或 `PatrolRoute`，只允许与 `strategy='sweep'` 同用。新增 `_prepare_patrol_route`（与原 `_prepare_sweep` 一样在会话锁外执行）：加载 → `resolve_route` 校验/重新定位 → `SweepRoute(points, transition_s, static_spawns, tower=())`，`plan=None`、`tower_spawn_ids=set()`。执行仍完全复用 SweepRoute 与连贯巡逻（边走边打、连续下台阶、失败改道）。自定义路线时：不启用自适应补环；`_sweep_rebuild_boundary` 直接返回，不被自动规划结果替换；不经过 `load_or_build_route`，因此不调用 `HazardStore.adjust_plan`，`hazard_enabled` 时仍创建风险点存储供运行期补跳提示。多平台路线在此阶段拒绝启动（“多平台环线（P2）尚未实现”），避免未做方向优化和可达性检查的环线被执行。`core.map_dir` 新增，用于路线目录和拓扑签名；目录不可用时签名视为未知，按点选位置重新定位。
+
+**状态**：`/combat/status` 的 `sweep.patrol_route` 含 `name`、`patrol_mode`、`platforms`、`x_ranges`、`remapped`、`warnings`、`loop_seconds`、`off_route_count`、`last_off_route`、`returning`；不带路线时无此字段。
+
+**桥接与命令行（§4.5）**：`POST /combat/start` 增加可选 `route`，仍要求允许控制和 `approved=true`；`route` 配非 sweep 策略返回 400，路线不存在/无效返回 400 及原因。新增只读 `GET /patrol/routes`：列出当前地图路线、模式、解析后平台、是否重新定位、每圈秒数、是否可启动及错误原因（损坏文件也列出）。`scripts/bridge.py combat-start --approved --strategy sweep --route <名称或.json路径>`（路径存在时发送文件内容），以及 `patrol-routes`。
+
+**掉落回归（§4.6）**：每个决策周期读取当前 Pose。空中或挂绳不判定；落在路线平台或与其重叠的同一地面（`same_surface`）视为在路线上。离开路线平台时，若当前平台属于“本段规划途经平台”（从最近一次在路线平台上的位置、或会话起点、或掉落后的回归规划算出）则不算离开，因此从别的平台启动接入、去目标途中经过中转平台都不触发。不在途经平台上持续 `off_route_confirm_s`(0.5秒) 才确认：取消当前动作（原因 `patrol_off_route`，不计导航失败），`rejoin_nearest=true` 时调用 `SweepRoute.start` 改为成本最低的路线点（单平台即两端中较近的一端），记录 `patrol_off_route`（来源平台、目标点、预计秒数），回归途中规划的途经平台不再触发；回到路线平台记录 `patrol_rejoined`（耗时）。回归中连续导航失败或无路径达到 `sweep.max_nav_failures` 时停止，原因 `patrol_return_failed`，不改为在当前平台巡逻。
+
+**测试**：新增 `tests/test_patrol_route_loop.py` 20 项：路线点替换自动规划、按名称/对象加载、route 须配 sweep 且文件须存在、多平台暂拒、三项自动机制不触发（monkeypatch 断言自动规划与 adjust_plan 不被调用、重建不启动）、不带路线仍走自动规划；单平台只产生同平台 walk 并在两端交替、圈数增加；从别的平台启动只导航不报掉落；0.3秒抖动不触发、0.6秒确认→取消→导航回 P2→`patrol_rejoined`、主动取消不计失败；空中/挂绳/挂绳且有平台读数均不触发；途经中转平台不触发；回归连续失败停止为 `patrol_return_failed` 且按键空；`rejoin_nearest=false` 保留原目标；桥接转发与校验（200/403/400）、`/patrol/routes`、`list_routes` 有效/无效/损坏、命令行发送名称或文件内容。实现前 19 失败/1 通过（不带路线的对照本来成立），实现后全部通过；完整回归 973 passed（953 + 20）。
+
+真实拓扑核对（106000130，离线）：P20 [87, 767]、P21 [1663, 2343]、P9 [333, 1237]、P8 [1089, 2064]、P13 [1167, 1353]，P18（宽90px）退化为守点 832；平台中点上方10px点选均命中原平台。注意 P9 与 P10、P8 与 P9 地面重叠，在重叠段点选可能命中相邻平台，编辑界面需显示命中的平台编号供用户确认。
+
+`src/motion`、`src/topology`、`src/perception`、`src/anticheat` 未改动；不带 `route` 时 sweep 行为不变（原有测试全部通过）。
+
+**待办**：路线编辑界面由用户实现（可用 `patrol_route` 模块的换算、点选、端点、保存/加载与 `GET /patrol/routes`）。用户提供路线文件并重启控制台后，执行实机 L1（固定平台5分钟）、L2（从别的平台出发）、L5（掉落回归）。

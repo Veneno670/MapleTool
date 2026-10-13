@@ -3,6 +3,7 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import datetime
+from pathlib import Path
 import json
 import logging
 import math
@@ -111,6 +112,10 @@ class CombatLoop(threading.Thread):
         self._sweep_still = self._sweep_jump_at = None
         self._sweep_ungrounded_since = None
         self._action_chain = False
+        self.routes_dir = None
+        self._custom_route = None
+        self._patrol_leg = self._patrol_off_since = self._patrol_returning_since = None
+        self._patrol_off_count, self._patrol_last_off = 0, None
         from src.combat.sweep_motion import CoastModel
         # 滑行模型跨会话保留：同一角色移速下的实测值，不随路线重置。
         self._sweep_coast = CoastModel(float(self.cfg['sweep'].get('flow_coast_px', 30.)))
@@ -199,9 +204,11 @@ class CombatLoop(threading.Thread):
             except OSError:
                 log.exception('战斗事件写入失败')
 
-    def start_session(self, approved=False, strategy=None):
+    def start_session(self, approved=False, strategy=None, route=None):
         if approved is not True:
             raise ValueError('必须显式 approved=true')
+        if route is not None and strategy != 'sweep':
+            raise ValueError('route 只能与 strategy=sweep 一起使用')
         prepared = None
         if strategy == 'sweep':
             with self._lock:
@@ -211,7 +218,7 @@ class CombatLoop(threading.Thread):
                     return self.status()
                 generation = self._start_generation
             # 首次规划和磁盘缓存不持会话锁；期间tick/status/stop仍可正常响应。
-            prepared = self._prepare_sweep()
+            prepared = self._prepare_sweep() if route is None else self._prepare_patrol_route(route)
         with self._lock:
             if prepared is not None and generation != self._start_generation:
                 raise ExecutorBusy('路线准备期间会话已停止或重新启动')
@@ -244,6 +251,7 @@ class CombatLoop(threading.Thread):
                                                 float(self.cfg['combat']['cooldown_ms']))/1000
                 route_cfg = dict(self.cfg, patrol=dict(self.cfg['patrol'], full_spawn_route=self.mode == 'full_spawn'))
                 self.sweep = None
+                self._custom_route = None
                 if self.strategy == 'sweep':
                     # 扫荡策略独立于patrol.mode；不加载动态工作点/清债调度。
                     graph = self.core.motion.graph
@@ -296,10 +304,13 @@ class CombatLoop(threading.Thread):
                     self._sweep_occlusion_reported = False
                     self._sweep_holding_since = None
                     self._sweep_tower_returning = False
-                    if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive':
+                    # 用户指定路线没有补环，也不能被自动规划结果替换（后台重建在边界处同样跳过）。
+                    self._custom_route = getattr(self.sweep, 'patrol_route', None)
+                    if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive' and not self._custom_route:
                         self._enable_sweep_adaptive(bool(self.costs and not self.costs.cache_loaded))
                     if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
                         self.sweep.start(initial['pose'])
+                    self._patrol_reset(initial.get('pose', {}))
                     self._sweep_kind = None
                     self._sweep_hold_until = self._sweep_no_stop_until = None
                     self._sweep_failures = 0
@@ -435,6 +446,8 @@ class CombatLoop(threading.Thread):
                     **({'sweep': dict(self.sweep.status(), **self._sweep_counts,
                                       **self._sweep_extra_status(),
                                       holding=self._sweep_hold_until is not None,
+                                      **({'patrol_route': self._patrol_route_status()}
+                                         if self._custom_route else {}),
                                       flow_coast_px=round(self._sweep_coast.value, 2),
                                       flow_coast_samples=self._sweep_coast.samples)}
                        if self.strategy == 'sweep' and self.sweep else {})}
@@ -1048,6 +1061,133 @@ class CombatLoop(threading.Thread):
                                    self.core.runtime/'combat'/'sweep_plans')
         return spawns, route, costs
 
+    def _routes_directory(self):
+        if self.routes_dir is not None:
+            return Path(self.routes_dir)
+        map_dir = getattr(self.core, 'map_dir', None) or (
+            Path(__file__).resolve().parents[2]/'data'/'maps'/str(self.cfg['bot']['map_id']))
+        return Path(map_dir)/self.cfg['patrol_route']['routes_dir']
+
+    def _topology_signature(self):
+        """当前拓扑签名；地图目录不可用时返回None，路线一律按点选位置重新定位。"""
+        from src.combat.patrol_route import topology_signature
+        map_dir = getattr(self.core, 'map_dir', None)
+        try:
+            return topology_signature(map_dir, self.cfg) if map_dir else None
+        except OSError:
+            return None
+
+    def _prepare_patrol_route(self, source):
+        """用户指定平台的巡逻路线：替换自动规划的点序，执行仍由SweepRoute完成（规格§4.4）。"""
+        from src.combat.patrol_route import (PatrolRoute, RouteError, load_route, loop_seconds,
+                                             resolve_route, route_from_dict)
+        from src.combat.sweep import SweepRoute, _static_spawns
+        graph = self.core.motion.graph
+        if isinstance(source, PatrolRoute):
+            route = source
+        elif isinstance(source, dict):
+            route = route_from_dict(source)
+        elif isinstance(source, str):
+            route = load_route(source, self._routes_directory())
+        else:
+            raise RouteError(f'route 必须是路线名或路线对象：{type(source).__name__}')
+        map_id = str(self.cfg['bot']['map_id'])
+        resolved = resolve_route(route, graph, map_id, self._topology_signature(), self.cfg)
+        if route.patrol_mode != 'single':
+            raise RouteError('多平台环线（P2）尚未实现，当前只能启动固定平台路线')
+        seconds, transition = loop_seconds(resolved.points, graph, self.cfg)
+        spawns = load_spawns(self.map_doc, graph, self.cfg)
+        costs = None
+        if self.cfg['sweep'].get('online_costs', False):
+            costs = CostModel(graph, self.cfg, self.core.runtime/'combat'/self.cfg['costs']['file'],
+                              signature=map_id)
+        sweep = SweepRoute(resolved.points, graph, self.cfg, transition,
+                           _static_spawns(spawns, set(resolved.platform_ids), graph, self.cfg), tower=())
+        sweep.costs, sweep.tower_spawn_ids = costs, set()
+        sweep.hazard_store = None
+        if self.cfg['sweep'].get('hazard_enabled', False):
+            # 运行期风险点提示保留；不调用adjust_plan，用户路线点不被平移。
+            from src.combat.sweep_hazards import HazardStore
+            sweep.hazard_store = HazardStore(map_id, self.core.runtime/'combat'/'map_hazards')
+        sweep.patrol_route = {'name': route.name, 'patrol_mode': route.patrol_mode,
+                              'platforms': list(resolved.platform_ids), 'x_ranges': resolved.x_ranges,
+                              'remapped': resolved.remapped, 'warnings': list(resolved.warnings),
+                              'loop_seconds': round(seconds, 3) if math.isfinite(seconds) else None}
+        return spawns, sweep, costs
+
+    # ---- 指定路线掉落回归（规格§4.6） ----
+
+    def _patrol_reset(self, pose):
+        self._patrol_off_since = self._patrol_returning_since = None
+        self._patrol_leg = None
+        self._patrol_off_count, self._patrol_last_off = 0, None
+        if self._custom_route and isinstance(pose.get('platform'), int) and pose.get('rope') is None:
+            # 从路线外平台启动属于正常接入：起点到目标的规划途经平台不算掉落。
+            self._patrol_leg = (None, self._patrol_leg_platforms(pose['platform'], pose['x']))
+
+    def _patrol_leg_platforms(self, pid, x):
+        plan = self.sweep._plan(pid, x, self.sweep.current)
+        return (set(plan.platforms) if plan else set()) | {pid}
+
+    def _patrol_on_route(self, pid, x):
+        from src.combat.sweep_motion import same_surface
+        match = float(self.cfg['sweep'].get('surface_match_px', 0.))
+        return any(same_surface(self.core.motion.graph, rp, pid, x, match)
+                   for rp in self._custom_route['platforms'])
+
+    def _patrol_watch(self, perception, now):
+        """落地在路线外且不在本段规划途经平台上持续确认时长后，改为回到最近的路线点。"""
+        if not self._custom_route:
+            return
+        pose = perception.get('pose', {})
+        pid, x = pose.get('platform'), pose.get('x')
+        if not isinstance(pid, int) or pose.get('rope') is not None or x is None:
+            self._patrol_off_since = None     # 空中、挂绳不判定，等落地
+            return
+        if self._patrol_on_route(pid, x):
+            self._patrol_off_since = None
+            if self._patrol_returning_since is not None:
+                self._record({'timestamp': now, 'kind': 'patrol_rejoined', 'platform': pid,
+                              'seconds': round(now-self._patrol_returning_since, 3)})
+                self._patrol_returning_since = None
+            key = (pid, self.sweep.phase, self.sweep.index)
+            if self._patrol_leg is None or self._patrol_leg[0] != key:
+                self._patrol_leg = (key, self._patrol_leg_platforms(pid, x))
+            return
+        if self._patrol_leg is None:
+            self._patrol_leg = (None, self._patrol_leg_platforms(pid, x))
+            return
+        if pid in self._patrol_leg[1]:
+            self._patrol_off_since = None
+            return
+        if self._patrol_off_since is None:
+            self._patrol_off_since = now
+            return
+        if now-self._patrol_off_since < self.cfg['patrol_route']['off_route_confirm_s']:
+            return
+        self._patrol_off_since = None
+        if self.worker:
+            self._cancel_action('patrol_off_route')
+        if self.cfg['patrol_route'].get('rejoin_nearest', True):
+            self.sweep.start({'platform': pid, 'x': x})
+        target = self.sweep.current
+        plan = self.sweep._plan(pid, x, target)
+        self._patrol_leg = (('return', pid), (set(plan.platforms) if plan else set()) | {pid})
+        self._patrol_off_count += 1
+        self._patrol_last_off = {'platform': pid, 'x': x, 'timestamp': now}
+        if self._patrol_returning_since is None:
+            self._patrol_returning_since = now
+        self._record({'timestamp': now, 'kind': 'patrol_off_route', 'from_platform': pid, 'x': x,
+                      'to_point': {'platform_id': target.platform_id, 'x': target.x},
+                      'estimate_s': round(plan.total_time, 3) if plan else None})
+
+    def _patrol_route_status(self):
+        return dict(self._custom_route, off_route_count=self._patrol_off_count,
+                    last_off_route=self._patrol_last_off, returning=self._patrol_returning_since is not None)
+
+    def _sweep_stop_reason(self, reason):
+        return 'patrol_return_failed' if self._custom_route and self._patrol_returning_since is not None else reason
+
     def _select_sweep_skill(self):
         name = self.cfg['combat'].get('skill', 'thunderbolt')
         skill = self.cfg['skills'][name]
@@ -1116,8 +1256,8 @@ class CombatLoop(threading.Thread):
             route.phase, route.tower_index = 'main', 0
 
     def _sweep_rebuild_boundary(self, now):
-        if not self._sweep_learning:
-            return
+        if not self._sweep_learning or self._custom_route:
+            return  # 用户指定路线不能被自动规划结果替换
         if self._sweep_rebuilt is not None:
             new, self._sweep_rebuilt = self._sweep_rebuilt, None
             old = self.sweep
@@ -1199,11 +1339,12 @@ class CombatLoop(threading.Thread):
         if self._sweep_kind == 'navigate':
             if result.get('ok'):
                 self._sweep_failures = 0
-            elif result.get('reason') != 'sweep_stop_cast':
+            elif result.get('reason') not in ('sweep_stop_cast', 'patrol_off_route'):
+                # 停步施法与掉落后主动改道都不是导航失败。
                 self._sweep_failures += 1
                 if (self._sweep_failures >= self.cfg['sweep']['max_nav_failures']
                         and not self._sweep_skip_tower(now, result.get('reason', ''))):
-                    self.stop_session('sweep_navigation_failed')
+                    self.stop_session(self._sweep_stop_reason('sweep_navigation_failed'))
                     return False
         return True
 
@@ -1270,6 +1411,7 @@ class CombatLoop(threading.Thread):
     def _sweep_tick(self, perception, now):
         """蛇形扫荡：范围外怪只记录不追；平地行走中直接施法，不取消移动、不设额度。"""
         self._sweep_observe(perception, now)
+        self._patrol_watch(perception, now)
         skill = self.cfg['skills'][self.caster.skill_name]
         if self.cfg['sweep'].get('skill_generalization', False) or self.caster.skill_name != 'thunderbolt':
             from src.combat.sweep_skills import sweep_cast_view
@@ -1349,7 +1491,7 @@ class CombatLoop(threading.Thread):
             elif kind == 'no_path':
                 self._sweep_failures += 1
                 if self._sweep_failures >= cfg['max_nav_failures'] and not self._sweep_skip_tower(now, 'no_path'):
-                    self.stop_session('sweep_no_path'); return
+                    self.stop_session(self._sweep_stop_reason('sweep_no_path')); return
         signature = (self.sweep.index, self.sweep.laps, self.fsm.stats.total_casts)
         if signature != self._last_signature:
             self._progress, self._last_signature = now, signature

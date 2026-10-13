@@ -277,6 +277,42 @@ def resolve_route(route, graph, map_id, signature, cfg):
     return resolved
 
 
+def loop_seconds(points, graph, cfg):
+    """闭环每段按规划耗时累加；返回(整圈秒数, 跨平台移动秒数)，任一段无路径为inf。"""
+    from src.topology.planner import find_path
+    speed = cfg['physics']['walk_speed']
+    total = transition = 0.
+    if len(points) < 2:
+        return 0., 0.
+    for a, b in zip(points, points[1:]+points[:1]):
+        plan = find_path(graph, a.platform_id, a.x, b.platform_id, speed, goal_x=b.x)
+        seconds = math.inf if plan is None else plan.total_time
+        total += seconds
+        if a.platform_id != b.platform_id:
+            transition += seconds
+    return total, transition
+
+
+def list_routes(directory, graph, map_id, signature, cfg):
+    """列出目录下全部路线及其在当前拓扑上的校验结果；损坏文件也列出原因。"""
+    result = []
+    for path in sorted(Path(directory).glob('*.json')) if Path(directory).is_dir() else []:
+        entry = {'name': path.stem, 'file': str(path)}
+        try:
+            route = load_route(path)
+            resolved = resolve_route(route, graph, map_id, signature, cfg)
+            seconds, _ = loop_seconds(resolved.points, graph, cfg)
+            entry.update(name=route.name, patrol_mode=route.patrol_mode, platforms=resolved.platform_ids,
+                         remapped=resolved.remapped, valid=True, executable=route.patrol_mode == 'single',
+                         loop_seconds=round(seconds, 3) if math.isfinite(seconds) else None,
+                         warnings=resolved.warnings+([] if route.patrol_mode == 'single'
+                                                     else ['多平台环线（P2）尚未实现，暂不能启动']))
+        except RouteError as exc:
+            entry.update(valid=False, executable=False, error=str(exc))
+        result.append(entry)
+    return result
+
+
 def with_platforms(route, platforms):
     """编辑界面修改平台后生成新路线对象（仍须通过校验）。"""
     return validate_route(replace(route, platforms=tuple(platforms)))

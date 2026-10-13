@@ -58,8 +58,9 @@ class ConsoleCore:
         self.map_error = ""
         mob_ids = []
         map_doc = {}
+        self.map_dir = ROOT / "data" / "maps" / str(cfg["bot"]["map_id"])
         try:
-            map_dir = ROOT / "data" / "maps" / str(cfg["bot"]["map_id"])
+            map_dir = self.map_dir
             map_doc = json.loads((map_dir / "map.json").read_text(encoding="utf-8"))
             mob_ids = sorted({str(life["id"]).zfill(7) for life in map_doc.get("life", []) if life.get("type") == "m"})
             graph = load_or_build(map_dir, Physics.from_cfg(cfg["physics"]),
@@ -146,8 +147,19 @@ class ConsoleCore:
         result["error"] = self.perception.last_error
         return result
 
-    def start_combat(self, approved=False, strategy=None) -> dict:
-        return self.combat.start_session(approved, strategy=strategy)
+    def start_combat(self, approved=False, strategy=None, route=None) -> dict:
+        return self.combat.start_session(approved, strategy=strategy, route=route)
+
+    def patrol_routes(self) -> dict:
+        """只读列出当前地图的指定平台巡逻路线及校验结果。"""
+        from src.combat.patrol_route import list_routes
+        map_id = str(self.cfg["bot"]["map_id"])
+        if self.motion is None:
+            return {"map_id": map_id, "routes": [], "error": self.map_error}
+        combat = self.combat
+        routes = list_routes(combat._routes_directory(), self.motion.graph, map_id,
+                             combat._topology_signature(), self.cfg)
+        return {"map_id": map_id, "directory": str(combat._routes_directory()), "routes": routes}
 
     def stop_combat(self) -> dict:
         return self.combat.stop_session()
