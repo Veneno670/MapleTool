@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "map_id": "103010000",
+  "name": "P50固定平台",
+  "patrol_mode": "single",
+  "topology_signature": "f1e6b664133bf55d022c274f633d4b283b285c7495e7731a1b292ea1e0e9500d",
+  "platforms": [
+    {
+      "platform_id": 50,
+      "pick": [
+        -585.0,
+        1376.0
+      ],
+      "x_range": null
+    }
+  ],
+  "created_at": "2026-10-13T17:04:12+08:00"
+}
