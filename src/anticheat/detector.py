@@ -24,6 +24,8 @@ class DetectionEvent:
     old_state: DetectorState
     state: DetectorState
     message: str
+    # ACTIVE→COOLDOWN 且未达到状态机最短会话帧数：几帧的瞬时误触发，不是小游戏结束
+    transient: bool = False
 
     def should_pause_combat(self) -> bool:
         return self.state in (DetectorState.COUNTDOWN, DetectorState.ACTIVE)
@@ -69,7 +71,10 @@ class LieDetectorMonitor:
             result = self.sm.update(frame, timestamp=now)
             self.last_result = result
             self.session_count = self.sm.session_count
-            events = [DetectionEvent(e.timestamp, e.old_state, e.state, result.message)
+            events = [DetectionEvent(e.timestamp, e.old_state, e.state, result.message,
+                                     transient=(e.old_state == DetectorState.ACTIVE
+                                                and e.state == DetectorState.COOLDOWN
+                                                and not result.just_exited_active))
                       for e in self._pending]
             self._pending.clear()
             if events:

@@ -76,6 +76,10 @@ class SweepRoute:
         self.costs = None
         self.navigation_penalties = {}
         self._main_progress = 0
+        # 用户指定路线没有补环：每个主环点都到达过一次就记一圈，与从哪个点接入、
+        # 中途掉落回归改到哪个点无关；自动规划路线仍以回到圈首为圈界（补环插在圈首前）。
+        self.lap_by_coverage = False
+        self._lap_reached = set()
 
     @property
     def points(self):
@@ -115,7 +119,7 @@ class SweepRoute:
                 costs.append((estimate, i))
         if costs:
             self.index = min(costs)[1]
-            self._main_progress = 0
+            self._main_progress = 0  # 覆盖计圈不清零：接入/回归前已到达的点仍算本圈
 
     def _next(self):
         if self.phase == 'tower':
@@ -127,7 +131,11 @@ class SweepRoute:
             return
         self.index = (self.index+1) % len(self.main)
         self._main_progress += 1
-        if self.index == 0 and self._main_progress >= len(self.main):
+        if self.lap_by_coverage:
+            if len(self._lap_reached) >= len(self.main):
+                self._lap_reached.clear()
+                self.laps += 1
+        elif self.index == 0 and self._main_progress >= len(self.main):
             self._main_progress = 0
             self.laps += 1
             every = self.cfg['sweep'].get('tower_every_laps', 0)
@@ -138,6 +146,8 @@ class SweepRoute:
     def advance(self):
         self.last_point = self.current
         self.arrivals += 1
+        if self.phase == 'main':
+            self._lap_reached.add(self.index)
         self._next()
 
     def skip(self):

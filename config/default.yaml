@@ -352,6 +352,7 @@ anticheat:                     # M6 测谎小游戏检测（identity-v6d，用�
   active_fps: 60               # 预告/小游戏期间的跟踪频率（受捕获帧率限制，原包按60）
   dialog_sentinel: true        # 检测“N秒后，测谎小游戏开始”预告弹窗
   stop_combat: true            # 预告或小游戏出现即停止战斗并释放按键
+  pause_until_confirmed: true  # 无预告直接出现小游戏时先暂停（松键）；几帧瞬时误触发则原会话继续，false=立即停止
   auto_solve: true             # 小游戏中鼠标自动跟随图形中心（需允许控制+游戏前台）
   interrupt_key: F7            # 小游戏中按下立即停止本轮鼠标跟随，交回手动
   auto_resume: true            # 小游戏结束回到待机后，按被打断时的strategy自动重启战斗

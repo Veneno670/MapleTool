@@ -122,6 +122,8 @@ class CombatLoop(threading.Thread):
         self._sweep_coast = CoastModel(float(self.cfg['sweep'].get('flow_coast_px', 30.)))
         self._status_now = None
         self.running = False
+        self.paused = None                # 暂停原因：会话保留、不派发动作、不按键
+        self._paused_at = None
         self.state, self.stop_reason = 'stopped', ''
         self.hp = None
         self.hp_warning = False
@@ -355,6 +357,7 @@ class CombatLoop(threading.Thread):
                 self.events.clear()
                 self.hp_warning, self.hp = False, None
                 self.stop_reason, self.state, self.running = '', 'running', True
+                self.paused = self._paused_at = None
                 self._start_generation += 1
                 self._action_cancel.clear()
                 self.core.executor.cancel.clear()
@@ -400,6 +403,7 @@ class CombatLoop(threading.Thread):
                     except OSError:
                         log.exception('M5成本保存失败')
             self.running, self.stop_reason = False, reason
+            self.paused = self._paused_at = None
             self.state = 'emergency' if emergency else 'stopped'
             if self._owns_control:
                 self._action_cancel.set()
@@ -409,6 +413,33 @@ class CombatLoop(threading.Thread):
                 self._record({'timestamp': time.perf_counter(), 'kind': 'session_stop', 'reason': reason})
             self._release_control()
             return self.status()
+
+    def pause(self, reason):
+        """暂停运行中的会话：取消当前动作、松开按键，会话与路线进度保留。返回是否暂停。"""
+        with self._lock:
+            if not self.running or self.paused:
+                return False
+            self.paused, self._paused_at = reason, time.perf_counter()
+            self.state = 'paused'
+            self._cancel_action(reason)
+            self.core.driver.release_all()
+            self._record({'timestamp': self._paused_at, 'kind': 'session_pause', 'reason': reason})
+            return True
+
+    def resume(self):
+        """从暂停继续同一会话；感知/进度计时从现在重新起算，暂停时长不算作超时。"""
+        with self._lock:
+            if not self.running or not self.paused:
+                return False
+            now = time.perf_counter()
+            self._record({'timestamp': now, 'kind': 'session_resume', 'reason': self.paused,
+                          'paused_s': round(now-self._paused_at, 3)})
+            self.paused = self._paused_at = None
+            self.state = 'running'
+            self._last_valid = self._hp_valid = self._progress = now
+            self._recovery_attempted = False
+            self._patrol_off_since = None
+            return True
 
     def status(self):
         with self._lock:
@@ -598,7 +629,7 @@ class CombatLoop(threading.Thread):
                           goal_pose={'platform': self._action_platform, 'x': self._action_x})
         self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
         if owner == 'combat':
-            if reason in ('range_wait_ground', 'patrol_departure', 'dynamic_departure'):
+            if reason in ('range_wait_ground', 'patrol_departure', 'dynamic_departure', 'lie_detector_pause'):
                 # 入范围停横移/定时交还巡逻均不虚报逼近到达或失败。
                 self.fsm.in_flight = None
             else:
@@ -1111,6 +1142,7 @@ class CombatLoop(threading.Thread):
         sweep = SweepRoute(resolved.points, graph, self.cfg, transition,
                            _static_spawns(spawns, set(resolved.platform_ids), graph, self.cfg), tower=())
         sweep.costs, sweep.tower_spawn_ids = costs, set()
+        sweep.lap_by_coverage = True
         sweep.hazard_store = None
         if self.cfg['sweep'].get('hazard_enabled', False):
             # 运行期风险点提示保留；不调用adjust_plan，用户路线点不被平移。
@@ -1349,8 +1381,8 @@ class CombatLoop(threading.Thread):
         if self._sweep_kind == 'navigate':
             if result.get('ok'):
                 self._sweep_failures = 0
-            elif result.get('reason') not in ('sweep_stop_cast', 'patrol_off_route'):
-                # 停步施法与掉落后主动改道都不是导航失败。
+            elif result.get('reason') not in ('sweep_stop_cast', 'patrol_off_route', 'lie_detector_pause'):
+                # 停步施法、掉落后主动改道、测谎暂停都不是导航失败。
                 self._sweep_failures += 1
                 if (self._sweep_failures >= self.cfg['sweep']['max_nav_failures']
                         and not self._sweep_skip_tower(now, result.get('reason', ''))):
@@ -1530,7 +1562,7 @@ class CombatLoop(threading.Thread):
                 self.stop_session('external_stop_or_focus_lost')
             self._poll_worker(now)
             checkpoint('gate_and_worker')
-            if not self.running:
+            if not self.running or self.paused:
                 return
             profile = ({'thread_id': threading.get_ident(), 'phase': 'perception_and_health',
                         'sections': {}} if profile_enabled else None)

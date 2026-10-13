@@ -78,6 +78,11 @@ UI 绘制叠加层时，`dialog_bbox` / `arena_roi` / `target` 都与捕获帧�
 
 被测谎停止时，`stop_reason` 为 `lie_detector_countdown` 或 `lie_detector_active`，`state` 为 `stopped`（不是 `emergency`）。自动恢复后 `running` 回到 true。
 
+没有预告、小游戏画面直接出现（IDLE→ACTIVE）时，默认先**暂停**而不是停止（`pause_until_confirmed`）：`state` 为 `paused`，`running` 仍为 true，当前动作被取消、按键全部松开、不派发新动作，事件文件记 `session_pause`。状态机离开 ACTIVE 时：
+
+- 不足最短会话帧数（`Trigger aborted (transient pulse of N frames)`，几帧的误触发）：原会话继续，路线进度、圈数、统计和事件文件都不变，记 `session_resume`（含 `paused_s`）。
+- 真实小游戏结束：按原逻辑以 `lie_detector_active` 停止，回到待机后按原 strategy/route 重启。
+
 ## 4. 事件（`core.add_sink` 订阅）
 
 所有事件都带 `ts`（`HH:MM:SS.mmm` 墙钟时间）和 `type`。
@@ -97,6 +102,8 @@ UI 绘制叠加层时，`dialog_bbox` / `arena_roi` / `target` 都与捕获帧�
 ```
 
 `strategy` 为被打断时的策略；为 null 表示当时使用默认策略。失败事件只在重试超时（`resume_timeout_s`）后发出一次。
+
+瞬时误触发后原会话继续时发 `{"type": "lie_detector_resume", "ok": true, "transient": true}`（没有重启，所以不带 strategy）。
 
 ### 4.3 相关的已有事件
 
@@ -126,6 +133,7 @@ UI 绘制叠加层时，`dialog_bbox` / `arena_roi` / `target` 都与捕获帧�
 | `active_fps` | 60 | 预告/小游戏期间的上限频率，实际受捕获帧率限制 |
 | `dialog_sentinel` | true | 是否检测预告弹窗 |
 | `stop_combat` | true | 预告或小游戏出现时停止战斗 |
+| `pause_until_confirmed` | true | 无预告直接出现小游戏时先暂停，几帧误触发则原会话继续；false 为立即停止（旧行为） |
 | `auto_solve` | true | 小游戏中鼠标自动跟随 |
 | `interrupt_key` | F7 | 中断本轮鼠标跟随的键（支持 F1–F12、ESC、PAUSE） |
 | `auto_resume` | true | 结束后自动恢复战斗 |

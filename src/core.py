@@ -95,6 +95,7 @@ class ConsoleCore:
         self._resume_at = self._resume_deadline = self._resume_strategy = None
         self._resume_route = None         # 被打断会话的指定平台路线；None 即全图巡逻
         self._resume_pending = False      # 被测谎打断、等待恢复的会话
+        self._paused_by_detector = False  # 无预告的测谎信号已暂停会话，等状态机确认真伪
         self.mouse = MouseFollower(lambda: self.windows.find() or 0,
                                    lambda: self.allowed and self._game_foreground(),
                                    str(ac.get("interrupt_key", "F7")))
@@ -136,18 +137,36 @@ class ConsoleCore:
         elif event.old_state.value == "ACTIVE":
             self.mouse.end()
         with self._resume_lock:
-            if event.should_pause_combat():
+            if (event.state.value == "ACTIVE" and event.old_state.value == "IDLE"
+                    and ac.get("pause_until_confirmed", True) and ac.get("stop_combat", True)
+                    and self.combat.running):
+                # 无预告直接出现：先暂停（松键、不派发），状态机确认不是几帧误触发后再停止会话。
+                self._resume_at = None
+                self._paused_by_detector = self.combat.pause("lie_detector_pause")
+            elif event.should_pause_combat():
                 self._resume_at = None
                 if ac.get("stop_combat", True) and self.combat.running:
-                    # 记住被测谎打断的会话；用户手动停止/启动会清除
-                    self._resume_pending, self._resume_strategy = True, self.combat.strategy
-                    self._resume_route = getattr(self.combat, 'route_source', None)
-                    self.combat.stop_session(f"lie_detector_{event.state.value.lower()}")
+                    self._stop_for_lie_detector(f"lie_detector_{event.state.value.lower()}")
+            elif event.old_state.value == "ACTIVE" and self._paused_by_detector:
+                self._paused_by_detector = False
+                if event.transient and self.combat.running:
+                    # 瞬时误触发：原会话、路线进度和统计原样继续
+                    self.combat.resume()
+                    self.emit({"type": "lie_detector_resume", "ok": True, "transient": True})
+                elif self.combat.running:
+                    # 真实小游戏结束：按原逻辑停止，回到待机后按原路线重启
+                    self._stop_for_lie_detector("lie_detector_active")
             elif (event.state.value == "IDLE" and self._resume_pending
                   and ac.get("auto_resume", True)):
                 now = time.perf_counter()
                 self._resume_at = now + float(ac.get("resume_delay_s", 2.0))
                 self._resume_deadline = self._resume_at + float(ac.get("resume_timeout_s", 30.0))
+
+    def _stop_for_lie_detector(self, reason: str) -> None:
+        # 记住被测谎打断的会话；用户手动停止/启动会清除
+        self._resume_pending, self._resume_strategy = True, self.combat.strategy
+        self._resume_route = getattr(self.combat, 'route_source', None)
+        self.combat.stop_session(reason)
 
     def _anticheat_tick(self) -> None:
         """AntiCheatLoop 每轮调用：到时尝试恢复；未就绪（失焦/动作未退出）则每秒重试直到超时。"""
@@ -177,7 +196,7 @@ class ConsoleCore:
     def _cancel_lie_detector_resume(self) -> None:
         with self._resume_lock:
             self._resume_at = self._resume_strategy = self._resume_route = None
-            self._resume_pending = False
+            self._resume_pending = self._paused_by_detector = False
 
     def emergency_stop(self, reason: str = "急停") -> None:
         if hasattr(self, '_resume_lock'):

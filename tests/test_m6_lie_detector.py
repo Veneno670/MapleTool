@@ -91,10 +91,25 @@ class _FakeCombat:
         self.running, self.strategy, self.fail = running, strategy, fail
         self.route_source = route_source
         self.stops, self.starts, self.routes = [], [], []
+        self.paused, self.pauses, self.resumes = None, [], 0
 
     def stop_session(self, reason):
         self.stops.append(reason)
-        self.running = False
+        self.running, self.paused = False, None
+
+    def pause(self, reason):
+        if not self.running or self.paused:
+            return False
+        self.paused = reason
+        self.pauses.append(reason)
+        return True
+
+    def resume(self):
+        if not self.running or not self.paused:
+            return False
+        self.paused = None
+        self.resumes += 1
+        return True
 
     def start_session(self, approved=False, strategy=None, route=None):
         assert approved is True
@@ -113,22 +128,30 @@ def _fake_core(combat, **ac):
                                                    "resume_timeout_s": 30.0}, **ac)},
                            emitted=[], combat=combat, _resume_lock=threading.RLock(),
                            _resume_at=None, _resume_deadline=None, _resume_strategy=None, _resume_route=None, _resume_pending=False,
+                           _paused_by_detector=False,
                            lie_detector=SimpleNamespace(is_active=lambda: False),
                            mouse=SimpleNamespace(begin=lambda: None, end=lambda: None,
                                                  interrupt=lambda r: None))
     core.emit = core.emitted.append
-    for name in ("_on_lie_detector_event", "_anticheat_tick", "_cancel_lie_detector_resume"):
+    for name in ("_on_lie_detector_event", "_anticheat_tick", "_cancel_lie_detector_resume",
+                 "_stop_for_lie_detector"):
         setattr(core, name, getattr(ConsoleCore, name).__get__(core))
     return core
 
 
-def _ev(state, old=DetectorState.IDLE):
-    return DetectionEvent(0.0, old, state, "m")
+def _ev(state, old=DetectorState.IDLE, transient=False):
+    return DetectionEvent(0.0, old, state, "m", transient=transient)
+
+
+def _real_minigame(core):
+    """无预告直接出现的真实小游戏：IDLE→ACTIVE→COOLDOWN（达到最短帧数）→IDLE。"""
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE))
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
 
 
 @pytest.mark.parametrize("state,running,expect", [
     (DetectorState.COUNTDOWN, True, "lie_detector_countdown"),
-    (DetectorState.ACTIVE, True, "lie_detector_active"),
     (DetectorState.IDLE, True, None),
     (DetectorState.ACTIVE, False, None),
 ])
@@ -164,8 +187,7 @@ def test_core_resumes_the_same_patrol_route_after_minigame(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
     core = _fake_core(_FakeCombat(strategy="sweep", route_source="P50固定平台"))
-    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
-    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    _real_minigame(core)
     clock[0] += 2.1
     core._anticheat_tick()
     assert core.combat.starts == ["sweep"] and core.combat.routes == ["P50固定平台"]
@@ -178,16 +200,14 @@ def test_core_resume_retries_until_ready_then_gives_up(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
     core = _fake_core(_FakeCombat(fail=2), resume_delay_s=0.0)
-    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
-    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    _real_minigame(core)
     for _ in range(3):
         core._anticheat_tick()
         clock[0] += 1.0
     assert core.combat.starts == ["sweep"]
 
     core = _fake_core(_FakeCombat(fail=99), resume_delay_s=0.0, resume_timeout_s=3.0)
-    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
-    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    _real_minigame(core)
     for _ in range(6):
         core._anticheat_tick()
         clock[0] += 1.0
@@ -197,23 +217,88 @@ def test_core_resume_retries_until_ready_then_gives_up(monkeypatch):
 
 def test_core_no_resume_when_combat_was_not_running_or_disabled_or_user_stopped():
     core = _fake_core(_FakeCombat(running=False), resume_delay_s=0.0)
-    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
-    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    _real_minigame(core)
     core._anticheat_tick()
     assert core.combat.starts == []
 
     core = _fake_core(_FakeCombat(), resume_delay_s=0.0, auto_resume=False)
-    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
-    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    _real_minigame(core)
     core._anticheat_tick()
     assert core.combat.starts == []
 
     core = _fake_core(_FakeCombat(), resume_delay_s=0.0)
-    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
-    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    _real_minigame(core)
     core._cancel_lie_detector_resume()   # 用户手动停止/急停
     core._anticheat_tick()
     assert core.combat.starts == []
+
+
+def test_transient_pulse_pauses_then_continues_the_same_session():
+    """几帧的瞬时误触发：先暂停（松键），状态机判定误触发后原会话继续，不停止也不重启。"""
+    core = _fake_core(_FakeCombat(strategy="sweep", route_source="多多平台巡逻"), resume_delay_s=0.0)
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    assert core.combat.pauses == ["lie_detector_pause"] and core.combat.stops == []
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE, transient=True))
+    assert core.combat.resumes == 1 and core.combat.running and core.combat.paused is None
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    core._anticheat_tick()
+    assert core.combat.stops == [] and core.combat.starts == [] and not core._resume_pending
+    assert {"type": "lie_detector_resume", "ok": True, "transient": True} in core.emitted
+
+
+def test_real_minigame_without_countdown_stops_after_pause_and_restarts_route(monkeypatch):
+    import src.core as core_mod
+    clock = [100.0]
+    monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
+    core = _fake_core(_FakeCombat(strategy="sweep", route_source="多多平台巡逻"))
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    assert core.combat.stops == [] and core.combat.paused == "lie_detector_pause"
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE))
+    assert core.combat.stops == ["lie_detector_active"] and core.combat.resumes == 0
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    clock[0] += 2.1
+    core._anticheat_tick()
+    assert core.combat.routes == ["多多平台巡逻"]
+
+
+def test_pause_disabled_keeps_old_immediate_stop():
+    core = _fake_core(_FakeCombat(), pause_until_confirmed=False)
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    assert core.combat.stops == ["lie_detector_active"] and core.combat.pauses == []
+
+
+def test_user_stop_during_pause_does_not_resume():
+    core = _fake_core(_FakeCombat())
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    core.combat.stop_session("user_stop")
+    core._cancel_lie_detector_resume()
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE, transient=True))
+    assert core.combat.resumes == 0 and not core.combat.running
+
+
+def test_monitor_marks_three_frame_pulse_transient():
+    """状态机 3 帧即丢失的会话标记为 transient；达到最短帧数的结束不标记。"""
+    from src.anticheat.tracker.state_machine import StateMachineResult
+    m = LieDetectorMonitor()
+    results = iter([
+        (DetectorState.ACTIVE, False), (DetectorState.COOLDOWN, False),
+        (DetectorState.ACTIVE, False), (DetectorState.COOLDOWN, True)])
+
+    def update(frame, timestamp=None):
+        state, exited = next(results)
+        old = m.sm.state
+        m.sm.state = state
+        m.sm.on_state_change(old, state)
+        return StateMachineResult(state=state, frame_idx=0, fps=0., track_result=None, target_shape="",
+                                  session_frames=0, session_duration=0., just_entered_active=False,
+                                  just_exited_active=exited, message="")
+
+    m.sm.update = update
+    m.sm.on_state_change = m._on_state_change
+    events = [e for t in range(4) for e in m.check_frame(np.zeros((8, 8, 3), np.uint8), float(t))]
+    assert [(e.state, e.transient) for e in events] == [
+        (DetectorState.ACTIVE, False), (DetectorState.COOLDOWN, True),
+        (DetectorState.ACTIVE, False), (DetectorState.COOLDOWN, False)]
 
 
 def test_countdown_cancelled_without_minigame_still_resumes():
@@ -302,3 +387,21 @@ def test_core_routes_minigame_events_to_mouse():
     core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE))
     core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
     assert calls == ["begin", "end"]
+
+
+def test_real_frames_minigame_flash_is_transient_and_full_game_is_not():
+    """真实帧：小游戏画面只闪 3 帧 → transient；持续显示到最短帧数后关闭 → 非 transient。"""
+    seen = []
+    m = LieDetectorMonitor(on_event=seen.append, idle_fps=30, active_fps=30)
+    _feed(m, _frame("normal.jpg"), 0.0, 0.5)
+    _feed(m, _frame("minigame.jpg"), 0.5, 3 / 30)
+    _feed(m, _frame("normal.jpg"), 0.6, 2.0)
+    flash = [e for e in seen if e.old_state == DetectorState.ACTIVE]
+    assert seen[0].state == DetectorState.ACTIVE and seen[0].old_state == DetectorState.IDLE
+    assert len(flash) == 1 and flash[0].transient
+
+    seen.clear()
+    _feed(m, _frame("minigame.jpg"), 3.0, 2.0)
+    _feed(m, _frame("normal.jpg"), 5.0, 2.0)
+    ended = [e for e in seen if e.old_state == DetectorState.ACTIVE]
+    assert len(ended) == 1 and not ended[0].transient

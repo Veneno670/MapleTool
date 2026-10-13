@@ -440,3 +440,115 @@ def test_session_remembers_route_source_for_lie_detector_resume(tmp_path):
         assert loop.route_source is route
     finally:
         loop.stop_session()
+
+
+# ---- 圈数：用户路线按覆盖计圈 ----
+
+def coverage_route(points=4):
+    from src.combat.sweep import SweepPoint, SweepRoute
+    from src.common.config import load_config
+    route = SweepRoute([SweepPoint(1, 100*i) for i in range(points)], None, load_config(), 0., 0)
+    route.lap_by_coverage = True
+    return route
+
+
+def test_custom_route_counts_a_lap_from_a_mid_ring_entry():
+    """从环中间接入（L4 从 P13 接入）：走完所有点就算一圈，不必等回到圈首。"""
+    route = coverage_route()
+    route.index = 2
+    for _ in range(3):
+        route.advance()
+    assert route.laps == 0
+    route.advance()
+    assert route.laps == 1
+
+
+def test_custom_route_lap_survives_rejoin_to_another_point():
+    """掉落回归改到别的路线点不清空本圈已到达的点（L4 第二圈误上 P16）。"""
+    route = coverage_route()
+    route.advance(); route.advance()           # 已到达 0、1
+    route.index = 3                            # 回归改到点 3（start() 的效果）
+    route._main_progress = 0
+    route.advance()                            # 到达 3，index 回到 0
+    assert route.laps == 0
+    route.advance(); route.advance()           # 0、1 再到一次，仍缺 2
+    assert route.laps == 0
+    route.advance()                            # 2 补齐
+    assert route.laps == 1
+
+
+def test_custom_route_rejoin_does_not_clear_progress_via_start(tmp_path):
+    loop, core = scene(tmp_path, route=route_obj((1, 2), 'multi'), start_pid=1, start_x=50.)
+    try:
+        route = loop.sweep
+        assert route.lap_by_coverage
+        route.advance()
+        reached = set(route._lap_reached)
+        route.start({'platform': 2, 'x': 500.})
+        assert route._lap_reached == reached
+    finally:
+        loop.stop_session()
+
+
+def test_auto_route_keeps_ring_head_lap_boundary(tmp_path):
+    """自动规划路线不变：从环尾接入的半圈不计（补环插在圈首前）。"""
+    from src.combat.sweep import SweepPoint, SweepRoute
+    from src.common.config import load_config
+    route = SweepRoute([SweepPoint(1, 100*i) for i in range(4)], None, load_config(), 0., 0)
+    assert not route.lap_by_coverage
+    route.index = 2
+    for _ in range(4):
+        route.advance()
+    assert route.laps == 0
+
+
+# ---- 测谎暂停：会话保留，进度不丢 ----
+
+def test_pause_releases_keys_stops_dispatch_and_resume_keeps_progress(tmp_path):
+    loop, core = scene(tmp_path, route=route_obj((1, 2), 'multi'), start_pid=1, start_x=50.)
+    try:
+        t = time.perf_counter()
+        frame(core, t, pid=1, x=50.)
+        loop.worker = None
+        loop.tick(t)
+        route = loop.sweep
+        route.advance()
+        reached, laps, log_path = set(route._lap_reached), route.laps, loop._log_path
+        before = len(loop.dispatched)
+        released = []
+        core.driver.release_all = lambda: released.append(True)
+        assert loop.pause('lie_detector_pause')
+        assert loop.status()['state'] == 'paused' and released
+        assert not loop.pause('lie_detector_pause')        # 重复暂停无效
+        loop.worker = None
+        for k in range(1, 30):                              # 暂停 3 秒：不派发，也不因感知期限停止
+            frame(core, t+.1*k, pid=1, x=50.)
+            loop.tick(t+.1*k)
+        assert len(loop.dispatched) == before and loop.running
+        assert loop.resume()
+        assert loop.status()['state'] == 'running' and loop.paused is None
+        assert loop.sweep is route and route._lap_reached == reached and route.laps == laps
+        assert loop._log_path == log_path                   # 同一事件文件，不是新会话
+        assert [k for k in kinds(loop) if k in ('session_pause', 'session_resume')] == ['session_pause', 'session_resume']
+        frame(core, t+3.1, pid=1, x=50.)
+        loop.tick(t+3.1)
+        assert len(loop.dispatched) > before                # 继续派发
+    finally:
+        loop.stop_session()
+
+
+def test_paused_action_cancel_is_not_a_navigation_failure(tmp_path):
+    loop, core = scene(tmp_path, route=route_obj((1, 2), 'multi'), start_pid=1, start_x=50.)
+    try:
+        loop._sweep_kind = 'navigate'
+        assert loop._sweep_result({'ok': False, 'reason': 'lie_detector_pause'}, time.perf_counter())
+        assert loop._sweep_failures == 0
+    finally:
+        loop.stop_session()
+
+
+def test_stop_while_paused_clears_pause(tmp_path):
+    loop, core = scene(tmp_path)
+    loop.pause('lie_detector_pause')
+    loop.stop_session('user_stop')
+    assert loop.paused is None and not loop.resume()
