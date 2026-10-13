@@ -274,7 +274,7 @@ class RenderEditor(QMainWindow):
         super().__init__(parent)
         self.return_to_main = return_to_main
         self._closed = False
-        self.setWindowTitle("MapleTool · 高清巡逻编辑器 · 离线")
+        self.setWindowTitle("MapleTool · 高清巡逻编辑器")
         self.resize(1280, 800)
         self.setMinimumSize(1080, 720)
         self.setStyleSheet(STYLE + "QMainWindow {background:#0c1b26;} QGraphicsView {border:1px solid #395867;} QPushButton:checked {background:#58dbc2;color:#09211c;} QListWidget::item {padding:14px; margin:4px; border:1px solid #294454; background:#142633;} QTabWidget::pane {border:1px solid #294454;} QTabBar::tab {background:#172a37;padding:10px;} QTabBar::tab:selected {color:#79e1c8;} QScrollBar:horizontal {background:#15232f;height:10px;} QScrollBar::handle:horizontal {background:#3b5668;min-width:28px;} QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal {width:0;} QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal {background:transparent;}")
@@ -304,7 +304,8 @@ class RenderEditor(QMainWindow):
         title.setText('Maple<span style="color:#58dbc2">Tool</span>  |  高清巡逻编辑器')
         title.setWordWrap(False)
         header.addWidget(title)
-        badge = label("离线编辑", "badge")
+        badge = label("离线预览", "badge")
+        badge.setToolTip("路线规划与预览离线完成；保存后可由管理员控制台启动真实巡逻")
         badge.setFixedWidth(112)
         badge.setWordWrap(False)
         header.addWidget(badge)

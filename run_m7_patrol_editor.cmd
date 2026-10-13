@@ -1,9 +1,8 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+rem 地图从本仓库相对路径加载；换地图在界面里用「打开地图」。
 set "M7_MAP=%~dp0data\maps\103010000\map.json"
-rem This local asset fallback is read-only. A different map can be opened in the UI.
-if exist "C:\Users\49703\Documents\Claude\MapleTool\data\maps\103010000\scene.png" set "M7_MAP=C:\Users\49703\Documents\Claude\MapleTool\data\maps\103010000\map.json"
 if defined MAPLETOOL_PYTHON (
     "%MAPLETOOL_PYTHON%" -m m7.launcher --patrol-editor --map "%M7_MAP%"
 ) else (
