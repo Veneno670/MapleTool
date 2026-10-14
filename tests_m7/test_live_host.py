@@ -154,3 +154,20 @@ def test_corrupt_record_source_is_preserved_and_visible_in_tool(app,paths,tmp_pa
     assert '读取失败' in window.tools.message.text()
     assert file.read_text()=='broken'
     window.close();backend.close()
+
+
+def test_disconnect_stops_patrol_revokes_control_and_allows_reconnect(app,paths,tmp_path):
+    core=LiveCore(); backend=CoreBackend(core,commands_enabled=True,clock=lambda:100.1,focus=lambda *a,**k:False)
+    w=WorkspaceWindow(paths,root=tmp_path,backend=backend,startup={})
+    w.show(); QTest.qWait(150)
+    assert not w.disconnect_btn.isEnabled()
+    w.connect_btn.click(); QTest.qWait(200)
+    assert w.connected and w.disconnect_btn.isEnabled()
+    core.state['allowed']=True
+    w.disconnect_btn.click()
+    assert not w.connected and w.preview.frame is None
+    assert core.state['allowed'] is False
+    assert w.connect_btn.isEnabled() and not w.disconnect_btn.isEnabled() and not w.start_btn.isEnabled()
+    w.connect_btn.click(); QTest.qWait(200)
+    assert w.connected
+    w.close(); backend.close()

@@ -103,6 +103,9 @@ class ConsoleCore:
             float(ac.get("active_fps", 60)), bool(ac.get("dialog_sentinel", True)),
             on_track=self.mouse.follow if ac.get("auto_solve", True) else None)
         self.anticheat = AntiCheatLoop(self.capture, self.lie_detector, on_tick=self._anticheat_tick)
+        from src.input.hotkey import HotkeyWatcher
+        self.emergency_key = str(cfg["input"].get("emergency_key", "F12"))
+        self.hotkey = HotkeyWatcher(self.emergency_key, self._emergency_hotkey)
 
     # ---- 地图 ----
     @staticmethod
@@ -336,6 +339,13 @@ class ConsoleCore:
         self.emit({"type": "stop", "reason": reason})
         log.warning("emergency stop: %s", reason)
 
+    def _emergency_hotkey(self) -> None:
+        """全局急停：立即松键、停止巡逻并关闭「允许控制」，需重新勾选才能再启动。"""
+        reason = f"{self.emergency_key} 急停"
+        self.emergency_stop(reason)
+        self._allow.clear()
+        self.emit({"type": "allow", "value": False, "reason": reason})
+
     def status(self) -> dict:
         info = self.capture.window_info(force=True)
         return {
@@ -359,6 +369,7 @@ class ConsoleCore:
                               mouse=self.mouse.status(), resume=self.resume_status(),
                               enabled=self.cfg.get('anticheat',{}).get('enabled',True)),
             "timings": self.timings.summary(),
+            "emergency_key": self.emergency_key,
             "character": self.cfg.get('character',{}),
             "character_ready":self.character_ready,
         }
@@ -474,6 +485,7 @@ class ConsoleCore:
         self.perception.start()
         self.combat.start()
         if self.cfg.get('anticheat',{}).get('enabled',True): self.anticheat.start()
+        self.hotkey.start()
         self.windows.find()
         log.info("core started, admin=%s", win32.is_admin())
 
@@ -481,7 +493,7 @@ class ConsoleCore:
         self._allow.clear()
         self.executor.cancel.set()
         self.driver.release_all()
-        for operation in (self.combat.shutdown,self.guard.stop,self.vision.stop,self.perception.stop,
+        for operation in (self.hotkey.stop,self.combat.shutdown,self.guard.stop,self.vision.stop,self.perception.stop,
                           self.anticheat.stop,self.capture.stop):
             try:operation()
             except Exception:log.exception('核心关闭模块失败，继续回收其他模块')

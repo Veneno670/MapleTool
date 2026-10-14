@@ -27,6 +27,7 @@ input:
     jump: ALT
     attack: A
   focus_poll_ms: 50            # 失焦检测间隔；游戏失焦立即释放全部按键
+  emergency_key: F12           # 全局急停热键（任何窗口在前台都生效）：松键、停止巡逻并关闭允许控制
 
 skills:
   thunderbolt:                 # 雷电术 Skill/220 → 2201005

@@ -28,12 +28,16 @@ class WorkspaceLive(QObject):
         window.allowed.toggled.connect(self.set_allowed)
         window.start_btn.clicked.connect(self.start)
         window.stop_btn.clicked.connect(lambda:self.command(self.controller.stop))
-        window.emergency_btn.clicked.connect(lambda:self.command(self.controller.emergency_stop))
+        window.disconnect_btn.clicked.connect(self.disconnect)
         window.cancel_resume_btn.clicked.connect(lambda:self.command(backend.cancel_auto_resume))
         window.routes.currentIndexChanged.connect(self.controls)
         window.preview_badge.setText('真实模式 · 等待连接')
         window.setWindowTitle('MAPLETOOL · 真实模式')
-        for button in (window.start_btn,window.stop_btn,window.emergency_btn): button.setToolTip('')
+        for button in (window.start_btn,window.stop_btn,window.disconnect_btn): button.setToolTip('')
+        key=str(window.settings.startup.get('input',{}).get('emergency_key','F12'))
+        window.disconnect_btn.setToolTip(f'停止巡逻、关闭允许控制并断开画面 · 全局急停：{key}')
+        window.allowed.setToolTip(f'任何时候按 {key} 急停：松开按键、停止巡逻并取消允许控制')
+        window.allowed.setText(f'允许控制（{key} 急停）')
         self.timer.start(); self.poller.start()
 
     def command(self,fn):
@@ -50,6 +54,18 @@ class WorkspaceLive(QObject):
         self.w.connect_btn.setEnabled(False)
         self.w.connection_message.setText('正在查找游戏窗口并等待捕获画面…')
         self.poller.request()
+
+    def disconnect(self):
+        """断开游戏窗口：先停止巡逻并关闭允许控制（松开按键），再停止显示画面；可随时重新连接。"""
+        self.connecting=False
+        def stop():
+            self.controller.stop(); self.backend.set_allowed(False)
+        self.command(stop)
+        self.controller.latest=None
+        self.w.set_frame_source(False)
+        self.w.connection_message.setText('已断开游戏窗口 · 点击「连接游戏窗口」重新连接')
+        self.w.notice.setText('已断开游戏窗口，巡逻已停止、允许控制已关闭')
+        self.controls()
 
     def set_allowed(self,value):
         self.command(lambda:self.backend.set_allowed(value))
@@ -177,7 +193,7 @@ class WorkspaceLive(QObject):
         w.start_btn.setEnabled(bool(ready and not busy and not outstanding))
         w.allowed.setEnabled(w.connected and not self.closed)
         w.stop_btn.setEnabled(not self.closed and (busy or bool(combat.get('running')) or bool((ac.get('resume') or {}).get('pending'))))
-        w.emergency_btn.setEnabled(not self.closed)
+        w.disconnect_btn.setEnabled((w.connected or self.connecting) and not self.closed)
         w.routes.setEnabled(not busy and not combat.get('running'))
         w.connect_btn.setEnabled(not self.connecting and not w.connected and not self.closed)
         if w.editor:w.editor.setEnabled(not (busy or combat.get('running') or combat.get('action_running')))

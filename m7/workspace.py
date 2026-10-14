@@ -133,11 +133,12 @@ class WorkspaceWindow(QMainWindow):
         self.allowed=QCheckBox('允许控制'); self.allowed.setEnabled(False); controls.addWidget(self.allowed); controls.addStretch()
         self.connect_btn=button('连接游戏窗口',self.connect_game,'device-desktop'); self.connect_btn.setObjectName('outline'); controls.addWidget(self.connect_btn)
         self.start_btn=button('开始巡逻',asset='player-play',primary=True)
-        self.stop_btn=button('停止',asset='square'); self.emergency_btn=button('急停',asset='alert-triangle'); self.emergency_btn.setObjectName('danger')
-        for b in (self.start_btn,self.stop_btn,self.emergency_btn):
+        self.stop_btn=button('停止',asset='square')
+        self.disconnect_btn=button('断开游戏窗口',asset='x'); self.disconnect_btn.setObjectName('outline')
+        for b in (self.start_btn,self.stop_btn,self.disconnect_btn):
             b.setEnabled(False); b.setToolTip('真实控制将在宿主接入后启用'); controls.addWidget(b)
-        for b in (self.connect_btn,self.start_btn,self.stop_btn,self.emergency_btn):
-            b.setMinimumWidth(110 if b is not self.connect_btn else 145)
+        for b in (self.connect_btn,self.start_btn,self.stop_btn,self.disconnect_btn):
+            b.setMinimumWidth(110 if b not in (self.connect_btn,self.disconnect_btn) else 145)
         bl.addLayout(controls); layout.addWidget(bar)
         self.notice=label('就绪 · 等待连接游戏窗口','muted')
         self.notice.setWordWrap(False)

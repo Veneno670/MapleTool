@@ -30,6 +30,7 @@ QPushButton#outline {background:#10343e; border:1px solid #31d9cf; color:#dcffff
 QPushButton#textButton {background:transparent;border:none;padding:2px;min-height:24px;}
 QPushButton#danger, QPushButton#danger:disabled {background:#9c3442; border:1px solid #ca5360; color:#ffe6ea;}
 QPushButton:disabled {background:#102b3b; border-color:#284555; color:#748d9d;}
+QPushButton#outline:disabled {background:#102b3b; border-color:#284555; color:#748d9d;}
 QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {background:#071f2d; border:1px solid #36596c; border-radius:5px; padding:4px 10px; min-height:22px; font-size:14px; font-weight:400;}
 QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {border-color:#36daca;}
 QComboBox::drop-down {width:26px; border:0;}

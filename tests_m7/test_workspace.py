@@ -17,7 +17,7 @@ def test_navigation_and_disconnected_boundary(app, paths, tmp_path):
     w.connect_btn.click()
     assert not w.connected and w.frames.currentIndex() == 0
     assert '尚未接入' in w.connection_message.text()
-    assert all(not b.isEnabled() for b in (w.allowed, w.start_btn, w.stop_btn, w.emergency_btn))
+    assert all(not b.isEnabled() for b in (w.allowed, w.start_btn, w.stop_btn, w.disconnect_btn))
     for i in (2, 3, 4, 0):
         w.nav.setCurrentRow(i)
         assert w.pages.currentIndex() == i
