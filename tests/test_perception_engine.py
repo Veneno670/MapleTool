@@ -27,7 +27,7 @@ def engine(tmp_path):
     cfg = {"perception": {"screen_to_world": 1., "stale_s": .5, "tracker": {}},
            "skills": {"thunderbolt": {"range": {"lt": [-170, -70], "rb": [170, 70]}}}}
     e = PerceptionEngine(tmp_path, [], cfg)
-    e.player = SimpleNamespace(detect=lambda f, t, facing: PlayerView(True, feet=(100, 60), facing=facing, ts=t))
+    e.player = SimpleNamespace(detect=lambda f, t, facing, world=None: PlayerView(True, feet=(100, 60), facing=facing, ts=t))
     e.mobs = SimpleNamespace(detect=lambda f, t: [MobDetection("0130100", (110, 30, 20, 30), .9, "move", t)], last_error="")
     return e
 
@@ -71,7 +71,7 @@ def test_missing_pose_does_not_publish_attack_world(tmp_path):
 def test_lost_player_clears_projection_and_old_world_tracks(tmp_path):
     e = engine(tmp_path)
     e.process(observation())
-    e.player.detect = lambda f, t, facing: PlayerView(False, facing=facing, ts=t)
+    e.player.detect = lambda f, t, facing, world=None: PlayerView(False, facing=facing, ts=t)
     result = e.process(observation(1.1)).brief(now=1.1)
     assert result["mobs"][0]["world"] is None
     assert not result["mobs"][0]["in_range"]

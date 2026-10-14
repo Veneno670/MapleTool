@@ -82,7 +82,8 @@ class PlayerDetector:
             self.parts.extend(self._split(name, image, delta))
         body_cfg = dict(cfg.get("body", {}))
         self.body = BodyModel(body_cfg) if body_cfg.get("enabled", True) else None
-        self._confirmed = None      # (名牌中心, 时间, 来源)：整身搜索的位置先验
+        self._confirmed = None      # (名牌中心, 时间, 来源, 小地图世界坐标)：整身搜索的位置先验
+        self._world = None
         if self.body is not None:
             offset = cfg.get("body_offset")
             meta = Path(template_dir) / "meta.json"
@@ -122,7 +123,13 @@ class PlayerDetector:
                         hsv, valid, (w / 2 - x - delta[0], h / 2 - y - delta[1]),
                         (x, y, width, height), label == "full")
 
-    def detect(self, frame: np.ndarray, ts: float, facing: str = "right") -> PlayerView:
+    def detect(self, frame: np.ndarray, ts: float, facing: str = "right", world=None) -> PlayerView:
+        """world：本帧小地图定位的世界坐标 (x, feet_y)，没有有效定位时为 None。
+        整身兜底用它区分自己与外观相近的其他玩家。"""
+        self._world = world
+        return self._detect(frame, ts, facing)
+
+    def _detect(self, frame, ts, facing):
         if not self.parts:
             return PlayerView(False, facing=facing, reason="missing templates: " + ", ".join(self.missing), ts=ts)
         if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[2] != 3 or frame.size == 0:
@@ -164,7 +171,7 @@ class PlayerDetector:
         if view is None or not view.found:
             view = self._nametag(frame, gray, wide, budget, started, facing, ts, w, h) if wide else view
         if view.found:
-            self._confirmed = (view.nametag_center, ts, "nametag")
+            self._confirmed = (view.nametag_center, ts, "nametag", self._world)
             if self.body is not None:
                 self.body.learn(frame, view.nametag_center, ts, facing)
             return view
@@ -179,22 +186,19 @@ class PlayerDetector:
         if self.body is None or not self.body.ready or self._confirmed is None:
             return None
         cfg = self.cfg.get("body", {})
-        center, seen, _ = self._confirmed
+        center, seen, _, world_then = self._confirmed
         age = ts - seen
         if not 0 <= age <= float(cfg.get("relock_s", 8.0)):
             return None
         self.body.forget(ts)
-        # 运动门控：距上次确认 age 秒内，角色横向最多走 speed_x·age、纵向最多跳/落 speed_y·age。
-        # 施法前倾等姿势会让外观相对名牌偏移，门控把这类远处的“像”挡掉。
-        # 连续靠整身追踪时以最新整身位置为先验，所以每帧门控都很小。
-        base = float(cfg.get("gate_px", 8))
-        limit = float(cfg.get("max_gate_px", 160))
-        reach = (min(limit, base + float(cfg.get("speed_x_px_s", 200)) * age),
-                 min(limit, base + float(cfg.get("speed_y_px_s", 700)) * age))
-        match = self.body.detect(frame, gray, center, reach, strict=age > float(cfg.get("strict_after_s", 2.0)))
+        gate = self._gate(center, world_then, age, cfg)
+        if gate is None:
+            return None
+        search, accept = gate
+        match = self.body.detect(frame, gray, search, accept, strict=age > float(cfg.get("strict_after_s", 2.0)))
         if match is None:
             return None
-        self._confirmed = (match.center, ts, "body")
+        self._confirmed = (match.center, ts, "body", self._world)
         self._last_center = match.center
         self._pending_search = []
         dx, dy = self.cfg.get("feet_offset", [0, -9])
@@ -203,6 +207,40 @@ class PlayerDetector:
         return PlayerView(True, match.center, feet, (feet[0] - bw / 2, feet[1] - bh, bw, bh),
                           match.score, match.votes, facing, "nametag occluded; body appearance", ts,
                           "body", match.facing)
+
+    def _gate(self, center, world_then, age, cfg):
+        """名牌中心可能出现的范围 + 候选打分。
+
+        有小地图定位时（world_then 与本帧 self._world 都有效）：镜头跟随自己，自己在屏幕上的位移
+        落在「0 ~ 世界位移」之间（镜头追上前屏幕位移小于世界位移），再加镜头滞后余量
+        slack_px + slack_px_s·age。外观相近的其他玩家与自己的运动无关，基本不会恰好满足。
+        无定位时退回按最大移速估计的对称范围（只能防远处的玩家）。"""
+        px, py = center
+        world = self._world
+        if world_then is not None and world is not None:
+            scale = float(self.cfg.get("screen_to_world", 1.0) or 1.0)
+            moved = ((world[0] - world_then[0]) * scale, (world[1] - world_then[1]) * scale)
+            slack = float(cfg.get("slack_px", 8)) + float(cfg.get("slack_px_s", 40)) * age
+            (lx, hx), (ly, hy) = ((min(0.0, m) - slack, max(0.0, m) + slack) for m in moved)
+
+            def accept(c):
+                ox, oy = c[0] - px, c[1] - py
+                if not (lx <= ox <= hx and ly <= oy <= hy):
+                    return None
+                # 镜头已追上时屏幕位移 = 世界位移；越接近越可信
+                return math.hypot(ox - moved[0], oy - moved[1]) / max(slack + math.hypot(*moved), 1)
+            return (px + lx, py + ly, px + hx, py + hy), accept
+        if cfg.get("require_pose", False):
+            return None
+        base = float(cfg.get("gate_px", 8))
+        limit = float(cfg.get("max_gate_px", 160))
+        rx = min(limit, base + float(cfg.get("speed_x_px_s", 200)) * age)
+        ry = min(limit, base + float(cfg.get("speed_y_px_s", 700)) * age)
+        def accept(c):
+            if abs(c[0] - px) > rx or abs(c[1] - py) > ry:
+                return None
+            return math.dist(c, center) / max(rx, ry, 1)
+        return (px - rx, py - ry, px + rx, py + ry), accept
 
     def _nametag(self, frame, gray, stages, budget, started, facing, ts, w, h):
         for index, (box, coarse) in enumerate(stages):

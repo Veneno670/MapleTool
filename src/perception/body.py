@@ -4,8 +4,12 @@
 1. 静态整身模板 body.png + body_mask.png（截取角色模板时框选；左右镜像各一份）；
 2. 在线外观模板：名牌清晰可见时，定期截取名牌上方身体并用 GrabCut 抠出前景，
    覆盖施法、走路等当前姿势与当前装备（不需要用户截图也能工作）；
-3. 位置门控：只在上次确认位置附近搜索，半径随丢失时长增长；超过 coast_s 才回到屏幕中心区域，
-   且要求更高分数，避免把其他玩家或背景当成自己。
+3. 防误认（其他玩家外观可能很像）：
+   - 位置门控：小地图黄点是自己的唯一身份证据。镜头跟随自己，所以自己在屏幕上的位移约等于
+     小地图上的世界位移（再加镜头滞后余量）；别人与自己的相对运动不受这个约束。
+     无小地图定位时退回按最大移速估计的范围；
+   - 歧义放弃：相距较远的两个候选分数接近时本帧不输出；
+   - 不学别人：抠出的前景同时贴住左右两边（与其他玩家重叠）时不在线学习外观。
 
 每个模板先用整体带掩码匹配提名，再用上/中/下 × 左/右六个重叠分块在提名点附近核对，
 至少 min_votes 个分块指向同一名牌中心才算命中。被地形遮住下半身时，上半身分块仍可投票。
@@ -138,8 +142,8 @@ class BodyModel:
         """名牌清晰时调用：按间隔截取当前身体外观作为在线模板。"""
         if not self.cfg.get("learn", True) or ts - self._learned_at < float(self.cfg.get("learn_interval_s", 1.5)):
             return False
-        self._learned_at = ts
         dx, dy, w, h = self.learn_rect
+        self._learned_at = ts
         x, y = int(round(center[0] + dx)), int(round(center[1] + dy))
         H, W = frame.shape[:2]
         if x < 0 or y < 0 or x + w > W or y + h > H:
@@ -151,6 +155,11 @@ class BodyModel:
             return False
         fill = np.count_nonzero(mask) / mask.size
         if not 0.15 <= fill <= 0.85:
+            return False
+        # 前景同时大面积贴住左右两边：多半是别的玩家与自己重叠，学进去以后会把别人认成自己
+        edge = max(2, w // 16)
+        if (np.count_nonzero(mask[:, :edge]) > edge * h * 0.25
+                and np.count_nonzero(mask[:, -edge:]) > edge * h * 0.25):
             return False
         offset = (center[0] - x, center[1] - y)
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -185,24 +194,23 @@ class BodyModel:
         self.dynamic = fresh
 
     # ---- 识别 ----
-    def detect(self, frame, gray, prior, reach_xy, strict=False) -> BodyMatch | None:
-        """在 prior 附近搜索；reach_xy=(横向, 纵向) 是自上次确认以来角色最多能移动的距离。"""
+    def detect(self, frame, gray, search, accept, strict=False) -> BodyMatch | None:
+        """search=(x0, y0, x1, y1)：名牌中心可能出现的屏幕范围；
+        accept(center) -> 惩罚值（0 最好）或 None（不可能是自己）：由调用方按小地图/移速门控给出。"""
         templates = self.dynamic + self.static
         if not templates:
             return None
         H, W = gray.shape
         reach = max(max(t.mask.shape) for t in templates)
-        px, py = prior
-        rx, ry = reach_xy
-        radius = max(rx, ry)
-        x0, y0 = max(0, int(px - rx - reach)), max(0, int(py - ry - reach))
-        x1, y1 = min(W, int(px + rx + reach)), min(H, int(py + ry + reach))
+        sx0, sy0, sx1, sy1 = search
+        x0, y0 = max(0, int(sx0 - reach)), max(0, int(sy0 - reach))
+        x1, y1 = min(W, int(sx1 + reach)), min(H, int(sy1 + reach))
         roi = gray[y0:y1, x0:x1]
         propose = float(self.cfg.get("propose_score", 0.45))
         part_score = float(self.cfg.get("part_score", 0.62)) + (0.06 if strict else 0.0)
         minimum = int(self.cfg.get("min_votes", 2)) + (1 if strict else 0)
         window = int(self.cfg.get("refine_px", 6))
-        best, best_rank = None, -math.inf
+        candidates = []   # (rank, BodyMatch)
         for template in templates:
             th, tw = template.mask.shape
             if roi.shape[0] < th or roi.shape[1] < tw:
@@ -215,7 +223,7 @@ class BodyModel:
                     break
                 response[max(0, ly - 4):ly + 5, max(0, lx - 4):lx + 5] = -1
                 center = (x0 + lx + template.offset[0], y0 + ly + template.offset[1])
-                if abs(center[0] - px) > rx or abs(center[1] - py) > ry:
+                if accept(center) is None:
                     continue
                 verified = self._verify(gray, template, x0 + lx, y0 + ly, window, part_score)
                 if verified is None or len(verified) < minimum:
@@ -225,13 +233,27 @@ class BodyModel:
                     continue
                 weights = np.array([v[1] for v in verified])
                 c = tuple(float(v) for v in np.average([v[0] for v in verified], axis=0, weights=weights))
-                if abs(c[0] - px) > rx or abs(c[1] - py) > ry:
+                penalty = accept(c)
+                if penalty is None:
                     continue
                 mean = float(weights.mean())
                 rank = (mean + len(verified) / max(1, len(template.parts)) + 0.2 * color
-                        - 0.3 * math.dist(c, prior) / max(radius, 1) + (0.05 if template.dynamic else 0))
-                if rank > best_rank:
-                    best, best_rank = BodyMatch(c, mean, len(verified), template.name, template.facing), rank
+                        - 0.3 * penalty + (0.05 if template.dynamic else 0))
+                candidates.append((rank, BodyMatch(c, mean, len(verified), template.name, template.facing)))
+        return self._unambiguous(candidates)
+
+    def _unambiguous(self, candidates):
+        """取排名最高者；若另一个相距较远的候选几乎一样好（另一位外观相近的玩家），本帧放弃。
+        名牌被遮挡时宁可丢一帧，也不把攻击框画到别人身上。"""
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        best_rank, best = candidates[0]
+        separation = float(self.cfg.get("rival_separation_px", 20))
+        margin = float(self.cfg.get("rival_margin", 0.15))
+        for rank, other in candidates[1:]:
+            if math.dist(other.center, best.center) >= separation and best_rank - rank < margin:
+                return None
         return best
 
     def _verify(self, gray, template, tx, ty, window, threshold):

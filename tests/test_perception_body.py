@@ -115,7 +115,8 @@ def test_mirror_template_matches_turned_character():
     turned = cv2.flip(image, 1)
     gray = cv2.cvtColor(turned, cv2.COLOR_BGR2GRAY)
     expected = (image.shape[1] - cx, cy)
-    match = model.detect(turned, gray, expected, (8, 8))
+    search = (expected[0] - 8, expected[1] - 8, expected[0] + 8, expected[1] + 8)
+    match = model.detect(turned, gray, search, lambda c: 0.0 if math.dist(c, expected) <= 8 else None)
     assert match is not None and match.template == "body.L"
     assert math.dist(match.center, expected) <= 2
 
@@ -129,3 +130,69 @@ def test_learn_skips_degenerate_masks_and_caps_templates():
         model.learn(image, CENTERS["m8-body-walk0.png"], float(i))
     assert len(model.dynamic) == 4                           # 2 对（含镜像）
     assert {t.ts for t in model.dynamic} == {3.0, 4.0}
+
+
+def clone_rival(image, center, dx):
+    """把自己的身体复制到 dx 外，模拟一位外观相同的其他玩家。"""
+    cx, cy = center
+    x, y = int(cx - 32), int(cy - 86)
+    out = image.copy()
+    out[y:y + 78, x + dx:x + dx + 64] = image[y:y + 78, x:x + 64]
+    return out
+
+
+def test_minimap_motion_rejects_identical_rival_that_moved_differently():
+    """自己没动（小地图世界坐标不变），别人在 30px 外：外观完全相同也不能认成别人。"""
+    image = read("m8-body-walk0.png")
+    center = CENTERS["m8-body-walk0.png"]
+    detector = PlayerDetector(TEMPLATES, cfg())
+    assert detector.detect(image, 0., world=(500., 800.)).found
+    # 自己的身体被挡住，只剩 70px 外的“别人”
+    rival = clone_rival(image, center, 70)
+    rival = hide_tags(rival, center)
+    cx, cy = center
+    rival[int(cy - 86):int(cy - 8), int(cx - 32):int(cx + 32)] = (40, 60, 90)
+    assert not detector.detect(rival, 0.3, world=(500., 800.)).found
+
+
+def test_minimap_motion_follows_self_when_walking():
+    """自己向右走了 dx：屏幕位移落在 0~dx 内（镜头还没追上）时仍能跟住自己。"""
+    image = read("m8-body-walk0.png")
+    center = CENTERS["m8-body-walk0.png"]
+    detector = PlayerDetector(TEMPLATES, cfg())
+    detector.detect(image, 0., world=(500., 800.))
+    moved = np.roll(image, 12, axis=1)
+    moved = hide_tags(moved, (center[0] + 12, center[1]))
+    view = detector.detect(moved, 0.3, world=(530., 800.))
+    assert view.found and view.source == "body"
+    assert math.dist(view.nametag_center, (center[0] + 12, center[1])) <= 3
+
+
+def test_ambiguous_twin_bodies_are_not_guessed():
+    """没有小地图定位、两个一模一样的身体都在门控内：宁可本帧丢失也不猜。"""
+    image = read("m8-body-walk0.png")
+    center = CENTERS["m8-body-walk0.png"]
+    detector = PlayerDetector(TEMPLATES, cfg())
+    detector.detect(image, 0.)
+    twins = hide_tags(clone_rival(image, center, 66), center)
+    assert not detector.detect(twins, 0.3).found
+
+
+def test_require_pose_disables_body_without_minimap():
+    image = read("m8-body-walk0.png")
+    detector = PlayerDetector(TEMPLATES, cfg(require_pose=True))
+    detector.detect(image, 0.)
+    assert not detector.detect(hide_tags(image, CENTERS["m8-body-walk0.png"]), 0.1).found
+
+
+def test_learn_skips_frames_where_another_body_touches_both_edges():
+    model = BodyModel({"learn_interval_s": 0})
+    image = read("m8-body-walk0.png")
+    cx, cy = CENTERS["m8-body-walk0.png"]
+    crowded = image.copy()
+    x, y = int(cx - 32), int(cy - 86)
+    # 两侧各贴一块与身体同色的“别人”
+    crowded[y:y + 78, x:x + 8] = image[y + 20, int(cx)]
+    crowded[y:y + 78, x + 56:x + 64] = image[y + 20, int(cx)]
+    assert model.learn(image, (cx, cy), 0.)
+    assert not model.learn(crowded, (cx, cy), 1.)

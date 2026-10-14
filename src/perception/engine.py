@@ -122,7 +122,9 @@ class PerceptionEngine:
     def process(self, observation: FrameObservation, detect_mobs=True):
         started = time.perf_counter()
         pkt, pose = observation.packet, observation.pose
-        player = self.player.detect(pkt.image, pkt.timestamp, observation.facing)
+        world = ((pose.x, pose.feet_y) if pose is not None and pose.ok
+                 and pose.x is not None and pose.feet_y is not None else None)
+        player = self.player.detect(pkt.image, pkt.timestamp, observation.facing, world=world)
         player_done=time.perf_counter()
         projection = None
         if player.found and player.feet and pose.ok and pose.x is not None and pose.feet_y is not None:

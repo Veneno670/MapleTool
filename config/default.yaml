@@ -303,7 +303,14 @@ perception:
       min_color: 0.45         # 色相直方图相交下限，排除同形异色的其他玩家
       relock_s: 8.0           # 名牌最后一次确认后，最多靠整身追踪多久
       strict_after_s: 2.0     # 超过此时长未见名牌，提高分数与票数要求
-      gate_px: 8              # 运动门控基础半径；再加 速度×丢失时长
+      # 防误认其他玩家：有小地图定位时，自己的屏幕位移必须落在「0 ~ 小地图世界位移」±余量内
+      slack_px: 8             # 镜头跟随余量；录像实测 0.15s 内 p99 偏差约 6px
+      slack_px_s: 40          # 余量随丢失时长增长（px/s）；0.6s 内 p99 约 25px
+      rival_separation_px: 20 # 两个候选相距超过此值、
+      rival_margin: 0.15      # 排名差小于此值时视为歧义，本帧放弃输出
+      require_pose: false     # true：没有小地图定位时不使用整身兜底
+      # 无小地图定位时的退回门控：按最大移速估计
+      gate_px: 8              # 基础半径；再加 速度×丢失时长
       speed_x_px_s: 200       # 横向最大移速（px/s，略高于 walk_speed）
       speed_y_px_s: 700       # 纵向最大速度（px/s，跳跃/下落）
       max_gate_px: 160
