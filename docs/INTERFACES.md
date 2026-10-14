@@ -1,5 +1,7 @@
 # MapleTool 全项目接口说明（供 M7 最终界面接入）
 
+> **2026-10-14 真实接入补充：** 用户已授权主界面真实开发。`run_mapletool.cmd → m7.host → WorkspaceWindow` 使用进程内 ConsoleCore。新增公开 `start_combat_request(request_id, *, strategy=None, route=None)`、`cancel_start(request_id)`、`cancel_auto_resume()`；停止/急停与请求准备共享会话代次，取消旧编号不覆盖新会话。`status.anticheat.resume` 提供 pending/in_s/strategy/route；status 还提供 character/character_ready 和独立 timings。事件增加 Unix 墙钟 `wall_time`，测谎事件带原始单调 `monotonic` 与 transient。核心仍只消费启动配置。旧的 `start_combat(approved=...)` 和桥接入口保留。接口可用不代表实机验收完成，详见 [M7_LIVE.md](M7_LIVE.md)。下文早期缺口描述作为基线历史保留。
+
 日期：2026-10-12。依据代码：`m6` 分支 `e4d55fe`（含 M0–M5 全部已实现功能 + M6 测谎）；`m5-combat` 分支上的巡逻模式开发文档 `docs/M5_FIXED_PATROL_SPEC.md`（6aec561）。
 读者：负责 M7 控制台的 Agent。目的：在最终 UI 中为每个功能预留按钮与页面，并知道每个按钮对应哪个接口、哪些接口尚未实现。
 

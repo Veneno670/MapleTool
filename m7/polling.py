@@ -9,11 +9,13 @@ class SnapshotPoller(QObject):
     failed = Signal(str)
     events = Signal(object)
 
-    def __init__(self, backend, timeout_s=3, clock=time.monotonic):
+    def __init__(self, backend, timeout_s=3, clock=time.monotonic, *, daemon=False):
         super().__init__()
         self.backend = backend
+        self.daemon=daemon
         self.closed = False
-        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="M7Snapshot")
+        from m7.background import DaemonExecutor
+        self._pool = (DaemonExecutor if daemon else ThreadPoolExecutor)(max_workers=1, thread_name_prefix="M7Snapshot")
         self._future = None
         self._generation = 0
         self._sample_generation = 0
@@ -83,4 +85,4 @@ class SnapshotPoller(QObject):
         cancel = getattr(self.backend, "cancel_sample", None)
         if cancel:
             cancel()
-        self._pool.shutdown(wait=True, cancel_futures=True)
+        self._pool.shutdown(wait=not self.daemon, cancel_futures=True)

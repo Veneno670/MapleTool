@@ -1,5 +1,7 @@
 # M6 测谎模块接口说明（供主程序 UI 接入）
 
+> **2026-10-14 宿主接入补充：** `ConsoleCore.cancel_auto_resume()` 已实现，返回 cancelled/pending_was；`status.anticheat.resume` 提供 pending、in_s、strategy 和 route。自动恢复准备使用取消令牌，不在路线准备期间持恢复状态锁，取消前后仍以战斗会话锁提交。`anticheat.enabled=false` 在启动时禁止启动检测线程；其他开关同样只在启动读取。`lie_detector` 事件带 wall_time/monotonic/transient，记录展示和导出使用北京时间。公开取消及手动停止取消待恢复时会发送 cancelled 恢复事件。算法、F7 含义和最终游戏通过/失败未知的限制保持。真实五页入口及持久记录见 [M7_LIVE.md](M7_LIVE.md)，尚未执行新宿主的游戏实机验收。
+
 日期：2026-10-12。分支：`m6`（ab88ad3 检测/暂停/恢复，192c60d 自动通关，162fd38 控制台显示）。
 算法：用户 identity-v6d（liedetect_0930），移植与改动见 `src/anticheat/README.md`。
 

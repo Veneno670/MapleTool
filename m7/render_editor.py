@@ -45,6 +45,25 @@ class RenderCanvas(QGraphicsView):
         self.demo_frame = None
         self.demo_marker = None
 
+    def drawBackground(self, painter, rect):
+        if not getattr(self, 'workspace_checker', False):
+            return super().drawBackground(painter, rect)
+        # Standard transparency-grid chrome for the image editing viewport.
+        # Scene exports already contain a 32-world-pixel transparency checker.
+        # Continue that grid outside the image in the same coordinate system;
+        # viewport-space tiles produce a seam whenever the image is fitted/panned.
+        from PySide6.QtGui import QPixmap, QTransform
+        if not hasattr(self, '_checker_brush'):
+            tile=QPixmap(64,64); tile.fill(QColor('#1d2a33'))
+            tile_painter=QPainter(tile)
+            tile_painter.fillRect(32,0,32,32,QColor('#24333d'))
+            tile_painter.fillRect(0,32,32,32,QColor('#24333d'))
+            tile_painter.end(); self._checker_brush=QBrush(tile)
+        brush=QBrush(self._checker_brush)
+        origin=self.image[1] if self.image else (0,0)
+        brush.setTransform(QTransform.fromTranslate(*origin))
+        painter.fillRect(rect,brush)
+
     def pen(self, color, width=2, dash=False):
         pen = QPen(QColor(color), width)
         pen.setCosmetic(True)
@@ -60,6 +79,9 @@ class RenderCanvas(QGraphicsView):
         return self.scene().addPath(path, self.pen(color, width, dash))
 
     def caption(self, text, x, y, color="#dfe8f1", align_right=False, centered=False):
+        if getattr(self,'workspace_checker',False):
+            if text.startswith('x='):return
+            if ' · P' in text:text=text.split(' · ',1)[1]
         item = self.scene().addText(text)
         font = QFont()
         font.setFamilies(list(UI_FONT_FAMILIES))
@@ -68,6 +90,12 @@ class RenderCanvas(QGraphicsView):
         item.setHtml(f'<span style="background-color:#10222b;color:{color};">{escape(text)}</span>')
         item.setDefaultTextColor(QColor(color))
         item.setFlag(item.GraphicsItemFlag.ItemIgnoresTransformations)
+        if getattr(self,'workspace_checker',False):
+            from PySide6.QtWidgets import QGraphicsRectItem
+            item.setHtml(f'<span style="color:#eff8ff;">{escape(text)}</span>')
+            box=QGraphicsRectItem(item.boundingRect(),item)
+            box.setPen(self.pen('#319aae',1)); box.setBrush(QColor('#082532')); box.setZValue(-1)
+            box.setFlag(box.GraphicsItemFlag.ItemStacksBehindParent)
         offset = item.boundingRect().width()/max(self.transform().m11(), .01) if align_right else 0
         if centered:
             offset = item.boundingRect().width()/max(self.transform().m11(), .01)/2
@@ -138,7 +166,8 @@ class RenderCanvas(QGraphicsView):
             chosen = p.id in self.selected
             hover = p.id == self.hover
             points = [(p.segments[0].x1, p.segments[0].y1), *((s.x2, s.y2) for s in p.segments)]
-            self.line(points, "#8048e0c2" if chosen else "#f6d979" if hover else "#6d9baf", 12 if chosen else 6 if hover else 1)
+            if chosen or hover or not getattr(self,'workspace_checker',False):
+                self.line(points, "#8048e0c2" if chosen else "#f6d979" if hover else "#6d9baf", 12 if chosen else 6 if hover else 1)
             if chosen or hover:
                 self.line(points, "#b4ffee" if chosen else "#ffe59a", 2)
                 for x, y in (points[0], points[-1]):
@@ -281,9 +310,11 @@ class RenderEditor(QMainWindow):
     route_saved = Signal(object, object, object)
     closed = Signal()
 
-    def __init__(self, paths, map_path=None, *, parent=None, return_to_main=False, data_root=None):
+    def __init__(self, paths, map_path=None, *, parent=None, return_to_main=False, data_root=None, embedded=False, startup=None):
         super().__init__(parent)
+        self.startup_config=startup
         self.return_to_main = return_to_main
+        self.embedded = embedded
         self._closed = False
         self.setWindowTitle("MapleTool · 高清巡逻编辑器")
         self.resize(1280, 800)
@@ -486,6 +517,34 @@ class RenderEditor(QMainWindow):
         self.single_timer.setSingleShot(True)
         self.single_timer.timeout.connect(self.generate_route)
         self.apply_mode_ui()
+        if embedded:
+            header.takeAt(2)  # The standalone title spacer is not needed inside a page.
+            right.removeItem(saved)
+            right.insertLayout(1, saved)
+            # Share the production editor, but leave game control on the overview.
+            self.setWindowFlags(Qt.WindowType.Widget)
+            self.setMinimumSize(0, 0)
+            outer.setContentsMargins(0, 0, 0, 0)
+            title.hide()
+            badge.hide()
+            self.start_btn.hide()
+            inspector.setMinimumWidth(280)
+            inspector.setMaximumWidth(16777215)
+            inspector.setMinimumHeight(700)
+            self.tabs.setMinimumHeight(250)
+            body.removeWidget(inspector)
+            inspector_scroll = QScrollArea()
+            inspector_scroll.setWidgetResizable(True)
+            inspector_scroll.setMinimumWidth(300)
+            inspector_scroll.setMaximumWidth(350)
+            inspector_scroll.setWidget(inspector)
+            body.addWidget(inspector_scroll, 1)
+            save_row = QHBoxLayout()
+            for b in (self.generate_btn, self.save_btn):
+                footer.removeWidget(b)
+                b.setMinimumSize(0, 42)
+                save_row.addWidget(b)
+            right.addLayout(save_row)
         if map_path:
             self.set_map(map_path)
 
@@ -508,7 +567,7 @@ class RenderEditor(QMainWindow):
     def set_map(self, path):
         try:
             before = self.source_stamp(path)
-            bundle = load_bundle(path)
+            bundle = load_bundle(path, self.startup_config)
             if before != self.source_stamp(path):
                 raise ValueError("地图或物理参数在加载时变化，请重新打开")
             try:
@@ -534,8 +593,18 @@ class RenderEditor(QMainWindow):
         files = (Path(path), Path(__file__).resolve().parents[1]/"config/default.yaml")
         return tuple((p.stat().st_mtime_ns,p.stat().st_size) for p in files)
 
+    def file_dialog_parent(self):
+        # A native file dialog must belong to the real window, not the editor
+        # embedded in QGraphicsProxyWidget (native handles break its painting).
+        proxy = self.window().graphicsProxyWidget()
+        if proxy is not None and proxy.scene() is not None:
+            views = proxy.scene().views()
+            if views:
+                return views[0].window()
+        return self
+
     def open_map(self):
-        path, _ = QFileDialog.getOpenFileName(self, "打开地图 map.json", "", "地图 (map.json)")
+        path, _ = QFileDialog.getOpenFileName(self.file_dialog_parent(), "打开地图 map.json", "", "地图 (map.json)")
         if path:
             self.set_map(path)
 
@@ -575,7 +644,7 @@ class RenderEditor(QMainWindow):
             self.status.setText(f"地图 {self.bundle.graph.map_id} · {self.IMPORT_RESULTS.get(done, done)}")
 
     def open_render(self):
-        path, _ = QFileDialog.getOpenFileName(self, "打开对应地图的 Render 报告", "", "JSON (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self.file_dialog_parent(), "打开对应地图的 Render 报告", "", "JSON (*.json)")
         if path:
             try:
                 self.set_render(path)
@@ -789,6 +858,9 @@ class RenderEditor(QMainWindow):
 
     def start_patrol(self):
         """按已保存的路线让管理员控制台启动战斗；失败原因原样显示。"""
+        if self.embedded:
+            self.status.setText("请在总览选择已保存路线并启动巡逻")
+            return
         name = getattr(self, "_saved_name", None)
         if not name:
             self.status.setText("请先保存路线，再启动巡逻")

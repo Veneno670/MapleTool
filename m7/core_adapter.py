@@ -1,8 +1,4 @@
-"""Prepared ConsoleCore adapter, injected by a future host; never creates a core.
-
-The current production start API cannot cancel planning atomically. Starting and
-publishing patrol drafts remain unavailable, even when commands are opted in.
-"""
+"""Injected ConsoleCore adapter; same-frame reads and cancellable public commands."""
 from collections import deque
 from concurrent.futures import Future, TimeoutError
 import copy
@@ -10,6 +6,7 @@ import math
 import threading
 import time
 import weakref
+import logging
 
 from m7.contracts import FrameView
 from m7.event_mapping import normalize_event
@@ -30,14 +27,14 @@ def topology_view(graph):
 
 
 class CoreBackend:
-    """Contract preparation only; the existing M7 launcher does not instantiate this.
+    """In-process backend. The host owns core creation, shutdown and device lifetime.
 
     Ownership stays with the host: close detaches this consumer, never shuts down
     a shared core. Reads have a bounded wait and at most one outstanding worker.
     Python cannot interrupt a blocked core call: its daemon is discarded on exit.
     """
     def __init__(self, core, *, commands_enabled=False, timeout_s=1., event_capacity=2000,
-                 clock=time.perf_counter, wall_clock=time.time):
+                 clock=time.perf_counter, wall_clock=time.time, focus=None, capture_logs=False):
         if type(commands_enabled) is not bool:
             raise ValueError("命令启用标志必须为布尔值")
         if not math.isfinite(timeout_s) or timeout_s <= 0:
@@ -48,6 +45,8 @@ class CoreBackend:
         self.read_only = not commands_enabled
         self.timeout_s = timeout_s
         self.clock, self.wall_clock = clock, wall_clock
+        from m7.foreground import focus_status
+        self.focus = focus or focus_status
         self._lock = threading.RLock()
         self._events = deque(maxlen=event_capacity)
         self.dropped_events = 0
@@ -66,6 +65,16 @@ class CoreBackend:
         self._sink = sink
         # The public API has add_sink but no remove_sink in the pinned baseline.
         self.core.add_sink(sink)
+        self._log_handler=None
+        if capture_logs:
+            class LogHandler(logging.Handler):
+                def emit(handler,record):
+                    adapter=ref()
+                    if adapter is not None:
+                        adapter._receive({'type':record.name,'level':record.levelname,'wall_time':record.created,
+                                          'message':record.getMessage(),'source':'logging'})
+            self._log_handler=LogHandler()
+            logging.getLogger().addHandler(self._log_handler)
 
     def capabilities(self):
         enabled = not self.read_only and not self._closed
@@ -76,16 +85,19 @@ class CoreBackend:
             result[key] = "available" if enabled else "read_only"
         if callable(getattr(self.core,"cancel_auto_resume",None)):
             result["cancel_auto_resume"] = "available" if enabled else "read_only"
+        for key, method in (("start_combat", "start_combat_request"), ("cancel_start", "cancel_start"),
+                            ("patrol_routes", "patrol_routes")):
+            if callable(getattr(self.core, method, None)):
+                result[key] = "available" if enabled else "read_only"
         result["resume_status"] = "available" if self._resume_status and not self._closed else "unavailable"
         return result
 
     def readiness(self):
-        return {"interface_baseline": "m6/5af8917", "ui_ready": False,
-                "read_only": self.read_only, "capabilities": self.capabilities(),
-                "blockers": ["核心缺少原子 request_id / cancel_start，启动保持禁用",
-                             "正式路线转换、校验和保存接口尚未对接",
-                             "真实宿主、配置、界面文案与模拟控件隔离待接入验证",
-                             "真实核心调用与设备关闭时限需实机验证"]}
+        caps = self.capabilities()
+        blockers = [key for key in ('start_combat', 'cancel_start', 'cancel_auto_resume', 'patrol_routes', 'resume_status')
+                    if caps[key] != 'available']
+        return {'interface_baseline': 'm7/live-v1', 'ui_ready': not blockers,
+                'read_only': self.read_only, 'capabilities': caps, 'blockers': blockers}
 
     def _receive(self, event):
         if not isinstance(event,dict):
@@ -169,7 +181,7 @@ class CoreBackend:
             overlay = None
             if not perception["stale"]:
                 try:
-                    overlay = latest.overlay(now)
+                    overlay = getattr(latest,'workspace_overlay',latest.overlay)(now)
                 except Exception as exc:
                     perception["overlay_error"] = str(exc)
             frame = self._packet_frame(packet,overlay)
@@ -194,7 +206,7 @@ class CoreBackend:
         if graph is not None:
             status["map_id"] = str(graph.map_id)
         status["adapter"] = {"source":"ConsoleCore", "read_only":self.read_only,
-                             "start_ready":False, "dropped_events":self.dropped_events}
+                             "start_ready":self.capabilities()['start_combat'] == 'available', "dropped_events":self.dropped_events}
         result = normalize_snapshot(status,combat,perception,topology,timestamp=now,frame=frame)
         snapshot_check({"system":result.system,"combat":result.combat,
                         "perception":result.perception,"topology":result.topology})
@@ -214,7 +226,17 @@ class CoreBackend:
 
     def start_combat(self, strategy, request_id, route=None):
         self._require_commands()
-        raise NotImplementedError("核心缺少可撤销启动接口，不能调用旧 start_combat；正式路线需先转换校验")
+        if not callable(getattr(self.core, 'start_combat_request', None)):
+            raise NotImplementedError('核心缺少可撤销启动接口')
+        if type(request_id) is not int or request_id < 0:
+            raise ValueError('启动请求编号必须为非负整数')
+        def cancelled():
+            with self._lock:
+                return self._closed or request_id <= self._cancelled_through
+        if cancelled(): return {'running': False, 'stop_reason': 'start_cancelled'}
+        self.focus(self.core.status, cancelled=cancelled)
+        if cancelled(): return {'running': False, 'stop_reason': 'start_cancelled'}
+        return copy.deepcopy(self.core.start_combat_request(request_id, strategy=strategy, route=route))
 
     def cancel_start(self, request_id):
         # No start is dispatched by this adapter version. Do not call private core methods.
@@ -222,6 +244,8 @@ class CoreBackend:
             raise ValueError("启动请求编号必须为非负整数")
         with self._lock:
             self._cancelled_through = max(self._cancelled_through,request_id)
+        if not self.read_only and not self._closed and callable(getattr(self.core, 'cancel_start', None)):
+            self.core.cancel_start(request_id)
 
     def stop_combat(self):
         self._require_commands()
@@ -239,10 +263,15 @@ class CoreBackend:
         return copy.deepcopy(method())
 
     def list_patrol_routes(self):
-        raise NotImplementedError("正式巡逻路线列表接口待对接")
+        if self._closed: raise RuntimeError('真实接口适配器已关闭')
+        if not callable(getattr(self.core, 'patrol_routes', None)):
+            raise NotImplementedError('正式巡逻路线列表接口待对接')
+        result = self.core.patrol_routes()
+        if result.get('error'): raise RuntimeError(result['error'])
+        return copy.deepcopy(result['routes'])
 
     def save_patrol_route(self, route):
-        raise NotImplementedError("M7 草稿不可直接写入正式路线目录，转换校验接口待对接")
+        raise NotImplementedError('请在地图路线页使用高清编辑器保存路线')
 
     def close(self):
         with self._lock:
@@ -251,5 +280,7 @@ class CoreBackend:
             self._closed = True
             self._generation += 1
             self._events.clear()
-        # Baseline core has no unsubscribe API; its weak callback becomes a no-op.
-        # core.shutdown() belongs to the future host, not to a borrowed adapter.
+        if self._log_handler is not None:
+            logging.getLogger().removeHandler(self._log_handler);self._log_handler.close()
+            self._log_handler=None
+        # core.shutdown() belongs to the host, not to a borrowed adapter.

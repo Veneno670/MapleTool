@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -32,14 +33,27 @@ def derive_physics(phys: dict) -> dict:
 
 
 def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
+    config_dir=Path(config_dir)
     with (config_dir / "default.yaml").open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     local = config_dir / "local.yaml"
+    local_raw=local.read_bytes() if local.is_file() else b''
     if local.is_file():
-        with local.open(encoding="utf-8") as f:
-            cfg = deep_merge(cfg, yaml.safe_load(f) or {})
+        cfg = deep_merge(cfg, yaml.safe_load(local_raw.decode('utf-8')) or {})
+    revisions={'local':hashlib.sha256(local_raw).hexdigest()}
+    selected=cfg.get('character',{}).get('name')
+    if selected:
+        from m7.character_profiles import CharacterProfiles
+        profile_path=CharacterProfiles(config_dir.parent).path(selected)
+        profile_raw=profile_path.read_bytes() if profile_path.exists() else b''
+        profile=yaml.safe_load(profile_raw.decode('utf-8')) or {}
+        if not isinstance(profile,dict):raise ValueError('角色配置必须是对象')
+        revisions['profile']=hashlib.sha256(profile_raw).hexdigest()
+        cfg=deep_merge(cfg,profile)
+        cfg.setdefault('character',{})['name']=selected
     if "physics" in cfg:
         derive_physics(cfg["physics"])
+    cfg['_source_revisions']=revisions
     return cfg
 
 

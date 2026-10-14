@@ -9,9 +9,9 @@ def admin():
     return sys.platform != "win32" or bool(ctypes.windll.shell32.IsUserAnAdmin())
 
 
-def elevate(args):
+def elevate(args, *, module='m7.launcher'):
     root = str(Path(__file__).resolve().parents[1])
-    params = subprocess.list2cmdline(["-m", "m7.launcher", *args])
+    params = subprocess.list2cmdline(["-m", module, *args])
     result = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, root, 1)
     return result > 32
 

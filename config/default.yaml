@@ -1,5 +1,9 @@
 # MapleTool 默认配置。本机覆盖写在 config/local.yaml（同结构，只写要改的键）。
 
+character:
+  name: 林皇                   # config/characters/<角色名>.yaml；模板按角色隔离
+  job: 法师（冰，雷）
+
 window:
   title: "冒险岛怀旧服"        # 游戏窗口标题
   match: exact                 # exact: 完全相等；contains: 包含即可
@@ -256,7 +260,7 @@ skill_boundary_active:        # 有限主动标定实验，仅scripts使用；�
 
 perception:
   fps: 12                     # 独立感知循环，目标 10~15 次/秒
-  tracking_fps: 24            # 两次模板扫描之间，按当前同帧投影外推轨迹
+  tracking_fps: 30            # 30 FPS 同帧预览；两次模板扫描之间按当前帧投影外推轨迹
   opencv_threads: 1           # 避免 OpenCV 线程池拖慢小地图定位
   stale_s: 0.5                # 超时帧不输出有效攻击范围
   screen_to_world: 1.0        # 同帧相对比例；两组平台高差180/180、60/60实测

@@ -60,6 +60,9 @@ def main(argv=None) -> int:
     if args.patrol_editor:
         from m7.render_editor import RenderEditor
         window = RenderEditor(paths, args.map, data_root=data_root)
+    elif not (args.demo or args.replay or args.resources):
+        from m7.workspace import WorkspaceWindow
+        window = WorkspaceWindow(paths, map_path=args.map, data_root=data_root)
     else:
         window = M7Window(backend, paths, resources, render_map=args.map, data_root=data_root)
     window.show()

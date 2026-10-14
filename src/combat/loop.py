@@ -96,6 +96,9 @@ class CombatLoop(threading.Thread):
         self._driveby = False
         self.sweep = None
         self._start_generation = 0
+        self._latest_start_request = -1
+        self._cancelled_through = -1
+        self._auto_resume_cancel_event = None
         self._sweep_adaptive = self._sweep_learning = None
         self._sweep_rebuild = self._sweep_rebuilt = None
         self._sweep_attributed_kills = 0
@@ -210,11 +213,40 @@ class CombatLoop(threading.Thread):
             except OSError:
                 log.exception('战斗事件写入失败')
 
-    def start_session(self, approved=False, strategy=None, route=None):
+    def cancel_start(self, request_id):
+        if type(request_id) is not int or request_id < 0:
+            raise ValueError('启动请求编号必须为非负整数')
+        with self._lock:
+            self._cancelled_through = max(self._cancelled_through, request_id)
+            if self._latest_start_request <= request_id:
+                self.stop_session('start_cancelled')
+
+    def start_resume_session(self, *, strategy, route, cancel_event):
+        return self.start_session(True,strategy=strategy,route=route,cancel_event=cancel_event)
+
+    def cancel_resume_start(self, cancel_event):
+        with self._lock:
+            if cancel_event is not None and self._auto_resume_cancel_event is cancel_event:
+                self.stop_session('auto_resume_cancelled')
+
+    def start_session(self, approved=False, strategy=None, route=None, *, request_id=None, cancel_event=None):
         if approved is not True:
             raise ValueError('必须显式 approved=true')
         if route is not None and strategy != 'sweep':
             raise ValueError('route 只能与 strategy=sweep 一起使用')
+        selected_skill=self.cfg['combat'].get('skill','thunderbolt')
+        if self.cfg['skills'].get(selected_skill,{}).get('runtime_supported') is False:
+            raise RuntimeError('该职业技能只有 WZ 范围数据，尚未完成巡逻标定')
+        with self._lock:
+            if cancel_event is not None and cancel_event.is_set():
+                return {'running':False,'stop_reason':'start_cancelled'}
+            if request_id is not None:
+                if type(request_id) is not int or request_id < 0:
+                    raise ValueError('启动请求编号必须为非负整数')
+                if request_id <= max(self._cancelled_through, self._latest_start_request):
+                    return {'running': False, 'stop_reason': 'start_cancelled'}
+                self._latest_start_request = request_id
+            generation = self._start_generation
         route_source = route      # 下方 route 变量会被复用为巡逻点；原始来源供测谎后恢复同一路线
         prepared = None
         if strategy == 'sweep':
@@ -223,11 +255,16 @@ class CombatLoop(threading.Thread):
                     if self.strategy != strategy:
                         raise ExecutorBusy('运行中的会话不能切换strategy')
                     return self.status()
-                generation = self._start_generation
             # 首次规划和磁盘缓存不持会话锁；期间tick/status/stop仍可正常响应。
             prepared = self._prepare_sweep() if route is None else self._prepare_patrol_route(route)
         with self._lock:
-            if prepared is not None and generation != self._start_generation:
+            if cancel_event is not None and cancel_event.is_set():
+                return {'running':False,'stop_reason':'start_cancelled'}
+            if request_id is not None and (request_id <= self._cancelled_through
+                    or request_id != self._latest_start_request
+                    or generation != self._start_generation):
+                return {'running': False, 'stop_reason': 'start_cancelled'}
+            if generation != self._start_generation:
                 raise ExecutorBusy('路线准备期间会话已停止或重新启动')
             if self.running:
                 if strategy is not None and strategy != self.strategy:
@@ -242,8 +279,16 @@ class CombatLoop(threading.Thread):
             self._poll_worker(time.perf_counter())
             ready = self.core.allowed and (self.core._game_foreground() if hasattr(self.core, '_game_foreground')
                                           else self.core._gate())
+            detector = getattr(self.core, 'lie_detector', None)
+            if detector is not None and detector.is_active():
+                raise RuntimeError('测谎期间不能启动巡逻')
+            selected_skill=self.cfg['combat'].get('skill','thunderbolt')
+            if self.cfg['skills'].get(selected_skill,{}).get('runtime_supported') is False:
+                raise RuntimeError('该职业技能只有 WZ 范围数据，尚未完成巡逻标定')
             if not ready or self.core.motion is None or self.core.navigator is None:
                 raise RuntimeError('需允许控制、游戏前台及有效 M3 导航')
+            if getattr(self.core,'character_ready',True) is False:
+                raise RuntimeError('当前角色缺少名牌或称号模板，请截取模板并重启')
             if not self.core.executor._busy.acquire(blocking=False):
                 raise ExecutorBusy('已有动作在执行')
             self._owns_control = True
@@ -360,6 +405,7 @@ class CombatLoop(threading.Thread):
                 self.events.clear()
                 self.hp_warning, self.hp = False, None
                 self.stop_reason, self.state, self.running = '', 'running', True
+                self._auto_resume_cancel_event=cancel_event
                 self.paused = self._paused_at = None
                 self._start_generation += 1
                 self._action_cancel.clear()
@@ -387,6 +433,7 @@ class CombatLoop(threading.Thread):
 
     def stop_session(self, reason='user_stop', emergency=False):
         with self._lock:
+            self._cancelled_through = max(self._cancelled_through, self._latest_start_request)
             self._start_generation += 1
             was_running = self.running
             if was_running:
@@ -1819,6 +1866,8 @@ class CombatLoop(threading.Thread):
                                        'calls': values[2]} for key, values in profile['sections'].items()}
                 } if profile is not None else {})
                 self.last_tick_ms = (time.perf_counter()-started)*1000
+                timings=getattr(self.core,'timings',None)
+                if timings is not None: timings.add('combat',self.last_tick_ms)
                 self.last_tick_phases_ms = phases
                 if self.last_tick_ms > self.max_tick_ms:
                     self.max_tick_ms, self.max_tick_phases_ms = self.last_tick_ms, phases

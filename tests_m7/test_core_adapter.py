@@ -288,3 +288,46 @@ def test_overlay_failure_keeps_same_raw_frame_and_records_diagnostic():
         assert snapshot.system['pose']['x'] == 2
     finally:
         backend.close()
+
+
+def test_live_start_forwarding_cancel_and_route_copy():
+    core = CoreDouble()
+    core.start_combat_request = lambda rid, **kw: core.calls.append(('start',rid,kw)) or {'running':True}
+    core.cancel_start = lambda rid: core.calls.append(('cancel',rid))
+    core.cancel_auto_resume = lambda: {'cancelled':True}
+    routes=[{'name':'工地平台巡逻','executable':True}]
+    core.patrol_routes = lambda: {'routes':routes}
+    core.state['anticheat']['resume']={'pending':False,'in_s':None}
+    backend=adapter(core,commands_enabled=True,focus=lambda *a,**k:False)
+    backend.cancel_start(1)
+    assert not backend.start_combat('sweep',1)['running']
+    assert backend.start_combat('sweep',2,'工地平台巡逻')['running']
+    assert core.calls == [('cancel',1),('start',2,{'strategy':'sweep','route':'工地平台巡逻'})]
+    backend.list_patrol_routes()[0]['name']='changed'
+    assert routes[0]['name']=='工地平台巡逻'
+    backend.snapshot()
+    assert backend.readiness()['ui_ready']
+    backend.close()
+
+
+def test_cancellation_during_foreground_switch_prevents_dispatch():
+    core=CoreDouble()
+    core.start_combat_request=lambda *a,**kw: pytest.fail('late start dispatched')
+    core.cancel_start=lambda rid:None
+    backend=adapter(core,commands_enabled=True,focus=lambda *a,**kw:backend.cancel_start(7))
+    assert backend.start_combat('sweep',7)['stop_reason']=='start_cancelled'
+    backend.close()
+
+
+def test_live_logging_has_wall_time_module_level_and_detaches_on_close():
+    import logging
+    logger=logging.getLogger('test.m7.live.logs');original=logger.level;logger.setLevel(logging.INFO)
+    backend=adapter(commands_enabled=True,capture_logs=True)
+    try:
+        logger.warning('真实日志 %s','测试')
+        event=backend.drain_events(10)[0]
+        assert event.kind==logger.name and event.payload['level']=='WARNING'
+        assert event.payload['message']=='真实日志 测试' and event.timestamp==event.payload['wall_time']
+        backend.close();logger.warning('关闭之后')
+        assert backend.drain_events(10)==[]
+    finally:backend.close();logger.setLevel(original)

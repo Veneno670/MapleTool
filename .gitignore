@@ -3,6 +3,12 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Per-character configuration and captured identity templates stay local.
+config/characters/
+config/local.yaml.bak
+config/local.yaml.lock
+data/templates/players/
 tools/output/
 reference/
 data/maps/*/scene.png

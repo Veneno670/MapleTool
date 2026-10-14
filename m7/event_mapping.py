@@ -1,6 +1,7 @@
 """保留事件源时间；滚动战斗事件与 sink 分开处理。"""
 from collections import Counter
 import json
+import math
 from m7.contracts import UiEvent
 
 
@@ -8,10 +9,13 @@ def normalize_event(event, received_at):
     payload = dict(event)
     kind = str(payload.get("type", "unknown"))
     if kind == "lie_detector_resume":
-        payload["message"] = "已按原策略恢复战斗" if payload.get("ok") is True else "恢复失败：" + str(payload.get("error", "暂无原因"))
+        payload["message"] = ("已取消本次恢复" if payload.get('cancelled') else
+                              "瞬时误触发，原巡逻继续" if payload.get('transient') and payload.get('ok') is True else
+                              "已按原策略恢复战斗" if payload.get("ok") is True else "恢复失败：" + str(payload.get("error", "暂无原因")))
     else:
         payload.setdefault("message", payload.get("message") or payload.get("reason") or payload.get("state") or kind)
-    return UiEvent(received_at, kind, payload)
+    timestamp=payload.get('wall_time')
+    return UiEvent(timestamp if type(timestamp) in (float,int) and math.isfinite(timestamp) else received_at, kind, payload)
 
 
 class CombatEvents:

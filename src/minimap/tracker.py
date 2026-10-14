@@ -205,7 +205,10 @@ class MinimapTracker:
         else:
             self.box = box
             self._last_offset, self._last_offset_t = offset, now
+        dot_started=time.perf_counter()
         cands = self.find_dot(crop, bg)
+        timings=getattr(self,'timings',None)
+        if timings is not None: timings.add('minimap_dot',(time.perf_counter()-dot_started)*1000)
         if not cands:
             return MinimapResult(False, "未找到自身黄点", inner_box=box, offset=offset,
                                  match_score=score, offset_from_hold=held, timestamp=now)

@@ -42,6 +42,15 @@ def test_engine_projects_only_same_frame_and_exposes_json(tmp_path):
     json.dumps(result, allow_nan=False)
 
 
+def test_workspace_overlay_uses_green_for_fresh_mobs_outside_attack_range(tmp_path):
+    e=engine(tmp_path)
+    e.skill={'range':{'lt':[-1,-1],'rb':[1,1]}}
+    snapshot=e.process(observation())
+    assert not snapshot.brief(now=1.1)['mobs'][0]['in_range']
+    pixels=snapshot.workspace_overlay(now=1.1)
+    assert list(pixels[40,110])==[0,255,0]
+
+
 def test_api_freshness_expires_without_new_frames(tmp_path):
     e = engine(tmp_path)
     result = e.process(observation()).brief(now=1.501)

@@ -1,0 +1,65 @@
+"""Read installed WZJS skills; raw source ranges are not runtime calibration."""
+import argparse
+from datetime import datetime,timezone
+import json
+import math
+from pathlib import Path
+import re
+
+JOB_NAMES={0:'新手',100:'战士',110:'剑客',111:'勇士',112:'英雄',120:'准骑士',121:'骑士',122:'圣骑士',
+           130:'枪战士',131:'龙骑士',132:'黑骑士',200:'魔法师',210:'法师（火，毒）',211:'巫师（火，毒）',212:'魔导师（火，毒）',
+           220:'法师（冰，雷）',221:'巫师（冰，雷）',222:'魔导师（冰，雷）',230:'牧师',231:'祭司',232:'主教',
+           300:'弓箭手',310:'猎人',311:'射手',312:'神射手',320:'弩弓手',321:'游侠',322:'箭神',
+           400:'飞侠',410:'刺客',411:'无影人',412:'隐士',420:'侠客',421:'独行客',422:'侠盗',
+           500:'海盗',510:'拳手',511:'斗士',512:'冲锋队长',520:'火枪手',521:'大副',522:'船长'}
+
+
+def skill_rows(job_id,node,strings):
+    rows=[]
+    for identity,skill in node.get('skill',{}).items():
+        if not str(identity).isdigit() or not isinstance(skill,dict):continue
+        levels=skill.get('level',{})
+        valid=[int(k) for k,v in levels.items() if str(k).isdigit() and isinstance(v,dict)] if isinstance(levels,dict) else []
+        if not valid:continue
+        level=max(valid); data=levels[str(level)]; box=None
+        if isinstance(data.get('lt'),dict) and isinstance(data.get('rb'),dict):
+            lt=[data['lt'].get(k) for k in ('x','y')]; rb=[data['rb'].get(k) for k in ('x','y')]
+            if all(type(v) in (int,float) and math.isfinite(v) for v in lt+rb) and lt[0]<rb[0] and lt[1]<rb[1]:
+                box={'lt':lt,'rb':rb}
+        strings_item=strings.get(str(identity),{})
+        rows.append({'skill_id':int(identity),'key':'thunderbolt' if int(identity)==2201005 else 'wz_'+str(identity),
+                     'job_id':int(job_id),'job':JOB_NAMES.get(int(job_id),f'职业 {job_id}'),
+                     'name':strings_item.get('Name',str(identity)), 'level':level,'range':box,
+                     'mp_cost':data.get('mpCon'),'mob_count':data.get('mobCount'),
+                     'description':strings_item.get('Desc',''),'runtime_supported':False,
+                     'source_node':f'Skill/{job_id}/skill/{identity}/level/{level}'})
+    return rows
+
+
+def extract(source,output):
+    from tools.bundle_parser.map_assets import MapAssets
+    from m7.character_profiles import atomic_write
+    assets=MapAssets(Path(source)); strings=assets.node_root('String/CN/Skill')
+    # Loading any skill resource exposes the owning bundle's complete catalog.
+    assets.node_root('Skill/220')
+    paths={path for env in assets.bundle_envs.values() for path in env.container}
+    for env in assets.bundle_envs.values():
+        for path in env.container:assets.json_envs.setdefault(path,env)
+    groups=sorted({match.group(1) for path in paths if (match:=re.fullmatch(r'Assets/WzAssets/Json/Skill/(\d+)\.wzjson',path))},key=int)
+    rows=[]
+    for group in groups:rows.extend(skill_rows(group,assets.node_root(f'Skill/{group}'),strings))
+    result={'version':1,'extracted_at':datetime.now(timezone.utc).isoformat(),'source':str(Path(source).resolve()),
+            'bundles':assets.bundle_info,'nodes':assets.node_sources,'skills':rows}
+    atomic_write(Path(output),json.dumps(result,ensure_ascii=False,indent=2).encode('utf-8'))
+    return result
+
+
+def main():
+    from tools.bundle_parser.maple_bundle import DEFAULT_SOURCE
+    parser=argparse.ArgumentParser(description='提取职业技能名称和 WZ 原始范围')
+    parser.add_argument('--source',default=DEFAULT_SOURCE)
+    parser.add_argument('--output',type=Path,default=Path('data/skills/catalog.json'))
+    args=parser.parse_args();result=extract(args.source,args.output)
+    print(f"提取 {len(result['skills'])} 个技能到 {args.output}")
+
+if __name__=='__main__':main()

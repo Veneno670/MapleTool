@@ -37,6 +37,8 @@ EventSink = Callable[[dict], None]
 class ConsoleCore:
     def __init__(self, cfg: dict, input_backend=None):
         self.cfg = cfg
+        from src.common.timings import Timings
+        self.timings = Timings()
         self.runtime = runtime_dir(cfg)
         self.storage = StorageManager(
             self.runtime, int(float(cfg["runtime"]["storage_limit_gb"]) * 2**30)
@@ -68,6 +70,7 @@ class ConsoleCore:
             graph = load_or_build(map_dir, Physics.from_cfg(cfg["physics"]),
                                   BuildParams.from_cfg(cfg["topology"]))
             self.localizer = Localizer(map_dir, graph, cfg)
+            self.localizer.tracker.timings = self.timings
             self.driver.add_listener(
                 lambda k, d, t: self.localizer.on_key(k, d, t, set(self.driver.active)))
             self.motion = MotionController(
@@ -85,6 +88,8 @@ class ConsoleCore:
         import cv2
         cv2.setNumThreads(int(cfg.get("perception", {}).get("opencv_threads", 1)))
         engine = PerceptionEngine(ROOT / "data/templates", mob_ids, cfg)
+        self.character_ready=bool(engine.player.parts) and not engine.player.missing
+        engine.timings = self.timings
         self.perception = PerceptionLoop(self.observations, engine,
                                         cfg.get("perception", {}).get("fps", 12),
                                         cfg.get("perception", {}).get("tracking_fps", 24))
@@ -95,6 +100,7 @@ class ConsoleCore:
         self._resume_at = self._resume_deadline = self._resume_strategy = None
         self._resume_route = None         # 被打断会话的指定平台路线；None 即全图巡逻
         self._resume_pending = False      # 被测谎打断、等待恢复的会话
+        self._resume_cancel_event = None
         self._paused_by_detector = False  # 无预告的测谎信号已暂停会话，等状态机确认真伪
         self.mouse = MouseFollower(lambda: self.windows.find() or 0,
                                    lambda: self.allowed and self._game_foreground(),
@@ -131,7 +137,8 @@ class ConsoleCore:
         """M6：测谎预告或小游戏出现即停止战斗并释放按键；回到待机后按原策略自动恢复。"""
         ac = self.cfg.get("anticheat", {})
         self.emit({"type": "lie_detector", "from": event.old_state.value,
-                   "state": event.state.value, "message": event.message})
+                   "state": event.state.value, "message": event.message,
+                   "monotonic":event.timestamp,"transient":event.transient})
         if event.state.value == "ACTIVE":
             self.mouse.begin()
         elif event.old_state.value == "ACTIVE":
@@ -165,6 +172,7 @@ class ConsoleCore:
     def _stop_for_lie_detector(self, reason: str) -> None:
         # 记住被测谎打断的会话；用户手动停止/启动会清除
         self._resume_pending, self._resume_strategy = True, self.combat.strategy
+        self._resume_cancel_event=threading.Event()
         self._resume_route = getattr(self.combat, 'route_source', None)
         self.combat.stop_session(reason)
 
@@ -177,14 +185,24 @@ class ConsoleCore:
             if now < self._resume_at:
                 return
             strategy, route = self._resume_strategy, self._resume_route
-            try:
-                # 指定平台路线必须按原路线恢复，否则会退化成全图巡逻。
-                self.combat.start_session(approved=True, strategy=strategy, route=route)
-            except Exception as exc:
+            token=getattr(self,'_resume_cancel_event',None)
+            if token is None:self._resume_cancel_event=token=threading.Event()
+        # Route preparation must not hold the resume lock: status/cancel remain fast.
+        error=None
+        try:
+            method=getattr(self.combat,'start_resume_session',None)
+            result=(method(strategy=strategy,route=route,cancel_event=token) if callable(method)
+                    else self.combat.start_session(approved=True,strategy=strategy,route=route))
+            if isinstance(result,dict) and result.get('running') is not True:
+                raise RuntimeError(str(result.get('stop_reason') or '自动恢复未成功'))
+        except Exception as exc:error=exc
+        with self._resume_lock:
+            if token.is_set() or self._resume_cancel_event is not token:return
+            if error is not None:
                 if now >= self._resume_deadline:
                     self._cancel_lie_detector_resume()
-                    log.warning("[M6] 测谎结束后自动恢复失败，放弃：%s", exc)
-                    self.emit({"type": "lie_detector_resume", "ok": False, "error": str(exc)})
+                    log.warning("[M6] 测谎结束后自动恢复失败，放弃：%s", error)
+                    self.emit({"type": "lie_detector_resume", "ok": False, "error": str(error)})
                 else:
                     self._resume_at = now + 1.0
                 return
@@ -195,10 +213,33 @@ class ConsoleCore:
 
     def _cancel_lie_detector_resume(self) -> None:
         with self._resume_lock:
+            token=getattr(self,'_resume_cancel_event',None)
+            if token is not None:token.set()
+            self._resume_cancel_event=None
             self._resume_at = self._resume_strategy = self._resume_route = None
             self._resume_pending = self._paused_by_detector = False
 
+    def cancel_auto_resume(self) -> dict:
+        with self._resume_lock:
+            pending = self._resume_pending
+            token=getattr(self,'_resume_cancel_event',None)
+            self._cancel_lie_detector_resume()
+        if pending and callable(getattr(self.combat,'cancel_resume_start',None)):
+            self.combat.cancel_resume_start(token)
+        if pending:self.emit({'type':'lie_detector_resume','ok':False,'cancelled':True})
+        return {'cancelled': True, 'pending_was': pending}
+
+    def resume_status(self) -> dict:
+        with self._resume_lock:
+            return {'pending': self._resume_pending,
+                    'in_s': max(0., self._resume_at-time.perf_counter()) if self._resume_at is not None else None,
+                    'strategy': self._resume_strategy,
+                    'route': self._resume_route if isinstance(self._resume_route, str) else None}
+
     def emergency_stop(self, reason: str = "急停") -> None:
+        # Close the input gate and release keys before waiting for session locks.
+        self.executor.cancel.set()
+        self.driver.release_all()
         if hasattr(self, '_resume_lock'):
             self._cancel_lie_detector_resume()
             self.mouse.interrupt(reason)
@@ -229,7 +270,11 @@ class ConsoleCore:
             "pose": self.pose(),
             "perception": {"fps": round(self.perception.fps, 1), "error": self.perception.last_error},
             "anticheat": dict(self.lie_detector.status(), error=self.anticheat.last_error,
-                              mouse=self.mouse.status()),
+                              mouse=self.mouse.status(), resume=self.resume_status(),
+                              enabled=self.cfg.get('anticheat',{}).get('enabled',True)),
+            "timings": self.timings.summary(),
+            "character": self.cfg.get('character',{}),
+            "character_ready":self.character_ready,
         }
 
     def perception_status(self) -> dict:
@@ -244,6 +289,14 @@ class ConsoleCore:
         self._cancel_lie_detector_resume()
         return self.combat.start_session(approved, strategy=strategy, route=route)
 
+    def start_combat_request(self, request_id: int, *, strategy=None, route=None) -> dict:
+        # Reservation and commit share the loop's lock/generation with stop_session.
+        # Do not hold the resume lock while preparing a route.
+        return self.combat.start_session(True, strategy=strategy, route=route, request_id=request_id)
+
+    def cancel_start(self, request_id: int) -> None:
+        self.combat.cancel_start(request_id)
+
     def patrol_routes(self) -> dict:
         """只读列出当前地图的指定平台巡逻路线及校验结果。"""
         from src.combat.patrol_route import list_routes
@@ -256,7 +309,7 @@ class ConsoleCore:
         return {"map_id": map_id, "directory": str(combat._routes_directory()), "routes": routes}
 
     def stop_combat(self) -> dict:
-        self._cancel_lie_detector_resume()
+        self.cancel_auto_resume()
         return self.combat.stop_session()
 
     def combat_status(self) -> dict:
@@ -273,7 +326,8 @@ class ConsoleCore:
         self._sinks.append(sink)
 
     def emit(self, event: dict) -> None:
-        event = {"ts": datetime.now().strftime("%H:%M:%S.%f")[:-3], **event}
+        event = {"ts": datetime.now().strftime("%H:%M:%S.%f")[:-3],
+                 "wall_time": time.time(), **event}
         for sink in self._sinks:
             try:
                 sink(event)
@@ -333,19 +387,19 @@ class ConsoleCore:
         self.vision.start()
         self.perception.start()
         self.combat.start()
-        self.anticheat.start()
+        if self.cfg.get('anticheat',{}).get('enabled',True): self.anticheat.start()
         self.windows.find()
         log.info("core started, admin=%s", win32.is_admin())
 
     def shutdown(self) -> None:
-        self.combat.shutdown()
+        self._allow.clear()
         self.executor.cancel.set()
         self.driver.release_all()
-        self.guard.stop()
-        self.vision.stop()
-        self.perception.stop()
-        self.anticheat.stop()
-        self.capture.stop()
+        for operation in (self.combat.shutdown,self.guard.stop,self.vision.stop,self.perception.stop,
+                          self.anticheat.stop,self.capture.stop):
+            try:operation()
+            except Exception:log.exception('核心关闭模块失败，继续回收其他模块')
+        self.driver.release_all()
         time.sleep(0.05)
 
 
@@ -368,7 +422,9 @@ class VisionLoop(threading.Thread):
             if pkt is not None and (pkt.backend, pkt.frame_id) != last_id:
                 last_id = (pkt.backend, pkt.frame_id)
                 try:
+                    locate_started=time.perf_counter()
                     pose = loc.update(pkt.image, pkt.timestamp)
+                    self.core.timings.add('localization',(time.perf_counter()-locate_started)*1000)
                     self.core.observations.publish(pkt, pose, self.core.driver.active, self.core.driver.facing)
                 except Exception:
                     log.exception("localization failed")

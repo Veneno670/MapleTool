@@ -36,7 +36,7 @@ def load_bundle(path, config=None):
     doc = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(doc, dict) or len(doc.get("footholds", [])) > 10000:
         raise ValueError("地图数据错误")
-    cfg = (load_config() if config is None
+    cfg = (copy.deepcopy(config) if isinstance(config,dict) else load_config() if config is None
            else yaml.safe_load(Path(config).read_text(encoding="utf-8")))
     phys = Physics.from_cfg(derive_physics(cfg["physics"]))
     params = BuildParams.from_cfg(cfg["topology"])

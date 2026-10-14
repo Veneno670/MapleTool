@@ -65,7 +65,10 @@ class PerceptionSnapshot:
                 "player": self.player.brief(), "mobs": mobs, "attack": attack,
                 "processing_ms": round(self.processing_ms, 2), "error": self.error}
 
-    def overlay(self, now=None):
+    def workspace_overlay(self,now=None):
+        return self.overlay(now,workspace=True)
+
+    def overlay(self, now=None, *, workspace=False):
         result = self.brief(now)
         image = self.observation.packet.image.copy()
         def rectangle(box, color):
@@ -82,7 +85,8 @@ class PerceptionSnapshot:
         if result["attack"]["box_screen"]:
             rectangle(result["attack"]["box_screen"], (255, 0, 255))
         for mob in result["mobs"]:
-            color = (0, 255, 0) if mob["in_range"] else (0, 150, 255) if mob["fresh"] else (128, 128, 128)
+            if workspace and not mob['fresh']:continue
+            color = (0,255,0) if workspace else (0, 255, 0) if mob["in_range"] else (0, 150, 255) if mob["fresh"] else (128, 128, 128)
             rectangle(mob["bbox"], color)
             x, y = (int(v) for v in mob["bbox"][:2])
             cv2.putText(image, f'{mob["track_id"]}:{mob["mob_id"]}', (x, max(12, y-3)), cv2.FONT_HERSHEY_SIMPLEX, .4, color, 1)
@@ -94,8 +98,18 @@ class PerceptionSnapshot:
 class PerceptionEngine:
     def __init__(self, template_root: Path, mob_ids, cfg: dict):
         self.cfg = cfg.get("perception", {})
-        self.skill = cfg["skills"]["thunderbolt"]
-        self.player = PlayerDetector(Path(template_root) / "player", self.cfg.get("player", {}))
+        self.skill = cfg["skills"].get(cfg.get('combat',{}).get('skill','thunderbolt'),cfg["skills"]["thunderbolt"])
+        character=cfg.get('character',{})
+        name=character.get('name')
+        directory=Path(template_root)/'player'
+        if name:
+            from m7.character_profiles import character_name
+            root=Path(template_root).resolve().parents[1]
+            expected=(Path(template_root)/'players'/character_name(name)).resolve()
+            relative=character.get('template_dir')
+            directory=(root/relative).resolve() if relative else expected
+            if not directory.is_relative_to(expected):raise ValueError('角色模板路径越界')
+        self.player = PlayerDetector(directory, self.cfg.get("player", {}))
         self.mobs = MobDetector(Path(template_root) / "mobs", mob_ids,
                                 {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])})
         self.tracker = MobTracker(self.cfg.get("tracker", {}))
@@ -105,6 +119,7 @@ class PerceptionEngine:
         started = time.perf_counter()
         pkt, pose = observation.packet, observation.pose
         player = self.player.detect(pkt.image, pkt.timestamp, observation.facing)
+        player_done=time.perf_counter()
         projection = None
         if player.found and player.feet and pose.ok and pose.x is not None and pose.feet_y is not None:
             projection = WorldProjection(player.feet, (pose.x, pose.feet_y), float(self.cfg.get("screen_to_world", 1.)))
@@ -113,12 +128,21 @@ class PerceptionEngine:
             self.tracker.reset()
         self._projected = projected
         if detect_mobs:
+            mobs_started=time.perf_counter()
             detections = self.mobs.detect(pkt.image, pkt.timestamp)
+            mobs_done=time.perf_counter()
             mobs = self.tracker.update(detections, pkt.timestamp, projection)
         else:
             mobs = self.tracker.predict(pkt.timestamp, projection)
         attack = evaluate_attack((pose.x, pose.feet_y) if projected else None, mobs,
                                  self.skill, observation.facing, projection)
+        finished=time.perf_counter()
+        timings=getattr(self,'timings',None)
+        if timings is not None:
+            timings.add('player',(player_done-started)*1000)
+            if detect_mobs:timings.add('mobs',(mobs_done-mobs_started)*1000)
+            timings.add('tracking_attack',((finished-player_done)-(mobs_done-mobs_started if detect_mobs else 0))*1000)
+            timings.add('perception',(finished-started)*1000)
         return PerceptionSnapshot(observation, player, mobs, attack,
                                   (time.perf_counter()-started)*1000, self.mobs.last_error,
                                   float(self.cfg.get("tracker", {}).get("fresh_s", .5)),

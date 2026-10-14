@@ -1,3 +1,28 @@
+# 当前验收状态：1280×800 布局与字体调整
+
+> **真实接入检查补充（2026-10-14）：** 五页工作区已接真实宿主接口。检查 `.runtime/m7/live-integration-qa/` 的未连接、假后端连接、配置/高级设置、诊断、地图和工具截图；保持 1280×800。配置新增已授权的按角色截图入口与本地技能来源说明。诊断缺失 FPS 由 None 改为“—”，重新捕获并打开核对；日志目录已指向真实宿主目录。截图仅是注入数据的原生渲染，不能证明真实游戏连接或完整像素复刻。完整测试 1270 passed，最终错误提示细化后接入专项 73 passed；实机及整体视觉完全一致的验收仍未通过。
+
+2026-10-14：按用户最新要求，主窗口默认客户区改为 **1280×800 逻辑像素**。Windows 标题栏不包含在客户区内。五页在默认尺寸下以 1:1 控件比例显示；1100×700 下整体缩放以保持主要操作可见。
+
+继续使用 Product Design 的 image-to-code 和设计复核流程，参考图为 `docs/m7-design/approved-2026-10-14/`。最新尺寸与字体要求优先于参考图原始的 1487×1058 绝对坐标。
+
+- 字体层级：标题 20/600，区域 18/600，模块 16/600，正文及输入 14/400，导航和按钮 14/500，辅助说明 12/400，状态 12/500；表格正文 14px。
+- 地图路线恢复左画布、右路线设置、平台独立移除、折叠动作/防击落设置和单行离线工具栏。
+- 配置保留角色/技能与测谎设置双栏，工具记录保留工具入口和独立详情页。
+- 修复诊断日志横向滚动条；长内容省略显示，悬停查看全文。修复总览底部提示换行。
+
+截图：`docs/m7-design/fidelity-rebuild-2026-10-14/1280x800/`，六张原生客户区截图（五页及记录详情）均已打开检查。诊断和记录截图明确使用 QA 注入数据，运行时无数据仍显示空状态。可用 `python -m m7.workspace_qa` 重现。并排对照保留双方原始尺寸并标注，不能用其直接声称像素级相同。
+
+验证：`tests_m7/test_workspace.py` 12 项通过（4.73 秒）；覆盖默认尺寸、五页切换、默认无缩放、小窗口点击和弹出菜单、日志长文本无横滚、配置草稿保存/冲突及小数保留、路线功能。当前截图确认主要控件未裁切。
+
+**本轮尺寸与布局检查通过；“与所选设计完全一致”的整体验收仍未通过。** 背景纹理、地图原始素材与设计图的画面比例、部分间距及原生控件细节仍有差异。真实后端、正式配置写入、实时游戏画面和真实显示器 DPI 尚未在本轮验证。功能测试通过不能替代这些验收。
+
+---
+
+# 历史验收记录（不代表当前五页还原度已通过）
+
+> **2026-10-14 复核更正：当前五页还原度不通过。** 此前五页前端的 passed 判定已撤销。详见 [逐页审查与本轮截图](docs/M7_UI_FIDELITY_AUDIT.md)。历史功能测试结果不构成视觉验收。
+
 # M7 Product Design 方案1：原生界面验收
 
 final result: passed
@@ -226,3 +251,20 @@ Captured and inspected .runtime/m7/qa/demo/: editor-single-playing, editor-multi
 Functional verification: full 151 tests passed, then 15 demo/handoff tests passed after final list-selection sync; compileall and diff-check passed. Marker is reused within an action, recreated after canvas redraw; invalidation removes marker and disables controls. Backend and saved files remain unchanged by playback. Source polling, hide/close and stop/reset lifecycle covered. No game-input or real trajectory validation claimed.
 
 final result: passed (offline demonstration scope)
+
+
+## 2026-10-14 Approved five-page native workspace
+
+Scope: implement the approved screen structure in PySide6 before the real host is connected. Sources: `docs/m7-design/approved-2026-10-14/`, with written overrides in `docs/M7_UI_APPROVED.md` (five navigation items, MAPLETOOL branding, overview-only controls). This is a native adaptation using existing typography/icons, not a pixel-identical reproduction of the generated mockups.
+
+Evidence: `.runtime/m7/workspace-qa/` contains six source/implementation comparison sheets, full captures at 1440×1024 and compact captures at 1180×780. Inspected combined reference and native captures, plus full compact captures. Overview compared disconnected; map compared at 103010000 with P39/P50/P38 and generated route; settings compared same role/skill and enabled options; tools compared landing and selected-record states. Diagnostics and record screenshots use explicitly injected QA events, never startup data. Performance values remain missing until measured by the future host.
+
+Inspection covered navigation and hierarchy, fonts, spacing, colors, image proportions, copy/data semantics, control interaction, and compact layout. Reused Segoe UI/Microsoft YaHei, Tabler icons and original map renderer. Kept readable native body sizing; source mock numeric samples are not runtime evidence. Removed /M7 and separate M6/perception entries according to the written requirements.
+
+Fixed during inspection: header badge/status wrapping; unstyled delay spinner; ambiguous checkbox state; misplaced embedded editor header spacer; compressed map inspector controls; elided record trigger timestamps. Compact map inspector, configuration, record details and tables now scroll instead of losing controls/content. Tool tile supports mouse, keyboard and its explicit open action. Empty data, connection unavailable and draft-only save are stated visibly.
+
+P3 follow-up: generated reference uses pill switches and more decorative separators; native implementation retains standard accessible checkboxes and existing editor tabs. Real-frame connection, production configuration, timing aggregation and persistent records are tracked implementation work, not claimed complete in this visual check. No game-control, real display DPI or screen-reader acceptance claimed.
+
+Validation: complete regression 1229 passed (198.48 s); after final scroll/table refinements, 16 relevant workspace/editor/app tests passed. Compileall and diff-check passed.
+
+final result: failed (five-page fidelity; prior pass revoked by audit)
