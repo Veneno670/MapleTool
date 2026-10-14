@@ -33,3 +33,46 @@ def test_live_preview_polling_has_30fps_budget(app, paths, tmp_path):
         assert w.live_binding.frame_poller.collect_timer.interval() <= 8
     finally:
         w.close(); backend.close()
+
+
+@pytest.mark.parametrize('size', [(1280,800),(1100,700)])
+def test_raw_events_dialog_does_not_embed_or_disrupt_scaled_workspace(app, paths, tmp_path, size):
+    import json
+    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtWidgets import QDialog, QPlainTextEdit
+    record={'id':'raw-dialog-check','started_at':'2026-10-14T15:00:00Z',
+            'kind':'测谎事件','character':'林皇','map_id':'103010000',
+            'events':[{'timestamp':'2026-10-14T15:00:01Z','message':'触发测谎'}]}
+    w=WorkspaceWindow(paths,root=tmp_path,record_provider=lambda:[record])
+    w.resize(*size); w.show(); w.nav.setCurrentRow(4)
+    w.tools.open_btn.click(); w.tools.records_table.selectRow(0)
+    QTest.qWait(30)
+    viewport=w.content_scroll
+    before=(w.pages.geometry(),viewport.sceneRect(),viewport.transform(),len(viewport.scene().items()))
+    observed=[]
+
+    def inspect_and_close():
+        dlg=next((d for d in w.tools.findChildren(QDialog) if d.isVisible()),None)
+        if dlg is None:
+            return
+        view=dlg.findChild(QPlainTextEdit)
+        observed.append((dlg.graphicsProxyWidget(),bool(dlg.windowFlags() & Qt.WindowType.BypassGraphicsProxyWidget),
+                         view.isReadOnly(),json.loads(view.toPlainText()),
+                         (w.pages.geometry(),viewport.sceneRect(),viewport.transform(),len(viewport.scene().items()))))
+        dlg.accept()
+
+    try:
+        for _ in range(3):
+            QTimer.singleShot(30,inspect_and_close)
+            w.tools.raw_btn.click()
+            QTest.qWait(30)
+            assert observed[-1] == (None,True,True,record,before)
+            assert (w.pages.geometry(),viewport.sceneRect(),viewport.transform(),len(viewport.scene().items())) == before
+            assert not w.tools.findChildren(QDialog)
+        assert w.tools.records_table.isVisible() and w.tools.raw_btn.isVisible()
+        w.tools.search.setText('不存在')
+        assert w.tools.records_table.rowCount()==0 and not w.tools.raw_btn.isEnabled()
+        w.tools.search.clear()
+        assert w.tools.records_table.rowCount()==1
+    finally:
+        w.close()

@@ -27,7 +27,8 @@ class WorkspaceWindow(QMainWindow):
         self.connected=False
         self._page_index=0
         self.setWindowTitle('MAPLETOOL · 界面预览')
-        self.resize(1280,800); self.setMinimumSize(1100,700)
+        self.setFixedSize(1280,800)
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, False)
         self.workspace_theme=workspace_style(paths); self.setStyleSheet(self.workspace_theme)
         central=QWidget(); central.setObjectName('workspace'); outer=QVBoxLayout(central)
         outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
@@ -225,6 +226,7 @@ class WorkspaceWindow(QMainWindow):
         self.editor=WorkspaceRouteEditor(self.paths,path,parent=self,data_root=self.data_root,
                                         startup=self.settings.startup if self.backend is not None else None)
         self.editor.route_saved.connect(lambda *_:self.refresh_routes())
+        self.editor.route_deleted.connect(lambda *_:self.refresh_routes())
         self.map_layout.addWidget(self.editor,1)
         QTimer.singleShot(0,self.editor.canvas.fit)
         if self.latest:self.editor.setEnabled(not(self.latest.combat.get('running') or self.latest.combat.get('action_running')))

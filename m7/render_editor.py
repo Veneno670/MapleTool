@@ -308,6 +308,7 @@ def guard_lines(plan):
 
 class RenderEditor(QMainWindow):
     route_saved = Signal(object, object, object)
+    route_deleted = Signal(object)
     closed = Signal()
 
     def __init__(self, paths, map_path=None, *, parent=None, return_to_main=False, data_root=None, embedded=False, startup=None):
@@ -490,6 +491,11 @@ class RenderEditor(QMainWindow):
         self.saved_routes.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         saved.addWidget(self.saved_routes, 1)
         self.button(saved, "载入", self.load_saved)
+        self.delete_saved_btn = self.button(saved, "删除", self.delete_saved)
+        self.delete_saved_btn.setToolTip("删除所选保存路线，保留可恢复副本")
+        self.delete_saved_btn.setEnabled(False)
+        self.saved_routes.currentIndexChanged.connect(
+            lambda *_: self.delete_saved_btn.setEnabled(bool(self.bundle and self.saved_routes.currentData())))
         if return_to_main:
             self.button(saved, "返回地图页", self.close)
         right.addLayout(saved)
@@ -930,13 +936,34 @@ class RenderEditor(QMainWindow):
     def refresh_saved(self, selected=None):
         from m7.render_library import is_hd
         selected = selected or self.saved_routes.currentData()
+        self._saved_revisions = {}
         self.saved_routes.clear()
         self.saved_routes.addItem("已保存路线", None)
         if self.bundle:
             for route in self.store.list(self.bundle.graph.map_id):
                 if is_hd(route):
                     self.saved_routes.addItem(route["name"], route["name"])
+                    self._saved_revisions[route["name"]] = self.store.revision(route)
         self.saved_routes.setCurrentIndex(max(0,self.saved_routes.findData(selected)))
+
+    def delete_saved(self):
+        if not self.isEnabled() or not self.bundle or not self.saved_routes.currentData():
+            return
+        name = self.saved_routes.currentData()
+        identity = (self.bundle.graph.map_id, name)
+        try:
+            backup = self.store.delete(*identity, expected=self._saved_revisions[name])
+            if self._loaded_identity == identity:
+                self._loaded_identity = self._loaded_revision = None
+                self._saved_name = None
+                self.start_btn.setEnabled(False)
+            self.refresh_saved()
+            self.status.setText(f"已删除路线：{name} · 已保留可恢复副本")
+            self.status.setToolTip(str(backup))
+            self.route_deleted.emit(identity)
+        except (ValueError, OSError, KeyError) as exc:
+            self.status.setText(f"删除失败：{exc}")
+            self.refresh_saved(name)
 
     def restore_route(self, route):
         check(route)

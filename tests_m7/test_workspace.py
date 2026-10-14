@@ -178,7 +178,10 @@ def test_reference_viewport_does_not_scroll_due_to_hidden_pages(app, paths, tmp_
         assert w.diagnostics.log.horizontalScrollBar().maximum() == 0
         assert w.diagnostics.log.item(0,3).toolTip() == '长日志内容' * 50
         w.resize(1100,700); app.processEvents()
-        assert w.content_scroll.transform().m11()<1
+        from PySide6.QtCore import Qt, QSize
+        assert w.size() == w.minimumSize() == w.maximumSize() == QSize(1280,800)
+        assert not w.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
+        assert w.content_scroll.transform().m11() == pytest.approx(1)
         assert w.content_scroll.horizontalScrollBar().maximum()==0
         assert w.content_scroll.verticalScrollBar().maximum()==0
         # The live widget canvas scales to retain every persistent control.

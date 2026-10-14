@@ -153,6 +153,28 @@ def bridge(tmp_path):
     core.shutdown()
 
 
+def test_core_snapshot_survives_blocked_disk_usage_scan(bridge, monkeypatch):
+    from m7.core_adapter import CoreBackend
+    core, _ = bridge
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked_scan():
+        entered.set()
+        assert release.wait(3)
+        return 1024
+
+    monkeypatch.setattr(core.storage, 'usage_bytes', blocked_scan)
+    backend = CoreBackend(core, timeout_s=1.)
+    try:
+        first = backend.snapshot()
+        assert entered.wait(1)
+        assert first.system['storage_mb'] is None
+        assert backend.snapshot().system['storage_mb'] is None
+    finally:
+        release.set()
+        backend.close()
+
+
 def _req(server, method, path, body=None, token=None):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(f"http://127.0.0.1:{server.port}{path}", data=data,

@@ -323,6 +323,12 @@ class WorkspaceTools(QWidget):
     def show_raw(self):
         r=self.current()
         if r is None:return
-        dlg=QDialog(self); dlg.setWindowTitle('原始事件'); dlg.resize(700,500)
+        # The tools page lives in a scaled QGraphicsProxyWidget. Keep this modal
+        # native so Qt cannot embed it into (or clip it against) that canvas.
+        dlg=QDialog(self, Qt.WindowType.Dialog | Qt.WindowType.BypassGraphicsProxyWidget)
+        dlg.setWindowTitle('原始事件'); dlg.resize(700,500)
+        dlg.setStyleSheet('QDialog {background:#071d2c;} QPlainTextEdit {background:#08212f;color:#dce8ef;border:1px solid #36596c;}')
         layout=QVBoxLayout(dlg); view=QPlainTextEdit(); view.setReadOnly(True)
-        view.setPlainText(json.dumps(r,ensure_ascii=False,indent=2)); layout.addWidget(view); dlg.exec()
+        view.setPlainText(json.dumps(r,ensure_ascii=False,indent=2)); layout.addWidget(view)
+        try:dlg.exec()
+        finally:dlg.deleteLater()

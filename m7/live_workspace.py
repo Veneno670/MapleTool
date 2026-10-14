@@ -1,5 +1,6 @@
 """Bind the approved native workspace to an injected production Backend."""
 from m7.background import DaemonExecutor
+import logging
 import time
 from PySide6.QtCore import QObject, QTimer, Qt
 from m7.controller import SessionController
@@ -12,6 +13,7 @@ class WorkspaceLive(QObject):
         self.w,self.backend=window,backend
         self.closed=False; self.connecting=False; self.connect_deadline=0
         self.last_message=None
+        self._sampling_failed = False
         self._metrics_at = 0.
         self._annotated_preview = False
         self.route_map=None; self.route_rows={}; self.route_future=None
@@ -92,6 +94,7 @@ class WorkspaceLive(QObject):
         self.command(lambda:self.controller.request_start('sweep',None if route=='__full__' else route))
 
     def observe(self,snapshot):
+        self._sampling_failed = False
         w=self.w
         self.controller.observe(snapshot)
         w.diagnostics.set_snapshot(snapshot)
@@ -282,6 +285,11 @@ class WorkspaceLive(QObject):
         else:w.start_btn.setToolTip('')
 
     def failed(self,message):
+        # A blocked sample may fail every poll; stop once until a fresh sample arrives.
+        if self._sampling_failed:
+            return
+        self._sampling_failed = True
+        logging.getLogger(__name__).warning('连接或状态采样失败：%s', message)
         self.connecting=False
         self.w.set_frame_source(False)
         if self.frame_poller:

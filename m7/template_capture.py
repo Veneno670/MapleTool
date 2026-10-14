@@ -13,9 +13,10 @@ class CaptureView(QGraphicsView):
         h,w,_=image.shape
         q=QImage(image.data,w,h,image.strides[0],QImage.Format.Format_BGR888).copy()
         scene.addPixmap(QPixmap.fromImage(q));scene.setSceneRect(0,0,w,h)
-        self.setMinimumSize(600,340)
-    def resizeEvent(self,event):
-        super().resizeEvent(event);self.fitInView(self.sceneRect(),Qt.AspectRatioMode.KeepAspectRatio)
+        # Keep one screenshot pixel per viewport pixel for precise nameplate crops.
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignTop)
+        border=2*self.frameWidth()
+        self.setMinimumSize(w+border,h+border)
     def mousePressEvent(self,event):
         if event.button()!=Qt.MouseButton.LeftButton:return
         point=self.mapToScene(event.position().toPoint())
@@ -39,7 +40,7 @@ class CaptureView(QGraphicsView):
 
 class TemplateCapture(QDialog):
     def __init__(self,parent,profiles,name,image):
-        super().__init__(parent);self.setWindowTitle('截取角色模板 · '+name);self.resize(1040,680)
+        super().__init__(parent);self.setWindowTitle('截取角色模板 · '+name)
         self.profiles,self.name=profiles,name;self.image=image;self.boxes=[];self.feet=None
         layout=QVBoxLayout(self);self.prompt=label('第一步：拖动框选角色名牌（只包含名称文字区域）','module');layout.addWidget(self.prompt)
         self.view=CaptureView(image);layout.addWidget(self.view,1)
@@ -50,6 +51,8 @@ class TemplateCapture(QDialog):
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)
         self.buttons.accepted.connect(self.save);self.buttons.rejected.connect(self.reject);row.addWidget(self.buttons);layout.addLayout(row)
         self.view.selected.connect(self.selected)
+        # Include the full-size screenshot plus the instructions and action row.
+        layout.activate();self.resize(self.sizeHint())
     def reset(self):
         self.boxes=[];self.feet=None;self.view.point_mode=False
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)

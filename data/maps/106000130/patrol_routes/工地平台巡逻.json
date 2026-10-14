@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "map_id": "106000130",
+  "name": "工地平台巡逻",
+  "patrol_mode": "single",
+  "topology_signature": "9a3dcfcdfd375e1aed484de8df1503fd7c208a1d15aca520a448bd9e9cd0f79a",
+  "platforms": [
+    {
+      "platform_id": 8,
+      "pick": [
+        1576.5,
+        1468.275
+      ],
+      "x_range": null
+    }
+  ],
+  "editor_source": {
+    "version": 1,
+    "map_path": "C:\\Users\\49703\\Documents\\Claude\\MapleTool\\data\\maps\\106000130\\map.json",
+    "render_path": null
+  },
+  "preview": {
+    "version": 1,
+    "offline": true,
+    "physics_source": "config/default.yaml",
+    "walk_speed": 135.0,
+    "endpoint_margin": 20,
+    "closed": true,
+    "seconds": 14.444444444444445,
+    "actions": [
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 8,
+        "target": 8,
+        "points": [
+          [
+            1089,
+            1486.5604395604396
+          ],
+          [
+            1251,
+            1483.0
+          ],
+          [
+            1257,
+            1481.0
+          ],
+          [
+            1273,
+            1476.0
+          ],
+          [
+            1361,
+            1474.0
+          ],
+          [
+            1378,
+            1471.0
+          ],
+          [
+            1463,
+            1471.0
+          ],
+          [
+            1551,
+            1467.0
+          ],
+          [
+            1631,
+            1471.0
+          ],
+          [
+            1664,
+            1479.0
+          ],
+          [
+            2001,
+            1478.0
+          ],
+          [
+            2055,
+            1487.0
+          ],
+          [
+            2064,
+            1494.448275862069
+          ]
+        ],
+        "seconds": 7.222222222222222,
+        "edge_id": null,
+        "closure": true
+      },
+      {
+        "leg": 1,
+        "kind": "walk",
+        "source": 8,
+        "target": 8,
+        "points": [
+          [
+            2064,
+            1494.448275862069
+          ],
+          [
+            2055,
+            1487.0
+          ],
+          [
+            2001,
+            1478.0
+          ],
+          [
+            1664,
+            1479.0
+          ],
+          [
+            1631,
+            1471.0
+          ],
+          [
+            1551,
+            1467.0
+          ],
+          [
+            1463,
+            1471.0
+          ],
+          [
+            1378,
+            1471.0
+          ],
+          [
+            1361,
+            1474.0
+          ],
+          [
+            1273,
+            1476.0
+          ],
+          [
+            1257,
+            1481.0
+          ],
+          [
+            1251,
+            1483.0
+          ],
+          [
+            1089,
+            1486.5604395604396
+          ]
+        ],
+        "seconds": 7.222222222222222,
+        "edge_id": null,
+        "closure": true
+      }
+    ]
+  }
+}

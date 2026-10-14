@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -17,6 +18,10 @@ class StorageManager:
         self.root = Path(root)
         self.limit_bytes = int(limit_bytes)
         self._lock = threading.Lock()
+        self._usage_lock = threading.Lock()
+        self._cached_usage: int | None = None
+        self._usage_checked_at = float('-inf')
+        self._usage_refreshing = False
 
     def _files(self) -> list[tuple[float, int, Path]]:
         items = []
@@ -32,6 +37,27 @@ class StorageManager:
 
     def usage_bytes(self) -> int:
         return sum(size for _, size, _ in self._files())
+
+    def cached_usage_bytes(self, refresh_s: float = 5.) -> int | None:
+        """状态页只读缓存；磁盘遍历由单个后台线程执行，首次统计完成前为未知。"""
+        with self._usage_lock:
+            if not self._usage_refreshing and time.monotonic() - self._usage_checked_at >= refresh_s:
+                self._usage_refreshing = True
+                threading.Thread(target=self._refresh_usage, name='StorageUsage', daemon=True).start()
+            return self._cached_usage
+
+    def _refresh_usage(self) -> None:
+        try:
+            usage = self.usage_bytes()
+        except OSError:
+            log.exception('磁盘占用统计失败，保留上次统计值')
+        else:
+            with self._usage_lock:
+                self._cached_usage = usage
+        finally:
+            with self._usage_lock:
+                self._usage_checked_at = time.monotonic()
+                self._usage_refreshing = False
 
     def prune(self) -> int:
         """删除最旧文件直到总量不超过上限，返回删除的文件数。"""

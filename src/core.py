@@ -428,6 +428,7 @@ class ConsoleCore:
 
     def status(self) -> dict:
         info = self.capture.window_info(force=True)
+        storage_bytes = self.storage.cached_usage_bytes()
         return {
             "admin": win32.is_admin(),
             "allowed": self.allowed,
@@ -441,7 +442,7 @@ class ConsoleCore:
                         "last_error": self.capture.last_error},
             "input": {"active": sorted(self.driver.active), "facing": self.driver.facing,
                       "keys": self.driver.keymap},
-            "storage_mb": round(self.storage.usage_bytes() / 2**20, 1),
+            "storage_mb": round(storage_bytes / 2**20, 1) if storage_bytes is not None else None,
             "vision_fps": round(self.vision.fps, 1),
             "pose": self.pose(),
             "perception": {"fps": round(self.perception.fps, 1), "error": self.perception.last_error},

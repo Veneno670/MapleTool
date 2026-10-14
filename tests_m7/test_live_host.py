@@ -156,6 +156,28 @@ def test_corrupt_record_source_is_preserved_and_visible_in_tool(app,paths,tmp_pa
     window.close();backend.close()
 
 
+def test_repeated_sampling_failure_stops_once_until_fresh_snapshot(app,paths,tmp_path,caplog):
+    core=LiveCore(); backend=CoreBackend(core,commands_enabled=True,clock=lambda:100.1)
+    w=WorkspaceWindow(paths,root=tmp_path,backend=backend,startup={})
+    binding=w.live_binding
+    binding.poller.timer.stop(); binding.poller.collect_timer.stop()
+    snapshot=backend.snapshot()
+    try:
+        binding.controller.observe(snapshot)
+        core.calls.clear()
+        for _ in range(10):
+            binding.failed('上次核心采样尚未退出，暂停后续采样')
+        assert len([c for c in core.calls if c[0]=='emergency']) == 1
+        assert not w.connected and core.state['allowed'] is False
+        assert '上次核心采样尚未退出' in w.connection_message.text()
+        assert '上次核心采样尚未退出' in caplog.text
+        binding.observe(snapshot)
+        binding.failed('new failure')
+        assert len([c for c in core.calls if c[0]=='emergency']) == 2
+    finally:
+        w.close(); backend.close()
+
+
 def test_disconnect_stops_patrol_revokes_control_and_allows_reconnect(app,paths,tmp_path):
     core=LiveCore(); backend=CoreBackend(core,commands_enabled=True,clock=lambda:100.1,focus=lambda *a,**k:False)
     w=WorkspaceWindow(paths,root=tmp_path,backend=backend,startup={})
