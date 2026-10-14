@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from scripts.import_map import ensure_map
+from scripts.import_map import ensure_map, ensure_mob_templates
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,7 @@ def maps_root(tmp_path):
 def test_existing_map_without_scene_only_gains_scene(maps_root, tmp_path):
     before = json.loads((maps_root / "103010000" / "map.json").read_text(encoding="utf-8"))
     calls = []
-    path, done = ensure_map("103010000", tmp_path, maps_root, render=fake_render(calls))
+    path, done, _ = ensure_map("103010000", tmp_path, maps_root, render=fake_render(calls), mobs=None)
     after = json.loads(path.read_text(encoding="utf-8"))
     assert done == "scene_added" and calls == ["103010000"]
     assert after.pop("scene") == {"file": "scene.png", "world_bounds": [-2920, -85, 1750, 2038]}
@@ -43,16 +43,16 @@ def test_existing_map_without_scene_only_gains_scene(maps_root, tmp_path):
 
 
 def test_complete_map_is_left_untouched(maps_root, tmp_path):
-    ensure_map("103010000", tmp_path, maps_root, render=fake_render([]))
+    ensure_map("103010000", tmp_path, maps_root, render=fake_render([]), mobs=None)
     stamp = (maps_root / "103010000" / "map.json").stat().st_mtime_ns
     calls = []
-    assert ensure_map("103010000", tmp_path, maps_root, render=fake_render(calls))[1] == "complete"
+    assert ensure_map("103010000", tmp_path, maps_root, render=fake_render(calls), mobs=None)[1] == "complete"
     assert calls == [] and (maps_root / "103010000" / "map.json").stat().st_mtime_ns == stamp
 
 
 def test_failed_render_keeps_map_unchanged(maps_root, tmp_path):
     raw = (maps_root / "103010000" / "map.json").read_bytes()
-    assert ensure_map("103010000", tmp_path, maps_root, render=lambda *a: None)[1] == "no_scene"
+    assert ensure_map("103010000", tmp_path, maps_root, render=lambda *a: None, mobs=None)[1] == "no_scene"
     assert (maps_root / "103010000" / "map.json").read_bytes() == raw
 
 
@@ -68,7 +68,7 @@ def test_missing_bundle_source_is_reported(tmp_path):
 
 
 def test_short_id_is_zero_padded(maps_root, tmp_path):
-    path, _ = ensure_map("0103010000"[1:], tmp_path, maps_root, render=fake_render([]))
+    path, _, _ = ensure_map("0103010000"[1:], tmp_path, maps_root, render=fake_render([]), mobs=None)
     assert path.parent.name == "103010000"
 
 
@@ -77,7 +77,7 @@ def test_editor_imports_by_id_and_opens_map(app, paths, monkeypatch, maps_root):
     from m7.render_editor import RenderEditor
     real = importer.ensure_map
     monkeypatch.setattr(importer, "ensure_map",
-                        lambda map_id, maps_root=None: real(map_id, Path("."), maps_root_override, render=fake_render([])))
+                        lambda map_id, maps_root=None: real(map_id, Path("."), maps_root_override, render=fake_render([]), mobs=None))
     maps_root_override = maps_root
     w = RenderEditor(paths)
     w.map_id_edit.setText("103010000")
@@ -101,3 +101,42 @@ def test_editor_rejects_bad_id_without_starting(app, paths):
     w.import_map_id()
     assert w.import_future is None and "地图 ID" in w.status.text()
     w.close()
+
+
+def mob_doc(*ids):
+    return {"life": [{"type": "m", "id": i} for i in ids] + [{"type": "n", "id": 9000000}]}
+
+
+def test_missing_mob_templates_are_extracted_once(tmp_path):
+    templates = tmp_path / "mobs"
+    (templates / "0100101").mkdir(parents=True)
+    (templates / "0100101" / "meta.json").write_text("{}", encoding="utf-8")
+    calls = []
+    def extract(map_id, mob_id, source, root):
+        calls.append((map_id, mob_id))
+        (root / mob_id).mkdir(parents=True); (root / mob_id / "meta.json").write_text("{}", encoding="utf-8")
+    report = ensure_mob_templates("107000400", mob_doc(2130103, "0100101", 5130103), tmp_path, templates, extract)
+    assert report == {"added": ["2130103", "5130103"], "failed": {}}
+    assert calls == [("107000400", "2130103"), ("107000400", "5130103")]
+    assert ensure_mob_templates("107000400", mob_doc(2130103), tmp_path, templates, extract)["added"] == []
+    assert len(calls) == 2
+
+
+def test_one_failed_mob_does_not_block_the_others(tmp_path):
+    def extract(map_id, mob_id, source, root):
+        if mob_id == "2130103": raise KeyError("Mob/2130103")
+    report = ensure_mob_templates("107000400", mob_doc(2130103, 5130103), tmp_path, tmp_path / "mobs", extract)
+    assert report["added"] == ["5130103"] and "2130103" in report["failed"]
+
+
+def test_mob_extraction_reports_missing_bundle(tmp_path):
+    report = ensure_mob_templates("107000400", mob_doc(2130103), tmp_path / "missing", tmp_path / "mobs",
+                                  lambda *a: pytest.fail("must not extract without a bundle"))
+    assert report["added"] == [] and "Bundle" in report["failed"]["2130103"]
+
+
+def test_ensure_map_also_ensures_mob_templates(maps_root, tmp_path):
+    seen = []
+    _, _, report = ensure_map("103010000", tmp_path, maps_root, render=fake_render([]),
+                              mobs=lambda map_id, doc, source: seen.append(map_id) or {"added": ["x"], "failed": {}})
+    assert seen == ["103010000"] and report["added"] == ["x"]

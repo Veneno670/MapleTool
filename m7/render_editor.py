@@ -360,7 +360,7 @@ class RenderEditor(QMainWindow):
         self.map_id_edit = QLineEdit()
         self.map_id_edit.setPlaceholderText("地图 ID")
         self.map_id_edit.setFixedWidth(140)
-        self.map_id_edit.setToolTip("输入地图 ID 后导入：缺 map.json 时从游戏 Bundle 生成，缺高清图时补渲染")
+        self.map_id_edit.setToolTip("输入地图 ID 后回车导入：缺 map.json 时从游戏 Bundle 生成，缺高清图时补渲染，缺怪物模板时自动提取")
         self.map_id_edit.returnPressed.connect(self.import_map_id)
         header.addWidget(self.map_id_edit)
         self.import_btn = self.button(header, "导入地图", self.import_map_id)
@@ -623,8 +623,8 @@ class RenderEditor(QMainWindow):
         self.status.setText(f"正在导入地图 {map_id.zfill(9)}（渲染高清图约需 20 秒）…")
 
     IMPORT_RESULTS = {"complete": "地图已有高清图，直接打开",
-                      "scene_added": "已补渲染高清图；控制台需重启才会使用更新后的地图",
-                      "imported": "已从游戏 Bundle 生成地图与高清图；控制台需改 map_id 并重启才会使用",
+                      "scene_added": "已补渲染高清图",
+                      "imported": "已从游戏 Bundle 生成地图与高清图；角色进入该图后控制台自动识别切换",
                       "imported_no_scene": "已生成地图，但高清图渲染失败（仅显示拓扑）",
                       "no_scene": "高清图渲染失败，仅显示拓扑"}
 
@@ -635,13 +635,23 @@ class RenderEditor(QMainWindow):
         self.import_btn.setEnabled(True)
         self.map_id_edit.setEnabled(True)
         try:
-            path, done = future.result()
+            path, done, mobs = future.result()
         except Exception as exc:  # 导入在后台线程，任何失败都要回到界面显示
             self.status.setText(f"导入失败：{exc}")
             return
         self.set_map(path)
         if self.bundle and Path(self.bundle.path).resolve() == Path(path).resolve():
-            self.status.setText(f"地图 {self.bundle.graph.map_id} · {self.IMPORT_RESULTS.get(done, done)}")
+            self.status.setText(f"地图 {self.bundle.graph.map_id} · {self.IMPORT_RESULTS.get(done, done)}"
+                                + self.mob_summary(mobs))
+
+    @staticmethod
+    def mob_summary(mobs):
+        parts = []
+        if mobs.get("added"):
+            parts.append(f"已提取怪物模板 {len(mobs['added'])} 个（控制台切到该图时生效）")
+        if mobs.get("failed"):
+            parts.append("怪物模板提取失败：" + "、".join(mobs["failed"]))
+        return "".join(" · " + part for part in parts)
 
     def open_render(self):
         path, _ = QFileDialog.getOpenFileName(self.file_dialog_parent(), "打开对应地图的 Render 报告", "", "JSON (*.json)")

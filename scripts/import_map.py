@@ -6,6 +6,7 @@ python scripts/import_map.py 103010000 [--source <Bundle目录>] [--no-render]
   map.json     info / miniMap 元数据 / foothold / ladderRope / portal / life（原始世界坐标）
   minimap.png  miniMap canvas 原图（真实解码尺寸）
   scene.png    无标注原生场景图（用于拓扑可视化底图，不含视差背景、底下为马赛克格），scene 的世界边界写入 map.json
+另补齐 data/templates/mobs/<怪物ID>/：本图 life 里缺模板的怪物从 Bundle 提取（已有的不覆盖）。
 """
 
 from __future__ import annotations
@@ -108,8 +109,51 @@ def has_scene(doc: dict, out: Path) -> bool:
             and (out / scene["file"]).is_file())
 
 
+def map_mob_ids(doc: dict) -> list[str]:
+    return sorted({str(life["id"]).zfill(7) for life in doc.get("life", []) if life.get("type") == "m"})
+
+
+def extract_mob_template(map_id: str, mob_id: str, source: Path, templates_root: Path) -> Path:
+    from scripts.build_mob_templates import build_export
+    from tools.bundle_parser.extract_mob import extract
+    staging = ROOT / ".runtime" / f"mob_tmp_{mob_id}"
+    if staging.exists():
+        shutil.rmtree(staging)
+    try:
+        return build_export(extract(Path(source), staging, mob_id, map_id), templates_root)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def ensure_mob_templates(map_id: str, doc: dict, source: Path, templates_root: Path | None = None,
+                         extract=extract_mob_template) -> dict:
+    """本图怪物缺模板（无 meta.json）则从 Bundle 提取；返回 {'added': [...], 'failed': {id: 原因}}。"""
+    root = Path(templates_root or ROOT / "data" / "templates" / "mobs")
+    added, failed = [], {}
+    missing = [m for m in map_mob_ids(doc) if not (root / m / "meta.json").is_file()]
+    if missing and not Path(source).exists():
+        return {"added": [], "failed": {m: f"找不到游戏 Bundle 目录：{source}" for m in missing}}
+    for mob_id in missing:
+        try:
+            extract(map_id, mob_id, Path(source), root)
+            added.append(mob_id)
+        except Exception as exc:  # 单只怪物提取失败不影响地图导入
+            failed[mob_id] = f"{type(exc).__name__}: {exc}"
+    return {"added": added, "failed": failed}
+
+
 def ensure_map(map_id: str, source: Path = Path(DEFAULT_SOURCE), maps_root: Path | None = None,
-               render=render_scene) -> tuple[Path, str]:
+               render=render_scene, mobs=ensure_mob_templates) -> tuple[Path, str, dict]:
+    """返回 (map.json 路径, 地图做了什么, 怪物模板补齐结果)。"""
+    path, done = _ensure_map_data(map_id, source, maps_root, render)
+    report = {"added": [], "failed": {}}
+    if mobs is not None:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        report = mobs(path.parent.name, doc, Path(source))
+    return path, done, report
+
+
+def _ensure_map_data(map_id: str, source: Path, maps_root: Path | None, render) -> tuple[Path, str]:
     """保证 data/maps/<id>/ 有 map.json 和高清 scene.png；返回 (map.json 路径, 做了什么)。
 
     已有 map.json 只补 scene 字段，平台/绳梯等原数据逐项保留（拓扑不变）；
@@ -153,11 +197,15 @@ def main(argv=None) -> int:
     p.add_argument("--ensure", action="store_true", help="已有 map.json 时只补高清 scene，不重写原数据")
     args = p.parse_args(argv)
     if args.ensure:
-        path, done = ensure_map(args.map_id, Path(args.source))
+        path, done, mobs = ensure_map(args.map_id, Path(args.source))
         print(f"{done}: {path}")
+        print(f"怪物模板：新增 {mobs['added'] or '无'}；失败 {mobs['failed'] or '无'}")
         return 0
     out = import_map(args.map_id.zfill(9), Path(args.source), not args.no_render)
     print(f"导入完成: {out}")
+    doc = json.loads((out / "map.json").read_text(encoding="utf-8"))
+    mobs = ensure_mob_templates(out.name, doc, Path(args.source))
+    print(f"怪物模板：新增 {mobs['added'] or '无'}；失败 {mobs['failed'] or '无'}")
     return 0
 
 
