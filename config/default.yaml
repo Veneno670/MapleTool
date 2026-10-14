@@ -202,6 +202,16 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
     runtime_after_falls: 2    # 同一端在一次会话里被击落达到此次数，本会话再加收一次
     runtime_step_px: 40       # 每次运行时加收量
     runtime_max_px: 40        # 运行时加收总量上限（不写回路线文件，下一次启动重新计算）
+  anchor:                     # 单平台定点（docs/M8_ANCHOR_PATROL_SPEC.md）；路线文件 anchor 字段可逐项覆盖
+    tolerance_ratio: 0.125    # 未指定容差时按可走跨度×此比例自适应（P34跨度476px→约60px）
+    keep_hit_px: 30           # 容差上限=技能半宽-此值：站在容差边上技能仍覆盖中点
+    idle_s: 1.0               # 技能范围内持续无怪此时长才回中点，避免刷怪间隙来回走
+    interval_factor: 10       # 定时巡逻间隔=此倍数×预计往返秒数；路线填 interval_s 时改用固定秒数
+    min_interval_s: 10.0      # 间隔下限，防止往返估计异常时一直巡逻
+    max_defer_s: 5.0          # 到期后为打完手头的怪最多推迟此时长
+    sweep_laps: 1             # 每次定时巡逻走几圈完整往返
+    chase_on_platform: false  # 同平台小步追：范围外但在本平台上的怪，走到刚好打得到的位置
+    chase_margin_px: 20       # 小步追停在怪物前方，留此余量保证进入技能框
 
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms
@@ -284,7 +294,15 @@ perception:
     roi_half_size: [400, 300] # 首选中心 ROI，失败才全屏寻找
     tracking_roi_half_size: [140, 90] # 后续帧先在最近名牌附近真实投票，失败回退
     search_budget_ms: 80     # 扩大搜索的阶段间软预算；剩余区域下一帧重搜，0保留单帧全回退
-    center_weight: 0.08       # 离屏幕中心距离的先验权重
+    center_weight: 0.6        # 离屏幕中心距离的先验权重：离中心半个对角线扣0.3，压过外观相近的边缘玩家
+    center_track_px: [160, 180] # 跟踪到的名牌在中心此范围外时重新在中心区域找（实测自身偏移 x≤115）
+    center_track_dy: 60       # 自身名牌通常在画面中心偏下约60px（实测35~95）
+    identity:                 # 小地图身份核验（名牌屏幕位移须与黄点世界位移一致）
+      enabled: true
+      min_dot_confidence: 0.7 # 黄点置信低于此值或有歧义时不核验，退回居中先验
+      max_age_s: 0.3          # 参照（上次核验通过）超过此时长作废，不让旧参照连锁出错
+      slack_px: 12            # 残差(屏幕位移-世界位移)基础余量：<0.2s相邻帧镜头位移最大17px
+      camera_px_s: [120, 250] # 镜头自身移动速度上限（横/纵，纵向含跳跃下落），余量随间隔增长
     color_weight: 0.10        # 模板颜色指纹权重
     feet_offset: [-4.5, -14.5] # 名牌中心到脚底；20帧视觉鞋底核对最大误差2.5px
     body_size: [45, 55]       # 调试用身体框宽高
@@ -454,6 +472,10 @@ minimap:
   dot_max_side: 12
   background_bgr: [60, 60, 60] # canvas 透明处游戏绘制的深灰底
   overlay_diff: 35             # 与对齐 canvas 的最大通道差 ≥ 此值才算叠加标记（黄点）
+  dot_min_shape: 0.5           # 与标准6×6黄点形状的IoU下限（真黄点实测≥0.73，平台线/文字≤0.43）
+  dot_ambiguous_margin: 0.15   # 另一黄色候选形状分差距小于此值即为歧义
+  dot_max_jump: 12             # 两帧黄点跳变超过此像素需重新连续确认
+  dot_confirm_frames: 3        # 连续一致帧数达到此值才算高置信
   identify_period_s: 1.0       # 定位失败时识别当前地图的间隔（秒）
 
 localization:

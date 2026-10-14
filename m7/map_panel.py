@@ -162,6 +162,9 @@ class MapPanel(QWidget):
         patrol = (snapshot.combat.get("sweep") or {}).get("patrol_route")
         if isinstance(patrol, dict):
             self.info.setText(self.info.text() + "\n路线：" + str(patrol.get("name", "暂无")) + (" · 正在返回所选平台" if patrol.get("returning") else " · 路线内巡逻") + " · 偏离次数：" + str(patrol.get("off_route_count", "暂无")))
+            anchor = patrol.get("anchor")
+            if isinstance(anchor, dict):
+                self.info.setText(self.info.text() + "\n" + anchor_line(anchor))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -171,3 +174,17 @@ class MapPanel(QWidget):
         super().resizeEvent(event)
         QTimer.singleShot(0, self.fit)
 
+
+ANCHOR_STATES = {"hold": "站定", "recenter": "回定点", "chase": "小步追怪", "sweep": "定时巡逻"}
+
+
+def anchor_line(anchor):
+    """定点模式运行状态一行：状态、下次巡逻倒计时、已巡逻次数。"""
+    state = ANCHOR_STATES.get(anchor.get("state"), str(anchor.get("state", "未知")))
+    progress = anchor.get("sweep_progress")
+    if anchor.get("state") == "sweep" and progress:
+        state += f"（{progress[0]}/{progress[1]} 端）"
+    due = anchor.get("next_sweep_in_s")
+    timer = "不定时巡逻" if due is None else f"{due:.0f} 秒后巡逻"
+    return (f"定点：{state} · {timer} · 已巡逻 {anchor.get('sweeps', 0)} 次 · "
+            f"回定点 {anchor.get('recenter_count', 0)} 次")

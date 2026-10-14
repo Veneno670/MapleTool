@@ -159,7 +159,12 @@ class PerceptionEngine:
         try:
             world = ((pose.x, pose.feet_y) if pose is not None and pose.ok
                      and pose.x is not None and pose.feet_y is not None else None)
-            player = self.player.detect(pkt.image, pkt.timestamp, observation.facing, world=world)
+            mm = getattr(pose, 'minimap', None) if world is not None else None
+            trusted = bool(mm is not None and not getattr(mm, 'ambiguous', True)
+                           and getattr(mm, 'confidence', 0.) >= float(
+                               self.cfg.get('player', {}).get('identity', {}).get('min_dot_confidence', .7)))
+            extra = {'world_trusted': trusted} if isinstance(self.player, PlayerDetector) else {}
+            player = self.player.detect(pkt.image, pkt.timestamp, observation.facing, world=world, **extra)
         except BaseException:
             # 不留下仍在使用检测器/本帧的任务；下一帧和换图都须等其退出。
             if future is not None:

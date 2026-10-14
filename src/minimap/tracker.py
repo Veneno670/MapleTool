@@ -33,6 +33,10 @@ class MinimapParams:
     dot_max_side: int
     background_bgr: tuple[int, int, int]
     overlay_diff: int
+    dot_min_shape: float = 0.5         # 与标准黄点形状的 IoU 低于此值不当作自身黄点（实测真黄点 ≥0.6）
+    dot_ambiguous_margin: float = 0.15 # 另一候选形状分与最优相差不到此值即视为有歧义
+    dot_max_jump: float = 12.0         # 两帧间黄点跳变超过此像素（且未连续确认）视为低置信
+    dot_confirm_frames: int = 3        # 跳到新位置后连续这么多帧一致才恢复高置信
 
     @classmethod
     def from_cfg(cls, c: dict) -> MinimapParams:
@@ -44,6 +48,10 @@ class MinimapParams:
             dot_area=tuple(c["dot_area"]), dot_max_side=int(c["dot_max_side"]),
             background_bgr=tuple(c["background_bgr"]),
             overlay_diff=int(c["overlay_diff"]),
+            dot_min_shape=float(c.get("dot_min_shape", .5)),
+            dot_ambiguous_margin=float(c.get("dot_ambiguous_margin", .15)),
+            dot_max_jump=float(c.get("dot_max_jump", 12)),
+            dot_confirm_frames=int(c.get("dot_confirm_frames", 3)),
         )
 
 
@@ -60,6 +68,9 @@ class MinimapResult:
     dot_area: int = 0
     timestamp: float = 0.0
     candidates: list = field(default_factory=list)
+    dot_shape: float = 0.0          # 与标准 6×6 黄点形状的 IoU（设计01 §4.1(4) 掩膜模板）
+    confidence: float = 0.0         # 黄点身份置信 0~1；下游（主视口身份核验）只在高置信时使用
+    ambiguous: bool = False         # 存在形状相近的其他黄色候选，且无法由连续性区分
 
 
 def find_canvas_boxes(frame: np.ndarray, p: MinimapParams) -> list[Box]:
@@ -126,6 +137,7 @@ class MinimapTracker:
         self._last_offset: tuple[int, int] | None = None
         self._last_offset_t = 0.0
         self._last_dot: tuple[float, float] | None = None
+        self._streak = 0                 # 黄点在连续帧里位置一致的次数（跳变后清零）
 
     # ---- 对齐 ----
     def _padded(self, w: int, h: int) -> tuple[np.ndarray, int, int]:
@@ -148,8 +160,38 @@ class MinimapTracker:
         ox, oy = offset[0] + px, offset[1] + py
         return img[oy:oy + h, ox:ox + w]
 
+    def forget_dot(self) -> None:
+        """放弃位置连续性先验（例如按住方向键黄点却长时间不动：可能粘在了别的黄色标记上）。"""
+        self._last_dot = None
+        self._streak = 0
+
+    # 本客户端自身黄点固定为 6×6 圆角块（数据集 383 帧中 285 帧逐像素一致，其余只多出 1~2 个
+    # 粘连像素）。用“与标准形的最佳重合度”做形状分，等价设计01 §4.1(4) 的掩膜模板匹配。
+    DOT_SHAPE = np.array([[0, 0, 1, 1, 0, 0], [0, 1, 1, 1, 1, 0], [1, 1, 1, 1, 1, 1],
+                          [1, 1, 1, 1, 1, 1], [0, 1, 1, 1, 1, 0], [0, 0, 1, 1, 0, 0]], bool)
+
+    def _shape(self, comp: np.ndarray) -> float:
+        """标准形在连通域内滑动，取最大 IoU；多出的粘连像素只按比例扣分，不会整块否决。"""
+        ref = self.DOT_SHAPE
+        rh, rw = ref.shape
+        h, w = comp.shape
+        pad = np.zeros((max(h, rh) + rh, max(w, rw) + rw), bool)
+        pad[rh // 2:rh // 2 + h, rw // 2:rw // 2 + w] = comp
+        best = 0.0
+        total = int(comp.sum())
+        for y in range(pad.shape[0] - rh + 1):
+            for x in range(pad.shape[1] - rw + 1):
+                inter = int(np.logical_and(pad[y:y + rh, x:x + rw], ref).sum())
+                if inter:
+                    best = max(best, inter / float(total + int(ref.sum()) - inter))
+        return best
+
     # ---- 黄点 ----
     def find_dot(self, crop: np.ndarray, background: np.ndarray | None):
+        """返回 [(排序分, 质心, 面积, 形状分)]，按排序分降序。
+
+        形状分决定“像不像自身黄点”；位置连续性只在形状相近的候选之间打破平局，
+        避免旧版“越靠近上一帧越优先”把跟踪粘在一个形状不对的黄色标记上。"""
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
         mask = cv2.inRange(hsv, self.p.dot_hsv_lo, self.p.dot_hsv_hi)
         if background is not None and background.shape == crop.shape:
@@ -162,13 +204,15 @@ class MinimapTracker:
             x, y, w, h, area = st[k]
             if not (lo <= area <= hi) or max(w, h) > self.p.dot_max_side:
                 continue
-            ys, xs = np.nonzero(lab == k)
-            c = (float(xs.mean()), float(ys.mean()))
-            # 评分：面积接近典型值、接近上一帧位置
-            score = -abs(area - (lo + hi) / 2) / hi
+            comp = lab[y:y + h, x:x + w] == k
+            ys, xs = np.nonzero(comp)
+            c = (float(xs.mean() + x), float(ys.mean() + y))
+            shape = self._shape(comp)
+            rank = shape
             if self._last_dot is not None:
-                score -= 0.02 * np.hypot(c[0] - self._last_dot[0], c[1] - self._last_dot[1])
-            cands.append((score, c, int(area)))
+                # 每像素扣 0.005：12px 的跳变只扣 0.06，小于歧义门限，不足以让形状差的候选胜出。
+                rank -= 0.005 * float(np.hypot(c[0] - self._last_dot[0], c[1] - self._last_dot[1]))
+            cands.append((rank, c, int(area), shape))
         cands.sort(reverse=True)
         return cands
 
@@ -209,11 +253,22 @@ class MinimapTracker:
         cands = self.find_dot(crop, bg)
         timings=getattr(self,'timings',None)
         if timings is not None: timings.add('minimap_dot',(time.perf_counter()-dot_started)*1000)
-        if not cands:
-            return MinimapResult(False, "未找到自身黄点", inner_box=box, offset=offset,
-                                 match_score=score, offset_from_hold=held, timestamp=now)
-        _, (lx, ly), area = cands[0]
+        good = [c for c in cands if c[3] >= self.p.dot_min_shape]
+        if not good:
+            self._streak = 0
+            reason = "未找到自身黄点" if not cands else f"黄色标记形状不符（最高形状分 {max(c[3] for c in cands):.2f}）"
+            return MinimapResult(False, reason, inner_box=box, offset=offset,
+                                 match_score=score, offset_from_hold=held, timestamp=now,
+                                 candidates=[c[1] for c in cands])
+        _, (lx, ly), area, shape = good[0]
+        previous = self._last_dot
+        jump = None if previous is None else float(np.hypot(lx - previous[0], ly - previous[1]))
+        self._streak = self._streak + 1 if jump is not None and jump <= self.p.dot_max_jump else 1
         self._last_dot = (lx, ly)
+        rivals = [c for c in good[1:] if c[3] >= shape - self.p.dot_ambiguous_margin]
+        # 歧义：有形状相近的对手，且当前选择还没有连续帧的位置一致性支撑。
+        ambiguous = bool(rivals) and self._streak < self.p.dot_confirm_frames
+        confidence = shape * min(1.0, self._streak / self.p.dot_confirm_frames) * (0.5 if ambiguous else 1.0)
         return MinimapResult(True, "", box, offset, score, held, (lx, ly),
                              (offset[0] + lx, offset[1] + ly), area, now,
-                             [c[1] for c in cands[1:]])
+                             [c[1] for c in cands if c is not good[0]], shape, round(confidence, 3), ambiguous)

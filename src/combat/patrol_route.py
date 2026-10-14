@@ -15,7 +15,8 @@ from src.combat.approach import rope_safe_positions
 from src.combat.sweep import SweepPoint
 
 ROUTE_VERSION = 1
-MODES = ('single', 'multi')
+MODES = ('single', 'multi', 'anchor')
+ANCHOR_KEYS = ('x', 'tolerance_px', 'interval_factor', 'interval_s', 'sweep_laps', 'chase_on_platform')
 _BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _RESERVED = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
 
@@ -73,11 +74,8 @@ def _nearest_safe(x, platform, graph, cfg, lo, hi):
     return min(safe, key=lambda c: abs(c-x)) if safe else x
 
 
-def single_platform_points(graph, platform_id, cfg, x_range=None, inset=(0., 0.)):
-    """整个平台（扣防跌落边距、避开绳顶）两端往返；跨度不超过point_span_px时原地守点。
-
-    inset 为防击落内缩（左、右，见 edge_guard），在 x_range 之内再往平台内侧收。
-    """
+def walk_bounds(graph, platform_id, cfg, x_range=None, inset=(0., 0.)):
+    """平台可走区间 (platform, lo, hi)：扣防跌落边距、限定 x_range，再按防击落内缩往内收。"""
     platform = graph.platforms.get(platform_id)
     if platform is None:
         raise RouteError(f'P{platform_id} 不在当前拓扑中')
@@ -96,12 +94,112 @@ def single_platform_points(graph, platform_id, cfg, x_range=None, inset=(0., 0.)
         # 内缩上限已保证跨度不低于守点阈值；x_range 很窄时内缩无处可收就保持原范围。
         if hi-lo-inset[0]-inset[1] >= 0:
             lo, hi = lo+inset[0], hi-inset[1]
+    return platform, lo, hi
+
+
+def single_platform_points(graph, platform_id, cfg, x_range=None, inset=(0., 0.)):
+    """整个平台（扣防跌落边距、避开绳顶）两端往返；跨度不超过point_span_px时原地守点。
+
+    inset 为防击落内缩（左、右，见 edge_guard），在 x_range 之内再往平台内侧收。
+    """
+    platform, lo, hi = walk_bounds(graph, platform_id, cfg, x_range, inset)
     left = _nearest_safe(lo, platform, graph, cfg, lo, hi)
     right = _nearest_safe(hi, platform, graph, cfg, lo, hi)
     if right-left <= cfg['sweep'].get('point_span_px', 160.):
         mid = (lo+hi)/2
         return [SweepPoint(platform_id, _nearest_safe(mid, platform, graph, cfg, lo, hi))]
     return [SweepPoint(platform_id, left), SweepPoint(platform_id, right)]
+
+
+# ---- 单平台定点（M8_ANCHOR_PATROL_SPEC） ----
+
+def skill_half_width(cfg):
+    """当前扫荡技能判定框的较短半宽；定点容差不能超过它，否则站在容差边上打不到中点。"""
+    rng = cfg['skills'][cfg['combat'].get('skill', 'thunderbolt')]['range']
+    return float(min(-rng['lt'][0], rng['rb'][0]))
+
+
+def anchor_settings(cfg, overrides=None):
+    """配置默认值叠加路线文件里的 anchor 覆盖项；None 表示沿用默认。"""
+    base = dict(cfg['patrol_route'].get('anchor', {}))
+    for key, value in (overrides or {}).items():
+        if value is not None:
+            base[key] = value
+    return base
+
+
+def auto_tolerance(span, cfg):
+    """按平台可走跨度自适应：长平台容差大些，避免来回微调；短平台不低于两倍到点容差。"""
+    opts = cfg['patrol_route'].get('anchor', {})
+    floor = 2*float(cfg['motion']['walk_tolerance'])
+    ceiling = max(floor, skill_half_width(cfg)-float(opts.get('keep_hit_px', 30.)))
+    return round(min(max(span*float(opts.get('tolerance_ratio', .125)), floor), ceiling), 1)
+
+
+@dataclass
+class AnchorPlan:
+    """定点模式解析结果：point 为站位点，sweep_points 为定时巡逻端点（跨度太短时为空）。"""
+    point: SweepPoint
+    bounds: tuple
+    tolerance_px: float
+    interval_s: float
+    interval_source: str          # 'fixed' 手动秒数 / 'factor' 倍数×往返
+    interval_factor: float
+    loop_seconds: float
+    sweep_laps: int
+    chase_on_platform: bool
+    sweep_points: list
+    auto_x: bool
+    auto_tolerance: bool
+
+    def summary(self):
+        return {'x': round(self.point.x, 1), 'platform_id': self.point.platform_id,
+                'bounds': [round(v, 1) for v in self.bounds], 'tolerance_px': self.tolerance_px,
+                'interval_s': round(self.interval_s, 3) if math.isfinite(self.interval_s) else None,
+                'interval_source': self.interval_source, 'interval_factor': self.interval_factor,
+                'loop_seconds': round(self.loop_seconds, 3), 'sweep_laps': self.sweep_laps,
+                'chase_on_platform': self.chase_on_platform,
+                'sweep_points': [{'platform_id': p.platform_id, 'x': p.x} for p in self.sweep_points],
+                'auto_x': self.auto_x, 'auto_tolerance': self.auto_tolerance}
+
+
+def anchor_plan(graph, platform_id, cfg, x_range=None, inset=(0., 0.), overrides=None, sweep_points=None,
+                loop_seconds=0.):
+    """站位点取可走区间中点（或用户指定 x），避开绳顶；间隔=固定秒数，否则倍数×预计往返。"""
+    opts = anchor_settings(cfg, overrides)
+    platform, lo, hi = walk_bounds(graph, platform_id, cfg, x_range, inset)
+    x = opts.get('x')
+    if x is not None and not lo <= float(x) <= hi:
+        raise RouteError(f'P{platform_id} 定点 x={x:g} 超出可走区间 {lo:g} → {hi:g}')
+    target = (lo+hi)/2 if x is None else float(x)
+    point = SweepPoint(platform_id, _nearest_safe(target, platform, graph, cfg, lo, hi))
+    tolerance = opts.get('tolerance_px')
+    walk_tol = float(cfg['motion']['walk_tolerance'])
+    ceiling = skill_half_width(cfg)-float(opts.get('keep_hit_px', 30.))
+    if tolerance is None:
+        # 按平台本身长度（只扣防跌落边距与 x_range）自适应；防击落内缩只缩巡逻端点，不缩容差。
+        _, full_lo, full_hi = walk_bounds(graph, platform_id, cfg, x_range)
+        tolerance, auto = auto_tolerance(full_hi-full_lo, cfg), True
+    else:
+        tolerance, auto = float(tolerance), False
+        if not walk_tol < tolerance <= max(ceiling, walk_tol+1):
+            raise RouteError(f'定点容差须大于{walk_tol:g}px且不超过{ceiling:g}px（技能半宽-保留距离）：{tolerance:g}')
+    if sweep_points is None:
+        sweep_points = single_platform_points(graph, platform_id, cfg, x_range, inset)
+    sweep_points = list(sweep_points) if len(sweep_points) >= 2 else []
+    factor = float(opts.get('interval_factor', 10.))
+    fixed = opts.get('interval_s')
+    if not sweep_points:
+        interval, source = math.inf, 'none'     # 平台太短：站在中点已能覆盖，不需要定时巡逻
+    elif fixed is not None:
+        interval, source = float(fixed), 'fixed'
+    else:
+        interval, source = factor*float(loop_seconds), 'factor'
+    if math.isfinite(interval):
+        interval = max(interval, float(opts.get('min_interval_s', 10.)))
+    return AnchorPlan(point, (lo, hi), tolerance, interval, source, factor, float(loop_seconds),
+                      int(opts.get('sweep_laps', 1)), bool(opts.get('chase_on_platform', False)),
+                      sweep_points, x is None, auto)
 
 
 # ---- 路线文件 ----
@@ -122,6 +220,7 @@ class PatrolRoute:
     topology_signature: str
     platforms: tuple
     created_at: str
+    anchor: dict | None = None    # 单平台定点（M8）的参数覆盖；None 全部用配置默认值
 
 
 @dataclass
@@ -134,11 +233,13 @@ class ResolvedRoute:
     remapped: bool = False
     warnings: list = field(default_factory=list)
     plan: object = None          # PatrolRoutePlan；固定平台模式为单点计划
+    anchor: AnchorPlan | None = None   # 单平台定点模式的站位与定时巡逻参数
 
 
-def new_route(map_id, name, patrol_mode, topology_signature, platforms):
+def new_route(map_id, name, patrol_mode, topology_signature, platforms, anchor=None):
     route = PatrolRoute(ROUTE_VERSION, str(map_id), name, patrol_mode, topology_signature,
-                        tuple(platforms), datetime.now().astimezone().isoformat(timespec='seconds'))
+                        tuple(platforms), datetime.now().astimezone().isoformat(timespec='seconds'),
+                        None if anchor is None else dict(anchor))
     validate_route(route)
     return route
 
@@ -165,7 +266,7 @@ def validate_route(route):
         raise RouteError('路线缺少地图ID')
     check_name(route.name)
     if route.patrol_mode not in MODES:
-        raise RouteError(f'巡逻模式必须是 single 或 multi：{route.patrol_mode!r}（全图巡逻不需要路线文件）')
+        raise RouteError(f'巡逻模式必须是 single、multi 或 anchor：{route.patrol_mode!r}（全图巡逻不需要路线文件）')
     if not isinstance(route.topology_signature, str):
         raise RouteError('拓扑签名必须是字符串')
     if not route.platforms:
@@ -183,18 +284,55 @@ def validate_route(route):
         raise RouteError(f'固定平台模式必须恰好选择1个平台，当前{count}个')
     if route.patrol_mode == 'multi' and count < 2:
         raise RouteError(f'多平台模式至少选择2个平台，当前{count}个')
+    if route.patrol_mode == 'anchor' and count != 1:
+        raise RouteError(f'单平台定点模式必须恰好选择1个平台，当前{count}个')
+    if route.anchor is not None:
+        if route.patrol_mode != 'anchor':
+            raise RouteError('anchor 参数只用于单平台定点模式')
+        check_anchor(route.anchor)
     ids = [entry.platform_id for entry in route.platforms]
     if len(set(ids)) != len(ids):
         raise RouteError(f'平台重复：{ids}')
     return route
 
 
+def _number(value):
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def check_anchor(anchor):
+    """定点参数的结构校验；与平台相关的范围（x 在可走区间内）由 resolve_anchor 检查。"""
+    if not isinstance(anchor, dict):
+        raise RouteError(f'anchor 必须是对象：{anchor!r}')
+    unknown = set(anchor)-set(ANCHOR_KEYS)
+    if unknown:
+        raise RouteError(f'anchor 含未知字段：{sorted(unknown)}')
+    for key in ('x', 'interval_s'):
+        if anchor.get(key) is not None and not _number(anchor[key]):
+            raise RouteError(f'anchor.{key} 必须是有限数字或 null：{anchor[key]!r}')
+    if anchor.get('interval_s') is not None and anchor['interval_s'] <= 0:
+        raise RouteError(f'固定巡逻间隔必须大于0秒：{anchor["interval_s"]}')
+    for key in ('tolerance_px', 'interval_factor'):
+        if key in anchor and anchor[key] is not None and not (_number(anchor[key]) and anchor[key] > 0):
+            raise RouteError(f'anchor.{key} 必须是正数：{anchor[key]!r}')
+    laps = anchor.get('sweep_laps')
+    if laps is not None and (isinstance(laps, bool) or not isinstance(laps, int) or not 1 <= laps <= 20):
+        raise RouteError(f'定时巡逻圈数必须是1~20的整数：{laps!r}')
+    chase = anchor.get('chase_on_platform')
+    if chase is not None and not isinstance(chase, bool):
+        raise RouteError(f'chase_on_platform 必须是 true/false：{chase!r}')
+    return anchor
+
+
 def route_to_dict(route):
-    return {'version': route.version, 'map_id': route.map_id, 'name': route.name,
+    data = {'version': route.version, 'map_id': route.map_id, 'name': route.name,
             'patrol_mode': route.patrol_mode, 'topology_signature': route.topology_signature,
             'platforms': [{'platform_id': p.platform_id, 'pick': list(p.pick),
                            'x_range': None if p.x_range is None else list(p.x_range)} for p in route.platforms],
             'created_at': route.created_at}
+    if route.anchor is not None:
+        data['anchor'] = dict(route.anchor)
+    return data
 
 
 def route_from_dict(data):
@@ -207,8 +345,10 @@ def route_from_dict(data):
             platforms.append(PatrolPlatform(entry['platform_id'], _finite_pair(entry['pick'], '点选位置'),
                                             None if x_range is None else _finite_pair(x_range, '巡逻范围')))
         # M7编辑器草稿没有created_at，且带editor_source/preview等附加字段；附加字段只读忽略。
+        anchor = data.get('anchor')
         route = PatrolRoute(data['version'], data['map_id'], data['name'], data['patrol_mode'],
-                            data['topology_signature'], tuple(platforms), data.get('created_at', ''))
+                            data['topology_signature'], tuple(platforms), data.get('created_at', ''),
+                            None if anchor is None else dict(anchor) if isinstance(anchor, dict) else anchor)
     except (KeyError, TypeError) as exc:
         raise RouteError(f'路线文件缺少字段或格式错误：{exc}') from exc
     if not isinstance(route.created_at, str):
@@ -284,6 +424,11 @@ def resolve_route(route, graph, map_id, signature, cfg, guard=None):
         raise RouteError('；'.join(plan.errors))
     resolved.points = list(plan.points)
     resolved.plan = plan
+    if route.patrol_mode == 'anchor':
+        g = plan.guards.get(ids[0])
+        inset = (g.left.inset, g.right.inset) if g is not None else (0., 0.)
+        resolved.anchor = anchor_plan(graph, ids[0], cfg, ranges[0], inset, route.anchor,
+                                      plan.points, plan.loop_seconds)
     resolved.warnings.extend(plan.warnings)
     if remapped:
         resolved.warnings.append('拓扑签名已变化，平台按点选位置重新定位，请在编辑界面核对')
@@ -472,7 +617,7 @@ def plan_multi_platform(graph, platform_ids, cfg, x_ranges=None, cost=None, guar
 
 
 def _plan_route(graph, route, ids, ranges, cfg, cost=None, guard=None):
-    """single 与 multi 共用同一规划：单平台时方向DP退化为固定 L→R 往返。"""
+    """single、multi 与 anchor 共用同一规划：单平台时方向DP退化为固定 L→R 往返（anchor 用作定时巡逻端点）。"""
     return plan_multi_platform(graph, ids, cfg, ranges, cost=cost, guard=guard)
 
 
@@ -485,6 +630,8 @@ def list_routes(directory, graph, map_id, signature, cfg, guard=None):
             route = load_route(path)
             resolved = resolve_route(route, graph, map_id, signature, cfg, guard)
             seconds, _ = loop_seconds(resolved.points, graph, cfg)
+            if resolved.anchor is not None:
+                entry['anchor'] = resolved.anchor.summary()
             entry.update(name=route.name, patrol_mode=route.patrol_mode, platforms=resolved.platform_ids,
                          remapped=resolved.remapped, valid=True, executable=True,
                          loop_seconds=round(seconds, 3) if math.isfinite(seconds) else None,

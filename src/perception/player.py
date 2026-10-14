@@ -84,6 +84,11 @@ class PlayerDetector:
         self.body = BodyModel(body_cfg) if body_cfg.get("enabled", True) else None
         self._confirmed = None      # (名牌中心, 时间, 来源, 小地图世界坐标)：整身搜索的位置先验
         self._world = None
+        self._world_trusted = False
+        # 小地图身份核验的参照：最近一次“名牌位移与小地图位移一致”的 (名牌中心, 时间, 世界坐标)。
+        # 只在小地图黄点高置信时建立和使用；过期后不再核验，退回居中先验（不让旧参照连锁出错）。
+        self._verified = None
+        self.last_identity = 'unknown'   # 'verified' / 'unknown' / 'rejected'（诊断用）
         if self.body is not None:
             offset = cfg.get("body_offset")
             meta = Path(template_dir) / "meta.json"
@@ -123,11 +128,55 @@ class PlayerDetector:
                         hsv, valid, (w / 2 - x - delta[0], h / 2 - y - delta[1]),
                         (x, y, width, height), label == "full")
 
-    def detect(self, frame: np.ndarray, ts: float, facing: str = "right", world=None) -> PlayerView:
+    def detect(self, frame: np.ndarray, ts: float, facing: str = "right", world=None,
+               world_trusted: bool = False) -> PlayerView:
         """world：本帧小地图定位的世界坐标 (x, feet_y)，没有有效定位时为 None。
-        整身兜底用它区分自己与外观相近的其他玩家。"""
+        整身兜底用它区分自己与外观相近的其他玩家。
+        world_trusted：小地图黄点高置信（形状吻合、无歧义、连续帧一致）。只有可信时才用它
+        否决名牌候选——黄点识别出错不能反过来把真正的自己判成别人。"""
         self._world = world
-        return self._detect(frame, ts, facing)
+        self._world_trusted = bool(world_trusted and world is not None)
+        self.last_identity = 'unknown'
+        view = self._detect(frame, ts, facing)
+        if view.found and self._identity(view.nametag_center, ts) is True:
+            self._verified = (view.nametag_center, ts, self._world)
+            self.last_identity = 'verified'
+        return view
+
+    def _identity(self, center, ts):
+        """名牌候选与小地图运动是否一致：True 一致 / False 矛盾 / None 无法判断（不否决）。
+
+        屏幕位移 = 世界位移 − 镜头位移。镜头在短时间内移动有限（数据集 932 对 <0.2s 相邻帧：
+        p99 横 8 / 纵 9px，最大 17px），所以只在短窗口内核验“屏幕位移 − 世界位移”的残差；
+        换成别的玩家时残差等于两人屏幕间距，远超余量。窗口过期就放弃核验，不靠旧参照推断。"""
+        cfg = self.cfg.get("identity", {})
+        if not cfg.get("enabled", True) or not self._world_trusted:
+            return None
+        ref = self._verified
+        if ref is not None and (not 0 <= ts - ref[1] <= float(cfg.get("max_age_s", .3)) or ref[2] is None):
+            self._verified = ref = None
+        if ref is None:
+            # 重新建立参照：小地图可信且名牌在画面中心附近（设计02 §3.4 居中先验）。
+            h, w = self._frame_shape
+            return True if self._near_center(center, w, h) else None
+        then_center, then_ts, then_world = ref
+        age = ts - then_ts
+        scale = float(self.cfg.get("screen_to_world", 1.0) or 1.0)
+        speed = cfg.get("camera_px_s", [120, 250])
+        for axis in (0, 1):
+            residual = (center[axis] - then_center[axis]) - (self._world[axis] - then_world[axis]) / scale
+            if abs(residual) > float(cfg.get("slack_px", 12)) + float(speed[axis]) * age:
+                return False
+        return True
+
+    def _accept(self, ts):
+        """给名牌投票共识用的过滤器：与小地图运动矛盾的簇不参与选择。"""
+        def accept(center):
+            ok = self._identity(center, ts)
+            if ok is False:
+                self.last_identity = 'rejected'
+            return ok is not False
+        return accept
 
     def _detect(self, frame, ts, facing):
         if not self.parts:
@@ -135,6 +184,7 @@ class PlayerDetector:
         if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[2] != 3 or frame.size == 0:
             return PlayerView(False, facing=facing, reason="invalid BGR frame", ts=ts)
         h, w = frame.shape[:2]
+        self._frame_shape = (h, w)
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         if int(gray.max()) == int(gray.min()):
             return PlayerView(False, facing=facing, reason="no consistent player evidence", ts=ts)
@@ -164,10 +214,20 @@ class PlayerDetector:
         view = None
         if local:
             view = self._nametag(frame, gray, local, 0, started, facing, ts, w, h)
+            if (view.found and not self._near_center(view.nametag_center, w, h)
+                    and self._identity(view.nametag_center, ts) is not True):
+                # 小地图已证实是自己（例如地图边缘镜头不居中）就不必回中心找。
+                # 镜头跟随自己：跟踪到的名牌离画面中心太远，可能是跟丢后锁到了别的玩家，
+                # 先在中心区域重新找；中心找不到才沿用跟踪结果（地图边缘镜头不再居中时）。
+                view = self._prefer_center(view, frame, gray, boxes[1], facing, ts, w, h)
             if not view.found:
                 body = self._body(frame, gray, ts, facing)
                 if body is not None:
-                    return body
+                    if (self._near_center(body.nametag_center, w, h)
+                            or self._identity(body.nametag_center, ts) is True):
+                        return body
+                    central = self._central(frame, gray, boxes[1], facing, ts, w, h)
+                    return central if central is not None else body
         if view is None or not view.found:
             view = self._nametag(frame, gray, wide, budget, started, facing, ts, w, h) if wide else view
         if view.found:
@@ -180,6 +240,28 @@ class PlayerDetector:
             if body is not None:
                 return body
         return view
+
+    def _near_center(self, center, w, h):
+        """自身名牌通常在画面中心附近（design/02 §3：自身角色绝大多数时间处于镜头居中视野附近）。"""
+        hx, hy = self.cfg.get("center_track_px", [160, 180])
+        dy = float(self.cfg.get("center_track_dy", 60))
+        return abs(center[0] - w / 2) <= hx and abs(center[1] - (h / 2 + dy)) <= hy
+
+    def _central(self, frame, gray, roi, facing, ts, w, h):
+        last = self._last_center
+        view = self._nametag(frame, gray, [(roi, True), (roi, False)], 0, time.perf_counter(), facing, ts, w, h)
+        if view.found:
+            return view
+        self._last_center = last
+        return None
+
+    def _prefer_center(self, tracked, frame, gray, roi, facing, ts, w, h):
+        central = self._central(frame, gray, roi, facing, ts, w, h)
+        if central is None:
+            return tracked
+        if math.dist(central.nametag_center, tracked.nametag_center) > float(self.cfg.get("cluster_px", 6)):
+            self._confirmed = None      # 整身外观/位置先验来自被误锁的目标，不再沿用
+        return central
 
     def _body(self, frame, gray, ts, facing):
         """名牌/勋章投票失败：在上次确认位置附近用整身外观重新定位。"""
@@ -243,9 +325,10 @@ class PlayerDetector:
         return (px - rx, py - ry, px + rx, py + ry), accept
 
     def _nametag(self, frame, gray, stages, budget, started, facing, ts, w, h):
+        accept = self._accept(ts)
         for index, (box, coarse) in enumerate(stages):
             votes = self._votes(frame, gray, box, coarse=coarse)
-            best = self._consensus(votes, (w / 2, h / 2), math.hypot(w, h))
+            best = self._consensus(votes, (w / 2, h / 2), math.hypot(w, h), accept)
             if best is None:
                 # 扩大搜索的粗检/原尺度回退保留，但不在一帧内叠加全部慢路径。
                 # 只保存未搜索区域；下一帧重新投票，绝不复用旧图、旧分数或旧几何。
@@ -329,7 +412,7 @@ class PlayerDetector:
                 (diff[:, :, 2] <= float(self.cfg.get("color_value_tolerance", 75))))
         return float(np.mean(good[part.background]))
 
-    def _consensus(self, votes, screen_center, diagonal):
+    def _consensus(self, votes, screen_center, diagonal, accept=None):
         best, best_rank = None, -math.inf
         radius = float(self.cfg.get("cluster_px", 6))
         minimum = max(1, int(self.cfg.get("min_votes", 2)))
@@ -356,6 +439,6 @@ class PlayerDetector:
             rank = (score + len(cluster) / len(self.parts) * float(self.cfg.get("part_score", 0.75))
                     - float(self.cfg.get("color_weight", 0.10)) * (1 - color)
                     - float(self.cfg.get("center_weight", 0.08)) * math.dist(center, screen_center) / diagonal)
-            if rank > best_rank:
+            if rank > best_rank and (accept is None or accept(center)):
                 best, best_rank = (center, score, len(cluster)), rank
         return best

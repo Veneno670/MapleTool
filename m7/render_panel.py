@@ -9,6 +9,7 @@ from m7.icons import icon
 from m7.patrol_store import check
 from m7.theme import label
 from m7.route_demo import RouteDemo
+from m7.anchor_settings import describe
 
 
 class RenderRoutePanel(QWidget):
@@ -110,7 +111,7 @@ class RenderRoutePanel(QWidget):
         self.saved_box.clear()
         self.saved_box.addItem("选择已保存的高清路线", None)
         for identity, route in self.catalog.items():
-            mode = "单平台" if route["patrol_mode"] == "single" else "多平台"
+            mode = {"single": "单平台", "anchor": "定点"}.get(route["patrol_mode"], "多平台")
             status = "失效" if identity == self.invalid_identity else ("已选" if self.route and identity == (self.route["map_id"],self.route["name"]) and self.plan else "待校验")
             self.saved_box.addItem(f"[{route['map_id']}] {route['name']} · {mode} · {status}", identity)
         index = next((i for i in range(self.saved_box.count()) if self.saved_box.itemData(i) == selected), 0)
@@ -188,17 +189,20 @@ class RenderRoutePanel(QWidget):
         self.invalid_identity = None
         self.canvas.bundle, self.canvas.image, self.canvas.plan = bundle, image, plan
         self.canvas.selected = list(ids)
-        self.canvas.single_mode = route["patrol_mode"] == "single"
+        self.canvas.single_mode = route["patrol_mode"] in ("single", "anchor")
+        self.canvas.anchor = plan.anchor if route["patrol_mode"] == "anchor" else None
         self.canvas.active = None
         self.demo.set_plan(plan)
         self.views.setCurrentWidget(self.canvas)
         self.canvas.redraw()
-        mode = "单平台往返" if self.canvas.single_mode else "多平台闭环"
+        mode = ("单平台定点" if route["patrol_mode"] == "anchor" else
+                "单平台往返" if self.canvas.single_mode else "多平台闭环")
         order = " → ".join(f"P{pid}" for pid in ids)
         if not self.canvas.single_mode:
             order += f" → P{ids[0]}"
         self.name.setText("已选路线：" + route["name"])
-        self.details.setText(f"地图 {route['map_id']} · {mode} · {order}\n预计每圈 {plan.seconds:.1f} 秒 · {len(plan.actions)} 段动作 · 掉落回归待实测")
+        self.details.setText(f"地图 {route['map_id']} · {mode} · {order}\n预计每圈 {plan.seconds:.1f} 秒 · {len(plan.actions)} 段动作 · 掉落回归待实测"
+                             + (f"\n{describe(plan.anchor)}" if route["patrol_mode"] == "anchor" else ""))
         self.message.setText("已保存并选为待用路线 · 可通过桥接启动真实巡逻")
         self.edit_btn.setText("继续编辑路线")
         self.fit_btn.setEnabled(True)

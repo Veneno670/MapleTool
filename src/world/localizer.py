@@ -63,7 +63,8 @@ class Pose:
             "minimap": None if m is None else {
                 "inner_box": m.inner_box, "offset": m.offset, "score": round(m.match_score, 3),
                 "held": m.offset_from_hold, "dot": m.dot_local, "area": m.dot_area,
-                "other_yellow": len(m.candidates)},
+                "other_yellow": len(m.candidates), "shape": round(m.dot_shape, 3),
+                "confidence": m.confidence, "ambiguous": m.ambiguous},
         }
 
 

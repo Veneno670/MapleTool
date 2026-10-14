@@ -171,3 +171,74 @@ def test_projection_rejects_negative_or_nonfinite_box_dimensions():
     for box in [(0, 0, -1, 2), (0, 0, 2, float("nan")), (0, 0, 1)]:
         with pytest.raises(ValueError):
             projection.box_to_world(box)
+
+
+def test_tracking_does_not_stay_locked_on_edge_player_when_self_is_centered(templates):
+    # 跟丢后跟踪框锁到了左边的玩家：自身回到画面中心时必须重新选中心的名牌（design/02 §3 居中先验）。
+    big = np.full((480, 800, 3), 35, np.uint8)
+    paste(big, templates[1], (120, 300))
+    det = detector(templates, roi_half_size=[150, 100])
+    first = det.detect(big, 1.0)
+    assert first.nametag_center == pytest.approx((120, 300), abs=1)     # 只有边缘玩家时照常识别
+    paste(big, templates[1], (400, 300))
+    view = det.detect(big, 1.1)
+    assert view.nametag_center == pytest.approx((400, 300), abs=1)
+
+
+def test_centered_tracking_is_kept(templates):
+    big = np.full((480, 800, 3), 35, np.uint8)
+    paste(big, templates[1], (420, 290))
+    paste(big, templates[1], (120, 300))
+    det = detector(templates)
+    assert det.detect(big, 1.0).nametag_center == pytest.approx((420, 290), abs=1)
+    assert det.detect(big, 1.1).nametag_center == pytest.approx((420, 290), abs=1)
+
+
+# ---- 小地图身份核验（名牌屏幕位移须与黄点世界位移一致） ----
+
+def _two(templates, me, other):
+    big = np.full((480, 800, 3), 35, np.uint8)
+    paste(big, templates[1], me)
+    if other is not None:
+        paste(big, templates[1], other)
+    return big
+
+
+def test_minimap_identity_rejects_lookalike_that_moves_against_minimap(templates):
+    # 自己被遮住、只剩旁边的同名牌玩家：镜头里它的移动与小地图黄点不符 → 不认它。
+    det = detector(templates, roi_half_size=[300, 200])
+    assert det.detect(_two(templates, (400, 300), None), 1.0, world=(1000., 500.), world_trusted=True).found
+    assert det.last_identity == 'verified'
+    alone = np.full((480, 800, 3), 35, np.uint8)
+    paste(alone, templates[1], (250, 300))           # 别人在左边 150px，自己（世界不动）不见了
+    view = det.detect(alone, 1.1, world=(1000., 500.), world_trusted=True)
+    assert not view.found and det.last_identity == 'rejected'
+
+
+def test_minimap_identity_accepts_self_far_from_center_at_map_edge(templates):
+    # 地图边缘镜头停住：自己随小地图移动走到画面边上，仍应被确认、不被居中先验拉走。
+    det = detector(templates, roi_half_size=[300, 200])
+    x, wx = 400., 1000.
+    for k in range(12):
+        image = _two(templates, (x, 300), (400, 300) if k > 6 else None)
+        view = det.detect(image, 1.0 + .1*k, world=(wx, 500.), world_trusted=True)
+        assert view.found and view.nametag_center[0] == pytest.approx(x, abs=1)
+        x += 25; wx += 25
+    assert det.last_identity == 'verified'
+
+
+def test_untrusted_minimap_never_vetoes(templates):
+    # 黄点低置信（可能认错黄点）时不核验：不能因为小地图错了把真正的自己否决掉。
+    det = detector(templates, roi_half_size=[300, 200])
+    det.detect(_two(templates, (400, 300), None), 1.0, world=(1000., 500.), world_trusted=True)
+    view = det.detect(_two(templates, (400, 300), None), 1.1, world=(1300., 900.), world_trusted=False)
+    assert view.found and view.nametag_center == pytest.approx((400, 300), abs=1)
+    assert det.last_identity == 'unknown'
+
+
+def test_stale_reference_expires_instead_of_chaining(templates):
+    det = detector(templates, roi_half_size=[300, 200])
+    det.detect(_two(templates, (400, 300), None), 1.0, world=(1000., 500.), world_trusted=True)
+    # 2 秒后（参照已过期）世界坐标大变：重新以居中先验建立参照，而不是拿旧参照否决。
+    view = det.detect(_two(templates, (400, 300), None), 3.0, world=(2000., 500.), world_trusted=True)
+    assert view.found and det.last_identity == 'verified'

@@ -118,6 +118,7 @@ class PatrolPlan:
     loop_seconds: float = 0.
     legs: tuple = ()
     guards: tuple = ()      # patrol_route.guard_summary：每平台两端防击落内缩
+    anchor: dict | None = None   # 单平台定点：patrol_route.AnchorPlan.summary()
 
     @property
     def seconds(self):
@@ -162,7 +163,7 @@ def endpoint_reachable(graph, a, b, speed):
     return find_path(graph, a.platform_id, a.x, b.platform_id, speed, goal_x=b.x) is not None
 
 
-def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=None):
+def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=None, anchor=None):
     """用生产规划器（P2）决定进入方向与可达性，再展开为可播放的动作段。
 
     方向选择、每圈秒数与"哪一段不通"都来自 src.combat.patrol_route.plan_multi_platform，
@@ -172,7 +173,7 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=No
     ids = tuple(selected)
     if len(set(ids)) != len(ids) or any(n not in graph.platforms for n in ids):
         raise ValueError("平台选择无效或重复")
-    if not ((mode == "single" and len(ids) == 1) or (mode == "multi" and 2 <= len(ids) <= 32)):
+    if not ((mode in ("single", "anchor") and len(ids) == 1) or (mode == "multi" and 2 <= len(ids) <= 32)):
         raise ValueError("单平台选 1 个，多平台选 2–32 个")
     if not math.isfinite(margin) or margin < 0:
         raise ValueError("平台端点留距无效")
@@ -228,9 +229,21 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=No
         closed = True
     else:
         closed = bool(actions[-1].target == ids[0] and actions[-1].points[-1] == start)
-    from src.combat.patrol_route import guard_summary
+    from src.combat.patrol_route import RouteError, anchor_plan, check_anchor, guard_summary
+    summary = None
+    if mode == "anchor":
+        # 与控制台 resolve_route 同一口径：站位点、容差与间隔都来自生产代码。
+        g = plan.guards.get(ids[0])
+        inset = (g.left.inset, g.right.inset) if g is not None else (0., 0.)
+        try:
+            check_anchor(anchor or {})
+            summary = anchor_plan(graph, ids[0], planning, None, inset, anchor, plan.points,
+                                  plan.loop_seconds).summary()
+        except RouteError as exc:
+            return PatrolPlan(ids, tuple(actions), False, str(exc), loop_seconds=plan.loop_seconds)
     return PatrolPlan(ids, tuple(actions), closed, "" if closed else "闭环终点不匹配",
-                      loop_seconds=plan.loop_seconds, legs=tuple(plan.legs), guards=tuple(guard_summary(plan)))
+                      loop_seconds=plan.loop_seconds, legs=tuple(plan.legs), guards=tuple(guard_summary(plan)),
+                      anchor=summary)
 
 
 ACTION_NAMES = {"sweep": "平台内巡逻", "walk": "步行到目标", "jump": "跳跃", "down_jump": "下跳", "walk_off": "走出平台下落", "climb_up": "向上爬绳", "climb_down": "向下爬绳"}

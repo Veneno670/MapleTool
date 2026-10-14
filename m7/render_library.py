@@ -122,7 +122,8 @@ class RenderLibrary:
             p = bundle.graph.platforms.get(point["platform_id"])
             if p is None or p.surface_y_at(point["pick"][0]) is None:
                 raise ValueError("所选平台已不存在或点选范围不匹配")
-        plan = generate(bundle.graph, ids, bundle.walk_speed, route["patrol_mode"], cfg=bundle.cfg, guard=bundle.guard)
+        plan = generate(bundle.graph, ids, bundle.walk_speed, route["patrol_mode"], cfg=bundle.cfg, guard=bundle.guard,
+                        anchor=route.get("anchor"))
         if not plan.closed or plan.error:
             raise ValueError(plan.error or "路线不能闭环")
         source = route.get("editor_source") or {}

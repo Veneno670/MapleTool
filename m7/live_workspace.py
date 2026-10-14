@@ -127,7 +127,12 @@ class WorkspaceLive(QObject):
                 limit=float(self.w.settings.startup.get('combat',{}).get('focus_resume_s',30))
                 w.notice.setText(f'游戏失焦，巡逻已暂停 · {limit:g} 秒内切回游戏窗口自动继续')
             else:
-                w.notice.setText(stop_reason(c.get('stop_reason')) if c.get('stop_reason') else ('巡逻运行中' if c.get('running') else '就绪 · 选择路线后开始巡逻'))
+                anchor=(c.get('sweep',{}).get('patrol_route') or {}).get('anchor')
+                if c.get('running') and isinstance(anchor,dict):
+                    from m7.map_panel import anchor_line
+                    w.notice.setText('巡逻运行中 · '+anchor_line(anchor))
+                else:
+                    w.notice.setText(stop_reason(c.get('stop_reason')) if c.get('stop_reason') else ('巡逻运行中' if c.get('running') else '就绪 · 选择路线后开始巡逻'))
         self.controls()
 
     def raw_preview(self):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+import sys
 from pathlib import Path
 
 
@@ -13,8 +14,11 @@ def setup_logging(runtime: Path, level: int = logging.INFO) -> None:
         log_dir / "console.log", maxBytes=20 * 2**20, backupCount=5, encoding="utf-8"
     )
     file_handler.setFormatter(fmt)
-    stream = logging.StreamHandler()
-    stream.setFormatter(fmt)
     root = logging.getLogger()
     root.setLevel(level)
-    root.handlers[:] = [file_handler, stream]
+    handlers = [file_handler]
+    if sys.stderr is not None:
+        stream = logging.StreamHandler()
+        stream.setFormatter(fmt)
+        handlers.append(stream)
+    root.handlers[:] = handlers

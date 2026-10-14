@@ -116,6 +116,7 @@ class CombatLoop(threading.Thread):
         self._action_chain = False
         self.routes_dir = None
         self._custom_route = None
+        self._anchor = None               # 单平台定点状态机（M8）；其他模式为None
         self.route_source = None
         self._patrol_leg = self._patrol_off_since = self._patrol_returning_since = None
         self._patrol_off_count, self._patrol_last_off = 0, None
@@ -313,6 +314,7 @@ class CombatLoop(threading.Thread):
                 route_cfg = dict(self.cfg, patrol=dict(self.cfg['patrol'], full_spawn_route=self.mode == 'full_spawn'))
                 self.sweep = None
                 self._custom_route = None
+                self._anchor = None
                 if self.strategy == 'sweep':
                     # 扫荡策略独立于patrol.mode；不加载动态工作点/清债调度。
                     graph = self.core.motion.graph
@@ -367,6 +369,10 @@ class CombatLoop(threading.Thread):
                     self._sweep_tower_returning = False
                     # 用户指定路线没有补环，也不能被自动规划结果替换（后台重建在边界处同样跳过）。
                     self._custom_route = getattr(self.sweep, 'patrol_route', None)
+                    anchor_plan = getattr(self.sweep, 'anchor_plan', None)
+                    if anchor_plan is not None:
+                        from src.combat.anchor_patrol import AnchorPatrol
+                        self._anchor = AnchorPatrol(anchor_plan, self.cfg, self._session_started)
                     if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive' and not self._custom_route:
                         self._enable_sweep_adaptive(bool(self.costs and not self.costs.cache_loaded))
                     if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
@@ -492,6 +498,8 @@ class CombatLoop(threading.Thread):
             now = time.perf_counter() if now is None else now
             self._record({'timestamp': now, 'kind': 'session_resume', 'reason': self.paused,
                           'paused_s': round(now-self._paused_at, 3)})
+            if self._anchor:
+                self._anchor.shift(now-self._paused_at)   # 暂停期间定时巡逻计时冻结
             self.paused = self._paused_at = None
             self.state = 'running'
             self._last_valid = self._hp_valid = self._progress = now
@@ -717,6 +725,8 @@ class CombatLoop(threading.Thread):
         elif owner == 'sweep':
             if not self._sweep_result(result, now):
                 return
+        elif owner == 'anchor_chase':
+            pass   # 小步追只是同平台走位，不计路线到达或导航失败
         elif owner == 'rope_recovery':
             # 离绳只恢复可规划位置，不记工作点到达/出生清空。
             if not result.get('ok'):
@@ -1202,8 +1212,8 @@ class CombatLoop(threading.Thread):
         self._edge_guard = self.edge_guard_context()
         resolved = resolve_route(route, graph, map_id, self._topology_signature(), self.cfg,
                                  self._edge_guard)
-        if route.patrol_mode not in ('single', 'multi'):
-            raise RouteError(f'巡逻模式必须是 single 或 multi：{route.patrol_mode!r}')
+        if route.patrol_mode not in ('single', 'multi', 'anchor'):
+            raise RouteError(f'巡逻模式必须是 single、multi 或 anchor：{route.patrol_mode!r}')
         plan = resolved.plan
         seconds = plan.loop_seconds if plan and not plan.errors else math.inf
         transition = plan.transition_seconds if plan and not plan.errors else 0.
@@ -1214,8 +1224,11 @@ class CombatLoop(threading.Thread):
         if self.cfg['sweep'].get('online_costs', False):
             costs = CostModel(graph, self.cfg, self.core.runtime/'combat'/self.cfg['costs']['file'],
                               signature=map_id)
-        sweep = SweepRoute(resolved.points, graph, self.cfg, transition,
+        anchor = resolved.anchor
+        # 定点模式平时只有站位点一个路线点（沿用单点守点），定时巡逻时才换成两端点。
+        sweep = SweepRoute([anchor.point] if anchor else resolved.points, graph, self.cfg, transition,
                            _static_spawns(spawns, set(resolved.platform_ids), graph, self.cfg), tower=())
+        sweep.anchor_plan = anchor
         sweep.costs, sweep.tower_spawn_ids = costs, set()
         sweep.lap_by_coverage = True
         sweep.hazard_store = None
@@ -1231,6 +1244,8 @@ class CombatLoop(threading.Thread):
                                        for leg in (plan.legs if plan else [])],
                               'loop_seconds': round(seconds, 3) if math.isfinite(seconds) else None,
                               'edge_guard': guard_summary(plan)}
+        if anchor:
+            sweep.patrol_route['anchor'] = anchor.summary()
         return spawns, sweep, costs
 
     def edge_guard_context(self):
@@ -1288,6 +1303,16 @@ class CombatLoop(threading.Thread):
         x_range = route['x_ranges'][index] if route.get('x_ranges') else None
         points = single_platform_points(self.core.motion.graph, pid, self.cfg, x_range,
                                         (guard.left.inset, guard.right.inset))
+        if self._anchor:
+            # 定点只改定时巡逻端点；站位点在平台中部不受端点内缩影响。
+            if len(points) == 2:
+                self._anchor.set_sweep_points(points)
+                if self._anchor.state == 'sweep':
+                    self._anchor_route(points)
+            for entry in route.get('edge_guard', []):
+                if entry['platform_id'] == pid:
+                    entry.update(guard_entry(pid, guard))
+            return
         mine = [i for i, p in enumerate(self.sweep.main) if p.platform_id == pid]
         if len(points) != 2 or len(mine) != 2:
             return
@@ -1373,8 +1398,65 @@ class CombatLoop(threading.Thread):
                       'estimate_s': round(plan.total_time, 3) if plan else None})
 
     def _patrol_route_status(self):
+        extra = {'anchor': self._anchor.status(self._status_now)} if self._anchor and self._status_now else {}
         return dict(self._custom_route, off_route_count=self._patrol_off_count,
-                    last_off_route=self._patrol_last_off, returning=self._patrol_returning_since is not None)
+                    last_off_route=self._patrol_last_off, returning=self._patrol_returning_since is not None,
+                    **extra)
+
+    # ---- 单平台定点（M8_ANCHOR_PATROL_SPEC §2） ----
+
+    def _anchor_route(self, points):
+        """替换扫荡路线点：定点时只有站位点，定时巡逻时为两端点；圈数统计保留。"""
+        route = self.sweep
+        route.main = list(points)
+        route.phase, route.index, route.tower_index = 'main', 0, 0
+        route._main_progress = 0
+        route._lap_reached.clear()
+        self.patrol.route = [PatrolPoint(p.platform_id, p.x, 0) for p in route.main]
+        self.patrol.index = 0
+        self.patrol.visited_points.clear()
+
+    def _anchor_tick(self, perception, now, in_range):
+        """推进定点状态机；返回本 tick 是否允许按路线点派发移动。"""
+        anchor, pose = self._anchor, perception['pose']
+        pid, x = pose.get('platform'), pose.get('x')
+        on_platform = (isinstance(pid, int) and pose.get('rope') is None and x is not None
+                       and self._patrol_on_route(pid, x))
+        chase = ()
+        if anchor.plan.chase_on_platform and on_platform:
+            tolerance = self.cfg['combat']['platform_tolerance_px']
+            chase = [m['world'][0] for m in live_mobs(perception) if not m.get('in_range')
+                     and mob_platform(m, self.core.motion.graph, tolerance) == anchor.plan.point.platform_id]
+        busy = self.worker is not None
+        cancellable = busy and self._action_kind == 'walk' and self._owner in ('sweep', 'anchor_chase')
+        reposition = (cast_reposition_x(perception, self.core.motion.graph, self.cfg)
+                      if on_platform and in_range else None)
+        command = anchor.update(now, on_platform=on_platform, x=x if x is not None else math.nan,
+                                engaged=bool(in_range), busy=busy, cancellable=cancellable, chase=chase,
+                                reposition=reposition)
+        while anchor.events:
+            self._record(anchor.events.pop(0))
+        if command == 'cancel':
+            self._cancel_action('anchor_sweep')
+        elif command == 'sweep':
+            self._anchor_route(anchor.plan.sweep_points)
+            self.sweep.start(pose)
+        elif command == 'anchor':
+            self._anchor_route([anchor.plan.point])
+        elif isinstance(command, tuple) and command[0] == 'chase' and not busy and self._sweep_hold_until is None:
+            speed = self.cfg['physics']['walk_speed']
+            goal = command[1]
+            if reposition is None:
+                # 追怪落点也不能停在绳顶禁施法区（cast_reposition_x 会让施法一直跳过）。
+                platform = self.core.motion.graph.platforms[pid]
+                goal = min(rope_safe_positions([goal], platform, self.core.motion.graph, self.cfg),
+                           key=lambda c: abs(c-goal))
+            self._sweep_kind = 'walk'
+            self._submit(CombatAction('walk', pid, goal, timeout_s=abs(goal-x)/speed*2.+5.),
+                         'anchor_chase', now)
+            self._record({'timestamp': now, 'kind': 'anchor_chase', 'x': x, 'goal_x': goal,
+                          'reason': 'rope_clear' if reposition is not None else 'mob_on_platform'})
+        return anchor.moves
 
     def _sweep_stop_reason(self, reason):
         return 'patrol_return_failed' if self._custom_route and self._patrol_returning_since is not None else reason
@@ -1498,6 +1580,8 @@ class CombatLoop(threading.Thread):
 
     def _sweep_arrived(self, now, source):
         point = self.sweep.last_point
+        if self._anchor:
+            self._anchor.on_arrival(point)
         if self._sweep_tower_returning and point == self.sweep.main[0]:
             self._sweep_tower_returning = False
             self._sweep_adaptive.end_tower(now, self._sweep_attributed_kills)
@@ -1530,7 +1614,8 @@ class CombatLoop(threading.Thread):
         if self._sweep_kind == 'navigate':
             if result.get('ok'):
                 self._sweep_failures = 0
-            elif result.get('reason') not in ('sweep_stop_cast', 'patrol_off_route', 'lie_detector_pause'):
+            elif result.get('reason') not in ('sweep_stop_cast', 'patrol_off_route', 'lie_detector_pause',
+                                              'anchor_sweep'):
                 # 停步施法、掉落后主动改道、测谎暂停都不是导航失败。
                 self._sweep_failures += 1
                 if (self._sweep_failures >= self.cfg['sweep']['max_nav_failures']
@@ -1589,7 +1674,7 @@ class CombatLoop(threading.Thread):
 
     def _sweep_walking(self, perception):
         """连续下降的源平台接近段仍可行走施法；离开源平台后按导航门控。"""
-        if not self.worker or self._owner != 'sweep':
+        if not self.worker or self._owner not in ('sweep', 'anchor_chase'):
             return False
         if self._action_kind == 'walk':
             return True
@@ -1613,6 +1698,7 @@ class CombatLoop(threading.Thread):
         pose, cfg = perception['pose'], self.cfg['sweep']
         point = self.sweep.current
         holding = (len(self.sweep.main) == 1 and self.sweep.phase == 'main' and self.worker is None
+                   and self._anchor is None   # 定点模式的圈数只记定时巡逻，不按守点时长补计
                    and pose.get('platform') == point.platform_id
                    and abs(pose['x']-point.x) <= self.cfg['motion']['walk_tolerance'])
         if holding and self._sweep_tower_returning:
@@ -1665,7 +1751,8 @@ class CombatLoop(threading.Thread):
             if now >= self._sweep_hold_until:
                 self._sweep_no_stop_until = now+cfg['max_stop_s']
             self._sweep_hold_until = None
-        if self.worker is None and self._sweep_hold_until is None:
+        moves = self._anchor_tick(perception, now, in_range) if self._anchor else True
+        if self.worker is None and self._sweep_hold_until is None and moves:
             # 动作线程已经回收，再取M3改道惩罚快照；预走和预算须对应同一路径。
             self.sweep.navigation_penalties = dict(getattr(self.core.navigator, 'penalty', {}))
             action, kind = self.sweep.next_action(pose)
@@ -1675,6 +1762,9 @@ class CombatLoop(threading.Thread):
                 if kind not in ('arrived', 'passed'):
                     break
                 self._sweep_arrived(now, 'pose' if kind == 'arrived' else 'pass_through')
+                if self._anchor and self._anchor.sweep_complete:
+                    action, kind = None, 'anchor_sweep_done'   # 下一 tick 切回定点，不再派发去另一端
+                    break
                 action, kind = self.sweep.next_action(pose)
             if action:
                 self._sweep_kind = kind
@@ -1780,6 +1870,8 @@ class CombatLoop(threading.Thread):
                         if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
                             self._kills.add(m['track_id'])
                             self.fsm.stats.total_kills += 1
+                            if self._anchor:
+                                self._anchor.note_kill()
                             if self.strategy == 'sweep' and attributed_death(now, self.caster.last_cast_time):
                                 self._sweep_attributed_kills += 1
                             self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})

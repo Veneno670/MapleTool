@@ -1,6 +1,6 @@
 """Selected map-route design, reusing the existing planner and persistence."""
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea, QFrame
 from m7.render_editor import RenderEditor
 from m7.workspace_widgets import WORKSPACE_STYLE, label, button, surface, divider, DisclosureButton
 from m7.icons import icon
@@ -38,7 +38,7 @@ class WorkspaceRouteEditor(RenderEditor):
         left,ll=surface(); ll.setContentsMargins(12,12,12,12); ll.setSpacing(10)
         modes=QHBoxLayout(); modes.setSpacing(12)
         modes.addWidget(label('巡逻模式','section'))
-        for i,asset in [(0,'square'),(1,'repeat')]:
+        for i,asset in [(0,'square'),(1,'repeat'),(2,'map-pin')]:
             b=self.group.button(i); b.setIcon(icon(asset)); b.setMinimumWidth(95 if i==0 else 125); modes.addWidget(b)
         self.helper.setText('点击选择整个平台，按顺序规划巡逻范围')
         modes.addWidget(self.helper,1); ll.addLayout(modes)
@@ -56,7 +56,13 @@ class WorkspaceRouteEditor(RenderEditor):
         self.demo_button=button('离线演示',self.demo.toggle,'player-play')
         self.demo_button.setObjectName('outline'); toolbar.addWidget(self.demo_button)
         ll.addLayout(toolbar); body.addWidget(left,1)
-        right,rl=surface(); right.setFixedWidth(290); rl.setSpacing(6)
+        right,frame=surface(); right.setFixedWidth(290); frame.setSpacing(6)
+        # 检查器内容超过固定窗口高度时滚动，而不是把子面板压扁；生成/保存按钮固定在底部。
+        inner=QWidget(); rl=QVBoxLayout(inner); rl.setContentsMargins(0,0,14,0); rl.setSpacing(6)
+        self.inspector_scroll=QScrollArea(); self.inspector_scroll.setWidgetResizable(True)
+        self.inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.inspector_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.inspector_scroll.setWidget(inner); frame.addWidget(self.inspector_scroll,1)
         rl.addWidget(label('路线设置','section'))
         rl.addWidget(label('保存的路线','muted'))
         row=QHBoxLayout(); row.setSpacing(6)
@@ -66,7 +72,12 @@ class WorkspaceRouteEditor(RenderEditor):
         selected=QHBoxLayout(); self.selection_count=label('已选平台　0 个','muted'); selected.addWidget(self.selection_count,1)
         clear_button=button('清空列表',self.clear); clear_button.setStyleSheet('font-size:12px;padding:3px 10px;min-height:20px;'); selected.addWidget(clear_button); rl.addLayout(selected)
         self.selection.setObjectName('platforms'); self.selection.setSpacing(0); self.selection.setFixedHeight(168)
+        # 行宽跟随列表宽度（检查器带纵向滚动条时会变窄），不出现横向滚动遮住删除按钮。
+        self.selection.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.selection.setResizeMode(self.selection.ResizeMode.Adjust)
         rl.addWidget(self.selection,1)
+        # 定点参数在单平台面板里创建；工作区布局不显示那个面板，这里重新挂到检查器。
+        self.anchor_panel.setParent(None); rl.addWidget(self.anchor_panel)
         rl.addWidget(divider())
         def detail_row(title):
             row=QHBoxLayout(); row.setSpacing(12); key=label(title,'muted'); key.setFixedWidth(66); row.addWidget(key); rl.addLayout(row); return row
@@ -82,6 +93,7 @@ class WorkspaceRouteEditor(RenderEditor):
         self.guard_note=label('按现有路线规划结果显示；掉落回归仍需实测。','muted'); self.guard_note.hide(); rl.addWidget(self.guard_note)
         self.guard_fold.toggled.connect(self.guard_note.setVisible)
         rl.addStretch()
+        rl=frame
         row=QHBoxLayout(); self.generate_btn.setText('生成路线'); self.generate_btn.setIcon(icon('player-play')); self.save_btn.setObjectName('primary')
         for b in (self.generate_btn,self.save_btn):b.setStyleSheet('min-height:28px;')
         row.addWidget(self.generate_btn,1); row.addWidget(self.save_btn,1); rl.addLayout(row)
@@ -123,7 +135,7 @@ class WorkspaceRouteEditor(RenderEditor):
     def sync_presentation(self):
         ids=self.ids(); self.selection_count.setText(f'已选平台　{len(ids)} 个')
         for i,pid in enumerate(ids):
-            item=self.selection.item(i); item.setText(''); item.setSizeHint(QSize(260,56))
+            item=self.selection.item(i); item.setText(''); item.setSizeHint(QSize(200,56))
             existing=self.selection.itemWidget(item)
             if existing:
                 self.selection.removeItemWidget(item); existing.hide(); existing.deleteLater()
@@ -136,12 +148,16 @@ class WorkspaceRouteEditor(RenderEditor):
             # Let the list retain drag and selection events outside the remove button.
             for child in (grip,):child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.selection.setItemWidget(item,row)
-        self.direction.setText(' → '.join(f'P{i}' for i in [*ids,*ids[:1]]) or '—')
+        self.anchor_panel.setVisible(self.mode()=='anchor')
+        # 单平台只有一行；定点模式腾出高度给参数面板。
+        self.selection.setFixedHeight(76 if self.mode()=='anchor' else 168)
+        self.direction.setText(('定点 · ' if self.mode()=='anchor' and ids else '')+(' → '.join(f'P{i}' for i in [*ids,*ids[:1]]) or '—'))
         valid=self.plan and self.plan.closed and not self.plan.error
         self.route_state.setText('可达 · 闭环' if valid else '未通过' if self.plan else '待生成')
         self.route_state.setStyleSheet('color:'+('#38e3c2' if valid else '#a4b8c5'))
         self.state_dot.setPixmap(icon('circle-filled',color='#38e3c2' if valid else '#a4b8c5',size=18).pixmap(18,18))
-        self.duration.setText(f'{self.plan.seconds:.1f} 秒 / 圈' if self.plan else '—')
+        interval=(self.plan.anchor or {}).get('interval_s') if self.plan else None
+        self.duration.setText((f'{self.plan.seconds:.1f} 秒 / 圈'+(f' · 每 {interval:.0f} 秒巡逻' if interval else '')) if self.plan else '—')
         self.guard_note.setText(self.result.text())
         self.map_value.setText(str(self.bundle.graph.map_id) if self.bundle else '')
         self.demo_button.setEnabled(self.demo.timeline is not None)

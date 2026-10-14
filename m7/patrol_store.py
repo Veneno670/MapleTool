@@ -38,8 +38,28 @@ def check(route):
     if not isinstance(route.get("topology_signature"), str):
         raise ValueError("缺少拓扑签名")
     ps, mode = route.get("platforms"), route.get("patrol_mode")
-    if not isinstance(ps, list) or len(ps) > 100 or not ((mode == "single" and len(ps) == 1) or (mode == "multi" and len(ps) >= 2)):
-        raise ValueError("固定平台须选 1 个，多平台须选至少 2 个")
+    if not isinstance(ps, list) or len(ps) > 100 or not ((mode in ("single", "anchor") and len(ps) == 1) or (mode == "multi" and len(ps) >= 2)):
+        raise ValueError("固定平台/定点须选 1 个，多平台须选至少 2 个")
+    anchor = route.get("anchor")
+    if anchor is not None:
+        # 结构与控制台 patrol_route.check_anchor 一致；这里不导入生产模块（M7 隔离）。
+        if mode != "anchor" or not isinstance(anchor, dict):
+            raise ValueError("anchor 参数只用于单平台定点模式")
+        allowed = {"x", "tolerance_px", "interval_factor", "interval_s", "sweep_laps", "chase_on_platform"}
+        if set(anchor) - allowed:
+            raise ValueError("anchor 含未知字段")
+        for key in ("x", "tolerance_px", "interval_factor", "interval_s"):
+            value = anchor.get(key)
+            if value is not None and not finite(value):
+                raise ValueError(f"anchor.{key} 必须是有限数字")
+        for key in ("tolerance_px", "interval_factor", "interval_s"):
+            if anchor.get(key) is not None and anchor[key] <= 0:
+                raise ValueError(f"anchor.{key} 必须大于 0")
+        laps = anchor.get("sweep_laps")
+        if laps is not None and (type(laps) is not int or not 1 <= laps <= 20):
+            raise ValueError("定时巡逻圈数必须是 1–20 的整数")
+        if anchor.get("chase_on_platform") is not None and type(anchor["chase_on_platform"]) is not bool:
+            raise ValueError("小步追开关必须是 true/false")
     ids = set()
     for p in ps:
         if not isinstance(p,dict) or type(p.get("platform_id")) is not int or p["platform_id"] in ids:
