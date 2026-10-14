@@ -185,8 +185,7 @@ class ConsoleCore:
                 self._apply_map(loaded)
                 self.combat.map_doc = loaded["doc"]
                 engine = self.perception.engine
-                engine.mobs = mobs
-                engine.tracker.reset()
+                engine.replace_mobs(mobs)
             finally:
                 self.executor._busy.release()
             log.warning("识别到当前地图 %s（对齐分数 %.3f），已从 %s 切换", map_id, score, previous)

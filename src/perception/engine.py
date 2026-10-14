@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 import logging
 import math
@@ -118,14 +119,56 @@ class PerceptionEngine:
                                 {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])})
         self.tracker = MobTracker(self.cfg.get("tracker", {}))
         self._projected = None
+        self._process_lock = threading.RLock()
+        self._detector_pool = None
+        self._closed = False
+
+    def close(self):
+        with self._process_lock:
+            self._closed = True
+            if self._detector_pool is not None:
+                self._detector_pool.shutdown(wait=True, cancel_futures=True)
+                self._detector_pool = None
+
+    def replace_mobs(self, detector):
+        # 地图切换必须等待当前同帧计算完成，避免旧检测结果污染新地图跟踪器。
+        with self._process_lock:
+            self.mobs = detector
+            self.tracker.reset()
+
+    def _detect_mobs(self, packet):
+        started = time.perf_counter()
+        detections = self.mobs.detect(packet.image, packet.timestamp)
+        return detections, time.perf_counter() - started
 
     def process(self, observation: FrameObservation, detect_mobs=True):
+        with self._process_lock:
+            if self._closed:
+                raise RuntimeError('感知引擎已关闭')
+            return self._process(observation, detect_mobs)
+
+    def _process(self, observation, detect_mobs):
         started = time.perf_counter()
         pkt, pose = observation.packet, observation.pose
-        world = ((pose.x, pose.feet_y) if pose is not None and pose.ok
-                 and pose.x is not None and pose.feet_y is not None else None)
-        player = self.player.detect(pkt.image, pkt.timestamp, observation.facing, world=world)
+        future = None
+        if detect_mobs and self.cfg.get('parallel_detection', False):
+            if self._detector_pool is None:
+                self._detector_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='MobDetection')
+            future = self._detector_pool.submit(self._detect_mobs, pkt)
+        player_started = time.perf_counter()
+        try:
+            world = ((pose.x, pose.feet_y) if pose is not None and pose.ok
+                     and pose.x is not None and pose.feet_y is not None else None)
+            player = self.player.detect(pkt.image, pkt.timestamp, observation.facing, world=world)
+        except BaseException:
+            # 不留下仍在使用检测器/本帧的任务；下一帧和换图都须等其退出。
+            if future is not None:
+                wait([future])
+            raise
         player_done=time.perf_counter()
+        if detect_mobs:
+            detections, mobs_elapsed = future.result() if future is not None else self._detect_mobs(pkt)
+        tracking_started = time.perf_counter()
         projection = None
         if player.found and player.feet and pose.ok and pose.x is not None and pose.feet_y is not None:
             projection = WorldProjection(player.feet, (pose.x, pose.feet_y), float(self.cfg.get("screen_to_world", 1.)))
@@ -134,9 +177,6 @@ class PerceptionEngine:
             self.tracker.reset()
         self._projected = projected
         if detect_mobs:
-            mobs_started=time.perf_counter()
-            detections = self.mobs.detect(pkt.image, pkt.timestamp)
-            mobs_done=time.perf_counter()
             mobs = self.tracker.update(detections, pkt.timestamp, projection)
         else:
             mobs = self.tracker.predict(pkt.timestamp, projection)
@@ -145,9 +185,9 @@ class PerceptionEngine:
         finished=time.perf_counter()
         timings=getattr(self,'timings',None)
         if timings is not None:
-            timings.add('player',(player_done-started)*1000)
-            if detect_mobs:timings.add('mobs',(mobs_done-mobs_started)*1000)
-            timings.add('tracking_attack',((finished-player_done)-(mobs_done-mobs_started if detect_mobs else 0))*1000)
+            timings.add('player',(player_done-player_started)*1000)
+            if detect_mobs:timings.add('mobs',mobs_elapsed*1000)
+            timings.add('tracking_attack',(finished-tracking_started)*1000)
             timings.add('perception',(finished-started)*1000)
         return PerceptionSnapshot(observation, player, mobs, attack,
                                   (time.perf_counter()-started)*1000, self.mobs.last_error,
@@ -202,6 +242,12 @@ class PerceptionLoop(threading.Thread):
         self._detection_count += int(detect_mobs)
 
     def run(self):
+        try:
+            self._run()
+        finally:
+            self.engine.close()
+
+    def _run(self):
         t0 = time.perf_counter()
         while not self._halt.is_set():
             due = time.perf_counter()+self.period
@@ -222,3 +268,5 @@ class PerceptionLoop(threading.Thread):
         self._halt.set()
         if self.is_alive():
             self.join(timeout=2.)
+        elif self.ident is None:
+            self.engine.close()

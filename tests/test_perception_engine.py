@@ -1,4 +1,5 @@
 import json
+import threading
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -30,6 +31,98 @@ def engine(tmp_path):
     e.player = SimpleNamespace(detect=lambda f, t, facing, world=None: PlayerView(True, feet=(100, 60), facing=facing, ts=t))
     e.mobs = SimpleNamespace(detect=lambda f, t: [MobDetection("0130100", (110, 30, 20, 30), .9, "move", t)], last_error="")
     return e
+
+
+def test_parallel_detectors_overlap_and_preserve_same_frame(tmp_path):
+    e = engine(tmp_path)
+    e.cfg['parallel_detection'] = True
+    barrier = threading.Barrier(2, timeout=2)
+    obs = observation()
+    player_detect, mob_detect = e.player.detect, e.mobs.detect
+
+    def player(frame, ts, facing, world=None):
+        assert frame is obs.packet.image and ts == obs.packet.timestamp
+        barrier.wait()
+        return player_detect(frame, ts, facing)
+
+    def mobs(frame, ts):
+        assert frame is obs.packet.image and ts == obs.packet.timestamp
+        barrier.wait()
+        return mob_detect(frame, ts)
+
+    e.player.detect, e.mobs.detect = player, mobs
+    try:
+        result = e.process(obs).brief(now=1.1)
+        assert result['mobs'][0]['world'] == (120., 200.)
+        assert result['mobs'][0]['in_range']
+    finally:
+        if hasattr(e, 'close'):
+            e.close()
+
+
+def test_parallel_player_failure_drains_worker_before_next_frame(tmp_path):
+    e = engine(tmp_path)
+    e.cfg['parallel_detection'] = True
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    original = e.player.detect
+
+    def mobs(frame, ts):
+        started.set()
+        assert release.wait(2)
+        finished.set()
+        return []
+
+    def player(frame, ts, facing, world=None):
+        assert started.wait(2)
+        release.set()
+        raise ValueError('player failed')
+
+    e.mobs.detect, e.player.detect = mobs, player
+    try:
+        with pytest.raises(ValueError, match='player failed'):
+            e.process(observation())
+        assert finished.is_set()
+        e.player.detect = original
+        assert e.process(observation(2)).observation.packet.timestamp == 2
+    finally:
+        if hasattr(e, 'close'):
+            e.close()
+
+
+def test_parallel_detector_error_recovers_and_close_rejects_new_work(tmp_path):
+    e = engine(tmp_path)
+    e.cfg['parallel_detection'] = True
+    detect = e.mobs.detect
+
+    def fail(frame, ts):
+        raise ValueError('mob failed')
+
+    try:
+        e.mobs.detect = fail
+        with pytest.raises(ValueError, match='mob failed'):
+            e.process(observation())
+        e.mobs.detect = detect
+        assert len(e.process(observation(2)).mobs) == 1
+        # Prediction frames do not call the failing detector.
+        e.mobs.detect = fail
+        assert e.process(observation(2.01), detect_mobs=False).mobs[0].last_seen == 2
+    finally:
+        e.close()
+    e.close()
+    with pytest.raises(RuntimeError, match='已关闭'):
+        e.process(observation(3))
+
+
+@pytest.mark.parametrize('parallel', [False, True])
+def test_map_replacement_clears_previous_tracks(tmp_path, parallel):
+    e = engine(tmp_path)
+    e.cfg['parallel_detection'] = parallel
+    try:
+        assert e.process(observation()).mobs
+        e.replace_mobs(SimpleNamespace(detect=lambda f, t: [], last_error=''))
+        assert not e.process(observation(1.01)).mobs
+    finally:
+        e.close()
 
 
 def test_engine_projects_only_same_frame_and_exposes_json(tmp_path):

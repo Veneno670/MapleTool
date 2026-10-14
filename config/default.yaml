@@ -264,6 +264,7 @@ perception:
   fps: 12                     # 独立感知循环，目标 10~15 次/秒
   tracking_fps: 30            # 30 FPS 同帧预览；两次模板扫描之间按当前帧投影外推轨迹
   opencv_threads: 1           # 避免 OpenCV 线程池拖慢小地图定位
+  parallel_detection: true   # 同帧玩家/怪物检测并行；单个后台工作线程，合并后再跟踪
   stale_s: 0.5                # 超时帧不输出有效攻击范围
   screen_to_world: 1.0        # 同帧相对比例；两组平台高差180/180、60/60实测
   exclude:                    # Client Area 固定 UI，XYWH，与之重叠的怪物框全部丢弃

@@ -78,6 +78,7 @@ def test_no_switch_while_patrolling_or_on_same_map():
 
 
 def test_switch_map_reloads_core_map_state():
+    from src.perception.engine import PerceptionEngine
     cfg = load_config()
     cfg["bot"]["map_id"] = "106000130"
     core = SimpleNamespace(cfg=cfg, motion=None, navigator=None, localizer=None, map_error="old",
@@ -85,8 +86,8 @@ def test_switch_map_reloads_core_map_state():
                            executor=SimpleNamespace(_busy=threading.Lock(), cancel=threading.Event()),
                            driver=SimpleNamespace(active=set()),
                            combat=SimpleNamespace(running=False, map_doc={}, attach_motion=lambda m: None),
-                           perception=SimpleNamespace(engine=SimpleNamespace(
-                               mobs=None, tracker=SimpleNamespace(reset=lambda: None))))
+                           perception=SimpleNamespace(engine=PerceptionEngine(
+                               MAPS.parent / 'templates', [], cfg)))
     events = []
     core.emit = events.append
     core._mob_ids = ConsoleCore._mob_ids
