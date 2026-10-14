@@ -70,14 +70,10 @@ class CombatLoop(threading.Thread):
         self._lock = threading.RLock()
         self._action_cancel = threading.Event()
         self._motion_cancel = MotionCancellation(core.executor.cancel, self._action_cancel)
+        self._get_pose = None
         if core.motion is not None:
-            core.motion.cancel = self._motion_cancel
-            if hasattr(core.motion, 'sleep'):
-                # M3 已有可注入的等待接口；保持等待时长，增加取消检查。
-                # 避免长 settle/rope 等待拖延 M5 攻击抢占，不修改 M3 实现。
-                core.motion.sleep = self._motion_wait
+            self.attach_motion(core.motion)
         self.ground = GroundMonitor(self.cfg)
-        self._get_pose = getattr(core.motion, 'get_pose', None)
         if hasattr(core.driver, 'add_listener'):
             core.driver.add_listener(self.ground.on_key)
         self.caster = CastController(core.driver, self.cfg, wait=self._action_cancel.wait,
@@ -228,6 +224,18 @@ class CombatLoop(threading.Thread):
         with self._lock:
             if cancel_event is not None and self._auto_resume_cancel_event is cancel_event:
                 self.stop_session('auto_resume_cancelled')
+
+    def attach_motion(self, motion):
+        """启动时地图不可用、识别到地图后才创建 M3 运动控制器时补接。"""
+        motion.cancel = self._motion_cancel
+        if hasattr(motion, 'sleep'):
+            # M3 已有可注入的等待接口；保持等待时长，增加取消检查。
+            # 避免长 settle/rope 等待拖延 M5 攻击抢占，不修改 M3 实现。
+            motion.sleep = self._motion_wait
+        self._get_pose = getattr(motion, 'get_pose', None)
+        caster = getattr(self, 'caster', None)
+        if caster is not None and caster.ground_guard is None and self._get_pose:
+            caster.ground_guard = self._grounded
 
     def start_session(self, approved=False, strategy=None, route=None, *, request_id=None, cancel_event=None):
         if approved is not True:

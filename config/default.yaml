@@ -401,7 +401,7 @@ topology:
   cost_climb: 0.8
 
 bot:
-  map_id: "103010000"          # 当前地图（V1 手动指定；后续用小地图地图名 OCR / canvas 匹配识别）
+  map_id: "103010000"          # 启动时的地图；运行中按小地图 canvas 匹配 data/maps/* 自动识别并切换
 
 minimap:
   search_w: 480                # 左上角搜索区
@@ -416,6 +416,7 @@ minimap:
   dot_max_side: 12
   background_bgr: [60, 60, 60] # canvas 透明处游戏绘制的深灰底
   overlay_diff: 35             # 与对齐 canvas 的最大通道差 ≥ 此值才算叠加标记（黄点）
+  identify_period_s: 1.0       # 定位失败时识别当前地图的间隔（秒）
 
 localization:
   dot_feet_offset: 40          # 黄点像素中心到脚底（854 个平地样本中位数 48，减去半像素修正 8，F13/F21）

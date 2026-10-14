@@ -25,6 +25,7 @@ from src.window.window_manager import WindowManager
 from src.world.localizer import Localizer
 from src.perception.observation import ObservationStore
 from src.perception.engine import PerceptionEngine, PerceptionLoop
+from src.perception.mobs import MobDetector
 from src.combat.loop import CombatLoop
 from src.anticheat.detector import AntiCheatLoop, DetectionEvent, LieDetectorMonitor
 from src.anticheat.mouse import MouseFollower
@@ -60,40 +61,32 @@ class ConsoleCore:
         self.motion: MotionController | None = None
         self.navigator: Navigator | None = None
         self.map_error = ""
-        mob_ids = []
-        map_doc = {}
+        self.map_doc: dict = {}
         self.map_dir = ROOT / "data" / "maps" / str(cfg["bot"]["map_id"])
+        self._map_lock = threading.Lock()
+        self._map_switching = False
+        self.driver.add_listener(
+            lambda k, d, t: self.localizer and self.localizer.on_key(k, d, t, set(self.driver.active)))
         try:
-            map_dir = self.map_dir
-            map_doc = json.loads((map_dir / "map.json").read_text(encoding="utf-8"))
-            mob_ids = sorted({str(life["id"]).zfill(7) for life in map_doc.get("life", []) if life.get("type") == "m"})
-            graph = load_or_build(map_dir, Physics.from_cfg(cfg["physics"]),
-                                  BuildParams.from_cfg(cfg["topology"]))
-            self.localizer = Localizer(map_dir, graph, cfg)
-            self.localizer.tracker.timings = self.timings
-            self.driver.add_listener(
-                lambda k, d, t: self.localizer.on_key(k, d, t, set(self.driver.active)))
-            self.motion = MotionController(
-                self.driver, lambda: self.localizer.latest, graph,
-                float(cfg["physics"]["walk_speed"]), MotionParams.from_cfg(cfg["motion"]),
-                self.executor.cancel, climb_speed=float(cfg["physics"]["climb_speed"]),
-                narrow_jump_runup=cfg.get('combat', {}).get('narrow_jump_runup', True))
-            self.navigator = Navigator(self.motion)
+            self._apply_map(self._load_map(str(cfg["bot"]["map_id"])))
         except (OSError, KeyError, ValueError) as exc:
             self.map_error = f"地图数据加载失败: {exc}"
             log.error(self.map_error)
+        from src.minimap.identify import MapIdentifier
+        from src.minimap.tracker import MinimapParams
+        self.map_identifier = MapIdentifier(ROOT / "data" / "maps", MinimapParams.from_cfg(cfg["minimap"]))
         self.vision = VisionLoop(self, float(cfg.get("vision", {}).get("fps", 30)))
         self.observations = ObservationStore()
         # OpenCV 默认线程池会与小地图定位争抢 CPU；两条视觉循环各用一个工作线程。
         import cv2
         cv2.setNumThreads(int(cfg.get("perception", {}).get("opencv_threads", 1)))
-        engine = PerceptionEngine(ROOT / "data/templates", mob_ids, cfg)
+        engine = PerceptionEngine(ROOT / "data/templates", self._mob_ids(self.map_doc), cfg)
         self.character_ready=bool(engine.player.parts) and not engine.player.missing
         engine.timings = self.timings
         self.perception = PerceptionLoop(self.observations, engine,
                                         cfg.get("perception", {}).get("fps", 12),
                                         cfg.get("perception", {}).get("tracking_fps", 24))
-        self.combat = CombatLoop(self, map_doc)
+        self.combat = CombatLoop(self, self.map_doc)
 
         ac = cfg.get("anticheat", {})
         self._resume_lock = threading.RLock()
@@ -110,6 +103,99 @@ class ConsoleCore:
             float(ac.get("active_fps", 60)), bool(ac.get("dialog_sentinel", True)),
             on_track=self.mouse.follow if ac.get("auto_solve", True) else None)
         self.anticheat = AntiCheatLoop(self.capture, self.lie_detector, on_tick=self._anticheat_tick)
+
+    # ---- 地图 ----
+    @staticmethod
+    def _mob_ids(map_doc: dict) -> list[str]:
+        return sorted({str(life["id"]).zfill(7) for life in map_doc.get("life", []) if life.get("type") == "m"})
+
+    def _load_map(self, map_id: str) -> dict:
+        """读取地图数据并构建拓扑与定位器；耗时操作（拓扑构建可达数秒），不改动当前状态。"""
+        cfg = self.cfg
+        map_dir = ROOT / "data" / "maps" / map_id
+        map_doc = json.loads((map_dir / "map.json").read_text(encoding="utf-8"))
+        graph = load_or_build(map_dir, Physics.from_cfg(cfg["physics"]),
+                              BuildParams.from_cfg(cfg["topology"]))
+        localizer = Localizer(map_dir, graph, cfg)
+        localizer.tracker.timings = self.timings
+        return {"map_id": map_id, "dir": map_dir, "doc": map_doc, "graph": graph, "localizer": localizer}
+
+    def _apply_map(self, loaded: dict) -> None:
+        cfg = self.cfg
+        self.cfg["bot"]["map_id"] = loaded["map_id"]
+        self.map_dir, self.map_doc = loaded["dir"], loaded["doc"]
+        self.localizer = loaded["localizer"]
+        if self.motion is None:
+            self.motion = MotionController(
+                self.driver, lambda: self.localizer.latest if self.localizer else None, loaded["graph"],
+                float(cfg["physics"]["walk_speed"]), MotionParams.from_cfg(cfg["motion"]),
+                self.executor.cancel, climb_speed=float(cfg["physics"]["climb_speed"]),
+                narrow_jump_runup=cfg.get('combat', {}).get('narrow_jump_runup', True))
+            self.navigator = Navigator(self.motion)
+            combat = getattr(self, "combat", None)
+            if combat is not None:
+                combat.attach_motion(self.motion)
+        else:
+            self.motion.graph = loaded["graph"]
+            self.motion.reset_narrow_retries()
+            self.navigator.penalty.clear()
+        self.map_error = ""
+
+    def _maybe_switch_map(self, frame) -> None:
+        """VisionLoop 在定位失败时调用：识别小地图属于哪张已导入地图，确认后在后台切换。"""
+        with self._map_lock:
+            if self._map_switching:
+                return
+        if self.combat.running:
+            return   # 巡逻中不换图：定位丢失交给会话自身的超时停止
+        match = self.map_identifier.identify(frame)
+        threshold = float(self.cfg["minimap"]["match_threshold"])
+        current = str(self.cfg["bot"]["map_id"])
+        if (match.map_id is None or match.map_id == current and self.localizer is not None
+                or match.score < threshold or match.score - match.runner_up < 0.2):
+            self._map_candidate = None
+            return
+        # 连续两次识别为同一地图才切换，避免过图黑屏/加载画面的瞬时误判
+        if getattr(self, "_map_candidate", None) != match.map_id:
+            self._map_candidate = match.map_id
+            return
+        self._map_candidate = None
+        with self._map_lock:
+            self._map_switching = True
+        threading.Thread(target=self._switch_map, args=(match.map_id, match.score),
+                         name="MapSwitch", daemon=True).start()
+
+    def _switch_map(self, map_id: str, score: float) -> None:
+        previous = str(self.cfg["bot"]["map_id"])
+        try:
+            loaded = self._load_map(map_id)
+            mobs = MobDetector(ROOT / "data/templates" / "mobs", self._mob_ids(loaded["doc"]),
+                               {**self.cfg.get("perception", {}).get("mobs", {}),
+                                "exclude": self.cfg.get("perception", {}).get("exclude", [])})
+            # 巡逻会话与导航动作都持有执行锁；拿到锁即保证没有动作在用旧地图
+            if not self.executor._busy.acquire(blocking=False):
+                log.info("巡逻/动作进行中，暂不切换到地图 %s", map_id)
+                return
+            try:
+                if self.combat.running:
+                    return
+                self._apply_map(loaded)
+                self.combat.map_doc = loaded["doc"]
+                engine = self.perception.engine
+                engine.mobs = mobs
+                engine.tracker.reset()
+            finally:
+                self.executor._busy.release()
+            log.warning("识别到当前地图 %s（对齐分数 %.3f），已从 %s 切换", map_id, score, previous)
+            self.emit({"type": "map_changed", "map_id": map_id, "previous": previous,
+                       "score": round(score, 3)})
+        except Exception as exc:
+            log.exception("切换到地图 %s 失败", map_id)
+            self.emit({"type": "map_changed", "map_id": map_id, "previous": previous,
+                       "error": str(exc)})
+        finally:
+            with self._map_lock:
+                self._map_switching = False
 
     # ---- 状态 ----
     def _game_foreground(self) -> bool:
@@ -412,22 +498,34 @@ class VisionLoop(threading.Thread):
         self.period = 1.0 / fps
         self._stop = threading.Event()
         self.fps = 0.0
+        self.identify_period = float(core.cfg.get("minimap", {}).get("identify_period_s", 1.0))
 
     def run(self) -> None:
         last_id, count, t0 = None, 0, time.perf_counter()
+        identify_at = 0.0
         while not self._stop.is_set():
             t_next = time.perf_counter() + self.period
             loc = self.core.localizer
-            pkt = self.core.capture.get_frame() if loc else None
+            pkt = self.core.capture.get_frame()
             if pkt is not None and (pkt.backend, pkt.frame_id) != last_id:
                 last_id = (pkt.backend, pkt.frame_id)
-                try:
-                    locate_started=time.perf_counter()
-                    pose = loc.update(pkt.image, pkt.timestamp)
-                    self.core.timings.add('localization',(time.perf_counter()-locate_started)*1000)
-                    self.core.observations.publish(pkt, pose, self.core.driver.active, self.core.driver.facing)
-                except Exception:
-                    log.exception("localization failed")
+                pose = None
+                if loc is not None:
+                    try:
+                        locate_started=time.perf_counter()
+                        pose = loc.update(pkt.image, pkt.timestamp)
+                        self.core.timings.add('localization',(time.perf_counter()-locate_started)*1000)
+                        self.core.observations.publish(pkt, pose, self.core.driver.active, self.core.driver.facing)
+                    except Exception:
+                        log.exception("localization failed")
+                # 小地图与当前地图对不上（换图/配置地图不符）时，约每秒识别一次实际所在地图
+                now = time.perf_counter()
+                if (pose is None or not pose.ok) and now >= identify_at:
+                    identify_at = now + self.identify_period
+                    try:
+                        self.core._maybe_switch_map(pkt.image)
+                    except Exception:
+                        log.exception("map identification failed")
                 count += 1
             now = time.perf_counter()
             if now - t0 >= 1.0:

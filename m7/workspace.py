@@ -213,7 +213,9 @@ class WorkspaceWindow(QMainWindow):
         path=self.map_path
         if path is None:
             cfg=self.settings.startup
-            candidate=self.root/'data/maps'/str(cfg.get('bot',{}).get('map_id','103010000'))/'map.json'
+            # Prefer the map the live core identified over the startup configuration.
+            current=self.latest.system.get('map_id') if self.latest else None
+            candidate=self.root/'data/maps'/str(current or cfg.get('bot',{}).get('map_id','103010000'))/'map.json'
             if candidate.is_file():path=candidate
         self.editor=WorkspaceRouteEditor(self.paths,path,parent=self,data_root=self.data_root,
                                         startup=self.settings.startup if self.backend is not None else None)

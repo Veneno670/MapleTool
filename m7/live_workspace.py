@@ -80,6 +80,7 @@ class WorkspaceLive(QObject):
         m=snapshot.system.get('map_id')
         if m!=self.route_map and self.route_future is None:
             self.refresh_routes(m)
+            self.follow_map(m)
         ac=snapshot.system.get('anticheat') or {}; resume=ac.get('resume') or {}
         w.resume_banner.setVisible(bool(resume.get('pending')))
         w.cancel_resume_btn.setVisible(bool(resume.get('pending')))
@@ -91,6 +92,14 @@ class WorkspaceLive(QObject):
             from m7.event_mapping import stop_reason
             w.notice.setText(stop_reason(snapshot.combat.get('stop_reason')) if snapshot.combat.get('stop_reason') else ('巡逻运行中' if snapshot.combat.get('running') else '就绪 · 选择路线后开始巡逻'))
         self.controls()
+
+    def follow_map(self,map_id):
+        """识别到换图后，地图路线页跟随打开当前地图；正在编辑的未保存路线不打断。"""
+        editor=self.w.editor
+        if not map_id or editor is None or editor.ids():return
+        if editor.bundle and str(editor.bundle.graph.map_id)==str(map_id):return
+        path=self.w.root/'data/maps'/str(map_id)/'map.json'
+        if path.is_file():editor.set_map(path)
 
     def refresh_routes(self,map_id=None):
         if self.closed or self.route_future is not None:return
