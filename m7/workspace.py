@@ -166,7 +166,8 @@ class WorkspaceWindow(QMainWindow):
         self.preview.info.setText('感知过期 · 历史画面' if stale else '来自同一帧的画面与标注')
         self.frames.setCurrentIndex(1)
         s=snapshot.system; c=snapshot.combat
-        self.status.setText({'idle':'待机','running':'巡逻中','paused':'测谎确认','stopped':'已停止','emergency':'已急停'}.get(c.get('state'),str(c.get('state') or '未知')))
+        paused='游戏失焦 · 已暂停' if c.get('paused')=='focus_lost' else '测谎确认'
+        self.status.setText({'idle':'待机','running':'巡逻中','paused':paused,'stopped':'已停止','emergency':'已急停'}.get(c.get('state'),str(c.get('state') or '未知')))
         self.status_fields['map'].setText('地图：'+str(s.get('map_id','—')))
         self.status_fields['fps'].setText('采集：'+('—' if s.get('capture_fps') is None else str(s['capture_fps']))+' FPS')
         self.status_fields['laps'].setText('总圈数：'+str(c.get('sweep',{}).get('laps','—')))

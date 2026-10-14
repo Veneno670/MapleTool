@@ -484,12 +484,12 @@ class CombatLoop(threading.Thread):
             self._record({'timestamp': self._paused_at, 'kind': 'session_pause', 'reason': reason})
             return True
 
-    def resume(self):
+    def resume(self, now=None):
         """从暂停继续同一会话；感知/进度计时从现在重新起算，暂停时长不算作超时。"""
         with self._lock:
             if not self.running or not self.paused:
                 return False
-            now = time.perf_counter()
+            now = time.perf_counter() if now is None else now
             self._record({'timestamp': now, 'kind': 'session_resume', 'reason': self.paused,
                           'paused_s': round(now-self._paused_at, 3)})
             self.paused = self._paused_at = None
@@ -498,6 +498,20 @@ class CombatLoop(threading.Thread):
             self._recovery_attempted = False
             self._patrol_off_since = None
             return True
+
+    def _check_gate(self, now):
+        """急停/关闭允许控制立即停止；仅游戏失焦则暂停会话，focus_resume_s 内回到游戏即原路线继续。"""
+        core = self.core
+        if core.executor.cancel.is_set() or not getattr(core, 'allowed', True):
+            self.stop_session('external_stop_or_focus_lost'); return
+        foreground = core._game_foreground() if hasattr(core, '_game_foreground') else core._gate()
+        if not foreground:
+            if self.paused is None:
+                self.pause('focus_lost')
+            elif self.paused == 'focus_lost' and now-self._paused_at >= float(self.cfg['combat'].get('focus_resume_s', 30.)):
+                self.stop_session('external_stop_or_focus_lost')
+        elif self.paused == 'focus_lost':
+            self.resume(now)
 
     def status(self):
         with self._lock:
@@ -508,6 +522,7 @@ class CombatLoop(threading.Thread):
                 elapsed = max(0., end-self._session_started)
                 stats['avg_kills_per_minute'] = stats['total_kills']*60/elapsed if elapsed > 0 else 0.
             return {'running': self.running, 'state': self.state, 'stop_reason': self.stop_reason,
+                    'paused': self.paused,
                     'combat_state': self.fsm.state.value if self.fsm else 'idle',
                     'patrol_state': self.patrol.state.value if self.patrol else 'combat',
                     'current_target': asdict(self.fsm.target) if self.fsm and self.fsm.target else None,
@@ -1692,8 +1707,8 @@ class CombatLoop(threading.Thread):
             checkpoint('lock')
             if self.running:
                 self._status_now = now
-            if self.running and (self.core.executor.cancel.is_set() or not self.core._gate()):
-                self.stop_session('external_stop_or_focus_lost')
+            if self.running:
+                self._check_gate(now)
             self._poll_worker(now)
             checkpoint('gate_and_worker')
             if not self.running or self.paused:

@@ -44,7 +44,7 @@ class CombatEvents:
         return result
 
 
-REASONS = {"user_stop":"已停止", "external_stop_or_focus_lost":"游戏失焦或急停", "perception_timeout":"画面或定位丢失", "hp_below_threshold":"血量过低", "possible_stuck":"可能卡住", "sweep_navigation_failed":"路线导航失败", "sweep_no_path":"路线走不通", "lie_detector_countdown":"测谎预告，已暂停", "lie_detector_active":"测谎中，已暂停", "core_shutdown":"程序退出", "patrol_return_failed":"掉落后无法返回所选平台"}
+REASONS = {"user_stop":"已停止", "external_stop_or_focus_lost":"游戏失焦超时或急停", "perception_timeout":"画面或定位丢失", "hp_below_threshold":"血量过低", "possible_stuck":"可能卡住", "sweep_navigation_failed":"路线导航失败", "sweep_no_path":"路线走不通", "lie_detector_countdown":"测谎预告，已暂停", "lie_detector_active":"测谎中，已暂停", "core_shutdown":"程序退出", "patrol_return_failed":"掉落后无法返回所选平台"}
 
 
 def stop_reason(reason):

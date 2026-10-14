@@ -90,7 +90,12 @@ class WorkspaceLive(QObject):
         w.preview_badge.setText('已连接 · '+('允许控制' if snapshot.system.get('allowed') else '未允许控制') if w.connected else '真实模式 · 未连接')
         if self.controller.state not in ('countdown','preparing'):
             from m7.event_mapping import stop_reason
-            w.notice.setText(stop_reason(snapshot.combat.get('stop_reason')) if snapshot.combat.get('stop_reason') else ('巡逻运行中' if snapshot.combat.get('running') else '就绪 · 选择路线后开始巡逻'))
+            c=snapshot.combat
+            if c.get('running') and c.get('paused')=='focus_lost':
+                limit=float(self.w.settings.startup.get('combat',{}).get('focus_resume_s',30))
+                w.notice.setText(f'游戏失焦，巡逻已暂停 · {limit:g} 秒内切回游戏窗口自动继续')
+            else:
+                w.notice.setText(stop_reason(c.get('stop_reason')) if c.get('stop_reason') else ('巡逻运行中' if c.get('running') else '就绪 · 选择路线后开始巡逻'))
         self.controls()
 
     def follow_map(self,map_id):

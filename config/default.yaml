@@ -44,6 +44,7 @@ skills:
 combat:                       # M5 自动战斗；仅 /combat/start 明确启动后发键
   skill: thunderbolt          # 扫荡使用的技能名；旧dynamic/three_anchor保持原技能
   fps: 5                      # 决策/安全检查频率；导航在独立动作线程执行
+  focus_resume_s: 30.0        # 游戏失焦只暂停会话（松开按键、保留路线进度）；超过此时长仍未回到游戏才停止
   approach_timeout_s: 15.0    # 单目标/巡逻点导航总时限（秒）
   approach_offset_px: 80      # 目标附近候选站位偏移；选最多覆盖六只的站位
   attack_range_margin_px: 20  # 逼近站位用技能框内缩余量（世界 px）
