@@ -289,6 +289,24 @@ perception:
     color_hue_tolerance: 18   # HSV 色相最大差（OpenCV 0~179）
     color_sat_tolerance: 75   # HSV 饱和度最大差
     color_value_tolerance: 75 # HSV 亮度最大差
+    body:                     # 整身外观兜底：名牌/勋章被遮挡时在上次位置附近按「帽子至名牌」外观重新定位
+      enabled: true
+      learn: true             # 名牌清晰时在线学习当前外观；false 时只用截取的 body.png
+      learn_interval_s: 0.5   # 名牌清晰时每隔此时长在线学一次当前姿势外观（GrabCut 抠前景）
+      max_dynamic: 6          # 在线外观模板上限（每个含左右镜像）
+      dynamic_ttl_s: 120      # 在线模板有效期；换装/换图后自动淘汰
+      learn_similar: 0.93     # 与已有模板相关度高于此值只刷新时间，保留不同姿势
+      propose_score: 0.45     # 整体带掩码匹配的提名分数
+      part_score: 0.62        # 六分块核对分数
+      min_votes: 2            # 最少分块投票
+      cluster_px: 6           # 分块投票一致半径
+      min_color: 0.45         # 色相直方图相交下限，排除同形异色的其他玩家
+      relock_s: 8.0           # 名牌最后一次确认后，最多靠整身追踪多久
+      strict_after_s: 2.0     # 超过此时长未见名牌，提高分数与票数要求
+      gate_px: 8              # 运动门控基础半径；再加 速度×丢失时长
+      speed_x_px_s: 200       # 横向最大移速（px/s，略高于 walk_speed）
+      speed_y_px_s: 700       # 纵向最大速度（px/s，跳跃/下落）
+      max_gate_px: 160
   mobs:
     scale: 1.0               # Bundle原尺寸实景匹配；五种怪都有真实回放支持
     coarse_scale: 0.5        # 搜索画面金字塔比例

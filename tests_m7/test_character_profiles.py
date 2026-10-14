@@ -97,3 +97,46 @@ def test_ui_switches_character_settings_and_discard_restores_selected_profile(ap
     settings.discard()
     assert settings.character.currentText()=='林皇' and settings.speed.value()==108 and not settings.dirty
     settings.close()
+
+
+def test_capture_saves_full_body_template_and_offset(tmp_path):
+    import cv2, json
+    from m7.character_profiles import CharacterProfiles
+    from src.common.config import ROOT
+    from src.perception.player import PlayerDetector
+    root=base_root(tmp_path);store=CharacterProfiles(root)
+    image=cv2.imread(str(ROOT/'tests/fixtures/m8-body-walk0.png'))
+    # 名牌中心 (159.5,150.5)：名牌 45x15、整身 64x78 从帽子到名牌下沿
+    profile=store.capture('林皇',image,(137,143,45,15),(107,161,106,15),feet=(155,136),body=(127,65,64,93))
+    directory=root/profile['character']['template_dir']
+    assert (directory/'body.png').is_file() and (directory/'body_mask.png').is_file()
+    meta=json.loads((directory/'meta.json').read_text(encoding='utf-8'))
+    assert meta['body_box']==[127,65,64,93] and meta['body_offset']==[32.5,85.5]
+    detector=PlayerDetector(directory,{**profile['perception']['player'],'body':{'learn':False}})
+    assert len(detector.body.static)==2
+
+
+def test_capture_rejects_body_box_without_character(tmp_path):
+    import numpy as np
+    from m7.character_profiles import CharacterProfiles
+    store=CharacterProfiles(base_root(tmp_path))
+    with pytest.raises(ValueError,match='整身'):
+        store.capture('林皇',np.full((60,80,3),90,np.uint8),(2,40,20,8),(2,50,24,8),body=(0,0,40,50))
+
+
+def test_capture_dialog_walks_nametag_medal_body_feet(app, tmp_path):
+    from m7.character_profiles import CharacterProfiles
+    from m7.template_capture import TemplateCapture
+    from src.common.config import ROOT
+    image=cv2.imread(str(ROOT/'tests/fixtures/m8-body-walk0.png'))
+    store=CharacterProfiles(base_root(tmp_path))
+    dialog=TemplateCapture(None,store,'林皇',image)
+    save=dialog.buttons.buttons()[0]
+    dialog.selected((137,143,45,15)); dialog.selected((107,161,106,15))
+    assert '整个人物' in dialog.prompt.text()
+    dialog.selected((140,10,20,20))                    # 不含名牌的整身框被拒绝
+    assert '包含名牌' in dialog.message.text() and len(dialog.boxes)==2
+    dialog.selected((127,65,64,93)); assert dialog.view.point_mode
+    dialog.selected((155.0,136.0)); assert save.isEnabled()
+    dialog.save()
+    assert dialog.result()==dialog.DialogCode.Accepted

@@ -139,6 +139,7 @@ class DiagnosticsPanel(QWidget):
             "施法次数：" + number(stats.get("casts")),
             "估算击杀：" + number(stats.get("total_kills")),
             "决策峰值(ms)：" + number(c.get("max_tick_ms")),
+            "人物识别：" + {"nametag": "名牌/勋章", "body": "整身外观（名牌被遮挡）"}.get((p.get("player") or {}).get("source"), "未识别"),
             "感知耗时(ms)：" + number(p.get("processing_ms")),
             "感知FPS：" + number(p.get("fps"))]))
         self.stats.setText(self.stats.text() + "\n" + "  ·  ".join([

@@ -1,4 +1,4 @@
-"""Select nameplate, medal and feet from one explicitly connected raw game frame."""
+"""Select nameplate, medal, full body and feet from one explicitly connected raw game frame."""
 from PySide6.QtCore import Qt,Signal
 from PySide6.QtGui import QImage,QPixmap,QPen
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QGraphicsView,QGraphicsScene,QDialogButtonBox
@@ -54,17 +54,25 @@ class TemplateCapture(QDialog):
         self.boxes=[];self.feet=None;self.view.point_mode=False
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)
         self.prompt.setText('第一步：拖动框选角色名牌（只包含名称文字区域）')
+    STEPS=('第二步：拖动框选称号/勋章文字区域',
+           '第三步：拖动框选整个人物（从帽子顶到名牌下沿），名牌被遮挡时用于识别',
+           '第四步：点击人物脚底中心，记录名牌到脚底的偏移')
     def selected(self,value):
-        if len(self.boxes)<2:
+        if len(self.boxes)<3:
             if min(value[2:])<2:self.message.setText('区域过小，请重新框选');return
+            if len(self.boxes)==2:
+                x,y,w,h=value;nx,ny,nw,nh=self.boxes[0]
+                if not (x<=nx and nx+nw<=x+w and y<ny):
+                    self.message.setText('整身框需包含名牌，并从名牌上方的帽子开始');return
             self.boxes.append(value)
-            self.prompt.setText('第二步：拖动框选称号/勋章文字区域' if len(self.boxes)==1 else '第三步：点击人物脚底中心，记录名牌到脚底的偏移')
-            self.view.point_mode=len(self.boxes)==2
+            self.prompt.setText(self.STEPS[len(self.boxes)-1])
+            self.view.point_mode=len(self.boxes)==3
         else:
-            self.feet=value;self.prompt.setText('名牌、称号和脚底位置已选择，可保存或重新选择')
+            self.feet=value;self.prompt.setText('名牌、称号、整身和脚底位置已选择，可保存或重新选择')
             self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(True)
     def save(self):
         try:
-            self.profiles.capture(self.name,self.image,*self.boxes,feet=self.feet)
+            nametag,medal,body=self.boxes
+            self.profiles.capture(self.name,self.image,nametag,medal,feet=self.feet,body=body)
             self.accept()
         except (OSError,ValueError) as exc:self.message.setText('保存失败：'+str(exc))

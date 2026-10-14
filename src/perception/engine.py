@@ -81,7 +81,11 @@ class PerceptionSnapshot:
                 cv2.drawMarker(image, tuple(int(round(v)) for v in self.player.feet), (0, 255, 255), cv2.MARKER_CROSS, 12, 1)
             if self.player.nametag_center:
                 x, y = self.player.nametag_center
-                rectangle((x-23, y-8, 46, 16), (255, 200, 0))
+                # 名牌被遮挡、靠整身外观识别时用橙色框，便于实机区分来源
+                body = self.player.source == "body"
+                rectangle((x-23, y-8, 46, 16), (0, 140, 255) if body else (255, 200, 0))
+                if body:
+                    cv2.putText(image, "BODY", (int(x-23), int(y+20)), cv2.FONT_HERSHEY_SIMPLEX, .4, (0, 140, 255), 1)
         if result["attack"]["box_screen"]:
             rectangle(result["attack"]["box_screen"], (255, 0, 255))
         for mob in result["mobs"]:

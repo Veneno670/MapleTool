@@ -1,4 +1,8 @@
-"""名牌/勋章多分区投票；纯离线 BGR 图像输入，不判定视觉朝向。"""
+"""角色识别：名牌/勋章多分区投票为主，整身外观（帽子至名牌）兜底；纯离线 BGR 图像输入。
+
+名牌、勋章被地形或技能光效遮住时，在上次确认位置附近用整身外观（body.png 静态模板 +
+名牌清晰时在线学到的当前姿势）重新定位，反推名牌中心，脚底/攻击框沿用同一几何。
+"""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,6 +11,8 @@ import time
 
 import cv2
 import numpy as np
+
+from src.perception.body import BodyModel
 
 
 @dataclass(frozen=True)
@@ -20,6 +26,8 @@ class PlayerView:
     facing: str = "right"
     reason: str = ""
     ts: float = 0
+    source: str = ""                 # nametag：名牌/勋章投票；body：整身外观
+    visual_facing: str | None = None  # 在线外观模板给出的视觉朝向（仅诊断）
 
     def brief(self):
         return {"found": self.found,
@@ -27,7 +35,8 @@ class PlayerView:
                 "feet": list(self.feet) if self.feet is not None else None,
                 "body_box": list(self.body_box) if self.body_box is not None else None,
                 "score": float(self.score), "votes": int(self.votes),
-                "facing": self.facing, "reason": self.reason, "ts": float(self.ts)}
+                "facing": self.facing, "reason": self.reason, "ts": float(self.ts),
+                "source": self.source, "visual_facing": self.visual_facing}
 
 
 @dataclass(frozen=True)
@@ -71,6 +80,19 @@ class PlayerDetector:
                 self.missing.append(name)
                 continue
             self.parts.extend(self._split(name, image, delta))
+        body_cfg = dict(cfg.get("body", {}))
+        self.body = BodyModel(body_cfg) if body_cfg.get("enabled", True) else None
+        self._confirmed = None      # (名牌中心, 时间, 来源)：整身搜索的位置先验
+        if self.body is not None:
+            offset = cfg.get("body_offset")
+            meta = Path(template_dir) / "meta.json"
+            if offset is None and meta.is_file():
+                import json
+                try:
+                    offset = json.loads(meta.read_text(encoding="utf-8")).get("body_offset")
+                except (OSError, ValueError):
+                    offset = None
+            self.body.load(template_dir, offset)
 
     @staticmethod
     def _split(name, image, delta):
@@ -128,6 +150,61 @@ class PlayerDetector:
         self._pending_search = []
         self._search_shape = (h, w)
         started = time.perf_counter()
+        # 顺序：上次位置附近的名牌 → 附近整身外观 → 扩大范围的名牌搜索。
+        # 名牌被遮挡时不必先扫完全屏才轮到整身（全屏回退约 100ms）。
+        local = [stage for stage in stages if stage[0] == boxes[0]] if self._last_center is not None else []
+        wide = [stage for stage in stages if stage not in local]
+        view = None
+        if local:
+            view = self._nametag(frame, gray, local, 0, started, facing, ts, w, h)
+            if not view.found:
+                body = self._body(frame, gray, ts, facing)
+                if body is not None:
+                    return body
+        if view is None or not view.found:
+            view = self._nametag(frame, gray, wide, budget, started, facing, ts, w, h) if wide else view
+        if view.found:
+            self._confirmed = (view.nametag_center, ts, "nametag")
+            if self.body is not None:
+                self.body.learn(frame, view.nametag_center, ts, facing)
+            return view
+        if not local:
+            body = self._body(frame, gray, ts, facing)
+            if body is not None:
+                return body
+        return view
+
+    def _body(self, frame, gray, ts, facing):
+        """名牌/勋章投票失败：在上次确认位置附近用整身外观重新定位。"""
+        if self.body is None or not self.body.ready or self._confirmed is None:
+            return None
+        cfg = self.cfg.get("body", {})
+        center, seen, _ = self._confirmed
+        age = ts - seen
+        if not 0 <= age <= float(cfg.get("relock_s", 8.0)):
+            return None
+        self.body.forget(ts)
+        # 运动门控：距上次确认 age 秒内，角色横向最多走 speed_x·age、纵向最多跳/落 speed_y·age。
+        # 施法前倾等姿势会让外观相对名牌偏移，门控把这类远处的“像”挡掉。
+        # 连续靠整身追踪时以最新整身位置为先验，所以每帧门控都很小。
+        base = float(cfg.get("gate_px", 8))
+        limit = float(cfg.get("max_gate_px", 160))
+        reach = (min(limit, base + float(cfg.get("speed_x_px_s", 200)) * age),
+                 min(limit, base + float(cfg.get("speed_y_px_s", 700)) * age))
+        match = self.body.detect(frame, gray, center, reach, strict=age > float(cfg.get("strict_after_s", 2.0)))
+        if match is None:
+            return None
+        self._confirmed = (match.center, ts, "body")
+        self._last_center = match.center
+        self._pending_search = []
+        dx, dy = self.cfg.get("feet_offset", [0, -9])
+        feet = (match.center[0] + dx, match.center[1] + dy)
+        bw, bh = self.cfg.get("body_size", [45, 55])
+        return PlayerView(True, match.center, feet, (feet[0] - bw / 2, feet[1] - bh, bw, bh),
+                          match.score, match.votes, facing, "nametag occluded; body appearance", ts,
+                          "body", match.facing)
+
+    def _nametag(self, frame, gray, stages, budget, started, facing, ts, w, h):
         for index, (box, coarse) in enumerate(stages):
             votes = self._votes(frame, gray, box, coarse=coarse)
             best = self._consensus(votes, (w / 2, h / 2), math.hypot(w, h))
@@ -144,7 +221,7 @@ class PlayerDetector:
             feet = (center[0] + dx, center[1] + dy)
             bw, bh = self.cfg.get("body_size", [45, 55])
             body = (feet[0] - bw / 2, feet[1] - bh, bw, bh)
-            return PlayerView(True, center, feet, body, score, count, facing, "", ts)
+            return PlayerView(True, center, feet, body, score, count, facing, "", ts, "nametag")
         self._last_center = None
         return PlayerView(False, facing=facing, reason="no consistent player evidence", ts=ts)
 

@@ -80,7 +80,7 @@ class CharacterProfiles:
         if not path.is_relative_to(expected.resolve()):raise ValueError('角色模板路径越界')
         return path
 
-    def capture(self,name,image,nametag,medal,*,feet=None):
+    def capture(self,name,image,nametag,medal,*,feet=None,body=None):
         import cv2
         import numpy as np
         name=character_name(name)
@@ -90,7 +90,7 @@ class CharacterProfiles:
             x,y,w,h=value
             if min(x,y)<0 or min(w,h)<2 or x+w>image.shape[1] or y+h>image.shape[0]:raise ValueError('截图框超出游戏画面')
             return x,y,w,h
-        n=box(nametag); m=box(medal)
+        n=box(nametag); m=box(medal); whole=box(body) if body is not None else None
         nc=(n[0]+n[2]/2,n[1]+n[3]/2); mc=(m[0]+m[2]/2,m[1]+m[3]/2)
         relative=Path('data/templates/players')/name/uuid.uuid4().hex
         directory=(self.root/relative).resolve()
@@ -103,11 +103,23 @@ class CharacterProfiles:
                 (directory/(title+'.png')).write_bytes(pixels.tobytes())
             offset=[mc[0]-nc[0],mc[1]-nc[1]]
             player={'medal_offset':offset}
+            body_meta={}
+            if whole is not None:
+                # 帽子至名牌的整身外观：GrabCut 抠出角色前景作为掩码，名牌/勋章被遮挡时兜底识别
+                from src.perception.body import foreground_mask
+                x,y,w,h=whole
+                mask=foreground_mask(image,whole)
+                if np.count_nonzero(mask)<mask.size*0.1:raise ValueError('整身框内未分离出角色，请框选帽子到名牌的整个人物')
+                for title,pixels in (('body',image[y:y+h,x:x+w]),('body_mask',mask)):
+                    ok,encoded=cv2.imencode('.png',pixels)
+                    if not ok:raise ValueError('模板 PNG 编码失败')
+                    (directory/(title+'.png')).write_bytes(encoded.tobytes())
+                body_meta={'body_box':list(whole),'body_offset':[nc[0]-x,nc[1]-y]}
             if feet is not None:
                 if len(feet)!=2 or any(not isinstance(v,(int,float)) or not np.isfinite(v) for v in feet):raise ValueError('脚底坐标无效')
                 player['feet_offset']=[feet[0]-nc[0],feet[1]-nc[1]]
             meta={'character':name,'captured_at':datetime.now(timezone.utc).isoformat(),
-                  'client_size':[image.shape[1],image.shape[0]],'nametag_box':list(n),'medal_box':list(m),**player}
+                  'client_size':[image.shape[1],image.shape[0]],'nametag_box':list(n),'medal_box':list(m),**player,**body_meta}
             (directory/'meta.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8')
             return self.save(name,{'character':{'template_dir':relative.as_posix()},'perception':{'player':player}})
         except Exception:
