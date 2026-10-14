@@ -12,6 +12,11 @@ def normalize_event(event, received_at):
         payload["message"] = ("已取消本次恢复" if payload.get('cancelled') else
                               "瞬时误触发，原巡逻继续" if payload.get('transient') and payload.get('ok') is True else
                               "已按原策略恢复战斗" if payload.get("ok") is True else "恢复失败：" + str(payload.get("error", "暂无原因")))
+    elif kind == "lie_detector_confirm":
+        payload["message"] = {"confirmed": f"已点击测谎通过弹窗的确认（{payload.get('clicks')} 次）",
+                              "gone": "测谎通过弹窗已关闭",
+                              "unconfirmed": f"测谎通过弹窗点击 {payload.get('clicks')} 次后仍未关闭，请手动点击确认",
+                              "timeout": "小游戏结束后未出现通过弹窗"}.get(payload.get("result"), "测谎通过弹窗")
     elif kind == "map_changed":
         payload["message"] = (f"切换到地图 {payload.get('map_id')} 失败：{payload['error']}" if payload.get("error")
                               else f"识别到当前地图 {payload.get('map_id')}，已从 {payload.get('previous')} 切换")

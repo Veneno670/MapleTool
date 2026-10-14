@@ -2,7 +2,8 @@
 
 移植自 liedetect_0930/tools/input_controller.py 的 MouseFollower：
 SetCursorPos + 绝对坐标 mouse_event（用户实测游戏能识别），F7 全局中断本轮。
-与键盘输入一致：只在「允许控制」打开且游戏在前台时移动；不按鼠标键。
+与键盘输入一致：只在「允许控制」打开且游戏在前台时移动。
+鼠标左键只用于点击测谎通过弹窗的「确认」（click）。
 """
 from __future__ import annotations
 
@@ -42,6 +43,16 @@ class Win32Mouse:
         if vw > 1 and vh > 1:
             u.mouse_event(self.MOVE_ABS_VDESK, int(round((sx - vx) * 65535.0 / (vw - 1))),
                           int(round((sy - vy) * 65535.0 / (vh - 1))), 0, 0)
+
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
+
+    def click(self, sx: int, sy: int) -> None:
+        import time
+        self.move(sx, sy)
+        time.sleep(0.03)
+        self.u32.mouse_event(self.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        time.sleep(0.05)
+        self.u32.mouse_event(self.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
     def key_down(self, name: str) -> bool:
         vk = _VK.get(name.upper())
@@ -100,6 +111,23 @@ class MouseFollower:
         except Exception as exc:
             self.last_error = str(exc)
             log.exception("鼠标跟随失败")
+            return False
+
+    def click(self, x: float, y: float) -> bool:
+        """在客户区 (x, y) 点击一次鼠标左键；需允许控制且游戏在前台。"""
+        if not self.allowed():
+            return False
+        try:
+            pt = self.backend.client_to_screen(self.hwnd(), int(round(x)), int(round(y)))
+            if pt is None:
+                return False
+            self.backend.click(*pt)
+            with self._lock:
+                self.last_screen = pt
+            return True
+        except Exception as exc:
+            self.last_error = str(exc)
+            log.exception("鼠标点击失败")
             return False
 
     def status(self) -> dict:

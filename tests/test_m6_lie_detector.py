@@ -124,17 +124,21 @@ class _FakeCombat:
 def _fake_core(combat, **ac):
     import threading
     from src.core import ConsoleCore
+    # 默认测旧的「停止后重启」逻辑；暂停模式的测试显式传 pause_session=True
     core = SimpleNamespace(cfg={"anticheat": dict({"stop_combat": True, "resume_delay_s": 2.0,
-                                                   "resume_timeout_s": 30.0}, **ac)},
+                                                   "resume_timeout_s": 30.0, "pause_session": False}, **ac)},
                            emitted=[], combat=combat, _resume_lock=threading.RLock(),
                            _resume_at=None, _resume_deadline=None, _resume_strategy=None, _resume_route=None, _resume_pending=False,
                            _paused_by_detector=False,
                            lie_detector=SimpleNamespace(is_active=lambda: False),
                            mouse=SimpleNamespace(begin=lambda: None, end=lambda: None,
-                                                 interrupt=lambda r: None))
+                                                 interrupt=lambda r: None),
+                           releases=[], confirm=None, capture=SimpleNamespace(get_frame=lambda: None))
+    core.driver = SimpleNamespace(release_all=lambda: core.releases.append(1))
     core.emit = core.emitted.append
     for name in ("_on_lie_detector_event", "_anticheat_tick", "_cancel_lie_detector_resume",
-                 "_stop_for_lie_detector"):
+                 "_stop_for_lie_detector", "_pause_for_lie_detector", "_confirm_tick",
+                 "cancel_auto_resume", "resume_status"):
         setattr(core, name, getattr(ConsoleCore, name).__get__(core))
     return core
 
@@ -411,3 +415,106 @@ def test_console_log_line_for_transient_pulse():
     from src.ui.main_window import _fmt_event
     line = _fmt_event({"ts": "00:43:29.830", "type": "lie_detector_resume", "ok": True, "transient": True})
     assert "瞬时误触发" in line and "strategy" not in line
+
+
+# ---- 暂停模式 + 测谎通过弹窗确认 ----
+
+import cv2
+from src.anticheat.confirm import PassDialogConfirm
+from src.common.config import ROOT as _ROOT
+
+PASS_TEMPLATE = _ROOT / "data/templates/anticheat/pass_dialog.png"
+PASS_FRAME = _ROOT / "tests/fixtures/m6/pass_dialog_frame.jpg"
+
+
+def test_pass_dialog_button_located_on_real_frame():
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True)
+    frame = cv2.imread(str(PASS_FRAME))
+    assert frame.shape[:2] == (768, 1366)
+    assert confirm.find(frame) == (800, 441) and confirm.last_score > .95
+    normal = cv2.imread(str(_ROOT / "tests/fixtures/m6/normal.jpg"))
+    assert confirm.find(normal) is None
+
+
+def test_pass_dialog_clicks_until_gone_at_most_three_times():
+    frame = cv2.imread(str(PASS_FRAME))
+    blank = np.zeros_like(frame)
+    clicks = []
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: clicks.append((x, y)) or True,
+                                {"confirm_interval_s": .3})
+    confirm.start(0.)
+    assert confirm.tick(blank, 0.05) is None and clicks == []      # 弹窗尚未出现
+    assert confirm.tick(frame, 0.1) is None and clicks == [(800, 441)]
+    assert confirm.tick(frame, 0.2) is None and len(clicks) == 1   # 间隔未到不连点
+    assert confirm.tick(frame, 0.45) is None and len(clicks) == 2  # 没点到：再点
+    assert confirm.tick(blank, 0.6) == "confirmed" and not confirm.watching
+
+    stuck = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {"confirm_interval_s": 0.})
+    stuck.start(0.)
+    results = [stuck.tick(frame, t / 10) for t in range(1, 6)]
+    assert stuck.clicks == 3 and "unconfirmed" in results
+
+
+def test_pass_dialog_timeout_when_it_never_appears():
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: pytest.fail("no dialog"),
+                                {"confirm_watch_s": 1.})
+    confirm.start(0.)
+    blank = np.zeros((768, 1366, 3), np.uint8)
+    assert confirm.tick(blank, .5) is None
+    assert confirm.tick(blank, 1.1) == "timeout"
+
+
+def _pause_core(combat, frames, **ac):
+    core = _fake_core(combat, pause_session=True, resume_delay_s=0., **ac)
+    clicks = []
+    core.confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: clicks.append((x, y)) or True,
+                                     {"confirm_interval_s": 0.})
+    feed = iter(frames)
+    core.capture = SimpleNamespace(get_frame=lambda: SimpleNamespace(image=next(feed)))
+    return core, clicks
+
+
+def test_minigame_pauses_releases_keys_confirms_dialog_then_continues_same_session(monkeypatch):
+    import src.core as core_mod
+    clock = [100.]
+    monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
+    frame = cv2.imread(str(PASS_FRAME)); blank = np.zeros_like(frame)
+    combat = _FakeCombat(strategy="sweep", route_source="P38单平台")
+    core, clicks = _pause_core(combat, [frame, frame, blank, blank])
+    core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
+    assert core.releases and combat.paused == "lie_detector_pause" and combat.stops == []
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE, DetectorState.COUNTDOWN))
+    assert combat.running and combat.stops == []          # 测谎期间不停止会话
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE))
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    assert core.resume_status()["pending"]
+    core._anticheat_tick(); core._anticheat_tick()        # 弹窗还在：点击，且不恢复
+    assert clicks == [(800, 441), (800, 441)] and combat.resumes == 0
+    core._anticheat_tick()                                # 弹窗消失：确认完成，等 0.5s
+    assert {"type": "lie_detector_confirm", "result": "confirmed", "clicks": 2} in core.emitted
+    assert combat.resumes == 0
+    clock[0] += .6
+    core._anticheat_tick()
+    assert combat.resumes == 1 and combat.paused is None and combat.starts == [] and combat.stops == []
+    assert core.emitted[-1]["type"] == "lie_detector_resume" and core.emitted[-1]["route"] == "P38单平台"
+
+
+def test_keys_released_on_lie_detector_even_without_patrol():
+    core, _ = _pause_core(_FakeCombat(running=False), [])
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    assert core.releases and core.combat.pauses == []
+
+
+def test_cancel_resume_while_paused_ends_the_session():
+    core, _ = _pause_core(_FakeCombat(), [])
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    assert core.resume_status()["pending"]
+    core.cancel_auto_resume()
+    assert core.combat.stops == ["auto_resume_cancelled"] and not core.resume_status()["pending"]
+
+
+def test_transient_pulse_in_pause_mode_continues_without_waiting():
+    core, clicks = _pause_core(_FakeCombat(), [])
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE, transient=True))
+    assert core.combat.resumes == 1 and not core.confirm.watching and clicks == []

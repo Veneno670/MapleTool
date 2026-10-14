@@ -102,6 +102,14 @@ class ConsoleCore:
             self._on_lie_detector_event, float(ac.get("idle_fps", 5)),
             float(ac.get("active_fps", 60)), bool(ac.get("dialog_sentinel", True)),
             on_track=self.mouse.follow if ac.get("auto_solve", True) else None)
+        self.confirm = None
+        if ac.get("auto_confirm", True):
+            from src.anticheat.confirm import PassDialogConfirm
+            try:
+                self.confirm = PassDialogConfirm(ROOT / "data/templates/anticheat/pass_dialog.png",
+                                                 self.mouse.click, ac)
+            except ValueError as exc:
+                log.error("测谎通过弹窗自动确认不可用：%s", exc)
         self.anticheat = AntiCheatLoop(self.capture, self.lie_detector, on_tick=self._anticheat_tick)
         from src.input.hotkey import HotkeyWatcher
         self.emergency_key = str(cfg["input"].get("emergency_key", "F12"))
@@ -222,7 +230,9 @@ class ConsoleCore:
         self.emit({"type": "allow", "value": value})
 
     def _on_lie_detector_event(self, event: DetectionEvent) -> None:
-        """M6：测谎预告或小游戏出现即停止战斗并释放按键；回到待机后按原策略自动恢复。"""
+        """M6：测谎预告或小游戏出现即松开全部按键并暂停巡逻（会话与路线进度保留）；
+        小游戏结束后点击「成功通过」弹窗的确认，再从暂停处继续同一会话。
+        anticheat.pause_session=false 时沿用旧逻辑：停止会话，回到待机后按原路线重启。"""
         ac = self.cfg.get("anticheat", {})
         self.emit({"type": "lie_detector", "from": event.old_state.value,
                    "state": event.state.value, "message": event.message,
@@ -231,7 +241,18 @@ class ConsoleCore:
             self.mouse.begin()
         elif event.old_state.value == "ACTIVE":
             self.mouse.end()
+        if event.should_pause_combat():
+            # 测谎开始：无论是否在巡逻都先松开全部按键
+            self.driver.release_all()
+        confirm = getattr(self, "confirm", None)
+        if (confirm is not None and event.old_state.value == "ACTIVE"
+                and event.state.value == "COOLDOWN" and not event.transient):
+            # 弹窗比状态机判定结束早约 0.1s 出现；从此刻开始观察并点击确认
+            confirm.start(time.perf_counter())
         with self._resume_lock:
+            if ac.get("pause_session", True):
+                self._pause_for_lie_detector(event, ac)
+                return
             if (event.state.value == "ACTIVE" and event.old_state.value == "IDLE"
                     and ac.get("pause_until_confirmed", True) and ac.get("stop_combat", True)
                     and self.combat.running):
@@ -257,6 +278,30 @@ class ConsoleCore:
                 self._resume_at = now + float(ac.get("resume_delay_s", 2.0))
                 self._resume_deadline = self._resume_at + float(ac.get("resume_timeout_s", 30.0))
 
+    def _pause_for_lie_detector(self, event: DetectionEvent, ac: dict) -> None:
+        """暂停模式：预告/小游戏期间会话暂停，结束并确认弹窗后继续原会话，不重新规划路线。"""
+        state, old = event.state.value, event.old_state.value
+        if event.should_pause_combat():
+            self._resume_at = None
+            if ac.get("stop_combat", True) and self.combat.running and not self._paused_by_detector:
+                self._paused_by_detector = self.combat.pause("lie_detector_pause")
+            return
+        if not self._paused_by_detector:
+            return
+        if old == "ACTIVE" and event.transient:
+            # 瞬时误触发：原会话、路线进度和统计原样继续
+            self._paused_by_detector = False
+            if self.combat.resume():
+                self.emit({"type": "lie_detector_resume", "ok": True, "transient": True})
+            return
+        if state == "IDLE":
+            if not ac.get("auto_resume", True):
+                self._paused_by_detector = False
+                self.combat.stop_session("lie_detector_active")
+                return
+            self._resume_at = time.perf_counter() + float(ac.get("resume_delay_s", 2.0))
+            self._resume_deadline = self._resume_at + float(ac.get("resume_timeout_s", 30.0))
+
     def _stop_for_lie_detector(self, reason: str) -> None:
         # 记住被测谎打断的会话；用户手动停止/启动会清除
         self._resume_pending, self._resume_strategy = True, self.combat.strategy
@@ -265,12 +310,25 @@ class ConsoleCore:
         self.combat.stop_session(reason)
 
     def _anticheat_tick(self) -> None:
-        """AntiCheatLoop 每轮调用：到时尝试恢复；未就绪（失焦/动作未退出）则每秒重试直到超时。"""
+        """AntiCheatLoop 每轮调用：先处理测谎通过弹窗，再到时恢复；未就绪则每秒重试直到超时。"""
+        if not ConsoleCore._confirm_tick(self):
+            return   # 弹窗还在：确认完成前不恢复，否则角色动不了、弹窗也挡住人物识别
         with self._resume_lock:
             if self._resume_at is None or self.lie_detector.is_active():
                 return
             now = time.perf_counter()
             if now < self._resume_at:
+                return
+            if self._paused_by_detector and not self._resume_pending:
+                # 暂停模式：继续同一会话
+                self._paused_by_detector = False
+                self._resume_at = None
+                ok = self.combat.resume()
+                route = getattr(self.combat, "route_source", None)
+                log.warning("[M6] 测谎结束，%s", "继续原巡逻会话" if ok else "原会话已结束，不再恢复")
+                self.emit({"type": "lie_detector_resume", "ok": ok, "strategy": self.combat.strategy,
+                           "route": route if isinstance(route, str) else None,
+                           **({} if ok else {"error": "会话已停止"})})
                 return
             strategy, route = self._resume_strategy, self._resume_route
             token=getattr(self,'_resume_cancel_event',None)
@@ -299,6 +357,25 @@ class ConsoleCore:
         self.emit({"type": "lie_detector_resume", "ok": True, "strategy": strategy,
                    "route": route if isinstance(route, str) else None})
 
+    def _confirm_tick(self) -> bool:
+        """测谎通过弹窗：观察中点击确认（最多 confirm_clicks 次）。返回是否已无待处理弹窗。"""
+        confirm = getattr(self, "confirm", None)
+        if confirm is None or not confirm.watching:
+            return True
+        packet = self.capture.get_frame()
+        result = confirm.tick(packet.image if packet is not None else None, time.perf_counter())
+        if result is None:
+            return False
+        if result != "timeout":
+            log.warning("[M6] 测谎通过弹窗：%s（点击 %d 次）", result, confirm.clicks)
+        self.emit({"type": "lie_detector_confirm", "result": result, "clicks": confirm.clicks})
+        delay = float(self.cfg.get("anticheat", {}).get("confirm_resume_delay_s", 0.5))
+        with self._resume_lock:
+            if self._resume_at is not None:
+                # 弹窗关闭后稍等界面恢复再继续
+                self._resume_at = max(self._resume_at, time.perf_counter() + delay)
+        return True
+
     def _cancel_lie_detector_resume(self) -> None:
         with self._resume_lock:
             token=getattr(self,'_resume_cancel_event',None)
@@ -309,9 +386,13 @@ class ConsoleCore:
 
     def cancel_auto_resume(self) -> dict:
         with self._resume_lock:
-            pending = self._resume_pending
+            paused = self._paused_by_detector and not self._resume_pending
+            pending = self._resume_pending or paused
             token=getattr(self,'_resume_cancel_event',None)
             self._cancel_lie_detector_resume()
+        if paused and self.combat.running:
+            # 暂停模式下取消恢复 = 结束被测谎暂停的会话，否则会一直停在暂停状态
+            self.combat.stop_session('auto_resume_cancelled')
         if pending and callable(getattr(self.combat,'cancel_resume_start',None)):
             self.combat.cancel_resume_start(token)
         if pending:self.emit({'type':'lie_detector_resume','ok':False,'cancelled':True})
@@ -319,7 +400,7 @@ class ConsoleCore:
 
     def resume_status(self) -> dict:
         with self._resume_lock:
-            return {'pending': self._resume_pending,
+            return {'pending': self._resume_pending or self._paused_by_detector,
                     'in_s': max(0., self._resume_at-time.perf_counter()) if self._resume_at is not None else None,
                     'strategy': self._resume_strategy,
                     'route': self._resume_route if isinstance(self._resume_route, str) else None}
