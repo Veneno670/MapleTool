@@ -260,6 +260,9 @@ skill_boundary_active:        # 有限主动标定实验，仅scripts使用；�
   task_cooldown_s: 30         # 同轨迹/预设短期去重，不连打同一个位置
   scan_every_casts: 25        # 即使当前有怪，也定期访问其它区域，防止只积累水平负例
 
+preview:
+  fps: 30                     # 独立画面刷新目标，可设 60；实际帧率取决于采集和绘制
+
 perception:
   fps: 12                     # 独立感知循环，目标 10~15 次/秒
   tracking_fps: 30            # 30 FPS 同帧预览；两次模板扫描之间按当前帧投影外推轨迹

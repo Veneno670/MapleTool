@@ -53,6 +53,11 @@ class CoreBackend:
         self._closed = False
         self._generation = 0
         self._future = None
+        self._preview_lock = threading.Lock()
+        self._preview_key = None
+        self._preview_frame = None
+        self._annotated_sample = None
+        self._annotated_frame = None
         self._cancelled_through = -1
         self._resume_status = False
         ref = weakref.ref(self)
@@ -143,6 +148,50 @@ class CoreBackend:
             resume = (result.system.get("anticheat") or {}).get("resume")
             self._resume_status = isinstance(resume,dict) and type(resume.get("pending")) is bool
         return result
+
+    def preview_frame(self):
+        """Independent read-only raw capture; never waits for perception/status."""
+        with self._preview_lock:
+            with self._lock:
+                if self._closed:
+                    raise RuntimeError('真实接口适配器已关闭')
+            packet = self.core.capture.get_frame()
+            if packet is None:
+                self._preview_key = self._preview_frame = None
+                return None
+            key = (getattr(packet, 'backend', None), packet.frame_id, packet.timestamp)
+            if key != self._preview_key:
+                self._preview_frame = self._packet_frame(packet)
+                self._preview_key = key
+            with self._lock:
+                if self._closed:
+                    raise RuntimeError('真实接口适配器已关闭')
+            return self._preview_frame
+
+    def annotated_frame(self):
+        """Latest completed perception image, independent of the status snapshot."""
+        with self._preview_lock:
+            with self._lock:
+                if self._closed:
+                    raise RuntimeError('真实接口适配器已关闭')
+            sample = self.core.perception.latest
+            now = self.clock()
+            if sample is None:
+                return None
+            packet = sample.observation.packet
+            brief = sample.brief(now)
+            if brief.get('frame_id') != packet.frame_id or brief.get('timestamp') != packet.timestamp:
+                raise ValueError('感知状态与原图不是同一帧')
+            if brief.get('stale', True) or brief.get('error') or not 0 <= now - packet.timestamp <= 1.5:
+                return None
+            if sample is not self._annotated_sample:
+                pixels = getattr(sample, 'workspace_overlay', sample.overlay)(now)
+                self._annotated_frame = self._packet_frame(packet, pixels)
+                self._annotated_sample = sample
+            with self._lock:
+                if self._closed:
+                    raise RuntimeError('真实接口适配器已关闭')
+            return self._annotated_frame
 
     def cancel_sample(self):
         with self._lock:

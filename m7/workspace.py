@@ -92,7 +92,8 @@ class WorkspaceWindow(QMainWindow):
     def make_overview(self):
         w=QWidget(); layout=QVBoxLayout(w); layout.setContentsMargins(0,0,0,0); layout.setSpacing(16)
         row=QHBoxLayout(); overview_title=label('实时游戏画面','title'); overview_title.setStyleSheet('font-size:20px;'); row.addWidget(overview_title)
-        self.overlay=QCheckBox('显示识别标注'); self.overlay.setChecked(True); row.addWidget(self.overlay); row.addStretch()
+        self.overlay=QCheckBox('同帧识别标注'); self.overlay.setChecked(True); row.addWidget(self.overlay); row.addStretch()
+        self.overlay.setToolTip('勾选后随识别结果刷新；取消勾选显示独立刷新的实时原图')
         self.status=label('未连接','muted'); self.status.setWordWrap(False)
         self.status_fields={}
         for key,asset,title in [('connection','circle-filled','未连接'),('map','map-pin','地图：—'),('m6','activity','M6：—'),('fps','device-desktop','采集：—'),('laps','refresh','总圈数：—')]:
@@ -152,7 +153,7 @@ class WorkspaceWindow(QMainWindow):
         self.connection_message.setText('真实游戏连接尚未接入，请等待宿主接入完成。')
         self.notice.setText('当前为界面预览，未连接游戏，也未发送控制命令。')
 
-    def set_frame_source(self, connected, snapshot=None):
+    def set_frame_source(self, connected, snapshot=None, *, update_preview=True):
         """Read-only host boundary; connection ownership remains with the future host."""
         self.connected=bool(connected)
         self.latest=snapshot if connected else None
@@ -163,14 +164,16 @@ class WorkspaceWindow(QMainWindow):
             for key,title in [('map','地图：—'),('m6','M6：—'),('fps','采集：—'),('laps','总圈数：—')]:self.status_fields[key].setText(title)
             return
         stale=bool(snapshot.perception.get('stale')) or (snapshot.frame is not None and snapshot.timestamp-snapshot.frame.timestamp>1.5)
-        self.preview.set_frame(snapshot.frame,stale)
-        self.preview.info.setText('感知过期 · 历史画面' if stale else '来自同一帧的画面与标注')
+        if update_preview:
+            self.preview.set_frame(snapshot.frame,stale)
+            self.preview.info.setText('感知过期 · 历史画面' if stale else '同帧标注模式 · 画面与标注严格对应')
         self.frames.setCurrentIndex(1)
         s=snapshot.system; c=snapshot.combat
         paused='游戏失焦 · 已暂停' if c.get('paused')=='focus_lost' else '测谎确认'
         self.status.setText({'idle':'待机','running':'巡逻中','paused':paused,'stopped':'已停止','emergency':'已急停'}.get(c.get('state'),str(c.get('state') or '未知')))
         self.status_fields['map'].setText('地图：'+str(s.get('map_id','—')))
-        self.status_fields['fps'].setText('采集：'+('—' if s.get('capture_fps') is None else str(s['capture_fps']))+' FPS')
+        if not (self.live_binding and self.live_binding.frame_poller):
+            self.status_fields['fps'].setText('采集：'+('—' if s.get('capture_fps') is None else str(s['capture_fps']))+' FPS')
         self.status_fields['laps'].setText('总圈数：'+str(c.get('sweep',{}).get('laps','—')))
         self.diagnostics.set_snapshot(snapshot)
         if self.editor:

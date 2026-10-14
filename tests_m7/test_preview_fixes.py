@@ -29,7 +29,7 @@ def test_live_preview_polling_has_30fps_budget(app, paths, tmp_path):
     backend=CoreBackend(LiveCore(),commands_enabled=True,clock=lambda:100.1)
     w=WorkspaceWindow(paths,root=tmp_path,backend=backend,startup={})
     try:
-        assert w.live_binding.poller.timer.interval() <= 33
-        assert w.live_binding.poller.collect_timer.interval() <= 8
+        assert w.live_binding.frame_poller.timer.interval() <= 33
+        assert w.live_binding.frame_poller.collect_timer.interval() <= 8
     finally:
         w.close(); backend.close()

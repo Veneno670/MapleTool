@@ -1,7 +1,7 @@
 """单请求后台采样，不在 GUI 线程读取后端。"""
 from concurrent.futures import ThreadPoolExecutor
 import time
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal, Qt
 
 
 class SnapshotPoller(QObject):
@@ -86,3 +86,35 @@ class SnapshotPoller(QObject):
         if cancel:
             cancel()
         self._pool.shutdown(wait=not self.daemon, cancel_futures=True)
+
+
+class FramePoller(SnapshotPoller):
+    """Separate worker and generation: no status reads, events, or shared cancellation."""
+    def __init__(self, read_frame, fps=30):
+        from types import SimpleNamespace
+        if fps not in (30, 60):
+            raise ValueError('预览帧率须为 30 或 60')
+        super().__init__(SimpleNamespace(snapshot=read_frame, drain_events=lambda limit: []),
+                         timeout_s=.5, daemon=True)
+        self.active = False
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.setInterval(round(1000 / fps))
+        self.collect_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.collect_timer.setInterval(5)
+
+    def request(self):
+        if self.active:
+            super().request()
+
+    def resume(self):
+        if self.closed or self.active:
+            return
+        self.active = True
+        self.start()
+
+    def pause(self):
+        if self.active:
+            self.active = False
+            self.invalidate()
+            self.timer.stop()
+            self.collect_timer.stop()

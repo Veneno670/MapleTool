@@ -3,7 +3,7 @@ from m7.background import DaemonExecutor
 import time
 from PySide6.QtCore import QObject, QTimer, Qt
 from m7.controller import SessionController
-from m7.polling import SnapshotPoller
+from m7.polling import SnapshotPoller, FramePoller
 
 
 class WorkspaceLive(QObject):
@@ -12,17 +12,27 @@ class WorkspaceLive(QObject):
         self.w,self.backend=window,backend
         self.closed=False; self.connecting=False; self.connect_deadline=0
         self.last_message=None
+        self._metrics_at = 0.
+        self._annotated_preview = False
         self.route_map=None; self.route_rows={}; self.route_future=None
         self.skill_future=None
         self.pool=DaemonExecutor(max_workers=1,thread_name_prefix='M7Routes')
         self.controller=SessionController(backend,live=True)
         self.poller=SnapshotPoller(backend,daemon=True)
         self.poller.timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self.poller.timer.setInterval(33)
+        self.poller.timer.setInterval(100)
         self.poller.collect_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.poller.collect_timer.setInterval(5)
         self.poller.updated.connect(self.observe); self.poller.events.connect(window.accept_events)
         self.poller.failed.connect(self.failed)
+        self.frame_poller = None
+        if callable(getattr(backend, 'preview_frame', None)):
+            fps = window.settings.startup.get('preview', {}).get('fps', 30)
+            self.frame_poller = FramePoller(self.read_preview, fps=fps)
+            self.frame_poller.updated.connect(self.observe_frame)
+            self.frame_poller.failed.connect(self.frame_failed)
+            window.overlay.setChecked(False)
+            window.overlay.toggled.connect(self.preview_mode_changed)
         self.controller.changed.connect(self.controls)
         self.timer=QTimer(self); self.timer.setInterval(50); self.timer.timeout.connect(self.tick)
         window.allowed.toggled.connect(self.set_allowed)
@@ -54,6 +64,7 @@ class WorkspaceLive(QObject):
         self.w.connect_btn.setEnabled(False)
         self.w.connection_message.setText('正在查找游戏窗口并等待捕获画面…')
         self.poller.request()
+        self.sync_preview()
 
     def disconnect(self):
         """断开游戏窗口：先停止巡逻并关闭允许控制（松开按键），再停止显示画面；可随时重新连接。"""
@@ -63,6 +74,8 @@ class WorkspaceLive(QObject):
         self.command(stop)
         self.controller.latest=None
         self.w.set_frame_source(False)
+        if self.frame_poller:
+            self.frame_poller.pause()
         self.w.connection_message.setText('已断开游戏窗口 · 点击「连接游戏窗口」重新连接')
         self.w.notice.setText('已断开游戏窗口，巡逻已停止、允许控制已关闭')
         self.controls()
@@ -92,7 +105,7 @@ class WorkspaceLive(QObject):
             w.set_frame_source(False)
             w.connection_message.setText('游戏窗口已断开，请重新连接')
             self.command(self.controller.stop)
-        if w.connected:w.set_frame_source(True,snapshot)
+        if w.connected:w.set_frame_source(True,snapshot,update_preview=self.frame_poller is None)
         m=snapshot.system.get('map_id')
         if m!=self.route_map and self.route_future is None:
             self.refresh_routes(m)
@@ -113,6 +126,53 @@ class WorkspaceLive(QObject):
             else:
                 w.notice.setText(stop_reason(c.get('stop_reason')) if c.get('stop_reason') else ('巡逻运行中' if c.get('running') else '就绪 · 选择路线后开始巡逻'))
         self.controls()
+
+    def raw_preview(self):
+        return self.frame_poller is not None and not self.w.overlay.isChecked()
+
+    def read_preview(self):
+        # Only plain Python state is accessed by this worker, never Qt widgets.
+        return self.backend.annotated_frame() if self._annotated_preview else self.backend.preview_frame()
+
+    def sync_preview(self):
+        if self.frame_poller is None:
+            return
+        enabled = (not self.closed and
+                   (self.connecting or (self.w.connected and self.w.preview.isVisible())))
+        if enabled:
+            self.frame_poller.resume()
+        else:
+            self.frame_poller.pause()
+
+    def preview_mode_changed(self, *_):
+        if self.frame_poller:
+            self.frame_poller.pause()
+        self._annotated_preview = self.w.overlay.isChecked()
+        self.w.preview.set_frame(None, True)
+        self.sync_preview()
+        if not self.raw_preview() and self.w.connected and self.controller.latest:
+            self.w.set_frame_source(True, self.controller.latest)
+
+    def observe_frame(self, frame):
+        if self.closed or not (self.connecting or self.w.connected):
+            return
+        now = self.backend.clock()
+        if frame is None or not 0 <= now - frame.timestamp <= 1.5:
+            self.frame_failed('暂无新画面，等待采集恢复')
+            return
+        if self.connecting:
+            self.connecting = False
+            self.w.connected = True
+            self.w.connection_message.setText('已连接游戏窗口')
+        self.w.frames.setCurrentIndex(1)
+        self.w.preview.set_frame(frame, False, update_info=False)
+        # Mode/latency text is updated at 4 Hz, not once per received frame.
+
+    def frame_failed(self, message):
+        if self.closed:
+            return
+        self.w.preview.set_frame(None, True)
+        self.w.preview.info.setText(('同帧识别画面' if self._annotated_preview else '实时画面') + '暂不可用：' + message)
 
     def follow_map(self,map_id):
         """识别到换图后，地图路线页跟随打开当前地图；正在编辑的未保存路线不打断。"""
@@ -143,6 +203,22 @@ class WorkspaceLive(QObject):
         self.w.settings.message.setText('正在从本地 WZ 资源提取职业技能…')
 
     def tick(self):
+        self.sync_preview()
+        if self.frame_poller and self.w.preview.frame is not None:
+            if self.backend.clock() - self.w.preview.frame.timestamp > 1.5:
+                self.frame_failed('采集已停帧')
+        now = time.monotonic()
+        if self.frame_poller and now - self._metrics_at >= .25:
+            self._metrics_at = now
+            metrics = self.w.preview.metrics()
+            self.w.status_fields['fps'].setText(f"预览：{metrics['fps']} FPS")
+            latency, p95 = metrics['latency_ms'], metrics['interval_p95_ms']
+            details = ('采集到绘制：—' if latency is None else f'采集到绘制：{latency:.0f} ms')
+            details += ('；帧间隔 P95：—' if p95 is None else f'；帧间隔 P95：{p95:.0f} ms')
+            self.w.status_fields['fps'].setToolTip(details + '（应用绘制统计，不是显示器扫描输出）')
+            if self.w.preview.frame is not None:
+                mode = '同帧标注模式' if self._annotated_preview else '流畅实时模式'
+                self.w.preview.info.setText(mode + ' · ' + details)
         if self.closed:return
         if self.skill_future and self.skill_future.done():
             future,self.skill_future=self.skill_future,None
@@ -208,6 +284,8 @@ class WorkspaceLive(QObject):
     def failed(self,message):
         self.connecting=False
         self.w.set_frame_source(False)
+        if self.frame_poller:
+            self.frame_poller.pause()
         self.w.connection_message.setText('连接或采样失败：'+message)
         self.controller.latest=None
         try:self.controller.emergency_stop()
@@ -218,6 +296,8 @@ class WorkspaceLive(QObject):
     def close(self):
         if self.closed:return
         self.closed=True; self.timer.stop()
+        if self.frame_poller:
+            self.frame_poller.close()
         try:self.controller.close()
         finally:
             try:self.poller.close()
