@@ -69,15 +69,14 @@ class LiveConfigStore:
                     if not isinstance(node[part],dict): raise ValueError('配置分组类型错误：'+part)
                     node=node[part]
                 node[path[-1]]=copy.deepcopy(values[key])
-            if values['skill']!='thunderbolt':
-                from m7.skill_catalog import SkillCatalog
-                skill=SkillCatalog(self.root).skill(values['skill'])
-                if not skill or skill['job']!=values['job'] or not skill['range']:raise ValueError('职业技能来源不匹配')
-                profile.setdefault('skills',{})[values['skill']]={
-                    'skill_id':skill['skill_id'],'level':skill['level'],'range':skill['range'],
-                    'key':'attack','origin_offset':[0,0],'needs_facing':False,
-                    'mob_count':skill.get('mob_count'),'mp_cost':skill.get('mp_cost'),
-                    'calibrated':False,'runtime_supported':False,'source_node':skill['source_node']}
+            from m7.skill_catalog import SkillCatalog
+            from src.common.skills import wz_runtime_skill
+            skill=SkillCatalog(self.root).skill(values['skill'])
+            if skill:
+                if skill['job']!=values['job']:raise ValueError('职业技能来源不匹配')
+                profile.setdefault('skills',{})[values['skill']]=wz_runtime_skill(skill)
+            elif values['skill']!='thunderbolt':
+                raise ValueError('职业技能来源不匹配')
             if not isinstance(data.get('character',{}),dict):raise ValueError('character 必须是对象')
             data.setdefault('character',{})['name']=name
             payload=yaml.safe_dump(data,allow_unicode=True,sort_keys=False).encode('utf-8')

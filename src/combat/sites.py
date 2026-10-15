@@ -1,4 +1,5 @@
 """双清工作点与拴绳过滤；几何可打集合不代表真实命中或确认清空。"""
+from src.common.skills import selected_skill
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -80,8 +81,8 @@ def _safe_anchor(x, platform, graph, cfg):
 
 def _signature(spawns, graph, cfg):
     return hashlib.sha256(json.dumps({
-        'route_version': 6, 'spawns': [asdict(s) for s in spawns], 'graph': asdict(graph),
-        'sites': cfg['sites'], 'skill': cfg['skills']['thunderbolt'],
+        'route_version': 7, 'spawns': [asdict(s) for s in spawns], 'graph': asdict(graph),
+        'sites': cfg['sites'], 'skill': selected_skill(cfg),
         'inset': cfg['combat']['attack_range_margin_px'],
         'platform_tolerance': cfg['combat']['platform_tolerance_px'],
         'motion': {k: cfg['motion'][k] for k in ('edge_margin', 'rope_clear_px', 'walk_tolerance')},
@@ -103,7 +104,7 @@ def build_sites(spawns, graph, cfg, cache_path=None):
     leash = float(cfg['sites']['leash_px'])
     if not math.isfinite(step) or step <= 0 or not math.isfinite(leash) or leash < 0:
         raise ValueError('工作点采样步长与拴绳半径无效')
-    skill, inset = cfg['skills']['thunderbolt'], cfg['combat']['attack_range_margin_px']
+    skill, inset = selected_skill(cfg), cfg['combat']['attack_range_margin_px']
     # 第十一轮怪框中位尺寸，只用于静态出生坐标的集合覆盖。
     boxes = [(s.id, {'world_bbox': [s.x-31., s.cy-51.4, 62., 51.4]}) for s in spawns]
     candidates = []
@@ -133,7 +134,7 @@ def build_sites(spawns, graph, cfg, cache_path=None):
         rows = [dict(asdict(s), hittable=sorted(s.hittable), hittable_platforms=sorted(s.hittable_platforms))
                 for s in sites]
         temporary = path.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'signature': signature, 'route_version': 6, 'sites': rows},
+        temporary.write_text(json.dumps({'signature': signature, 'route_version': 7, 'sites': rows},
                                         ensure_ascii=False, indent=2), encoding='utf-8')
         temporary.replace(path)
     return sites
@@ -145,7 +146,7 @@ def leash_filter(mobs, site, graph, cfg):
     if platform is None:
         return result
     xs = _positions(*site.window, float(cfg['sites']['sample_step_px']))
-    skill, inset = cfg['skills']['thunderbolt'], cfg['combat']['attack_range_margin_px']
+    skill, inset = selected_skill(cfg), cfg['combat']['attack_range_margin_px']
     for mob in mobs:
         if (mob.get('fresh') is not True or str(mob.get('action', '')).startswith('die')
                 or not finite_position(mob.get('world')) or not isinstance(mob.get('track_id'), int)):

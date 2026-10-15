@@ -31,7 +31,7 @@ def skill_rows(job_id,node,strings):
                      'job_id':int(job_id),'job':JOB_NAMES.get(int(job_id),f'职业 {job_id}'),
                      'name':strings_item.get('Name',str(identity)), 'level':level,'range':box,
                      'mp_cost':data.get('mpCon'),'mob_count':data.get('mobCount'),
-                     'description':strings_item.get('Desc',''),'runtime_supported':False,
+                     'description':strings_item.get('Desc',''),'runtime_supported':box is not None,
                      'source_node':f'Skill/{job_id}/skill/{identity}/level/{level}'})
     return rows
 

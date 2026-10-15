@@ -11,7 +11,7 @@ def config():
     cfg = load_config()
     cfg['combat']['skill'] = 'front'
     cfg['skills']['front'] = dict(deepcopy(cfg['skills']['thunderbolt']),
-        key='custom', needs_facing=True, range={'lt': [-100, -70], 'rb': [100, 84]})
+        key='custom', needs_facing=True, range={'lt': [0, -70], 'rb': [100, 84]})
     return cfg
 
 
@@ -35,6 +35,7 @@ def test_standing_view_keeps_both_sides_for_facing_controller():
 
 def test_symmetric_skill_ignores_movement_direction():
     cfg = config(); cfg['skills']['front']['needs_facing'] = False
+    cfg['skills']['front']['range']['lt'][0] = -100
     view = sweep_cast_view(scene(), cfg, direction='right')
     assert [m['track_id'] for m in view['mobs'] if m['in_range']] == [1, 2]
 

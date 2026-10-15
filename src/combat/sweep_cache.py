@@ -29,6 +29,8 @@ def plan_signature(map_doc, graph, cfg, costs_digest='', hazards_digest=''):
     # 规划代码变化不能继续使用旧算法生成的文件。
     algorithm = hashlib.sha256(b''.join(Path(__file__).with_name(name).read_bytes()
         for name in ('sweep.py', 'sweep_hazards.py', 'sweep_skills.py', 'sweep_motion.py', 'sweep_cache.py'))).hexdigest()
+    algorithm += hashlib.sha256((Path(__file__).parents[1]/'common/skills.py').read_bytes()).hexdigest()
+    algorithm += hashlib.sha256(Path(__file__).with_name('targeting.py').read_bytes()).hexdigest()
     return _digest([CACHE_VERSION, algorithm, map_doc, asdict(graph), settings,
                     costs_digest, hazards_digest])
 

@@ -34,13 +34,9 @@ def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None):
         raise ValueError("技能范围/原点偏移无效")
     if facing not in ("left", "right"):
         raise ValueError("朝向必须为 left/right")
-    left, right = lt[0], rb[0]
-    if skill.get("needs_facing", False) and facing == "left":
-        left, right = -right, -left
-        offset = (-offset[0], offset[1])
-    # 世界 y 向下；原点偏移是脚底到技能原点的世界向量。
-    box = (feet[0] + offset[0] + left, feet[1] + offset[1] + lt[1],
-           right - left, rb[1] - lt[1])
+    from src.common.skills import attack_bounds
+    left, top, right, bottom = attack_bounds(skill, facing)
+    box = (feet[0]+left, feet[1]+top, right-left, bottom-top)
     screen = projection.box_to_screen(box) if projection is not None else None
     in_range, outside = [], []
     for track in tracks:

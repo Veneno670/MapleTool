@@ -43,7 +43,7 @@ skills:
     calibrated: true          # A7 round-4通过验收：被动扫描拟合，人工验证28例100%
 
 combat:                       # M5 自动战斗；仅 /combat/start 明确启动后发键
-  skill: thunderbolt          # 扫荡使用的技能名；旧dynamic/three_anchor保持原技能
+  skill: thunderbolt          # 所有战斗策略与识别统一使用的主攻技能名
   fps: 5                      # 决策/安全检查频率；导航在独立动作线程执行
   focus_resume_s: 30.0        # 游戏失焦只暂停会话（松开按键、保留路线进度）；超过此时长仍未回到游戏才停止
   approach_timeout_s: 15.0    # 单目标/巡逻点导航总时限（秒）
@@ -409,7 +409,7 @@ runtime:
   dir: .runtime
   storage_limit_gb: 5          # 截图/实验/日志总上限，超出按时间删除最旧文件
 
-anticheat:                     # M6 测谎小游戏检测（identity-v6d，用户 liedetect_0930）
+anticheat:                     # M6 测谎小游戏检测（baseline-v2.6，用户 liedetect_1013_2）
   idle_fps: 5                  # 待机检测频率；1366×768 实测每次约5.5ms，弹窗显示约3秒
   active_fps: 60               # 预告/小游戏期间的跟踪频率（受捕获帧率限制，原包按60）
   dialog_sentinel: true        # 检测“N秒后，测谎小游戏开始”预告弹窗

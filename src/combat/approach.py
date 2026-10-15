@@ -1,4 +1,5 @@
-"""生成 M3 动作请求；在目标附近选择最多覆盖六只的安全站位。"""
+"""生成 M3 动作请求；在目标附近选择按当前技能最多覆盖目标的安全站位。"""
+from src.common.skills import selected_skill
 from src.combat.models import CombatAction
 from src.combat.targeting import live_mobs, candidate_positions, coverage_at
 
@@ -33,12 +34,12 @@ def cast_reposition_x(perception, graph, cfg):
         return None
     mobs = live_mobs(perception)
     return min(safe, key=lambda cx: (-coverage_at(mobs, cx, platform.surface_y_at(cx),
-                      cfg['skills']['thunderbolt'], 0), abs(cx-x)))
+                      selected_skill(cfg), 0), abs(cx-x)))
 
 
 def plan_approach(perception, target, graph, cfg):
     platform = graph.platforms[target.platform_id]
-    combat, skill = cfg['combat'], cfg['skills']['thunderbolt']
+    combat, skill = cfg['combat'], selected_skill(cfg)
     x = target.world_pos[0]
     candidates = rope_safe_positions(candidate_positions(x, platform, cfg), platform, graph, cfg)
     mobs = live_mobs(perception)

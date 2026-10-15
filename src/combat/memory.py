@@ -1,4 +1,5 @@
 """全图只读记忆与清怪债务；完整活动区证据和局部 site 清完分开。"""
+from src.common.skills import selected_skill
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 import math
@@ -110,7 +111,7 @@ class MobMemory:
             candidates = [max(lo,min(hi,x)),lo,hi]
             candidates.extend(lo+i*10 for i in range(1,math.ceil((hi-lo)/10)))
             platform = self.graph.platforms[site.platform_id]
-            if any(coverage_at([mob],sx,platform.surface_y_at(sx),self.cfg['skills']['thunderbolt'],
+            if any(coverage_at([mob],sx,platform.surface_y_at(sx),selected_skill(self.cfg),
                                self.cfg['combat']['attack_range_margin_px']) for sx in candidates):
                 result.append(site.id)
         return result

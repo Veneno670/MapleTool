@@ -6,9 +6,10 @@ from src.combat.targeting import live_mobs, can_attack
 
 class CastController:
     def __init__(self, driver, cfg, clock=time.perf_counter, wait=time.sleep, ground_guard=None,
-                 skill_name='thunderbolt'):
+                 skill_name=None):
         self.driver, self.cfg, self.clock, self.wait = driver, cfg, clock, wait
         self.ground_guard = ground_guard
+        skill_name = skill_name or cfg['combat'].get('skill', 'thunderbolt')
         self.skill_name = skill_name
         skill = cfg['skills'][skill_name]
         self.interval_s = max(870., float(skill['cast_interval_ms']), float(cfg['combat']['cooldown_ms'])) / 1000
@@ -22,17 +23,24 @@ class CastController:
         if not can_attack(perception):
             return {'ok': False, 'reason': 'player_not_grounded'}
         mobs = [m for m in live_mobs(perception) if m.get('in_range')]
-        if not mobs or not self.ready():
+        if not self.ready() or (not mobs and not self.cfg['skills'][self.skill_name].get('needs_facing')):
             return {'ok': False, 'reason': 'no_target_or_cooldown'}
         skill = self.cfg['skills'][self.skill_name]
         pose = perception['pose']
         mobs.sort(key=lambda m: (abs(m['world'][0]-pose['x']), m['track_id']))
         if skill['needs_facing']:
-            facing = direction if direction in ('left', 'right') else (
-                'left' if mobs[0]['world'][0] < pose['x'] else 'right')
-            # 行走施法不得反向点按，也不能把身后目标记录为本次攻击候选。
-            mobs = [m for m in mobs if (m['world'][0] <= pose['x'] if facing == 'left'
-                                       else m['world'][0] >= pose['x'])]
+            from src.common.skills import attack_bounds, intersects
+            directions = (direction,) if direction in ('left', 'right') else ('left', 'right')
+            choices = {}
+            for facing in directions:
+                bounds = attack_bounds(skill, facing)
+                choices[facing] = [m for m in live_mobs(perception)
+                                  if intersects(m.get('world_bbox'), bounds, pose['x'], pose['feet_y'])]
+            facing = max(directions, key=lambda d: (min(len(choices[d]), int(skill['mob_count'])),
+                                                    -min((abs(m['world'][0]-pose['x']) for m in choices[d]), default=float('inf')),
+                                                    -min((m['track_id'] for m in choices[d]), default=float('inf')),
+                                                    d == self.driver.facing))
+            mobs = sorted(choices[facing], key=lambda m: (abs(m['world'][0]-pose['x']), m['track_id']))
             if not mobs:
                 return {'ok': False, 'reason': 'no_target_or_cooldown'}
             if direction is None and facing != self.driver.facing:
@@ -42,7 +50,7 @@ class CastController:
                         return {'ok': False, 'reason': 'cancelled'}
                 finally:
                     self.driver.key_up(facing)
-        candidates = mobs[:min(6, int(skill['mob_count']))]
+        candidates = mobs[:int(skill['mob_count'])]
         key = skill['key']
         # M4 发布的 Pose 可能比 M3 最新定位慢一帧，按键前再次确认落地。
         if self.ground_guard is not None and not self.ground_guard():

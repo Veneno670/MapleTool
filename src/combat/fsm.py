@@ -1,4 +1,5 @@
 """六状态纯决策机；update 的时间和动作结果可由合成序列注入。"""
+from src.common.skills import selected_skill
 from collections import deque
 from enum import Enum
 
@@ -34,7 +35,7 @@ class CombatFSM:
         self._replan = False
         self.last_cast_time = None
         self.interval_s = max(870., cfg['combat']['cooldown_ms'],
-                              cfg['skills']['thunderbolt']['cast_interval_ms'])/1000
+                              selected_skill(cfg)['cast_interval_ms'])/1000
         self.approach_times = []
 
     def _event(self, now, kind, reason=''):
@@ -70,7 +71,7 @@ class CombatFSM:
 
     def _within_margin(self, mob, perception):
         pose = perception.get('pose', {})
-        return coverage_at([mob], pose['x'], pose['feet_y'], self.cfg['skills']['thunderbolt'],
+        return coverage_at([mob], pose['x'], pose['feet_y'], selected_skill(self.cfg),
                            self.cfg['combat']['attack_range_margin_px']) > 0
 
     def allows_range_interrupt(self, perception):

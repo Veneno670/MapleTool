@@ -17,9 +17,8 @@ def checkpoint(engine):
 
 
 class CausalShapeTracker:
-    def __init__(self, config=None, engine_factory=None):
-        self._engine_factory = engine_factory
-        self.engine = (engine_factory or OriginalTracker)(config)
+    def __init__(self, config=None):
+        self.engine = OriginalTracker(config)
         self._trusted = None
         self._last_result = None
         self._last_timestamp = None
@@ -39,6 +38,25 @@ class CausalShapeTracker:
         self._held = False
         self._active_steps = 0
         self._previous_white = 0
+
+    def force_set_state(self, position, smooth_output, velocity=None):
+        """Forcefully sets internal tracking state across both wrapper and inner engine."""
+        v = np.zeros(2, dtype=np.float32) if velocity is None else np.array(velocity, dtype=np.float32)
+        p = np.array(position, dtype=np.float32)
+        sm = np.array(smooth_output, dtype=np.float32)
+
+        self.engine.position = p.copy()
+        self.engine.velocity = v.copy()
+        self.engine.smooth_output = sm.copy()
+        self.engine.smooth_velocity = v.copy()
+        self.engine.consecutive_low_conf = 0
+
+        self._held = False
+        if self._trusted is not None:
+            self._trusted['position'] = p.copy()
+            self._trusted['smooth_output'] = sm.copy()
+            self._trusted['velocity'] = v.copy()
+            self._trusted['consecutive_low_conf'] = 0
 
     def _flash(self, frame):
         if self._last_result is None or self._last_result.dialog_roi is None:
@@ -93,7 +111,7 @@ class CausalShapeTracker:
             displacement = float(np.linalg.norm(self.engine.position - old['position']))
             bound = max(65.0, float(old['target_radius']) * 1.4)
             if displacement > bound:
-                retry = (self._engine_factory or OriginalTracker)(self.engine.config)
+                retry = OriginalTracker(self.engine.config)
                 retry.__dict__.update(old)
                 retry.__dict__.update(checkpoint(retry))
                 candidate = retry.update(frame, timestamp)

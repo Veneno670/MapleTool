@@ -1,4 +1,5 @@
 """范围优先、最近且可达；死亡动画额外过滤，处理 F55。"""
+from src.common.skills import selected_skill
 from dataclasses import dataclass
 import math
 
@@ -48,21 +49,14 @@ def candidate_positions(target_x, platform, cfg):
     return [max(lo, min(hi, target_x+d)) if lo <= hi else (lo+hi)/2 for d in (-offset, 0, offset)]
 
 
-def coverage_at(mobs, x, y, skill, inset):
+def coverage_at(mobs, x, y, skill, inset, facing=None):
+    from src.common.skills import attack_bounds, intersects
     if y is None:
         return 0
-    lt, rb = skill['range']['lt'], skill['range']['rb']
-    ox, oy = skill['origin_offset']
-    count = 0
-    for m in mobs:
-        box = m.get('world_bbox')
-        if not box or len(box) != 4 or not finite_position(box[:2]) or not finite_position(box[2:]):
-            continue
-        bx, by, bw, bh = box
-        if (bw > 0 and bh > 0 and bx < x+ox+rb[0]-inset and bx+bw > x+ox+lt[0]+inset
-                and by < y+oy+rb[1]-inset and by+bh > y+oy+lt[1]+inset):
-            count += 1
-    return min(count, 6, int(skill['mob_count']))
+    directions = (facing,) if facing else (('left', 'right') if skill.get('needs_facing') else ('right',))
+    bounds = [attack_bounds(skill, d, inset) for d in directions]
+    counts = [sum(intersects(m.get('world_bbox'), box, x, y) for m in mobs) for box in bounds]
+    return min(max(counts, default=0), int(skill['mob_count']))
 
 
 @dataclass(frozen=True)
@@ -126,7 +120,7 @@ class TargetSelector:
             if not target.in_range:
                 platform = self.graph.platforms[target.platform_id]
                 density = max(coverage_at(mobs, x, platform.surface_y_at(x),
-                                           self.cfg['skills']['thunderbolt'], combat['attack_range_margin_px'])
+                                           selected_skill(self.cfg), combat['attack_range_margin_px'])
                               for x in candidate_positions(target.world_pos[0], platform, self.cfg))
             return (not target.in_range, -density, target.distance, target.path_length, target.track_id)
         return sorted(result, key=rank)

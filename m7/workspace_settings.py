@@ -135,20 +135,21 @@ class WorkspaceSettings(QWidget):
     def populate_skills(self,*_):
         selected=self.skill.currentData()
         self.skill.blockSignals(True);self.skill.clear()
-        if self.job.currentText()=='法师（冰，雷）':self.skill.addItem('雷电术（已标定）','thunderbolt')
+        if self.job.currentText()=='法师（冰，雷）' and (not self.catalog or not self.catalog.skill('thunderbolt')):
+            self.skill.addItem('雷电术（已标定）','thunderbolt')
         if self.catalog:
             for row in self.catalog.skills(self.job.currentText()):
-                if row['key']!='thunderbolt':self.skill.addItem(row['name']+'（WZ 未标定）',row['key'])
+                self.skill.addItem(row['name']+'（WZ 范围）',row['key'])
         self.skill.setCurrentIndex(max(0,self.skill.findData(selected)));self.skill.blockSignals(False)
         self.update_skill_note()
 
     def update_skill_note(self,*_):
         if not self.catalog:return
         row=self.catalog.skill(self.skill.currentData())
-        if self.skill.currentData()=='thunderbolt':
+        if self.skill.currentData()=='thunderbolt' and not row:
             self.skill_note.setText('雷电术 · 使用已实测标定范围')
         elif row:
-            self.skill_note.setText(f"WZ 原始范围：{row['range']['lt']} → {row['range']['rb']} · 等级 {row['level']} · 巡逻尚未标定")
+            self.skill_note.setText(f"WZ 原始范围：{row['range']['lt']} → {row['range']['rb']} · 等级 {row['level']} · 保存并重启后使用")
         else:self.skill_note.setText('当前职业没有可用的范围技能，请先提取本地技能')
 
     def select_character(self):

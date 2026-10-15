@@ -170,7 +170,7 @@ data/maps/<地图ID>/patrol_routes/.trash/<归档文件>.json
 .\.venv\Scripts\python.exe -m tools.bundle_parser.skill_catalog --source 'D:\Game\StreamingAssets\aa\w' --output .runtime/m7/skills/catalog.json
 ```
 
-WZ 范围数据与实测标定分开保存。项目默认主攻技能为雷电术；其他技能若标记为尚未完成运行标定，核心会拒绝启动。技能有矩形范围不代表其施法间隔、朝向和执行逻辑已经适配。
+配置页选择职业和主攻技能后保存，重启即按所选 WZ 矩形范围统一进行识别、选怪、走位和巡逻，无需逐技能标定或改代码。方向镜像、近身盲区、目标数量、窄范围余量与规划缓存均跟随所选技能；重新选择雷电术保存时也使用 WZ 范围。目录采用提取到的最高等级，WZ 技能默认采用 870ms 通用施法间隔，并遵守战斗冷却设置。特殊弹道、召唤、蓄力等机制不由矩形范围推断。
 
 ## 配置说明
 

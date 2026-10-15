@@ -66,7 +66,7 @@ class LieDetectorStateMachine:
         dialog_poll_every: int = 8,
         countdown_poll_every: int = 4,
     ) -> None:
-        # MapleTool: 调用方已按时间节流时设为 1，避免低频调用下弹窗检查间隔被再放大。
+        # MapleTool 已按时间节流；可将轮询间隔设为 1，避免低频调用下再次放大间隔。
         self.dialog_poll_every = max(1, int(dialog_poll_every))
         self.countdown_poll_every = max(1, int(countdown_poll_every))
         self.config = config or TrackerConfig()
@@ -159,23 +159,6 @@ class LieDetectorStateMachine:
         return arena_rock >= 0.70
 
     @staticmethod
-    def _check_dialog_chrome(frame: np.ndarray, dialog_roi: tuple[int, int, int, int] | None,
-                             min_ratio: float = 0.5) -> bool:
-        """MapleTool 适配：石盘上方弹窗标题栏为近白色（实录小游戏中 0.938），关闭后 ≤0.16。
-
-        废都等砖墙地图的背景会通过 _check_dialog_rock_alive 的石纹判据（F162 实测），
-        补充此判据让关闭检测不依赖地图背景。
-        """
-        if dialog_roi is None:
-            return False
-        x, y, w, h = dialog_roi
-        band = frame[max(0, y - 24):max(0, y - 8), x + w // 8:x + w * 7 // 8]
-        if band.size == 0:
-            return False
-        hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
-        return float(np.mean((hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 220))) >= min_ratio
-
-    @staticmethod
     def _check_white_candidate(frame: np.ndarray) -> bool:
         """Ultra-fast candidate pre-filter (executes in ~0.5ms):
         Mini-game spawn always places a solid symmetric pure-white target (>= 2500 pixels)
@@ -193,7 +176,7 @@ class LieDetectorStateMachine:
         sh, sw = small_crop.shape[:2]
         small_hsv = None
         for i in range(1, num):
-            if stats[i, cv2.CC_STAT_AREA] >= 45 and stats[i, cv2.CC_STAT_WIDTH] >= 7 and stats[i, cv2.CC_STAT_HEIGHT] >= 7:
+            if stats[i, cv2.CC_STAT_AREA] >= 70 and stats[i, cv2.CC_STAT_WIDTH] >= 9 and stats[i, cv2.CC_STAT_HEIGHT] >= 9:
                 bw, bh = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]
                 if min(bw, bh) / max(bw, bh) >= 0.60:
                     if small_hsv is None:
@@ -206,10 +189,28 @@ class LieDetectorStateMachine:
                         py = int(np.clip(cy + sr * np.sin(ang), 0, sh - 1))
                         ring_pts.append(small_hsv[py, px])
                     ring = np.array(ring_pts)
-                    is_rock = (ring[:, 0] >= 8) & (ring[:, 0] <= 38) & (ring[:, 1] >= 20)
-                    if np.mean(is_rock) >= 0.30:
+                    is_rock = (ring[:, 0] >= 10) & (ring[:, 0] <= 36) & (ring[:, 1] >= 40) & (ring[:, 2] >= 35)
+                    if np.mean(is_rock) >= 0.50:
                         return True
         return False
+
+    @staticmethod
+    def _check_dialog_chrome(frame: np.ndarray, dialog_roi: tuple[int, int, int, int] | None,
+                             min_ratio: float = 0.5) -> bool:
+        """Require the near-white title strip above the arena while it is open.
+
+        The rock-texture check alone can match a similarly colored map background after
+        the game closes.  This second signal is deliberately cheap and only samples the
+        narrow title strip around the already-known arena ROI.
+        """
+        if dialog_roi is None:
+            return False
+        x, y, w, h = dialog_roi
+        band = frame[max(0, y - 24):max(0, y - 8), x + w // 8:x + w * 7 // 8]
+        if band.size == 0:
+            return False
+        hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
+        return float(np.mean((hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 220))) >= min_ratio
 
     def update(self, frame: np.ndarray, timestamp: float | None = None) -> StateMachineResult:
         """Processes one causally arriving frame through the state machine."""

@@ -2,6 +2,7 @@
 
 不依赖 Qt 或桥接，供路线编辑界面、战斗循环和后续控制台共用；拓扑只读。
 """
+from src.common.skills import selected_skill
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import json
@@ -115,8 +116,8 @@ def single_platform_points(graph, platform_id, cfg, x_range=None, inset=(0., 0.)
 
 def skill_half_width(cfg):
     """当前扫荡技能判定框的较短半宽；定点容差不能超过它，否则站在容差边上打不到中点。"""
-    rng = cfg['skills'][cfg['combat'].get('skill', 'thunderbolt')]['range']
-    return float(min(-rng['lt'][0], rng['rb'][0]))
+    from src.common.skills import horizontal_reach
+    return horizontal_reach(selected_skill(cfg))
 
 
 def anchor_settings(cfg, overrides=None):

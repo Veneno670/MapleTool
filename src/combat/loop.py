@@ -1,4 +1,5 @@
 """5Hz 决策与异步 M3 动作；会话独占桥接控制锁，停止后必须等动作退出。"""
+from src.common.skills import selected_skill
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import asdict, replace
@@ -243,9 +244,6 @@ class CombatLoop(threading.Thread):
             raise ValueError('必须显式 approved=true')
         if route is not None and strategy != 'sweep':
             raise ValueError('route 只能与 strategy=sweep 一起使用')
-        selected_skill=self.cfg['combat'].get('skill','thunderbolt')
-        if self.cfg['skills'].get(selected_skill,{}).get('runtime_supported') is False:
-            raise RuntimeError('该职业技能只有 WZ 范围数据，尚未完成巡逻标定')
         with self._lock:
             if cancel_event is not None and cancel_event.is_set():
                 return {'running':False,'stop_reason':'start_cancelled'}
@@ -291,9 +289,6 @@ class CombatLoop(threading.Thread):
             detector = getattr(self.core, 'lie_detector', None)
             if detector is not None and detector.is_active():
                 raise RuntimeError('测谎期间不能启动巡逻')
-            selected_skill=self.cfg['combat'].get('skill','thunderbolt')
-            if self.cfg['skills'].get(selected_skill,{}).get('runtime_supported') is False:
-                raise RuntimeError('该职业技能只有 WZ 范围数据，尚未完成巡逻标定')
             if not ready or self.core.motion is None or self.core.navigator is None:
                 raise RuntimeError('需允许控制、游戏前台及有效 M3 导航')
             if getattr(self.core,'character_ready',True) is False:
@@ -308,8 +303,8 @@ class CombatLoop(threading.Thread):
                 self.strategy = strategy or 'dynamic'
                 self.route_source = route_source
                 if self.strategy != 'sweep':
-                    self.caster.skill_name = 'thunderbolt'
-                    self.caster.interval_s = max(870., float(self.cfg['skills']['thunderbolt']['cast_interval_ms']),
+                    self.caster.skill_name = self.cfg['combat'].get('skill', 'thunderbolt')
+                    self.caster.interval_s = max(870., float(selected_skill(self.cfg)['cast_interval_ms']),
                                                 float(self.cfg['combat']['cooldown_ms']))/1000
                 route_cfg = dict(self.cfg, patrol=dict(self.cfg['patrol'], full_spawn_route=self.mode == 'full_spawn'))
                 self.sweep = None
@@ -933,7 +928,7 @@ class CombatLoop(threading.Thread):
             return None
         mobs = live_mobs(perception)
         best = min(candidates, key=lambda x: (-coverage_at(mobs, x, platform.surface_y_at(x),
-                       self.cfg['skills']['thunderbolt'], self.cfg['combat']['attack_range_margin_px']),
+                       selected_skill(self.cfg), self.cfg['combat']['attack_range_margin_px']),
                        abs(x-perception['pose']['x']), abs(x-goal)))
         return CombatAction('walk', pid, best, action.track_id, action.timeout_s)
 
@@ -1689,7 +1684,8 @@ class CombatLoop(threading.Thread):
         self._sweep_observe(perception, now)
         self._patrol_watch(perception, now)
         skill = self.cfg['skills'][self.caster.skill_name]
-        if self.cfg['sweep'].get('skill_generalization', False) or self.caster.skill_name != 'thunderbolt':
+        if (self.cfg['sweep'].get('skill_generalization', False)
+                or skill.get('needs_facing') or skill.get('range_source') == 'wz'):
             from src.combat.sweep_skills import sweep_cast_view
             held = {'left', 'right'} & self.core.driver.active
             moving = self._sweep_walking(perception)
@@ -1882,6 +1878,9 @@ class CombatLoop(threading.Thread):
                     self._sweep_tick(perception, now)
                     checkpoint('sweep_dispatch_and_events')
                     return
+                if selected_skill(self.cfg).get('needs_facing'):
+                    from src.combat.sweep_skills import sweep_cast_view
+                    perception = sweep_cast_view(perception, self.cfg)
                 if self.mode == 'dynamic':
                     if profile is not None:
                         profile['phase'] = 'dynamic_dispatch_and_events'

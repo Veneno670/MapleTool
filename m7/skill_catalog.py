@@ -1,4 +1,5 @@
-"""UI catalog metadata; extracted ranges require separate runtime calibration."""
+"""UI catalog metadata; extracted ranges can be used directly at runtime."""
+from src.common.skills import valid_range
 import json
 from pathlib import Path
 
@@ -18,6 +19,6 @@ class SkillCatalog:
     def skill(self,key):return next((row for row in self.rows if row['key']==key),None)
 
     def jobs(self):
-        return sorted({r['job'] for r in self.rows if r.get('range')})
+        return sorted({r['job'] for r in self.rows if valid_range(r.get('range'))})
 
-    def skills(self,job):return [r for r in self.rows if r['job']==job and r.get('range')]
+    def skills(self,job):return [r for r in self.rows if r['job']==job and valid_range(r.get('range'))]

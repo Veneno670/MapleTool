@@ -1,4 +1,5 @@
 """长平台蛇形扫荡路线：主环+低成本支线+定期塔楼补环；只生成M3行走/导航请求，边走边打由 loop 门控。"""
+from src.common.skills import selected_skill
 from collections import Counter
 from dataclasses import dataclass, field
 import math
@@ -39,7 +40,7 @@ def _platform_points(spawns, pid, graph, cfg):
 
 def _static_spawn_ids(spawns, pids, graph, cfg):
     # 只统计扫荡平台安全地面上技能框可打的出生坐标；不是实际清空。
-    skill = dict(cfg['skills'][cfg['combat'].get('skill', 'thunderbolt')], mob_count=len(spawns) or 1)
+    skill = dict(selected_skill(cfg), mob_count=len(spawns) or 1)
     from src.combat.sweep_skills import facing_skill
     boxes = [facing_skill(skill, d) for d in ('left', 'right')]
     inset = cfg['combat']['attack_range_margin_px']
@@ -568,9 +569,8 @@ class SweepPlan:
 
 def effective_coverage(spawns, units, graph, cfg, *, bidirectional=True):
     """按扫荡区间可打的游走区比例计算收益；跨单元同一出生点只取最大比例。"""
-    skill = cfg['skills'][cfg['combat'].get('skill', 'thunderbolt')]
-    lt, rb = skill['range']['lt'], skill['range']['rb']
-    ox, oy = skill['origin_offset']
+    skill = selected_skill(cfg)
+    from src.common.skills import attack_bounds
     inset = cfg['combat']['attack_range_margin_px']
     result = {s.id: 0. for s in spawns}
     for points in units:
@@ -584,23 +584,27 @@ def effective_coverage(spawns, units, graph, cfg, *, bidirectional=True):
         directions = ('left', 'right') if bidirectional or len(points) == 1 else (
             'right' if points[-1].x > points[0].x else 'left',)
         boxes = [facing_skill(skill, d) for d in directions]
-        left = min(b['range']['lt'][0]+b['origin_offset'][0]+inset for b in boxes)
-        right = max(b['range']['rb'][0]+b['origin_offset'][0]-inset for b in boxes)
+        bounds = [attack_bounds(b, inset=inset) for b in boxes]
         for spawn in spawns:
             target = graph.platforms[spawn.platform_id]
             zone = getattr(spawn, 'zone', (spawn.x, spawn.x))
             zlo, zhi = max(target.x_min, min(zone)), min(target.x_max, max(zone))
             if zhi < zlo:
                 continue
-            vertical = False
-            for x in xs:
-                y = platform.surface_y_at(x)
-                if (y is not None and spawn.cy-51 < y+oy+rb[1]-inset
-                        and spawn.cy > y+oy+lt[1]+inset):
-                    vertical = True
-                    break
-            a, b = max(zlo, lo+left), min(zhi, hi+right)
-            value = (max(0., b-a)/(zhi-zlo) if zhi > zlo else float(a <= b)) if vertical else 0.
+            intervals = []
+            for left, top, right, bottom in bounds:
+                vertical = any(y is not None and spawn.cy-51 < y+bottom and spawn.cy > y+top
+                               for y in (platform.surface_y_at(x) for x in xs))
+                a, b = max(zlo, lo+left), min(zhi, hi+right)
+                if vertical and a <= b:
+                    intervals.append((a, b))
+            merged = []
+            for a, b in sorted(intervals):
+                if merged and a <= merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+                else:
+                    merged.append((a, b))
+            value = (sum(b-a for a, b in merged)/(zhi-zlo) if zhi > zlo else float(bool(merged)))
             result[spawn.id] = max(result[spawn.id], min(1., value))
     return result
 
@@ -711,7 +715,7 @@ def build_sweep_plan(spawns, graph, cfg, cost=None):
     predict = _cost_function(graph, cfg, cost)
     def chain(points):
         return sum(predict(a, b) for a, b in zip(points, points[1:]))
-    skill = cfg['skills'][cfg['combat'].get('skill', 'thunderbolt')]
+    skill = selected_skill(cfg)
     # 每个单元至少需要一次施法服务，避免单点内部成本为零时产生无限密度。
     service = max(float(cfg['sweep'].get('min_loop_s', 5.)), 1e-9)
     def closed(points):

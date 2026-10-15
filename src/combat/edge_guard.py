@@ -45,12 +45,8 @@ def settings(cfg):
 
 
 def _skill_half_width(cfg):
-    name = cfg.get('combat', {}).get('skill', 'thunderbolt')
-    box = cfg.get('skills', {}).get(name, {}).get('range', {})
-    try:
-        return min(abs(float(box['lt'][0])), abs(float(box['rb'][0])))
-    except (KeyError, TypeError, IndexError, ValueError):
-        return 169.
+    from src.common.skills import horizontal_reach, selected_skill
+    return horizontal_reach(selected_skill(cfg))
 
 
 def end_cap(platform, cfg, opts):

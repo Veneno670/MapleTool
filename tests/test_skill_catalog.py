@@ -9,5 +9,5 @@ def test_wz_range_level_name_and_missing_range_preserved():
     thunder=next(r for r in rows if r['skill_id']==2201005)
     assert thunder['level']==30 and thunder['name']=='雷电术'
     assert thunder['range']=={'lt':[-170,-70],'rb':[170,70]}
-    assert thunder['runtime_supported'] is False
+    assert thunder['runtime_supported'] is True
     assert next(r for r in rows if r['skill_id']==2201001)['range'] is None

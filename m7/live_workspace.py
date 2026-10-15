@@ -267,12 +267,10 @@ class WorkspaceLive(QObject):
         ac=system.get('anticheat') or {}
         selected=w.routes.currentData()
         valid=selected=='__full__' or bool(self.route_rows.get(selected,{}).get('executable'))
-        cfg=w.settings.startup
-        skill_supported=cfg.get('skills',{}).get(cfg.get('combat',{}).get('skill','thunderbolt'),{}).get('runtime_supported') is not False
         ready=(s is not None and w.connected and system.get('allowed') and system.get('window')
                and system.get('navigation_ready') and not s.perception.get('stale',True)
                and system.get('character_ready',True) and not ac.get('active') and not combat.get('action_running')
-               and not combat.get('running') and valid and skill_supported and not self.closed)
+               and not combat.get('running') and valid and not self.closed)
         outstanding=self.controller._future is not None and not self.controller._future.done()
         w.start_btn.setEnabled(bool(ready and not busy and not outstanding))
         w.allowed.setEnabled(w.connected and not self.closed)
@@ -286,7 +284,6 @@ class WorkspaceLive(QObject):
         else:w.stop_btn.setText('停止')
         if selected not in (None,'__full__') and not valid:
             w.start_btn.setToolTip(str(self.route_rows.get(selected,{}).get('error') or '路线不可执行'))
-        elif not skill_supported:w.start_btn.setToolTip('该职业技能尚未完成巡逻标定，请在配置页查看来源范围')
         else:w.start_btn.setToolTip('')
 
     def failed(self,message):

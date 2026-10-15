@@ -189,17 +189,19 @@ def test_known_hazard_jumps_after_short_stall(tmp_path):
         loop.stop_session()
 
 
-def test_dynamic_start_restores_default_skill_after_custom_sweep(tmp_path):
+def test_dynamic_start_keeps_selected_skill_after_custom_sweep(tmp_path):
     from tests.test_sweep_skills import config
     loop, core = scene(tmp_path)
     settings = config()
     loop.cfg['skills']['front'] = settings['skills']['front']
+    # Legacy WZ metadata must not require live calibration to start.
+    loop.cfg['skills']['front']['runtime_supported'] = False
     loop.cfg['combat']['skill'] = 'front'
     loop._select_sweep_skill()
     loop.stop_session()
     try:
         loop.start_session(True, strategy='dynamic')
-        assert loop.caster.skill_name == 'thunderbolt'
+        assert loop.caster.skill_name == 'front'
     finally:
         loop.stop_session()
 

@@ -1,4 +1,5 @@
 """M5地图风险聚类和路线提示；不修改M3拓扑，也不自行发键。"""
+from src.common.skills import selected_skill
 import hashlib
 import json
 import math
@@ -83,7 +84,7 @@ class HazardStore:
         plan.hazards = self.recommendations(graph)[:10]
         plan.hazard_unavoidable, plan.jump_segments = [], []
         clear = cfg['sweep'].get('hazard_clear_px', 60.)
-        skill = cfg['skills'][cfg['combat'].get('skill', 'thunderbolt')]
+        skill = selected_skill(cfg)
         inset = cfg['combat']['attack_range_margin_px']
 
         def covered(point):

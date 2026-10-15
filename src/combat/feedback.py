@@ -1,4 +1,5 @@
 """只读受击反馈；按键成功不能当作命中，重复帧或稀疏观测不能算漏击。"""
+from src.common.skills import selected_skill
 from collections import deque
 import math
 
@@ -15,7 +16,7 @@ class HitFeedback:
         self._last_ts = None
 
     def cast(self, track_ids, timestamp):
-        ids = tuple(dict.fromkeys(track_ids))[:min(6, int(self.cfg['skills']['thunderbolt']['mob_count']))]
+        ids = tuple(dict.fromkeys(track_ids))[:int(selected_skill(self.cfg)['mob_count'])]
         self.pending.append((timestamp, ids))
 
     def observe(self, perception, now):

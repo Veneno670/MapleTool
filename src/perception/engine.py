@@ -1,5 +1,6 @@
 """同帧感知流水线：只读截图和 Pose，永不发送游戏按键。"""
 from __future__ import annotations
+from src.common.skills import selected_skill
 
 from dataclasses import dataclass, replace
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -103,7 +104,7 @@ class PerceptionSnapshot:
 class PerceptionEngine:
     def __init__(self, template_root: Path, mob_ids, cfg: dict):
         self.cfg = cfg.get("perception", {})
-        self.skill = cfg["skills"].get(cfg.get('combat',{}).get('skill','thunderbolt'),cfg["skills"]["thunderbolt"])
+        self.skill = selected_skill(cfg)
         character=cfg.get('character',{})
         name=character.get('name')
         directory=Path(template_root)/'player'

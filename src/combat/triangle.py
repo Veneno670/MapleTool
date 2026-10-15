@@ -1,4 +1,5 @@
 """三锚点主环与有界补巡；只规划和记录状态，不导航、不按键。"""
+from src.common.skills import selected_skill
 from dataclasses import dataclass, replace
 from itertools import combinations
 import math
@@ -41,7 +42,7 @@ def build_service_sites(spawns, base_sites, graph, cfg):
             safe = _safe_anchor(x, p, graph, cfg)
             if safe is not None and abs(safe-x) < 1e-6:
                 hits.update(i for i, box in boxes if coverage_at([box], x, p.surface_y_at(x),
-                            cfg['skills']['thunderbolt'], cfg['combat']['attack_range_margin_px']))
+                            selected_skill(cfg), cfg['combat']['attack_range_margin_px']))
         return frozenset(hits)
     def service(site):
         lo, hi = max(site.window[0], site.anchor_x-radius), min(site.window[1], site.anchor_x+radius)
@@ -116,7 +117,7 @@ def _leg(a, b, spawns, graph, cfg, costs):
             if safe is None or abs(safe-sx) > 1e-6:
                 continue
             hits.update(i for i, box in boxes if coverage_at(
-                [box], sx, p.surface_y_at(sx), cfg['skills']['thunderbolt'],
+                [box], sx, p.surface_y_at(sx), selected_skill(cfg),
                 cfg['combat']['attack_range_margin_px']))
     return RouteLeg(a.id, b.id, frozenset(hits), elapsed, edge_count)
 
