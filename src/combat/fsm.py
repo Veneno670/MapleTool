@@ -1,5 +1,5 @@
 """六状态纯决策机；update 的时间和动作结果可由合成序列注入。"""
-from src.common.skills import selected_skill
+from src.common.skills import selected_skill, cast_interval_s
 from collections import deque
 from enum import Enum
 
@@ -34,8 +34,7 @@ class CombatFSM:
         self._retry_at = 0.
         self._replan = False
         self.last_cast_time = None
-        self.interval_s = max(870., cfg['combat']['cooldown_ms'],
-                              selected_skill(cfg)['cast_interval_ms'])/1000
+        self.interval_s = 0 if cfg['combat'].get('attack_mode') == 'hold' else cast_interval_s(cfg)
         self.approach_times = []
 
     def _event(self, now, kind, reason=''):
@@ -79,11 +78,12 @@ class CombatFSM:
                                               for m in live_mobs(perception))
 
     def update(self, perception, now):
-        self.feedback.observe(perception, now)
+        if self.cfg['combat'].get('attack_mode') != 'hold':
+            self.feedback.observe(perception, now)
         if self.last_transition is None:
             self.last_transition = now
         if self.state == CombatState.COOLDOWN:
-            if now-self.last_cast_time < self.interval_s:
+            if now < self.last_cast_time + self.interval_s:
                 return
             self._transition(CombatState.SELECT_TARGET, now)
         if self.state == CombatState.FAILED:

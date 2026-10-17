@@ -1,6 +1,7 @@
 """MotionController / Navigator 在简化物理模拟里的闭环测试（参数取自 M3 实测）。"""
 
 import threading
+from dataclasses import replace
 
 import pytest
 
@@ -157,6 +158,54 @@ def test_cancel_releases_keys():
     with pytest.raises(Exception):
         mc.walk_to_x(900)
     mc.driver.release_all()
+    assert w.keys == set()
+
+
+@pytest.mark.parametrize("jammed", [False, True])
+@pytest.mark.parametrize("delayed_snap", [False, True])
+def test_climb_platform_snap_requires_up_extension_and_exit(monkeypatch, jammed, delayed_snap):
+    """梯顶提前吸附平台，未通过连续抓绳检查，也必须补按并验证脱梯。"""
+    g, w, mc, _ = setup(100, 500)
+    edge = next(e for e in g.edges if e.action == "climb_up")
+    rope = next(r for r in g.ropes if r.id == edge.rope_id)
+    target = g.platforms[edge.target]
+    original_pose, original_step = w.pose, w.step
+    extension = []
+    pending_snap = delayed_snap
+
+    def snap_pose():
+        nonlocal pending_snap
+        p = original_pose()
+        if w.rope is rope and w.y <= rope.y1 + 20:
+            if extension and pending_snap:
+                pending_snap = False
+                return p  # 等松开↑进入 wait_landing 后，才读到平台。
+            p = replace(p, platform_id=edge.target, rope_id=None,
+                        feet_y=target.surface_y_at(w.x))
+        return p
+
+    def miss_steady(_rope, _duration):
+        # 定位已到目标平台，实际还差 20px 才脱梯。
+        w.rope, w.platform = rope, None
+        w.x, w.y, w.vx, w.vy = rope.x, rope.y1 + 20, 0, 0
+        extension.append(w.t)
+        return False
+
+    def step(dt):
+        if jammed and extension and w.rope is rope:
+            return
+        original_step(dt)
+
+    mc.get_pose = snap_pose
+    monkeypatch.setattr(mc, "_on_rope_steady", miss_steady)
+    monkeypatch.setattr(w, "step", step)
+    result = mc.execute(edge)
+    assert extension, "必须实际经过遗漏的抓绳失败分支"
+    assert result.ok is (not jammed)
+    if not jammed:
+        assert w.rope is None and w.platform.id == edge.target
+        assert abs(w.x - rope.x) >= MP.walk_probe_px
+        assert w.t - extension[0] >= MP.rope_exit_ms / 1000
     assert w.keys == set()
 
 

@@ -17,6 +17,14 @@ def normalize_event(event, received_at):
                               "gone": "测谎通过弹窗已关闭",
                               "unconfirmed": f"测谎通过弹窗点击 {payload.get('clicks')} 次后仍未关闭，请手动点击确认",
                               "timeout": "小游戏结束后未出现通过弹窗"}.get(payload.get("result"), "测谎通过弹窗")
+    elif kind == 'lie_detector_media':
+        payload['message']={'recording_started':'测谎录像已开始',
+                            'recording_finished':'测谎录像已保存',
+                            'recording_error':'测谎录像失败',
+                            'sound_started':'测谎提示音开始播放（10 秒）',
+                            'sound_finished':'测谎提示音播放结束',
+                            'sound_error':'测谎提示音播放失败'}.get(payload.get('result'),'测谎录像/提示音')
+        if payload.get('error'):payload['message']+='：'+str(payload['error'])
     elif kind == "map_changed":
         payload["message"] = (f"切换到地图 {payload.get('map_id')} 失败：{payload['error']}" if payload.get("error")
                               else f"识别到当前地图 {payload.get('map_id')}，已从 {payload.get('previous')} 切换")

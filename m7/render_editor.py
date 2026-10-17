@@ -653,11 +653,11 @@ class RenderEditor(QMainWindow):
         if not map_id.isdigit() or len(map_id) > 9:
             self.status.setText("地图 ID 必须是最多 9 位数字")
             return
-        from scripts.import_map import ensure_map
-        self.import_future = self.import_pool.submit(ensure_map, map_id, maps_root=self.root_dir/"data"/"maps")
+        from scripts.import_map import ensure_map_isolated
+        self.import_future = self.import_pool.submit(ensure_map_isolated, map_id, maps_root=self.root_dir/"data"/"maps")
         self.import_btn.setEnabled(False)
         self.map_id_edit.setEnabled(False)
-        self.status.setText(f"正在导入地图 {map_id.zfill(9)}（渲染高清图约需 20 秒）…")
+        self.status.setText(f"正在导入地图 {map_id.zfill(9)}（低资源模式，请耐心等待）…")
 
     IMPORT_RESULTS = {"complete": "地图已有高清图，直接打开",
                       "scene_added": "已补渲染高清图",
@@ -745,7 +745,7 @@ class RenderEditor(QMainWindow):
         self.inspector_title.setText("巡逻平台" if single else "巡逻路线")
         self.name_label.setText("预设名称" if single else "路线名称")
         self.save_btn.setText("保存并返回" if self.return_to_main else ("保存平台" if single else "保存路线"))
-        self.helper.setText("点击切换平台 · 中点站定，定时巡逻" if anchor else
+        self.helper.setText("点击切换平台 · 自动定点，可调整偏移" if anchor else
                             "点击切换平台 · 仅在平台内巡逻" if single else "点击选择整个平台 · 悬停预览范围")
         self.selection.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop if single else QAbstractItemView.DragDropMode.InternalMove)
         self.canvas.single_mode = single

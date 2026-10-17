@@ -175,7 +175,7 @@ def test_cross_layer_kill_progress_is_recorded_without_same_layer_site():
     memory.site_by_id[0] = SimpleNamespace(id=0,platform_id=1,anchor_x=50,window=(0,100),
                                          hittable=frozenset({0,1}),hittable_platforms=frozenset({1,2}))
     m = mob()
-    m['world_bbox'] = (30,150,40,50)
+    m['world_bbox'] = (30,145,40,55)  # Positive overlap with WZ bottom70 minus approach margin20.
     memory.observe(p(1,[m]),rect(),1)
     memory.on_kill(1,(50,200),1.1)
     assert memory.site_states[0].kills == 1

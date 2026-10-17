@@ -17,25 +17,14 @@ class SweepPoint:
 
 
 def _ends(spawns, pid, graph, cfg):
-    # 端点取该平台出生坐标的最左/最右；长平台怪物全平台游走，扫荡端点不追到平台尽头。
-    xs = [s.x for s in spawns if s.platform_id == pid]
-    platform = graph.platforms[pid]
-    lo, hi = platform.x_min+cfg['motion']['edge_margin'], platform.x_max-cfg['motion']['edge_margin']
-    result = []
-    for x in (min(xs), max(xs)):
-        x = max(lo, min(hi, x)) if lo <= hi else (lo+hi)/2
-        result.append(min(rope_safe_positions([x], platform, graph, cfg), key=lambda c: abs(c-x)))
-    return result
+    points = _platform_points(spawns, pid, graph, cfg)
+    return [points[0].x, points[-1].x]
 
 
 def _platform_points(spawns, pid, graph, cfg):
-    # 出生坐标跨度不超过point_span_px的小平台只站一个点，否则两端横扫。
-    a, b = _ends(spawns, pid, graph, cfg)
-    if abs(b-a) <= cfg['sweep'].get('point_span_px', 160.):
-        mid = (a+b)/2
-        return [SweepPoint(pid, min(rope_safe_positions([mid], graph.platforms[pid], graph, cfg),
-                                    key=lambda c: abs(c-mid)))]
-    return [SweepPoint(pid, a), SweepPoint(pid, b)]
+    from src.combat.patrol_route import single_platform_points
+    return single_platform_points(graph, pid, cfg,
+                                  spawn_xs=[s.x for s in spawns if s.platform_id == pid])
 
 
 def _static_spawn_ids(spawns, pids, graph, cfg):
@@ -170,11 +159,18 @@ class SweepRoute:
         from src.combat.sweep_motion import same_surface
         return same_surface(self.graph, pid, point.platform_id, point.x, self._match_px())
 
+    def arrival_tolerance(self):
+        tolerance = self.cfg['motion']['walk_tolerance']
+        if getattr(self, 'precise_arrival', False) and len(self.main) >= 2:
+            span = max(p.x for p in self.main)-min(p.x for p in self.main)
+            tolerance = max(self.cfg['motion']['min_tolerance'], min(tolerance, span/4))
+        return tolerance
+
     def _reached(self, pid, x, point):
-        if pid == point.platform_id and abs(x-point.x) <= self.cfg['motion']['walk_tolerance']:
+        if pid == point.platform_id and abs(x-point.x) <= self.arrival_tolerance():
             return True
         # 落点/停步与路线点差几十px时不再回头补走；技能框半宽远大于该余量。
-        return (self.flow and abs(x-point.x) <= self.cfg['sweep'].get('arrive_slack_px', 0.)
+        return (self.flow and not getattr(self, 'precise_arrival', False) and abs(x-point.x) <= self.cfg['sweep'].get('arrive_slack_px', 0.)
                 and self._on_surface(pid, point))
 
     def _peek(self):
@@ -234,7 +230,7 @@ class SweepRoute:
     def _passes(self, pid, x, point):
         """去下一点的第一段地面移动本来就会经过当前点时，不在该点停下（途经即覆盖）。"""
         following = self._peek()
-        if not self.flow or following is None:
+        if getattr(self, 'precise_arrival', False) or not self.flow or following is None:
             return False
         if self._chaining() and not self._on_surface(pid, point):
             chain = self._descent_chain(pid, x, following)

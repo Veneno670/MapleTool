@@ -75,6 +75,7 @@ def test_stale_snapshot_has_no_targets():
 
 def test_recent_attack_suppression_expires():
     s = selector(); s.mark_attacked([1], 0)
+    s.cfg['combat']['attack_mode'] = 'tap'
     assert s.select(perception([mob()]), .499) is None
     assert s.select(perception([mob()]), .5).track_id == 1
 
@@ -179,10 +180,11 @@ def caster():
 
 def test_cast_twenty_intervals_obey_cooldown():
     c, clock, driver = caster()
+    c.cfg['combat']['attack_mode'] = 'tap'
     for i in range(20):
         clock.t = i * .9
         assert c.cast(perception([mob()]))['ok']
-        clock.t += .869
+        clock.t += c.interval_s - .001
         assert not c.cast(perception([mob()]))['ok']
     assert driver.downs == ['attack'] * 20
 
@@ -190,8 +192,9 @@ def test_cast_twenty_intervals_obey_cooldown():
 def test_cast_interval_configuration_cannot_weaken_skill_limit():
     from src.combat.cast import CastController
     cfg = load_config(); cfg['combat']['cooldown_ms'] = 100
+    cfg['skills']['thunderbolt']['cast_interval_ms'] = 650
     c = CastController(Driver(), cfg)
-    assert c.interval_s >= .870
+    assert c.interval_s == .650
 
 
 def test_cast_caps_candidates_at_six_and_excludes_death():
@@ -246,9 +249,9 @@ def test_range_entry_records_one_approach_duration():
 def test_fsm_cooldown_does_not_approach_new_target():
     f = fsm(); f.update(perception([mob()]), 0); f.get_action()
     f.complete_action({'ok': True, 'cast_time': 0, 'track_ids': [1]}, 0)
-    f.update(perception([mob(2, 500, in_range=False)]), .869)
+    f.update(perception([mob(2, 500, in_range=False)]), f.interval_s - .001)
     assert f.state.value == 'cooldown' and f.get_action() is None
-    f.update(perception([mob(2, 500, in_range=False)]), .870)
+    f.update(perception([mob(2, 500, in_range=False)]), f.interval_s)
     assert f.get_action().kind == 'walk'
 
 

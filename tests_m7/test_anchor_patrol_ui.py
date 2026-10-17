@@ -26,7 +26,7 @@ def wait(app, w, seconds=3):
 def test_generate_anchor_reports_midpoint_and_interval():
     plan = generate(graph(), [1], 100, "anchor", anchor={"interval_factor": 5})
     assert plan.closed and not plan.error and len(plan.actions) == 2
-    assert plan.anchor["x"] == 500. and plan.anchor["interval_s"] == pytest.approx(5*19.2)
+    assert plan.anchor["x"] == 500. and plan.anchor["interval_s"] == pytest.approx(5*13.6)
     fixed = generate(graph(), [1], 100, "anchor", anchor={"interval_s": 30, "sweep_laps": 3, "chase_on_platform": True})
     assert fixed.anchor["interval_s"] == 30. and fixed.anchor["sweep_laps"] == 3 and fixed.anchor["chase_on_platform"]
     bad = generate(graph(), [1], 100, "anchor", anchor={"tolerance_px": 190})
@@ -43,6 +43,29 @@ def test_real_map_107000400_p34():
     assert lo <= a["x"] <= hi and abs(a["x"]-(lo+hi)/2) <= 40
     assert a["interval_s"] == pytest.approx(10*a["loop_seconds"], abs=.01)
     assert 20 <= a["tolerance_px"] <= 139
+
+
+def test_real_map_200060000_p5_stationary_plan_can_save(app, paths):
+    from m7.render_editor import RenderEditor
+    w = RenderEditor(paths)
+    try:
+        w.bundle = w.canvas.bundle = load_bundle(ROOT/'data/maps/200060000/map.json')
+        w.group.button(2).setChecked(True)
+        w.mode_changed()
+        w.pick(5)
+        wait(app, w)
+        assert w.plan.closed and not w.plan.error and len(w.plan.actions) == 2
+        assert w.save_btn.isEnabled()
+        assert w.demo.play_btn.isEnabled()
+        assert [p['x'] for p in w.plan.anchor['sweep_points']] == [225., 245.]
+        w.name.setText('P5定点测试')
+        wait(app, w)
+        w.save()
+        saved = w.store.load('200060000', 'P5定点测试')
+        assert saved['patrol_mode'] == 'anchor'
+        assert saved['platforms'][0]['platform_id'] == 5
+    finally:
+        w.close()
 
 
 def test_store_checks_anchor_fields(paths):
@@ -70,22 +93,24 @@ def test_editor_anchor_mode_preview_save_and_reload(app, paths):
         w.pick(1)
         wait(app, w)
         assert w.plan.anchor["x"] == 500. and w.canvas.anchor["x"] == 500.
-        assert "每 192.0 秒巡逻 1 圈" in w.single_note.text()
+        assert "每 136.0 秒巡逻 1 圈" in w.single_note.text()
         assert "定点 X 500" in w.anchor_panel.summary.text()
         # 手动固定秒数、圈数和小步追开关都会让预览失效并重算。
         w.anchor_panel.interval_mode.setCurrentIndex(1)
         w.anchor_panel.seconds.setValue(45)
         w.anchor_panel.laps.setValue(2)
         w.anchor_panel.chase.setChecked(True)
+        w.anchor_panel.offset.setValue(40)
         assert w.plan is None
         wait(app, w)
         assert w.plan.anchor["interval_s"] == 45. and w.plan.anchor["sweep_laps"] == 2
+        assert w.plan.anchor['x'] == 540. and w.canvas.anchor['x'] == 540.
         w.name.setText("定点预设")
         wait(app, w)
         w.save()
         saved = w.store.load("test", "定点预设")
         assert saved["patrol_mode"] == "anchor"
-        assert saved["anchor"] == {"interval_factor": 10, "interval_s": 45, "sweep_laps": 2, "chase_on_platform": True}
+        assert saved["anchor"] == {"interval_factor": 10, "interval_s": 45, "sweep_laps": 2, "chase_on_platform": True, 'offset_px': 40}
         w.group.button(0).setChecked(True); w.mode_changed()
         assert not w.anchor_panel.isVisible()
         w.anchor_panel.set_values(None)
@@ -93,6 +118,7 @@ def test_editor_anchor_mode_preview_save_and_reload(app, paths):
         wait(app, w)
         assert w.mode() == "anchor" and w.anchor_panel.laps.value() == 2 and w.anchor_panel.chase.isChecked()
         assert w.anchor_panel.interval_mode.currentData() == "fixed" and w.anchor_panel.seconds.value() == 45
+        assert w.anchor_panel.offset.value() == 40 and w.plan.anchor['x'] == 540.
     finally:
         w.close()
 

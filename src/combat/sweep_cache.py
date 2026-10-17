@@ -12,7 +12,7 @@ import threading
 from src.combat.sites import load_spawns
 from src.combat.sweep import SweepPlan, SweepPoint, build_sweep_plan, build_sweep_route
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 ROOT = Path(__file__).resolve().parents[2]
 _PRUNE_LOCK = threading.Lock()
 
@@ -28,7 +28,7 @@ def plan_signature(map_doc, graph, cfg, costs_digest='', hazards_digest=''):
                 ('sweep', 'skills', 'motion', 'physics', 'combat', 'sites', 'costs', 'spawn')}
     # 规划代码变化不能继续使用旧算法生成的文件。
     algorithm = hashlib.sha256(b''.join(Path(__file__).with_name(name).read_bytes()
-        for name in ('sweep.py', 'sweep_hazards.py', 'sweep_skills.py', 'sweep_motion.py', 'sweep_cache.py'))).hexdigest()
+        for name in ('sweep.py', 'patrol_route.py', 'sweep_hazards.py', 'sweep_skills.py', 'sweep_motion.py', 'sweep_cache.py'))).hexdigest()
     algorithm += hashlib.sha256((Path(__file__).parents[1]/'common/skills.py').read_bytes()).hexdigest()
     algorithm += hashlib.sha256(Path(__file__).with_name('targeting.py').read_bytes()).hexdigest()
     return _digest([CACHE_VERSION, algorithm, map_doc, asdict(graph), settings,

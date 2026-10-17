@@ -562,10 +562,17 @@ class MotionController:
                     # 松方向只结束横移；仍按住↑等待完整抓绳窗口，不能立即判失败并松↑。
                     self._tick()
             self._release(key)
-            if self._on_rope_steady(rope, 0.3):
+            # 短梯顶端可能先吸附到目标平台，导致连续抓绳检查失败。
+            # 此时仍需保持↑补足出绳时间，并通过横移确认真正脱梯。
+            if (self._on_rope_steady(rope, 0.3)
+                    or self._pose().platform_id == edge.target):
                 return self._hold_until_platform("up", rope, edge.target), ""
             self._release("up")
             landed = self.wait_landing()
+            if landed == edge.target:
+                # 平台读数也可能在松键等待期间才出现，不能直接报到位。
+                self.driver.key_down("up")
+                return self._hold_until_platform("up", rope, edge.target), ""
             if landed != edge.source:
                 return landed, "抓绳失败并落到其他平台"
         return edge.source, "多次斜跳仍未抓住绳梯"

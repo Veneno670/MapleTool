@@ -8,6 +8,7 @@ from typing import Protocol
 
 class Projection(Protocol):
     def to_world(self, point: tuple) -> tuple: ...
+    def to_screen(self, point: tuple) -> tuple: ...
     def box_to_world(self, box: tuple) -> tuple: ...
     def box_to_screen(self, box: tuple) -> tuple: ...
 
@@ -63,6 +64,8 @@ class TrackedMob:
     world: tuple | None = None
     world_bbox: tuple | None = None
     fresh: bool = False
+    first_seen: float | None = None
+    attack_ready: bool = True
 
     def brief(self):
         result = asdict(self)
@@ -84,6 +87,7 @@ class _Track:
     action: str
     last_seen: float
     velocity: tuple = (0.0, 0.0)
+    first_seen: float | None = None
 
 
 class MobTracker:
@@ -106,6 +110,26 @@ class MobTracker:
         self._tracks: dict[int, _Track] = {}
         self._next_id = 1
         self._ts: float | None = None
+        self._projection = None
+
+    def _reproject(self, projection):
+        """Keep identities when coordinates become unavailable or recover."""
+        for track in self._tracks.values():
+            if track.projected == (projection is not None):
+                continue
+            if track.projected:
+                old = self._projection
+                screen = old.box_to_screen(track.box)
+                anchor = old.to_screen(track.anchor)
+            else:
+                screen, anchor = track.box, track.anchor
+            track.box = projection.box_to_world(screen) if projection else screen
+            track.anchor = projection.to_world(anchor) if projection else anchor
+            track.raw_anchor = track.anchor
+            track.screen_box = screen
+            track.velocity = (0., 0.)  # Different coordinate systems cannot share velocity.
+            track.projected = projection is not None
+        self._projection = projection
 
     def _check_time(self, ts):
         ts = _time(ts)
@@ -139,7 +163,7 @@ class MobTracker:
                 ts, track.last_seen, track.velocity,
                 anchor if track.projected else None,
                 box if track.projected and projection is not None else None,
-                ts - track.last_seen <= self.cfg["fresh_s"]))
+                ts - track.last_seen <= self.cfg["fresh_s"], track.first_seen))
         return tuple(result)
 
     def update(self, detections, ts: float, projection: Projection | None = None) -> tuple[TrackedMob, ...]:
@@ -158,11 +182,7 @@ class MobTracker:
             score = _time(detection.score)
             observations.append((detection, seen, screen_box, box, anchor, score))
         self._expire(ts)
-        if observations:
-            # 相对换算缺失/恢复时，避免把屏幕位移当世界速度。
-            projected = projection is not None
-            self._tracks = {key: track for key, track in self._tracks.items()
-                            if track.projected == projected}
+        self._reproject(projection)
         candidates = []
         for key, track in self._tracks.items():
             predicted_box, predicted_anchor = self._estimate(track, ts)
@@ -184,6 +204,8 @@ class MobTracker:
             used_detections.add(index)
             track = self._tracks[key]
             detection, seen, screen, box, anchor, score = observations[index]
+            if str(track.action).lower().startswith('die') and not str(detection.action).lower().startswith('die'):
+                track.first_seen = seen
             track.score, track.action = score, detection.action
             if str(detection.action).lower().startswith("die"):
                 continue
@@ -207,16 +229,18 @@ class MobTracker:
             key = self._next_id
             self._next_id += 1
             self._tracks[key] = _Track(key, detection.mob_id, box, anchor, anchor, screen,
-                                       projection is not None, score, detection.action, seen)
+                                       projection is not None, score, detection.action, seen, first_seen=seen)
         self._ts = ts
         return self._snapshot(ts, projection)
 
     def predict(self, ts: float, projection: Projection | None = None) -> tuple[TrackedMob, ...]:
         ts = self._check_time(ts)
         self._expire(ts)
+        self._reproject(projection)
         self._ts = ts
         return self._snapshot(ts, projection)
 
     def reset(self):
         self._tracks.clear()
         self._ts = None
+        self._projection = None

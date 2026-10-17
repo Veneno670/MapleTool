@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "map_id": "103000202",
+  "name": "1",
+  "patrol_mode": "anchor",
+  "topology_signature": "95289e2196817cdd4dc7c6065ce47f94a967fd7fb5757350d7b9967fa8407be9",
+  "platforms": [
+    {
+      "platform_id": 5,
+      "pick": [
+        2552.5,
+        -167.0
+      ],
+      "x_range": null
+    }
+  ],
+  "editor_source": {
+    "version": 1,
+    "map_path": "C:\\Users\\49703\\Documents\\Claude\\MapleTool\\data\\maps\\103000202\\map.json",
+    "render_path": null
+  },
+  "preview": {
+    "version": 1,
+    "offline": true,
+    "physics_source": "config/default.yaml",
+    "walk_speed": 135.0,
+    "endpoint_margin": 20,
+    "closed": true,
+    "seconds": 2.6814814814814816,
+    "actions": [
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 5,
+        "target": 5,
+        "points": [
+          [
+            2484,
+            -167.0
+          ],
+          [
+            2565,
+            -167.0
+          ],
+          [
+            2655,
+            -167.0
+          ],
+          [
+            2665.0,
+            -167.0
+          ]
+        ],
+        "seconds": 1.3407407407407408,
+        "edge_id": null,
+        "closure": true
+      },
+      {
+        "leg": 1,
+        "kind": "walk",
+        "source": 5,
+        "target": 5,
+        "points": [
+          [
+            2665.0,
+            -167.0
+          ],
+          [
+            2655,
+            -167.0
+          ],
+          [
+            2565,
+            -167.0
+          ],
+          [
+            2484,
+            -167.0
+          ]
+        ],
+        "seconds": 1.3407407407407408,
+        "edge_id": null,
+        "closure": true
+      }
+    ]
+  },
+  "anchor": {
+    "interval_factor": 30,
+    "sweep_laps": 1,
+    "chase_on_platform": false
+  }
+}

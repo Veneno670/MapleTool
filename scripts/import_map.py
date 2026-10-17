@@ -12,10 +12,13 @@ python scripts/import_map.py 103010000 [--source <Bundle目录>] [--no-render]
 from __future__ import annotations
 
 import argparse
+import gc
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,12 +48,16 @@ def flatten_footholds(fh: dict) -> list[dict]:
 
 def import_map(map_id: str, source: Path, render: bool, maps_root: Path | None = None) -> Path:
     out = Path(maps_root or ROOT / "data" / "maps") / map_id
-    out.mkdir(parents=True, exist_ok=True)
     assets = MapAssets(source)
     data = assets.load_map(map_id)
     mm = data["miniMap"]
-    canvas = assets.frame(f"Map/Map/Map{map_id[0]}/{map_id}", "miniMap/canvas")
-    canvas.image.save(out / "minimap.png")
+    try:
+        canvas = assets.frame(f"Map/Map/Map{map_id[0]}/{map_id}", "miniMap/canvas")
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            f"地图 {map_id} 的结构数据存在，但本地 Bundle 缺少小地图图集或纹理，无法完成导入。"
+            f"请检查游戏资源是否完整及 Bundle 目录是否正确：{source}。详情：{exc}"
+        ) from exc
 
     doc = {
         "map_id": map_id,
@@ -66,6 +73,14 @@ def import_map(map_id: str, source: Path, render: bool, maps_root: Path | None =
         "life": [{"id_in_map": int(k), **v} for k, v in
                  sorted(data.get("life", {}).items(), key=lambda i: int(i[0]))],
     }
+
+    # Validate/decode source data before creating any output directory.
+    out.mkdir(parents=True, exist_ok=True)
+    canvas.image.save(out / "minimap.png")
+    # Release cyclic UnityPy environments before starting the renderer process.
+    assets.close()
+    del assets, canvas
+    gc.collect()
 
     if render:
         scene = render_scene(map_id, source, out)
@@ -94,6 +109,9 @@ def render_scene(map_id: str, source: Path, out: Path) -> dict | None:
         if not reports:
             return None
         report = json.loads(reports[0].read_text(encoding="utf-8"))
+        shutil.copy2(reports[0], out / "render-report.json")
+        if report.get("status") != "ok":
+            return None
         clean = reports[0].parent / f"{map_id}.clean.png"
         if not clean.is_file():
             return None
@@ -123,6 +141,7 @@ def extract_mob_template(map_id: str, mob_id: str, source: Path, templates_root:
         return build_export(extract(Path(source), staging, mob_id, map_id), templates_root)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+        gc.collect()
 
 
 def ensure_mob_templates(map_id: str, doc: dict, source: Path, templates_root: Path | None = None,
@@ -151,6 +170,36 @@ def ensure_map(map_id: str, source: Path = Path(DEFAULT_SOURCE), maps_root: Path
         doc = json.loads(path.read_text(encoding="utf-8"))
         report = mobs(path.parent.name, doc, Path(source))
     return path, done, report
+
+
+def ensure_map_isolated(map_id: str, source: Path = Path(DEFAULT_SOURCE), maps_root: Path | None = None,
+                        force: bool = False) -> tuple[Path, str, dict]:
+    """UI entry point: bounded worker; no Unity environments in the UI process."""
+    map_id = str(map_id).strip()
+    if not map_id.isascii() or not map_id.isdigit() or len(map_id) > 9:
+        raise ValueError("地图 ID 必须是最多 9 位数字")
+    runtime = ROOT / ".runtime"
+    runtime.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="map-import-", dir=runtime) as stage:
+        result = Path(stage) / "result.json"
+        log = runtime / f"map-import-{map_id.zfill(9)}.log"
+        command = [sys.executable, "-m", "scripts.map_import_worker", map_id,
+                   "--source", str(source), "--maps-root", str(maps_root or ROOT / "data" / "maps"),
+                   "--result", str(result)]
+        if force:
+            command.append("--force")
+        with log.open("w", encoding="utf-8") as output:
+            completed = subprocess.run(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
+                                       env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if not result.is_file():
+            raise RuntimeError(f"地图导入进程退出（可能达到 2 GiB 内存上限），日志：{log}")
+        report = json.loads(result.read_text(encoding="utf-8"))
+        (runtime / f"map-import-{map_id.zfill(9)}-result.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        if "error" in report or completed.returncode:
+            raise RuntimeError(report.get("error", f"地图导入失败，日志：{log}"))
+        return Path(report["path"]), report["done"], report["mobs"]
 
 
 def _ensure_map_data(map_id: str, source: Path, maps_root: Path | None, render) -> tuple[Path, str]:
@@ -196,8 +245,8 @@ def main(argv=None) -> int:
     p.add_argument("--no-render", action="store_true")
     p.add_argument("--ensure", action="store_true", help="已有 map.json 时只补高清 scene，不重写原数据")
     args = p.parse_args(argv)
-    if args.ensure:
-        path, done, mobs = ensure_map(args.map_id, Path(args.source))
+    if args.ensure or not args.no_render:
+        path, done, mobs = ensure_map_isolated(args.map_id, Path(args.source), force=not args.ensure)
         print(f"{done}: {path}")
         print(f"怪物模板：新增 {mobs['added'] or '无'}；失败 {mobs['failed'] or '无'}")
         return 0

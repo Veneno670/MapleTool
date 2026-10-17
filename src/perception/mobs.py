@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 import json
 from pathlib import Path
 import time
@@ -10,6 +11,10 @@ from typing import Iterable
 
 import cv2
 import numpy as np
+
+
+class UnmatchableFrame(ValueError):
+    """Valid pixels with too little visible structure for template matching."""
 
 
 @dataclass(frozen=True)
@@ -90,12 +95,15 @@ class MobDetector:
 
         self.last_ms = 0.
         self.last_error = ""
+        self.asset_warnings = []
         self.templates: list[_Template] = []
         self._animation_templates: dict[tuple[str, str], list[_Template]] = {}
         errors = []
         for mob_id in dict.fromkeys(str(i) for i in mob_ids):
             try:
                 self._load(Path(template_root), mob_id, errors)
+                if not any(t.mob_id == mob_id and not t.action.startswith("die") for t in self.templates):
+                    errors.append(f"{mob_id}: 缺少可用存活怪物模板")
             except (OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
                 errors.append(f"{mob_id}: {exc}")
         self._asset_error = "; ".join(errors)
@@ -111,6 +119,13 @@ class MobDetector:
         self._palette = np.zeros(1 << 18, bool)
         if self.cfg.get("proposal_mode") == "sparse_parts":
             self._build_parts()
+
+    @cached_property
+    def attack_overlap_area(self):
+        """Reference bot threshold in screen pixels, across all loaded frames."""
+        areas = (t.gray.shape[0] * t.gray.shape[1]
+                 for frames in self._animation_templates.values() for t in frames)
+        return min(1500, min(areas, default=1500))
 
     @staticmethod
     def _color_codes(pixels):
@@ -149,6 +164,8 @@ class MobDetector:
                 grid = grids.get(template.mob_id) if not template.action.startswith("die") else None
                 budget = (int(grid[0]) * int(grid[1]) if grid else int(self.cfg.get(
                     "part_death_seeds" if template.action.startswith("die") else "part_seeds", 2 if template.action.startswith("die") else 8)))
+                if not grid and not template.action.startswith("die"):
+                    budget = max(1, int(self.cfg.get("part_seeds_by_id", {}).get(template.mob_id, budget)))
                 seeds = []
                 for index in range(budget):
                     if grid:
@@ -294,7 +311,7 @@ class MobDetector:
                     gray = cv2.cvtColor(pixels[:, :, :3], cv2.COLOR_BGR2GRAY)
                     mask = np.uint8(pixels[:, :, 3] >= int(self.cfg.get("alpha_min", 32))) * 255
                     if np.count_nonzero(mask) < 4:
-                        raise ValueError("Alpha 掩码为空")
+                        raise UnmatchableFrame("Alpha 掩码为空")
                     ax, ay, ag, am = self._anchor(gray, mask)
                     coarse_size = tuple(max(2, int(round(v * self.coarse_scale))) for v in ag.shape[::-1])
                     cg = cv2.resize(ag, coarse_size, interpolation=cv2.INTER_AREA)
@@ -324,7 +341,12 @@ class MobDetector:
                 counts[action] = counts.get(action, 0) + 1
             except (OSError, ValueError, KeyError, TypeError, cv2.error) as exc:
                 filename = record.get("file", "?") if isinstance(record, dict) else "?"
-                errors.append(f"{mob_id}/{filename}: {exc}")
+                message = f"{mob_id}/{filename}: {exc}"
+                if (isinstance(exc, UnmatchableFrame) and isinstance(record, dict)
+                        and str(record.get("action", "")).startswith("die")):
+                    self.asset_warnings.append(message)
+                else:
+                    errors.append(message)
 
     def _anchor(self, gray, mask):
         h, w = gray.shape
@@ -338,7 +360,7 @@ class MobDetector:
         valid = sums[:max(1, min(h - ah + 1, int(h * .75) - ah + 1)), :w - aw + 1]
         _, value, _, (x, y) = cv2.minMaxLoc(valid)
         if value / (aw * ah) < float(self.cfg.get("anchor_energy_floor", 1.)):
-            raise ValueError("锚点梯度能量不足")
+            raise UnmatchableFrame("锚点梯度能量不足")
         # 在高能量块内寻找最大全不透明矩形；粗层省去等价的全 1 mask FFT。
         block = mask[y:y + ah, x:x + aw] > 0
         best = (0, 0, aw, ah)

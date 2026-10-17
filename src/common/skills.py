@@ -15,6 +15,18 @@ def selected_skill(cfg):
         raise ValueError(f'主攻技能配置不存在：{name}') from exc
 
 
+def cast_interval_s(cfg, skill_name=None):
+    """Configured repeat interval and explicit WZ cooldown; no universal floor."""
+    skill = cfg['skills'][skill_name] if skill_name else selected_skill(cfg)
+    interval = float(skill['cast_interval_ms'])
+    cooldown = float(skill.get('cooldown_ms') or 0)
+    override = float(cfg['combat'].get('cooldown_ms', 0))
+    if (not all(math.isfinite(v) for v in (interval, cooldown, override))
+            or interval <= 0 or cooldown < 0 or override < 0):
+        raise ValueError('技能间隔必须为有限正数，冷却必须为有限非负数')
+    return max(interval, cooldown, override) / 1000
+
+
 def valid_range(box):
     try:
         lt, rb = box['lt'], box['rb']
@@ -43,6 +55,10 @@ def wz_runtime_skill(row):
                 key='attack', origin_offset=[0, 0], needs_facing=directional,
                 mob_count=int(count), mp_cost=row.get('mp_cost'),
                 cast_interval_ms=interval,
+                cast_interval_source=row.get('cast_interval_source') or
+                    ('configured' if row.get('cast_interval_ms') is not None else 'fallback'),
+                cooldown_ms=row.get('cooldown_ms'), cooldown_source=row.get('cooldown_source'),
+                effect_duration_ms=row.get('effect_duration_ms'), effect_source=row.get('effect_source'),
                 calibrated=False, runtime_supported=True, source_node=row['source_node'])
 
 
@@ -82,15 +98,16 @@ def attack_bounds(skill, direction='right', inset=0):
     return lt[0]+ox+ix, lt[1]+oy+iy, rb[0]+ox-ix, rb[1]+oy-iy
 
 
-def intersects(box, bounds, x, y):
+def intersects(box, bounds, x, y, min_overlap_area=0):
     try:
         if not box or len(box) != 4:
             return False
         bx, by, bw, bh = box
         left, top, right, bottom = bounds
+        width = max(0., min(bx+bw, x+right)-max(bx, x+left))
+        height = max(0., min(by+bh, y+bottom)-max(by, y+top))
         return (all(math.isfinite(v) for v in box) and bw > 0 and bh > 0
-                and bx < x+right and bx+bw > x+left
-                and by < y+bottom and by+bh > y+top)
+                and width > 0 and height > 0 and width*height >= min_overlap_area)
     except (TypeError, ValueError):
         return False
 

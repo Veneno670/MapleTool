@@ -18,12 +18,13 @@ class AttackView:
     box_screen: tuple | None
     in_range: tuple[int, ...]
     nearest_outside: int | None
+    min_overlap_area: float = 0
 
     def brief(self):
         return asdict(self)
 
 
-def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None):
+def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None, min_overlap_area=0):
     feet = _coordinates(world_feet, 2)
     if feet is None:
         return AttackView(None, None, (), None)
@@ -34,7 +35,7 @@ def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None):
         raise ValueError("技能范围/原点偏移无效")
     if facing not in ("left", "right"):
         raise ValueError("朝向必须为 left/right")
-    from src.common.skills import attack_bounds
+    from src.common.skills import attack_bounds, intersects
     left, top, right, bottom = attack_bounds(skill, facing)
     box = (feet[0]+left, feet[1]+top, right-left, bottom-top)
     screen = projection.box_to_screen(box) if projection is not None else None
@@ -42,13 +43,12 @@ def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None):
     for track in tracks:
         anchor = _coordinates(track.world, 2)
         target = _coordinates(track.world_bbox, 4)
-        if not track.fresh or anchor is None or target is None or target[2] <= 0 or target[3] <= 0:
+        if not track.fresh or not getattr(track, 'attack_ready', True) or anchor is None or target is None or target[2] <= 0 or target[3] <= 0:
             continue
-        overlap = (target[0] < box[0] + box[2] and target[0] + target[2] > box[0] and
-                   target[1] < box[1] + box[3] and target[1] + target[3] > box[1])
+        overlap = intersects(target, (left, top, right, bottom), *feet, min_overlap_area)
         if overlap:
             in_range.append(track.track_id)
         else:
             outside.append((math.dist(feet, anchor), track.track_id))
     return AttackView(box, tuple(screen) if screen is not None else None,
-                      tuple(in_range), min(outside)[1] if outside else None)
+                      tuple(in_range), min(outside)[1] if outside else None, min_overlap_area)

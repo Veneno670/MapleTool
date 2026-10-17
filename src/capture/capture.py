@@ -110,6 +110,7 @@ class CaptureManager:
         self._fps_count = 0
         self._fps_t0 = time.perf_counter()
         self._last_id = -1
+        self.latest = None  # Complete immutable packet; readable without the capture lock at stop.
         self.fps = 0.0
 
     def window_info(self, force: bool = False) -> WindowInfo | None:
@@ -172,6 +173,7 @@ class CaptureManager:
             if packet is None and (self.preferred == "screen" or self.fallback == "screen"):
                 packet = self._from_screen(info)
             if packet is not None:
+                self.latest = packet
                 self.backend_name = packet.backend
                 if packet.frame_id != self._last_id:
                     self._last_id = packet.frame_id

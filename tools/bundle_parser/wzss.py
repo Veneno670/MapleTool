@@ -186,6 +186,72 @@ def decode_wzss(raw: bytes) -> dict[str, Any]:
     }
 
 
+class _LegacyReader(_Reader):
+    def __init__(self, raw: bytes):
+        self.raw, self.pos = raw, 28
+
+    def count(self):
+        count = self.read("i")[0]
+        if not 0 <= count <= (len(self.raw) - self.pos) // 4:
+            raise WzssError("Invalid legacy sprite-sheet count")
+        return count
+
+
+def decode_legacy_sheet(raw: bytes) -> dict[str, Any]:
+    """Decode the observed .asset layout: strings, texture refs, inline sprites.
+
+    Unlike WZSS v5, records store relative paths and float Rect/Vector2 values.
+    Local aliases can either inherit the target pivot or store their own pivot.
+    The final external-link section remains unsupported when nonempty.
+    """
+    r = _LegacyReader(raw)
+    name, sheet = r.unity_string(), r.unity_string().rstrip("\0")
+    textures = [{"page": page, "guid": r.unity_string(),
+                 "subobject_name": r.unity_string(), "subobject_type": r.unity_string()}
+                for page in range(r.count())]
+    sprites, links, keys = {}, {}, []
+    for _ in range(r.count()):
+        path = r.unity_string()
+        page, x, y, width, height, px, py = r.read("i6f")
+        if not all(math.isfinite(v) for v in (x, y, width, height, px, py)):
+            raise WzssError("Nonfinite legacy sprite geometry")
+        rect = dict(zip(("x", "y", "width", "height"), map(_pixel, (x, y, width, height))))
+        if (not all(isinstance(v, int) for v in rect.values())
+                or x < 0 or y < 0 or width <= 0 or height <= 0):
+            raise WzssError("Invalid legacy sprite rectangle")
+        _at(textures, page, "legacy texture page")
+        key = sprite_key(f"{sheet}/{path}")
+        if key in sprites:
+            raise WzssError("Duplicate legacy sprite path")
+        sprites[key] = {"key": key, "page": page, "rect": rect,
+                        "pivot": {"x": px, "y": py},
+                        "origin": {"x": _pixel(px * width), "y": _pixel((1 - py) * height)},
+                        "content_hash": None}
+        keys.append(key)
+    for _ in range(r.count()):
+        key = sprite_key(f"{sheet}/{r.unity_string()}")
+        target = _at(keys, r.read("i")[0], "legacy link target")
+        if key in sprites or key in links:
+            raise WzssError("Duplicate legacy sprite link")
+        links[key] = {"key": key, "target_key": target,
+                      "link_string1": None, "link_string2": None}
+    for _ in range(r.count()):
+        key = sprite_key(f"{sheet}/{r.unity_string()}")
+        target_index, px, py = r.read("i2f")
+        target = _at(keys, target_index, "legacy pivot link target")
+        if key in sprites or key in links or not all(math.isfinite(v) for v in (px, py)):
+            raise WzssError("Invalid legacy pivot link")
+        rect = sprites[target]["rect"]
+        links[key] = {"key": key, "target_key": target, "link_string1": None, "link_string2": None,
+                      "pivot": {"x": px, "y": py},
+                      "origin": {"x": _pixel(px * rect["width"]), "y": _pixel((1 - py) * rect["height"])}}
+    if r.read("i")[0] != 0 or r.pos != len(raw):
+        raise WzssError("Unsupported legacy sprite-sheet trailing sections")
+    return {"version": "legacy", "name": name, "sheet": sheet, "textures": textures,
+            "sprites": sprites, "links": links, "rect_origin": "bottom-left",
+            "payload_bytes": len(raw)}
+
+
 def resolve_sprite(sheet: dict, key: str) -> dict:
     """Resolve a stored sprite key, including WZSS local deduplication links.
 
@@ -205,6 +271,8 @@ def resolve_sprite(sheet: dict, key: str) -> dict:
         raise WzssError(f"External sprite link in {sheet['sheet']}: {link}")
     result = dict(sheet["sprites"][target])
     result.update(key=key, linked_from=target)
+    if "pivot" in link:
+        result.update(pivot=link["pivot"], origin=link["origin"])
     return result
 
 

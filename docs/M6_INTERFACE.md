@@ -1,5 +1,9 @@
 # M6 测谎模块接口说明（供主程序 UI 接入）
 
+> **录像与本机提示音：** `anticheat.record_video` 默认 true；在 COUNTDOWN 或直接 ACTIVE 时开始、IDLE 时结束，同一轮只触发一次。视频由后台线程复用检测循环的最新游戏帧写成 30 FPS MJPEG AVI，保存在 `.runtime/recordings/lie-detector`；单段上限 600 秒或 512 MiB，不自动清理旧录像。`anticheat.alert_sound_enabled` 默认 false，`alert_sound_path` 在配置页选择本机 WAV/MP3/WMA。`anticheat.alert_sound_device` 为空时跟随系统默认，非空时使用配置页枚举的稳定输出设备 ID（十六进制）；设备缺失或断开时报错，不退回其它设备。指定设备播放使用独立事件循环的 Qt Multimedia 输出，不改变系统默认设备。提示音固定 10 秒，长音频只播从零开始的前 10 秒，短音频循环补足；退出工具会中断播放并关闭设备。设置保存后重启生效。
+>
+> 核心发出 `lie_detector_media` 事件，包含 `media_id`、`trigger_monotonic`、`result` 和视频/错误详情；result 为 recording_started/finished/error 或 sound_started/finished/error。按 trigger_monotonic 与测谎初始事件对应，即使视频在下一轮开始后才结束也挂回原记录。工具记录的 recording 字段保存 video_path、frames、fps、duration_s、reason、error；sound 独立保存提示音结果。媒体失败不影响原有测谎控制逻辑，文件选择和编码不在检测线程执行。
+
 > **2026-10-14 宿主接入补充：** `ConsoleCore.cancel_auto_resume()` 已实现，返回 cancelled/pending_was；`status.anticheat.resume` 提供 pending、in_s、strategy 和 route。自动恢复准备使用取消令牌，不在路线准备期间持恢复状态锁，取消前后仍以战斗会话锁提交。`anticheat.enabled=false` 在启动时禁止启动检测线程；其他开关同样只在启动读取。`lie_detector` 事件带 wall_time/monotonic/transient，记录展示和导出使用北京时间。公开取消及手动停止取消待恢复时会发送 cancelled 恢复事件。算法、F7 含义和最终游戏通过/失败未知的限制保持。真实五页入口及持久记录见 [M7_LIVE.md](M7_LIVE.md)，尚未执行新宿主的游戏实机验收。
 
 日期：2026-10-12。分支：`m6`（ab88ad3 检测/暂停/恢复，192c60d 自动通关，162fd38 控制台显示）。

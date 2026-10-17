@@ -190,6 +190,8 @@ def test_dynamic_arrival_does_not_clear_spawn_debt(tmp_path):
 
 def test_dynamic_driveby_reclaims_motion_then_casts_and_resumes_during_cooldown(tmp_path):
     loop, core = scene(tmp_path)
+    core.cfg['combat']['attack_mode'] = 'tap'
+    loop.fsm.interval_s = loop.caster.interval_s
     t = time.perf_counter(); frame(core, t)
     target = loop.sites[-1]
     loop._select_site(target.id, core.snapshot['pose'], t, 'debt')

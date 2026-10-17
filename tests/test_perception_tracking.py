@@ -249,11 +249,11 @@ def test_nested_config_skill_range_and_touching_edge_is_outside():
     assert view.in_range == () and view.nearest_outside == 2
 
 
-def test_coordinate_mode_change_discards_incompatible_track_without_reusing_id():
+def test_coordinate_mode_change_preserves_identity_with_reprojection():
     mot = tracker()
     first, = mot.update([det()], 0)
     second, = mot.update([det(ts=.1)], .1, Projection())
-    assert second.track_id > first.track_id and second.world == (910, 320)
+    assert second.track_id == first.track_id and second.world == (910, 320)
 
 
 def test_detection_timestamp_rejects_future_or_out_of_order_observation():
@@ -302,5 +302,5 @@ def test_missing_current_projection_suppresses_world_attack_box():
     tracks = mot.predict(.1)
     assert tracks[0].fresh
     assert tracks[0].world_bbox is None
-    assert tracks[0].brief()["velocity_coordinates"] == "world"
+    assert tracks[0].brief()["velocity_coordinates"] == "screen"
     assert evaluate_attack((1000, 500), tracks, THUNDER).in_range == ()

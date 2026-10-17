@@ -14,6 +14,33 @@ JOB_NAMES={0:'新手',100:'战士',110:'剑客',111:'勇士',112:'英雄',120:'�
            500:'海盗',510:'拳手',511:'斗士',512:'冲锋队长',520:'火枪手',521:'大副',522:'船长'}
 
 
+def effect_duration_ms(effect):
+    """Sum a complete flat effect sequence, including repeated linked frames.
+
+    Nested variants, external links and missing delays stay unknown; do not
+    mistake a partial sequence or a hit animation for the casting effect.
+    """
+    if not isinstance(effect, dict):
+        return None
+    keys = [k for k in effect if str(k).isdigit()]
+    if not keys:
+        return None
+    total = 0
+    for key in keys:
+        frame, seen = effect[key], {str(key)}
+        while isinstance(frame, dict) and frame.get('$type') == 'uol':
+            target = frame.get('value')
+            if not isinstance(target, str) or target in seen or target not in effect:
+                return None
+            seen.add(target)
+            frame = effect[target]
+        delay = frame.get('delay') if isinstance(frame, dict) else None
+        if type(delay) not in (int, float) or not math.isfinite(delay) or delay < 0:
+            return None
+        total += delay
+    return total if total > 0 else None
+
+
 def skill_rows(job_id,node,strings):
     rows=[]
     for identity,skill in node.get('skill',{}).items():
@@ -27,10 +54,23 @@ def skill_rows(job_id,node,strings):
             if all(type(v) in (int,float) and math.isfinite(v) for v in lt+rb) and lt[0]<rb[0] and lt[1]<rb[1]:
                 box={'lt':lt,'rb':rb}
         strings_item=strings.get(str(identity),{})
+        cooldown = data.get('cooltime')
+        cooldown_ms = (cooldown*1000 if type(cooldown) in (int, float)
+                       and math.isfinite(cooldown) and cooldown >= 0 else None)
+        effect_ms = effect_duration_ms(skill.get('effect'))
+        base_ms = max(cooldown_ms or 0, effect_ms or 0)
+        interval_ms = math.ceil(base_ms * 11 / 10) if base_ms else None
+        interval_source = (('wz_cooltime_1.1' if (cooldown_ms or 0) >= (effect_ms or 0)
+                            else 'wz_effect_1.1') if base_ms else None)
         rows.append({'skill_id':int(identity),'key':'thunderbolt' if int(identity)==2201005 else 'wz_'+str(identity),
                      'job_id':int(job_id),'job':JOB_NAMES.get(int(job_id),f'职业 {job_id}'),
                      'name':strings_item.get('Name',str(identity)), 'level':level,'range':box,
                      'mp_cost':data.get('mpCon'),'mob_count':data.get('mobCount'),
+                     'cooldown_ms':cooldown_ms,
+                     'cooldown_source':f'Skill/{job_id}/skill/{identity}/level/{level}/cooltime' if cooldown_ms is not None else None,
+                     'effect_duration_ms':effect_ms,
+                     'effect_source':f'Skill/{job_id}/skill/{identity}/effect' if effect_ms is not None else None,
+                     'cast_interval_ms':interval_ms,'cast_interval_source':interval_source,
                      'description':strings_item.get('Desc',''),'runtime_supported':box is not None,
                      'source_node':f'Skill/{job_id}/skill/{identity}/level/{level}'})
     return rows

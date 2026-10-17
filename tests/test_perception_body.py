@@ -9,14 +9,15 @@ from src.common.config import ROOT, load_config
 from src.perception.body import BodyModel, foreground_mask
 from src.perception.player import PlayerDetector
 
-TEMPLATES = ROOT / "data/templates/player"
+TEMPLATES = ROOT / "tests/fixtures/player_legacy"
 FIX = ROOT / "tests/fixtures"
 CENTERS = {"m8-body-walk0.png": (159.5, 150.5), "m8-body-walk6.png": (160.5, 150.5)}
 
 
 def cfg(**body):
     c = load_config()["perception"]["player"]
-    return {**c, "body": {**c.get("body", {}), **body}}
+    # Historical body algorithm coverage; new joint-identity semantics have their own suite.
+    return {**c, "joint_identity": False, "body": {**c.get("body", {}), **body}}
 
 
 def read(name):

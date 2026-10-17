@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "map_id": "200060000",
+  "name": "多平台",
+  "patrol_mode": "multi",
+  "topology_signature": "824ed2cb1ee51414f21ee6f76fc14821439257025992f080a4c0223bd91cab67",
+  "platforms": [
+    {
+      "platform_id": 12,
+      "pick": [
+        -275.0,
+        23.0
+      ],
+      "x_range": null
+    },
+    {
+      "platform_id": 13,
+      "pick": [
+        580.0,
+        143.0
+      ],
+      "x_range": null
+    }
+  ],
+  "editor_source": {
+    "version": 1,
+    "map_path": "C:\\Users\\49703\\Documents\\Claude\\MapleTool\\data\\maps\\200060000\\map.json",
+    "render_path": null
+  },
+  "preview": {
+    "version": 1,
+    "offline": true,
+    "physics_source": "config/default.yaml",
+    "walk_speed": 135.0,
+    "endpoint_margin": 20,
+    "closed": true,
+    "seconds": 19.502210851851853,
+    "actions": [
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 12,
+        "target": 12,
+        "points": [
+          [
+            150.0,
+            83.0
+          ],
+          [
+            90,
+            83.0
+          ],
+          [
+            0,
+            83.0
+          ],
+          [
+            -90,
+            83.0
+          ],
+          [
+            -180,
+            23.0
+          ],
+          [
+            -270,
+            23.0
+          ],
+          [
+            -360,
+            23.0
+          ],
+          [
+            -450,
+            23.0
+          ],
+          [
+            -540,
+            23.0
+          ],
+          [
+            -630,
+            23.0
+          ],
+          [
+            -700.0,
+            23.0
+          ]
+        ],
+        "seconds": 6.296296296296297,
+        "edge_id": null,
+        "closure": false
+      },
+      {
+        "leg": 1,
+        "kind": "walk",
+        "source": 12,
+        "target": 12,
+        "points": [
+          [
+            -700.0,
+            23.0
+          ],
+          [
+            -630,
+            23.0
+          ],
+          [
+            -540,
+            23.0
+          ],
+          [
+            -450,
+            23.0
+          ],
+          [
+            -360,
+            23.0
+          ],
+          [
+            -270,
+            23.0
+          ],
+          [
+            -180,
+            23.0
+          ],
+          [
+            -90,
+            83.0
+          ],
+          [
+            0,
+            83.0
+          ],
+          [
+            90,
+            83.0
+          ],
+          [
+            180,
+            83.0
+          ],
+          [
+            230,
+            83.0
+          ],
+          [
+            270,
+            83.0
+          ],
+          [
+            290,
+            83.0
+          ]
+        ],
+        "seconds": 7.333333333333333,
+        "edge_id": null,
+        "closure": false
+      },
+      {
+        "leg": 1,
+        "kind": "walk_off",
+        "source": 12,
+        "target": 13,
+        "points": [
+          [
+            290,
+            83.0
+          ],
+          [
+            343.623695,
+            143.0
+          ]
+        ],
+        "seconds": 0.342,
+        "edge_id": 21,
+        "closure": false
+      },
+      {
+        "leg": 1,
+        "kind": "walk",
+        "source": 13,
+        "target": 13,
+        "points": [
+          [
+            343.623695,
+            143.0
+          ],
+          [
+            360,
+            143.0
+          ],
+          [
+            450,
+            143.0
+          ],
+          [
+            470.0,
+            143.0
+          ]
+        ],
+        "seconds": 0.9361207777777778,
+        "edge_id": null,
+        "closure": false
+      },
+      {
+        "leg": 2,
+        "kind": "sweep",
+        "source": 13,
+        "target": 13,
+        "points": [
+          [
+            470.0,
+            143.0
+          ],
+          [
+            540,
+            143.0
+          ],
+          [
+            610.0,
+            143.0
+          ]
+        ],
+        "seconds": 1.037037037037037,
+        "edge_id": null,
+        "closure": true
+      },
+      {
+        "leg": 2,
+        "kind": "walk",
+        "source": 13,
+        "target": 13,
+        "points": [
+          [
+            610.0,
+            143.0
+          ],
+          [
+            540,
+            143.0
+          ],
+          [
+            450,
+            143.0
+          ],
+          [
+            360,
+            143.0
+          ],
+          [
+            350.2985074626866,
+            143.0
+          ]
+        ],
+        "seconds": 1.923714759535655,
+        "edge_id": null,
+        "closure": true
+      },
+      {
+        "leg": 2,
+        "kind": "jump",
+        "source": 13,
+        "target": 12,
+        "points": [
+          [
+            350.2985074626866,
+            143.0
+          ],
+          [
+            296.3006674626866,
+            83.0
+          ]
+        ],
+        "seconds": 0.55,
+        "edge_id": 59,
+        "closure": true
+      },
+      {
+        "leg": 2,
+        "kind": "walk",
+        "source": 12,
+        "target": 12,
+        "points": [
+          [
+            296.3006674626866,
+            83.0
+          ],
+          [
+            270,
+            83.0
+          ],
+          [
+            230,
+            83.0
+          ],
+          [
+            180,
+            83.0
+          ],
+          [
+            150.0,
+            83.0
+          ]
+        ],
+        "seconds": 1.0837086478717526,
+        "edge_id": null,
+        "closure": true
+      }
+    ]
+  }
+}

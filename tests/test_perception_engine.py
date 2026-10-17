@@ -29,7 +29,8 @@ def engine(tmp_path):
            "skills": {"thunderbolt": {"range": {"lt": [-170, -70], "rb": [170, 70]}}}}
     e = PerceptionEngine(tmp_path, [], cfg)
     e.player = SimpleNamespace(detect=lambda f, t, facing, world=None: PlayerView(True, feet=(100, 60), facing=facing, ts=t))
-    e.mobs = SimpleNamespace(detect=lambda f, t: [MobDetection("0130100", (110, 30, 20, 30), .9, "move", t)], last_error="")
+    e.mobs = SimpleNamespace(detect=lambda f, t: [MobDetection("0130100", (110, 30, 20, 30), .9, "move", t)],
+                             last_error="", attack_overlap_area=600)
     return e
 
 
@@ -133,6 +134,19 @@ def test_engine_projects_only_same_frame_and_exposes_json(tmp_path):
     assert result["mobs"][0]["in_range"]
     assert result["player"]["facing"] == "left"
     json.dumps(result, allow_nan=False)
+
+
+def test_overlap_threshold_follows_replaced_templates_and_world_scale(tmp_path):
+    e = engine(tmp_path)
+    e.cfg['screen_to_world'] = 2
+    result = e.process(observation()).brief(now=1.1)
+    assert result['attack']['min_overlap_area'] == 2400
+    assert result['mobs'][0]['min_overlap_area'] == 2400
+    assert result['mobs'][0]['in_range']
+    e.replace_mobs(SimpleNamespace(detect=e.mobs.detect, last_error='', attack_overlap_area=1500))
+    result = e.process(observation(1.1)).brief(now=1.2)
+    assert result['attack']['min_overlap_area'] == 6000
+    assert not result['mobs'][0]['in_range']
 
 
 def test_workspace_overlay_uses_green_for_fresh_mobs_outside_attack_range(tmp_path):

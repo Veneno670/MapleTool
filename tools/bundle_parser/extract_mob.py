@@ -22,13 +22,29 @@ def extract(source: Path, output: Path, mob_id: str, map_id: str) -> Path:
     run.mkdir(parents=True, exist_ok=False)
     write_new(run / f"{mob_id}.json", json_bytes(mob, pretty=True))
 
+    # 有些怪物仅有属性，动画通过 info.link 复用另一只怪物的资源。
+    # 导出的身份仍是原 mob_id，帧路径与资源来源保留被引用的 ID。
+    animation_id = mob_id
+    visited = {animation_id}
+    while mob.get("info", {}).get("link") is not None:
+        link = str(mob["info"]["link"])
+        if not link.isascii() or not link.isdigit() or len(link) > 7:
+            raise ValueError(f"非法怪物动画引用: {link}")
+        animation_id = link.zfill(7)
+        if animation_id in visited:
+            raise ValueError(f"循环怪物动画引用: {animation_id}")
+        if len(visited) >= 64:
+            raise ValueError("怪物动画引用层级过深")
+        visited.add(animation_id)
+        mob = assets.node_root(f"Mob/{animation_id}")
+
     frames = []
     for action, action_node in mob.items():
         if not isinstance(action_node, dict) or action.startswith("$"):
             continue
         for frame_id in sorted((key for key in action_node if key.isdigit()), key=int):
             try:
-                frame = assets.frame(f"Mob/{mob_id}", f"{action}/{frame_id}")
+                frame = assets.frame(f"Mob/{animation_id}", f"{action}/{frame_id}")
                 frames.append(
                     {
                         "action": action,
@@ -49,6 +65,7 @@ def extract(source: Path, output: Path, mob_id: str, map_id: str) -> Path:
     assets.save_used_sprites(run)
     manifest = {
         "mob_id": mob_id,
+        "animation_mob_id": animation_id,
         "map_id_context": map_id,
         "source": str(source),
         "frames": frames,

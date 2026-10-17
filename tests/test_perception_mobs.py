@@ -203,6 +203,34 @@ def test_only_requested_ids_are_loaded(tmp_path):
     assert detector.last_error
 
 
+def test_faded_death_frame_is_warning_and_live_detection_survives(tmp_path):
+    image = templates(tmp_path, actions=("stand", "die1"))
+    faded = np.zeros_like(image)
+    faded[:, :, :3] = 120
+    faded[:, :, 3] = 255
+    cv2.imwrite(str(tmp_path / "0130100/die1_0.png"), faded)
+    detector = api()[1](tmp_path, ["0130100"], {})
+    assert not detector.last_error
+    assert len(detector.asset_warnings) == 1
+    assert "die1_0.png" in detector.asset_warnings[0]
+    assert detector.detect(paste(image), 1)
+    assert not detector.last_error
+
+
+def test_unmatchable_live_frame_remains_error(tmp_path):
+    image = np.full((48, 44, 4), 255, np.uint8)
+    templates(tmp_path, image=image)
+    detector = api()[1](tmp_path, ["0130100"], {})
+    assert detector.last_error and not detector.asset_warnings
+
+
+def test_corrupt_death_frame_remains_error(tmp_path):
+    templates(tmp_path, actions=("stand", "die1"))
+    (tmp_path / "0130100/die1_0.png").write_bytes(b"corrupt")
+    detector = api()[1](tmp_path, ["0130100"], {})
+    assert detector.last_error and not detector.asset_warnings
+
+
 def test_invalid_assets_fail_closed(tmp_path):
     target = tmp_path / "0130100"
     target.mkdir()

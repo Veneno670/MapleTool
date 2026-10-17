@@ -105,6 +105,32 @@ def test_live_stale_data_cannot_connect_or_start_even_with_inconsistent_ready_fl
     w.close();backend.close()
 
 
+def test_death_template_warning_allows_start_but_real_error_blocks(app, paths, tmp_path):
+    core = LiveCore()
+    core.perception.latest.data['warnings'] = ['4230102/die1_5.png: 锚点梯度能量不足']
+    backend = CoreBackend(core, commands_enabled=True, clock=lambda: 100.1, focus=lambda *a, **k: False)
+    window = WorkspaceWindow(paths, root=tmp_path, backend=backend, startup={})
+    binding = window.live_binding
+    binding.poller.timer.stop()
+    binding.poller.collect_timer.stop()
+    binding.timer.stop()
+    try:
+        window.connected = True
+        window.routes.addItem('全图', '__full__')
+        window.routes.setCurrentIndex(window.routes.count() - 1)
+        binding.observe(backend.snapshot())
+        assert window.start_btn.isEnabled()
+        assert binding.controller.latest.perception['warnings']
+        core.perception.latest.data['error'] = '模板文件损坏'
+        binding.observe(backend.snapshot())
+        assert not window.start_btn.isEnabled()
+        assert '模板文件损坏' in window.start_btn.toolTip()
+        assert not any(call[0] == 'start' for call in core.calls)
+    finally:
+        window.close()
+        backend.close()
+
+
 def test_live_controller_close_does_not_wait_for_blocked_preparation(app):
     import threading,time
     from m7.controller import SessionController

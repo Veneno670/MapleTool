@@ -143,7 +143,7 @@ def collect(stations, count, out=None, navigate=True, target_x=None, interval_s=
                     import numpy as np
                     from src.perception.player import PlayerDetector
                     image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
-                    player = PlayerDetector(ROOT/'data/templates/player', cfg['perception']['player'])
+                    player = PlayerDetector(ROOT/cfg['character']['template_dir'], cfg['perception']['player'])
                     view = player.detect(image, before['timestamp'])
                     if not view.found:
                         raise RuntimeError('施法前同帧脚底未检出，停止以便核对')

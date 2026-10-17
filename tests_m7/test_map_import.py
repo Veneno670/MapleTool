@@ -67,6 +67,25 @@ def test_missing_bundle_source_is_reported(tmp_path):
         ensure_map("999999999", tmp_path / "missing", tmp_path)
 
 
+def test_missing_minimap_reports_map_and_leaves_no_directory(tmp_path, monkeypatch):
+    import scripts.import_map as importer
+
+    class MissingMinimapAssets:
+        def __init__(self, source):
+            pass
+
+        def load_map(self, map_id):
+            return {"miniMap": {}}
+
+        def frame(self, sheet, path):
+            raise FileNotFoundError("missing 103000202.wzspritesheet")
+
+    monkeypatch.setattr(importer, "MapAssets", MissingMinimapAssets)
+    with pytest.raises(FileNotFoundError, match="103000202.*小地图图集"):
+        ensure_map("103000202", tmp_path, tmp_path / "maps", mobs=None)
+    assert not (tmp_path / "maps" / "103000202").exists()
+
+
 def test_short_id_is_zero_padded(maps_root, tmp_path):
     path, _, _ = ensure_map("0103010000"[1:], tmp_path, maps_root, render=fake_render([]), mobs=None)
     assert path.parent.name == "103010000"
@@ -76,7 +95,7 @@ def test_editor_imports_by_id_and_opens_map(app, paths, monkeypatch, maps_root):
     import scripts.import_map as importer
     from m7.render_editor import RenderEditor
     real = importer.ensure_map
-    monkeypatch.setattr(importer, "ensure_map",
+    monkeypatch.setattr(importer, "ensure_map_isolated",
                         lambda map_id, maps_root=None: real(map_id, Path("."), maps_root_override, render=fake_render([]), mobs=None))
     maps_root_override = maps_root
     w = RenderEditor(paths)
@@ -101,6 +120,28 @@ def test_editor_rejects_bad_id_without_starting(app, paths):
     w.import_map_id()
     assert w.import_future is None and "地图 ID" in w.status.text()
     w.close()
+
+
+def test_editor_recovers_from_worker_resource_failure(app, paths, monkeypatch):
+    import scripts.import_map as importer
+    from m7.render_editor import RenderEditor
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("地图导入进程退出（可能达到 2 GiB 内存上限）")
+
+    monkeypatch.setattr(importer, "ensure_map_isolated", fail)
+    window = RenderEditor(paths)
+    window.map_id_edit.setText("103000202")
+    window.import_btn.click()
+    deadline = time.monotonic() + 5
+    while window.import_future is not None and time.monotonic() < deadline:
+        app.processEvents()
+        window.poll_import()
+        time.sleep(.01)
+    assert window.import_future is None
+    assert window.import_btn.isEnabled() and window.map_id_edit.isEnabled()
+    assert "导入失败" in window.status.text() and "内存上限" in window.status.text()
+    window.close()
 
 
 def mob_doc(*ids):

@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "map_id": "200010111",
+  "name": "皇帝",
+  "patrol_mode": "anchor",
+  "topology_signature": "890d11e85ba413c70ea39dfd01aa4f57e421d1e0ba0abd3428b3d1b64c76bf84",
+  "platforms": [
+    {
+      "platform_id": 18,
+      "pick": [
+        -225.0,
+        -397.0
+      ],
+      "x_range": null
+    }
+  ],
+  "editor_source": {
+    "version": 1,
+    "map_path": "C:\\Users\\49703\\Documents\\Claude\\MapleTool\\data\\maps\\200010111\\map.json",
+    "render_path": null
+  },
+  "preview": {
+    "version": 1,
+    "offline": true,
+    "physics_source": "config/default.yaml",
+    "walk_speed": 135.0,
+    "endpoint_margin": 20,
+    "closed": true,
+    "seconds": 4.888888888888889,
+    "actions": [
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 18,
+        "target": 18,
+        "points": [
+          [
+            -390.0,
+            -397.0
+          ],
+          [
+            -360,
+            -397.0
+          ],
+          [
+            -270,
+            -397.0
+          ],
+          [
+            -180,
+            -397.0
+          ],
+          [
+            -90,
+            -397.0
+          ],
+          [
+            -60.0,
+            -397.0
+          ]
+        ],
+        "seconds": 2.4444444444444446,
+        "edge_id": null,
+        "closure": false
+      },
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 18,
+        "target": 18,
+        "points": [
+          [
+            -60.0,
+            -397.0
+          ],
+          [
+            -90,
+            -397.0
+          ],
+          [
+            -180,
+            -397.0
+          ],
+          [
+            -270,
+            -397.0
+          ],
+          [
+            -360,
+            -397.0
+          ],
+          [
+            -390.0,
+            -397.0
+          ]
+        ],
+        "seconds": 2.4444444444444446,
+        "edge_id": null,
+        "closure": true
+      }
+    ]
+  },
+  "anchor": {
+    "offset_px": 60,
+    "interval_factor": 10,
+    "interval_s": 60,
+    "sweep_laps": 1,
+    "tolerance_px": 15,
+    "chase_on_platform": false
+  }
+}

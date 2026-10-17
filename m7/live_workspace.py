@@ -284,6 +284,16 @@ class WorkspaceLive(QObject):
         else:w.stop_btn.setText('停止')
         if selected not in (None,'__full__') and not valid:
             w.start_btn.setToolTip(str(self.route_rows.get(selected,{}).get('error') or '路线不可执行'))
+        elif not ready:
+            reason = ('请先连接游戏窗口' if not w.connected or not system.get('window') else
+                      '请先勾选允许控制' if not system.get('allowed') else
+                      '请在总览的路线下拉框选择路线' if not valid else
+                      '感知未就绪：'+str((s.perception if s else {}).get('error') or '画面或定位数据已过期')
+                      if not s or s.perception.get('stale', True) else
+                      '导航未就绪：请检查角色定位与地图数据' if not system.get('navigation_ready') else
+                      '角色模板未就绪' if not system.get('character_ready', True) else
+                      '测谎处理中' if ac.get('active') else '已有动作或巡逻正在运行')
+            w.start_btn.setToolTip(reason)
         else:w.start_btn.setToolTip('')
 
     def failed(self,message):

@@ -10,6 +10,25 @@ from src.combat.sweep_skills import sweep_cast_view
 from tests.test_combat import Driver, perception
 
 
+def test_default_thunderbolt_wz_box_is_centered_on_feet():
+    cfg = load_config()
+    skill = cfg['skills']['thunderbolt']
+    assert skill['range'] == {'lt': [-170, -70], 'rb': [170, 70]}
+    assert skill['range_source'] == 'wz' and not skill['calibrated']
+    for facing in ('left', 'right'):
+        assert evaluate_attack((1000, 500), [], skill, facing).box_world == (830, 430, 340, 140)
+    # Bounds are relative to feet; edge touch fails, any positive overlap passes.
+    for box, expected in [((1170, 450, 20, 20), False),
+                          ((1169.5, 450, 20, 20), True),
+                          ((900, 570, 20, 20), False),
+                          ((900, 569.5, 20, 20), True),
+                          ((900, 575, 20, 5), False)]:
+        target = SimpleNamespace(world=(box[0], box[1]), world_bbox=box, fresh=True, track_id=1)
+        assert bool(evaluate_attack((1000, 500), [target], skill).in_range) is expected
+        from src.common.skills import attack_bounds, intersects
+        assert intersects(box, attack_bounds(skill), 1000, 500) is expected
+
+
 def test_save_reload_wz_skill_and_expanded_geometry(tmp_path):
     from m7.live_config import LiveConfigStore
     root = tmp_path
@@ -25,7 +44,10 @@ def test_save_reload_wz_skill_and_expanded_geometry(tmp_path):
     catalog.parent.mkdir(parents=True)
     box = {'lt': [-200, -150], 'rb': [200, 150]}
     row = dict(key='wz_2211002', skill_id=2211002, job='ice', level=30,
-               range=box, mob_count=6, mp_cost=50,
+               range=box, mob_count=6, mp_cost=50, cooldown_ms=40000,
+               cast_interval_ms=48000, cast_interval_source='wz_cooltime_1.2',
+               effect_duration_ms=525, effect_source='Skill/221/skill/2211002/effect',
+               cooldown_source='Skill/221/skill/2211002/level/30/cooltime',
                source_node='Skill/221/skill/2211002/level/30')
     catalog.write_text(json.dumps({'version': 1, 'skills': [row]}), encoding='utf-8')
     running = load_config(root / 'config')
@@ -51,6 +73,10 @@ def test_save_reload_wz_skill_and_expanded_geometry(tmp_path):
     assert view['mobs'][0]['in_range']
     caster = CastController(Driver(), cfg, wait=lambda _: False)
     assert caster.skill_name == 'wz_2211002'
+    assert skill['cooldown_ms'] == 40000
+    assert skill['cooldown_source'] == row['cooldown_source']
+    assert skill['effect_duration_ms'] == 525
+    assert caster.interval_s == 48.
     assert caster.cast(view)['ok']
     # Previously saved profiles work without resaving or live calibration.
     profile = root / 'config/characters/test.yaml'

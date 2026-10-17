@@ -227,6 +227,8 @@ class WorkspaceTools(QWidget):
         rl.addWidget(divider()); rl.addWidget(label('证据材料','section'))
         row=QHBoxLayout(); row.addWidget(label('截图：未记录','muted'),1)
         self.raw_btn=button('查看原始事件',self.show_raw,'file-text'); self.raw_btn.setEnabled(False); row.addWidget(self.raw_btn); rl.addLayout(row)
+        self.video_btn=button('打开测谎录像',self.open_video,'folder-open'); self.video_btn.setEnabled(False)
+        rl.addWidget(self.video_btn)
         body.addWidget(left,65); body.addWidget(right,35); dl.addLayout(body,1)
         self.stack.addWidget(detail)
         self.date.currentTextChanged.connect(self.render); self.kind.currentTextChanged.connect(self.render); self.search.textChanged.connect(self.render)
@@ -276,6 +278,9 @@ class WorkspaceTools(QWidget):
 
     def select(self):
         r=self.current(); self.raw_btn.setEnabled(r is not None)
+        video=(r or {}).get('recording',{}).get('video_path')
+        self.video_btn.setEnabled(bool(video) and Path(video).is_file())
+        self.video_btn.setToolTip(video or '此条记录尚无录像；新功能启用后检测的测谎才会录制')
         while self.detail_layout.count():
             item=self.detail_layout.takeAt(0)
             if item.widget():item.widget().hide(); item.widget().deleteLater()
@@ -305,6 +310,12 @@ class WorkspaceTools(QWidget):
         if not r.get('events'):self.detail_layout.addWidget(label('暂无完整事件','muted'))
         self.detail_layout.addWidget(divider()); self.detail_layout.addWidget(label('游戏结果　　未知'))
         self.detail_layout.addWidget(label('结束或恢复巡逻不代表游戏判定通过。','muted')); self.detail_layout.addStretch()
+
+    def open_video(self):
+        record=self.current() or {}
+        path=record.get('recording',{}).get('video_path')
+        if path and Path(path).is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).resolve())))
 
     def open_directory(self):
         self.paths.logs_dir.mkdir(parents=True,exist_ok=True)

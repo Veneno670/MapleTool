@@ -137,6 +137,14 @@ def test_capture_dialog_walks_nametag_medal_body_feet(app, tmp_path):
     dialog.selected((140,10,20,20))                    # 不含名牌的整身框被拒绝
     assert '包含名牌' in dialog.message.text() and len(dialog.boxes)==2
     dialog.selected((127,65,64,93)); assert dialog.view.point_mode
-    dialog.selected((155.0,136.0)); assert save.isEnabled()
+    dialog.selected((155.0,136.0)); assert not save.isEnabled()
+    dialog.polygon.points=[(12,3),(50,3),(50,28),(12,28)]
+    dialog.polygon.redraw();dialog.direction.setCurrentIndex(2)
+    assert save.isEnabled()
     dialog.save()
     assert dialog.result()==dialog.DialogCode.Accepted
+    directory=store.template_dir('林皇')
+    meta=json.loads((directory/'meta.json').read_text(encoding='utf-8'))
+    assert meta['feature']['facing']=='right'
+    assert meta['feature']['polygon']==[[12,3],[50,3],[50,28],[12,28]]
+    assert (directory/'feature_mask.png').is_file()

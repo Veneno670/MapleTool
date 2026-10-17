@@ -49,6 +49,8 @@ def test_reachable_group_can_use_non_spawn_intermediate_platform():
 
 def test_single_point_holds_without_counting_phantom_laps():
     spawns, graph, cfg = scene({1:1}, [])
+    from src.topology.model import Platform, Foothold
+    graph.platforms[1] = Platform(1, [Foothold(1, 0, 0, 0, 0, 200, 0, 0, 0)])
     route = sweep.build_sweep_route(spawns, graph, cfg)
     assert len(route.main) == 1
     for _ in range(5):

@@ -35,8 +35,24 @@ class LieRecords:
     def accept(self,events,context):
         changed=False
         for event in events:
-            if event.kind not in ('lie_detector','lie_detector_resume','stop'):continue
+            if event.kind not in ('lie_detector','lie_detector_resume','lie_detector_media','stop'):continue
             p=event.payload; state=p.get('state'); stamp=self.stamp(event)
+            if event.kind=='lie_detector_media':
+                # Encoding may finish after IDLE, resume, or even the next detector event.
+                record=next((r for r in reversed(self.records)
+                             if r.get('detector_started')==p.get('trigger_monotonic')),None)
+                if record is not None:
+                    if str(p.get('result','')).startswith('recording_'):
+                        for key in ('video_path','frames','fps','duration_s','reason','error'):
+                            if key in p:record.setdefault('recording',{})[key]=copy.deepcopy(p[key])
+                    else:
+                        record['sound']={key:copy.deepcopy(p[key]) for key in
+                                         ('result','audio_path','output_device','error','duration_s') if key in p}
+                    record['events'].append({'timestamp':stamp,'message':p.get('message') or p.get('result'),
+                                             'raw':copy.deepcopy(p)})
+                    record['events']=record['events'][-100:]
+                    changed=True
+                continue
             if event.kind=='lie_detector' and state in ('COUNTDOWN','ACTIVE') and self.current is None:
                 if self.pending and self.pending.get('resume')=='等待恢复':
                     self.pending['resume']='未确认恢复'
@@ -44,6 +60,7 @@ class LieRecords:
                             duration_s=None,resume='处理中',game_result='未知',events=[])
                 self.records.append(record);self.current=record
                 self.current['_start_clock']=p.get('monotonic',event.timestamp)
+                self.current['detector_started']=p.get('monotonic',event.timestamp)
                 self.pending=record
             record=self.current or self.pending
             if record is None:continue

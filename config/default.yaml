@@ -35,22 +35,30 @@ skills:
     level: 30
     key: attack
     needs_facing: false        # 判定盒左右对称，无需转身
-    range: {lt: [-169, -70], rb: [169, 84]}   # A7 round-4标定值：344样本/171施法，测试97.06%
+    range: {lt: [-170, -70], rb: [170, 70]}   # WZ 30级原始矩形；MeowDB定义以施法者脚点为原点
+    range_source: wz
+    range_basis: right
+    source_range: {lt: [-170, -70], rb: [170, 70]}
+    source_node: Skill/220/skill/2201005/level/30
     mob_count: 6
     mp_cost: 40
-    origin_offset: [0, 0]      # 脚底到技能原点的世界偏移；实机标定结果见 M4_REPORT
-    cast_interval_ms: 870      # 8次实机施法的重复间隔约863~876ms；非底层冷却精确下限
-    calibrated: true          # A7 round-4通过验收：被动扫描拟合，人工验证28例100%
+    origin_offset: [0, 0]      # 雷电术范围以脚点为原点，上下各70px；不使用身体中心偏移
+    cast_interval_ms: 578      # 用户指定：Bundle特效7帧×75ms×1.1向上取整；按键间隔，不保证每次实际施法
+    cast_interval_source: wz_effect_1.1
+    effect_duration_ms: 525
+    effect_source: Skill/220/skill/2201005/effect
+    calibrated: false         # 使用WZ原始范围与文档定义，不使用旧实测拟合范围
 
 combat:                       # M5 自动战斗；仅 /combat/start 明确启动后发键
+  attack_mode: hold           # 有可攻击活怪时持续按键；tap才按cast_interval_ms定时点按
   skill: thunderbolt          # 所有战斗策略与识别统一使用的主攻技能名
-  fps: 5                      # 决策/安全检查频率；导航在独立动作线程执行
+  fps: 5                      # 基础决策/安全检查频率；技能间隔到期提前唤醒，导航独立执行
   focus_resume_s: 30.0        # 游戏失焦只暂停会话（松开按键、保留路线进度）；超过此时长仍未回到游戏才停止
   approach_timeout_s: 15.0    # 单目标/巡逻点导航总时限（秒）
   approach_offset_px: 80      # 目标附近候选站位偏移；选最多覆盖六只的站位
   attack_range_margin_px: 20  # 逼近站位用技能框内缩余量（世界 px）
   platform_tolerance_px: 12   # 怪物脚底映射平台表面容差（世界 px）
-  cooldown_ms: 870            # 不能低于技能间隔及 F48 的 870ms 下限
+  cooldown_ms: 0              # 可选全局最小间隔；0跟随技能间隔与Bundle明确cooltime，不额外限速
   target_lost_s: 2.0          # track 消失超过此时限放弃（秒）
   max_retries: 3              # 同一目标逼近失败次数上限
   unreachable_s: 60.0         # 三次失败目标忽略时限（秒）
@@ -65,6 +73,8 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   profile_tick_details: false # 诊断开关：定位/落地/事件输出分别记录墙钟和本线程CPU耗时
   narrow_jump_runup: true     # 用户授权的M3窄窗口助跑起跳；false保留停稳对位对照
   perception_timeout_s: 5.0   # 感知持续不可用/未更新则停止（秒）
+  anchor_recovery_jump_after_s: 30.0 # 仅定点：持续无综合人物证据后原地跳一次
+  anchor_recovery_jump_ms: 80 # 跳跃键时长；同一次识别丢失不重复跳
   perception_recovery_after_s: 1.0 # 玩家名牌遮挡超过一秒且动作空闲时，用新鲜M3定位横移一次
   perception_recovery_px: 120 # 遮挡恢复最大横移距离；仍限制在当前平台安全区和五秒总期限
   stuck_timeout_s: 30.0       # 连续无状态变化且无施法/移动进展则停止（秒）
@@ -192,6 +202,7 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
   routes_dir: patrol_routes   # 路线文件存于 data/maps/<地图>/patrol_routes/<名称>.json
   optimize_max_exact: 8       # 多平台“优化顺序”不超过此平台数时全排列，否则贪心+2-opt（P2）
   off_route_confirm_s: 0.5    # 落到路线外平台持续此时长才确认掉落，避免落地抖动（P1接入阶段使用）
+  return_timeout_min_s: 60.0 # 掉落回归总预算下限（包含导航、重试和定点回位）；暂停冻结
   rejoin_nearest: true        # 掉落后回到最近的路线点；false回到原来的下一个目标点（对照）
   edge_guard:                 # 防击落端点内缩（docs/M5_EDGE_MARGIN_PLAN.md）；平台无出生点/墙端/掉下回路线很快时不收
     enabled: true
@@ -274,6 +285,11 @@ preview:
   fps: 30                     # 独立画面刷新目标，可设 60；实际帧率取决于采集和绘制
 
 perception:
+  continuity:
+    settle_s: 0.3             # 定点连续稳定确认；以下容差是试用策略
+    stable_px: 3.0            # 原始及滤波世界位置相对锁定点的最大偏差
+    camera_stable_px: 1.5     # 镜头相对锁定画面的最大位移，避免逐帧累积漂移
+    max_s: 0.4               # 短时遮挡试用上限；需可信小地图及画面位移，仅维持已按住的攻击
   fps: 12                     # 独立感知循环，目标 10~15 次/秒
   tracking_fps: 30            # 30 FPS 同帧预览；两次模板扫描之间按当前帧投影外推轨迹
   opencv_threads: 1           # 避免 OpenCV 线程池拖慢小地图定位
@@ -293,6 +309,13 @@ perception:
     cluster_px: 6             # 同一名牌投票最大距离
     roi_half_size: [400, 300] # 首选中心 ROI，失败才全屏寻找
     tracking_roi_half_size: [140, 90] # 后续帧先在最近名牌附近真实投票，失败回退
+    joint_identity: true     # 身份必须命中整牌姓名；帽子/称号只提高排序分，被技能特效遮住不影响识别
+    identity_hold_s: 0.8     # 联合确认后遮挡跟踪上限；特征命中不续期
+    challenger_frames: 2     # 与上一帧中心跳变超过 challenger_px 的候选需连续帧一致才替换
+    challenger_px: 60        # 单帧允许的中心跳变（像素）；超出即视为可疑候选
+    wide_search_interval_s: 0.5 # 有跟踪中心时全屏粗检最短间隔，其余帧只做局部与中心区域
+    row_score: 0.65          # 上/下重叠小块与边缘小块最低分；整牌仍用 min_score
+    feature: {min_score: 0.88, margin: 0.03} # 原始尺寸多边形帽子；镜像歧义时朝向未知
     search_budget_ms: 80     # 扩大搜索的阶段间软预算；剩余区域下一帧重搜，0保留单帧全回退
     center_weight: 0.6        # 离屏幕中心距离的先验权重：离中心半个对角线扣0.3，压过外观相近的边缘玩家
     center_track_px: [160, 180] # 跟踪到的名牌在中心此范围外时重新在中心区域找（实测自身偏移 x≤115）
@@ -346,12 +369,17 @@ perception:
     nms_iou: 0.4             # 同60帧局部锚点：0.35吞掉相邻树桩；0.4仍重复0
     proposal_mode: sparse_parts # 分散局部纹理直接提名，共享颜色索引替代逐模板整图扫描
     part_seeds: 8            # 树/蜗牛等全身分散Sobel峰；同60帧遮挡召回对比
+    part_seeds_by_id:
+      "4230102": 2          # 灰白幽灵：保留纹理提名，限制灰色背景扫描成本
+      "5090000": 2
     part_death_seeds: 2      # 死亡模板只用两峰控制成本，仍单独输出die动作
     part_grid_by_id:
       "1210102": [4, 3]     # 橙菇帽/脸/身体分区，顶部裁切后仍有下部锚点
     part_chroma_min: 40      # 树皮/蜗牛彩色纹理，抑制灰色建筑背景候选
     part_chroma_min_by_id:
       "1210102": 0          # 橙菇白色身体需纳入；必须同时通过连续纹理核验
+      "4230102": 0          # 大幽灵灰白身体；原色彩门槛导致真实画面漏检
+      "5090000": 0          # 灰白图集原先没有任何可用提名点
     part_probe_radius: 2    # 原尺度5×5探针；不是整身或单像素接受判据
     part_seed_tolerance: 2  # 提名像素BGR差；Bundle与真实原尺寸像素近乎一致
     part_pixel_tolerance: 12 # 原尺度局部颜色核验，较旧整身32更严格
@@ -398,7 +426,7 @@ perception:
 
 bridge:
   host: 127.0.0.1
-  port: 47815                  # 0 = 随机端口；实际端口写入 .runtime/bridge.json
+  port: 0                      # 系统分配可用端口，避开 Windows 保留范围；实际端口写入 .runtime/bridge.json
   max_sequence_ms: 10000       # 单个动作序列的总时长上限
   max_steps: 200
   max_wait_ms: 5000            # 单步等待/按住上限
@@ -410,6 +438,10 @@ runtime:
   storage_limit_gb: 5          # 截图/实验/日志总上限，超出按时间删除最旧文件
 
 anticheat:                     # M6 测谎小游戏检测（baseline-v2.6，用户 liedetect_1013_2）
+  record_video: true          # 预告/小游戏出现即录游戏窗口，到IDLE保存；单段最多10分钟/512MiB
+  alert_sound_enabled: false  # 启用后每轮播放本地提示音10秒；长文件截前10秒，短文件循环
+  alert_sound_path: ''        # 配置页选择 WAV/MP3/WMA；保存后重启生效
+  alert_sound_device: ''      # 空值跟随系统默认；非空为配置页选择的稳定音频输出设备ID
   idle_fps: 5                  # 待机检测频率；1366×768 实测每次约5.5ms，弹窗显示约3秒
   active_fps: 60               # 预告/小游戏期间的跟踪频率（受捕获帧率限制，原包按60）
   dialog_sentinel: true        # 检测“N秒后，测谎小游戏开始”预告弹窗

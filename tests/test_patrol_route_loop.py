@@ -10,6 +10,8 @@ import pytest
 from src.combat.loop import CombatLoop
 from src.combat.patrol_route import PatrolPlatform, RouteError, new_route, route_to_dict, save_route
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
+from src.world.localizer import Pose
+from src.minimap.tracker import MinimapResult
 from tests.test_combat import mob, perception
 from tests.test_combat_integration import TestCore
 
@@ -29,6 +31,9 @@ def route_obj(pids=(2,), mode='single', name='r1'):
 def frame(core, t, mobs=(), pid=2, x=500., grounded=True, rope=None):
     core.snapshot = perception(mobs, pid if pid is not None else 2, x, t)
     core.snapshot['pose'].update(platform=pid, rope=rope, grounded=grounded)
+    y = (pid or 2)*100.
+    core.navigation_pose = Pose(True, '', t, x, y-40, x, y, pid, rope,
+                               MinimapResult(True, confidence=1., timestamp=t))
 
 
 def finish(loop, ok=True, reason=''):
@@ -42,11 +47,11 @@ def scene(tmp_path, route=None, graph=None, start_pid=2, start_x=500., cfg_updat
     core.motion.graph = graph or three_platforms()
     core.map_doc = {'life': [dict(type='m', x=x, cy=200, fh=2, rx0=0, rx1=1000) for x in (100, 900)]}
     frame(core, time.perf_counter(), pid=start_pid, x=start_x)
-    core.motion.get_pose = lambda: SimpleNamespace(
-        ok=True, t=time.perf_counter(), x=core.snapshot['pose']['x'], raw_y=100., feet_y=100.,
-        platform_id=core.snapshot['pose']['platform'], rope_id=core.snapshot['pose']['rope'])
+    core.motion.get_pose = lambda: core.navigation_pose
     loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
     loop._grounded = lambda: core.snapshot['pose'].get('grounded') is True
+    # These route tests supply the landing verdict explicitly; recovery tests use the real monitor.
+    loop.ground.update = lambda pose, now: core.snapshot['pose'].get('grounded') is True
     loop.caster.ground_guard = loop._grounded
     loop.caster.clock = lambda: loop._status_now
     loop.routes_dir = tmp_path/'routes'
@@ -74,7 +79,7 @@ def kinds(loop):
 def test_route_points_replace_auto_plan(tmp_path):
     loop, core = scene(tmp_path)
     try:
-        assert [(p.platform_id, p.x) for p in loop.sweep.main] == [(2, 20.), (2, 980.)]
+        assert [(p.platform_id, p.x) for p in loop.sweep.main] == [(2, 160.), (2, 840.)]
         assert loop.sweep.tower == [] and loop.sweep.plan is None
         info = loop.status()['sweep']['patrol_route']
         assert info['name'] == 'r1' and info['patrol_mode'] == 'single' and info['platforms'] == [2]
@@ -182,7 +187,7 @@ def test_single_route_walks_back_and_forth_on_platform(tmp_path):
             action, owner = loop.dispatched[-1]
             assert owner == 'sweep' and action.kind == 'walk' and action.platform_id == 2
             targets.append(action.x)
-        assert targets[1:] == [980., 20., 980., 20.] or targets[1:] == [20., 980., 20., 980.]
+        assert targets[1:] == [840., 160., 840., 160.] or targets[1:] == [160., 840., 160., 840.]
         assert loop.sweep.laps >= 1
     finally:
         loop.stop_session()

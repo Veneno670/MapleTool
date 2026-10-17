@@ -16,7 +16,9 @@ def edge_scene(t, action='move', inside=True, safe=False):
 def feedback_fsm():
     g = graph()
     g.platforms[1] = Platform(1, [Foothold(1, 0, 0, 0, 131, 1000, 131, 0, 0)])
-    return CombatFSM(g, load_config())
+    cfg = load_config()
+    cfg['combat']['attack_mode'] = 'tap'
+    return CombatFSM(g, cfg)
 
 
 def three_casts(f, hit=False, sparse=False):

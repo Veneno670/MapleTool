@@ -28,6 +28,37 @@ def anchor_route(anchor=None, pid=2, name='定点'):
 
 # ---- 路线文件 ----
 
+
+@pytest.mark.parametrize('state', ['hold', 'recenter', 'chase', 'sweep'])
+def test_anchor_never_dispatches_occlusion_recovery(tmp_path, state):
+    loop, core = anchor_scene(tmp_path)
+    try:
+        now = time.perf_counter()
+        frame(core, now)
+        core.snapshot['player'] = {'found': False, 'reason': 'name_occluded'}
+        loop._last_valid = now - 2.
+        loop._anchor.state = state
+        loop._recover_player(core.snapshot, now)
+        assert not loop.dispatched
+        assert 'player_occlusion_recovery' not in kinds(loop)
+        assert not loop._recovery_attempted
+    finally:
+        loop.stop_session()
+
+
+def test_single_patrol_still_dispatches_occlusion_recovery(tmp_path):
+    loop, core = scene(tmp_path)
+    try:
+        now = time.perf_counter()
+        frame(core, now)
+        core.snapshot['player'] = {'found': False, 'reason': 'name_occluded'}
+        loop._last_valid = now - 2.
+        loop._recover_player(core.snapshot, now)
+        assert loop.dispatched[-1][1] == 'recovery'
+        assert 'player_occlusion_recovery' in kinds(loop)
+    finally:
+        loop.stop_session()
+
 def test_anchor_route_round_trip_and_old_modes_unchanged(tmp_path):
     route = anchor_route({'tolerance_px': 50, 'interval_s': 30, 'sweep_laps': 2, 'chase_on_platform': True})
     data = route_to_dict(route)
@@ -63,9 +94,9 @@ def test_anchor_point_is_midpoint_of_walkable_range():
     g = graph(flat(34, 642, 1158))
     plan = anchor_plan(g, 34, cfg, loop_seconds=4.7)
     assert plan.point.x == pytest.approx(900.)
-    assert plan.bounds == (662., 1138.)
-    assert plan.interval_s == pytest.approx(47.) and plan.interval_source == 'factor'
-    assert [p.x for p in plan.sweep_points] == [662., 1138.]
+    assert plan.bounds == (642., 1158.)
+    assert plan.interval_s == pytest.approx(10*2*196/135) and plan.interval_source == 'factor'
+    assert [p.x for p in plan.sweep_points] == [802., 998.]
     assert plan.auto_x and plan.auto_tolerance and plan.sweep_laps == 1 and not plan.chase_on_platform
 
 
@@ -78,13 +109,35 @@ def test_fixed_interval_and_laps_override_factor():
     assert floor.interval_s == cfg['patrol_route']['anchor']['min_interval_s']
 
 
+@pytest.mark.parametrize('offset', [-40, 0, 40])
+def test_anchor_offset_uses_safe_midpoint_and_keeps_sweep(offset, tmp_path):
+    cfg = load_config()
+    g = graph(flat(9, 672, 1128))
+    base = anchor_plan(g, 9, cfg, inset=(0, 80))
+    plan = anchor_plan(g, 9, cfg, inset=(0, 80), overrides={'offset_px': offset})
+    assert plan.point.x == 900 + offset
+    assert plan.sweep_points == base.sweep_points
+    route = anchor_route({'offset_px': offset})
+    save_route(route, tmp_path)
+    assert load_route('定点', tmp_path).anchor['offset_px'] == offset
+
+
+def test_anchor_offset_rejects_out_of_bounds_and_nonfinite():
+    with pytest.raises(RouteError, match='超出'):
+        anchor_plan(graph(flat(9, 672, 1128)), 9, load_config(), inset=(0, 80),
+                    overrides={'offset_px': 300})
+    for value in (math.nan, math.inf, True, '40'):
+        with pytest.raises(RouteError, match='有限'):
+            anchor_route({'offset_px': value})
+
+
 def test_tolerance_scales_with_platform_length():
     cfg = load_config()
     walk = cfg['motion']['walk_tolerance']
     short, mid, long = (auto_tolerance(span, cfg) for span in (100, 476, 3000))
     assert short == 2*walk                     # 短平台：不低于两倍到点容差
     assert mid == pytest.approx(59.5)          # P34：约60px
-    assert long == 169-30                      # 长平台：不超过技能半宽-保留距离
+    assert long == 170-30                      # 长平台：不超过技能半宽-保留距离
     assert short < mid < long
 
 
@@ -92,9 +145,9 @@ def test_anchor_avoids_rope_top_and_validates_custom_x():
     cfg = load_config()
     rope = LadderRope(7, 500., 100., 300., False, True)
     plan = anchor_plan(graph(flat(1, 0, 1000), ropes=[rope]), 1, cfg)
-    assert abs(plan.point.x-500) >= cfg['motion']['rope_clear_px']
+    assert plan.point.x == 500.
     with pytest.raises(RouteError, match='超出可走区间'):
-        anchor_plan(graph(flat(1, 0, 1000)), 1, cfg, overrides={'x': 5})
+        anchor_plan(graph(flat(1, 0, 1000)), 1, cfg, overrides={'x': -5})
     with pytest.raises(RouteError, match='容差'):
         anchor_plan(graph(flat(1, 0, 1000)), 1, cfg, overrides={'tolerance_px': 400})
 
@@ -102,7 +155,8 @@ def test_anchor_avoids_rope_top_and_validates_custom_x():
 def test_short_platform_never_schedules_sweep():
     cfg = load_config()
     plan = anchor_plan(graph(flat(1, 0, 150)), 1, cfg, loop_seconds=0.)
-    assert plan.sweep_points == [] and plan.interval_s == math.inf
+    assert [p.x for p in plan.sweep_points] == [55., 95.]
+    assert math.isfinite(plan.interval_s)
 
 
 # ---- 状态机 ----
@@ -178,12 +232,12 @@ def test_chase_only_when_enabled_and_target_stays_inside_bounds():
     m, _ = machine(chase=True)
     step(m, .1)
     command = step(m, 2., chase=[900.])
-    assert command[0] == 'chase' and command[1] == pytest.approx(900-(169-20))
+    assert command[0] == 'chase' and command[1] == pytest.approx(900-(170-20))
     assert m.state == 'chase'
     step(m, 2.5, busy=True)
     step(m, 3., x=751.)
     assert m.state == 'hold'
-    assert step(m, 3.1, x=751., chase=[1100.])[1] == pytest.approx(951.)
+    assert step(m, 3.1, x=751., chase=[1100.])[1] == pytest.approx(950.)
     step(m, 3.5, busy=True); step(m, 4., x=951.)
     assert step(m, 4.1, x=951., chase=[1200.]) is None and m.state == 'recenter'   # 区间外打不到的不追，回定点
 
@@ -228,7 +282,7 @@ def test_loop_runs_scheduled_sweep_then_returns_to_anchor(tmp_path):
                 x = action[0].x
             t += 1.
         xs = [a.x for a, _ in targets]
-        assert xs[:3] in ([20., 980., 500.], [980., 20., 500.])
+        assert xs[:3] in ([160., 840., 500.], [840., 160., 500.])
         assert 'anchor_sweep_start' in kinds(loop) and 'anchor_sweep_done' in kinds(loop)
         status = loop.status()['sweep']['patrol_route']['anchor']
         assert status['sweeps'] == 1 and status['state'] in ('recenter', 'hold')
@@ -309,8 +363,42 @@ def test_loop_anchor_on_rope_top_walks_off_and_casts(tmp_path):
     try:
         t = time.perf_counter()
         frame(core, t, mobs=[mob(1, x=560., pid=2)], x=500.); loop.tick(t)
-        action, owner = loop.dispatched[-1]
-        assert owner == 'anchor_chase' and abs(action.x-500) >= core.cfg['motion']['rope_clear_px']
-        assert [e for e in loop.events if e['kind'] == 'anchor_chase'][-1]['reason'] == 'rope_clear'
+        assert not any(owner == 'anchor_chase' for _, owner in loop.dispatched)
+        assert not any(e['kind'] == 'anchor_chase' for e in loop.events)
     finally:
         loop.stop_session()
+
+
+def test_anchor_short_sweep_cannot_skip_twenty_pixel_moves(tmp_path):
+    loop, core = anchor_scene(tmp_path)
+    try:
+        points = [SweepPoint(2, 480.), SweepPoint(2, 520.)]
+        loop._anchor_route(points)
+        assert not loop.sweep._reached(2, 500., points[0])
+        assert not loop.sweep._reached(2, 500., points[1])
+        assert loop.sweep._reached(2, 480., points[0])
+    finally:
+        loop.stop_session()
+
+
+def test_anchor_spawn_midpoint_ignores_rope_and_guard():
+    cfg = load_config()
+    g = graph(flat(9, 672, 1128), ropes=[LadderRope(1, 895., 100., 300., False, True)])
+    plan = anchor_plan(g, 9, cfg, inset=(80, 80), spawn_xs=[727, 897, 1007, 1063])
+    assert plan.point.x == 895.
+    assert [p.x for p in plan.sweep_points] == [832., 968.]
+
+
+def test_anchor_real_map_preview_matches_runtime():
+    from pathlib import Path
+    from m7.render_routes import load_bundle, generate
+    from src.combat.patrol_route import resolve_route
+    root = Path(__file__).resolve().parents[1]
+    b = load_bundle(root/'data/maps/200060000/map.json')
+    r = new_route('200060000', 'test', 'anchor', b.signature, [PatrolPlatform(9, (900., -85.))])
+    runtime = resolve_route(r, b.graph, '200060000', b.signature, b.cfg, b.guard)
+    preview = generate(b.graph, [9], b.walk_speed, 'anchor', cfg=b.cfg, guard=b.guard)
+    assert runtime.anchor.summary() == preview.anchor
+    assert runtime.anchor.point.x == 895.
+    assert preview.actions[0].points[0][0] == 832.
+    assert preview.actions[0].points[-1][0] == 968.

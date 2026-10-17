@@ -1,3 +1,5 @@
+> 最新规则及最高优先级导航约束见 [PATROL_BOUNDARIES.md](PATROL_BOUNDARIES.md)，与下文旧规则冲突时以最新规则为准。
+
 # M5 增补：指定平台巡逻（单平台 / 多平台环线）开发文档
 
 日期：2026-10-12。需求方：用户。执行方：其他 Agent。本文是需求、算法与接入点的唯一依据。
@@ -207,7 +209,7 @@ for first_o in (0, 1):
 
 ### 4.6 掉落回归（固定平台与多平台共用）
 
-**判定"离开路线"：** 每个决策周期读取 M3 定位（与 sweep 当前使用的 Pose 相同）。
+**判定"离开路线"（2026-10-16 修订）：** 每个决策周期独立读取新鲜、可信的 M3 小地图定位，在 M4 人物识别有效性门控之前检测。姓名/称号遮挡不会阻止掉落回归；黄点歧义、低置信、沿用旧对齐或过期定位不用于确认掉落。
 
 ```
 route_pids = 路线中所有平台 id
@@ -216,7 +218,7 @@ off_route = pose.platform 不为 None（已落地）
             and not 位于路线平台的同一地面（sweep_motion.same_surface，处理重叠 foothold）
 ```
 
-- 空中（`platform` 为 None）、挂绳时不判定，等落地。
+- 空中（`platform` 为 None）、挂绳时不判定，等落地；平台吸附本身不足以确认，须同时通过原始纵向坐标稳定的落地门控。
 - 正在执行"前往下一个路线平台"的导航时，途经的中转平台**不算**离开路线（导航动作的目标平台在路线内，且当前平台在本次 `plan.platforms` 中）。
 - 连续 `patrol_route.off_route_confirm_s: 0.5` 秒都满足才确认，避免落地抖动。
 
@@ -232,15 +234,16 @@ on off_route confirmed:
     取消当前动作（与现有攻击抢占相同的取消方式）
     sweep.start(pose)                       # 重新选择接入点（single 时只在两点中选）
     记录事件 {kind: 'patrol_off_route', from_platform, to_point, estimate_s}
-    之后的移动全部由 SweepRoute.next_action 产生（跨平台 → navigate）
+    建立独立总预算，使用 M3 navigate 回到路线平台；回归期间不派发攻击
 on 回到路线平台:
     记录事件 {kind: 'patrol_rejoined', seconds, platform}
 ```
 
-- 回归途中允许边走边打（与 sweep 导航中的施法规则一致，不新增规则）。
-- 回归失败（无路径或导航超时）：计入现有的连续导航失败计数（`sweep.max_nav_failures`，当前 3），达到上限停止会话，停止原因 `patrol_return_failed`，并在状态中给出所在平台。**不能**因为回不去就改为在当前平台巡逻。
+- 回归途中暂停攻击，回归完成且人物识别有效后恢复原巡逻。回归期间不会因姓名/称号丢失 5 秒而中止导航。
+- 总预算使用 `max(patrol_route.return_timeout_min_s, sweep.nav_timeout_min_s, sweep.nav_timeout_k × 预计回归耗时 + sweep.nav_timeout_margin_s)`，其中回归下限默认 60 秒，包含导航、重试和定点回位，不因重试或中间落地重置；暂停时冻结。动作失败达到 `sweep.max_nav_failures`（当前 3）、预算耗尽、定位失效或确认无路径时停止，原因 `patrol_return_failed`，事件另给出 `navigation_failed` / `timeout` / `pose_lost` / `no_path`。不能因为回不去就改为在当前平台巡逻。卡住脱困后续实现。
+- 回归后若人物仍不可识别，只等待一个新的 `combat.perception_timeout_s` 窗口；可信小地图不会无限延长等待。事件 `perception_unavailable`、`perception_timeout` 和 `patrol_return_failed` 包含人物失败原因、感知位置、小地图位置与新鲜度、当前按键及动作。
 - 无路径的情况在规划阶段可以预判：对每个路线平台，计算"从地图上所有平台能否到达至少一个路线点"，在 UI 中把"掉下去就回不来"的平台标出来作为警告（例如只能下跳、没有绳梯回到上层的区域）。
-- 状态字段：`sweep.patrol_route` 增加 `off_route_count`、`last_off_route`（平台、时间）、`returning`（布尔）。
+- 状态字段：`sweep.patrol_route` 增加 `off_route_count`、`last_off_route`（平台、时间）、`returning`（布尔）、`return_remaining_s`（剩余总预算）。定点模式回到站位才结束回归，具体状态规则见 `M8_ANCHOR_PATROL_SPEC.md`。
 
 **为什么不能直接依赖现有行为：** `SweepRoute.next_action` 本来就会从任意平台导航到"当前目标点"，所以掉落后最终也能回来；但多平台时当前目标点可能在环线的另一端，会绕远路。4.6 的作用是：确认掉落、改为最近的接入点、留下记录、并在回不来时明确停止。
 

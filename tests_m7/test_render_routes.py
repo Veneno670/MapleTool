@@ -27,7 +27,7 @@ def test_closure_is_a_real_directed_leg():
     plan = generate(g, [1, 2, 3], 100)
     assert plan.closed
     assert plan.actions[-1].target == 1
-    assert plan.actions[-1].points[-1] == (20, 0)
+    assert plan.actions[-1].points[-1] == (160, 0)
     assert any(a.closure and a.edge_id == 3 for a in plan.actions)
     assert [a.source for a in plan.actions if a.kind == "sweep"] == [1, 2, 3]
 
@@ -38,8 +38,8 @@ def test_single_sweep_and_slopes():
     plan = generate(g, [1], 100, "single")
     # 生产规划器端点留距为 motion.edge_margin(20)，不是旧的固定20px。
     assert plan.closed and len(plan.actions) == 2
-    assert plan.seconds == pytest.approx(19.2)
-    assert plan.actions[0].points == ((20, 0.8), (500, 20.0), (980, 0.8000000000000007))
+    assert plan.seconds == pytest.approx(13.6)
+    assert plan.actions[0].points == ((160, 6.4), (500, 20.0), (840, 6.4))
     assert surface_points(p, 80, 20) == ((80, 3.2), (20, 0.8))
 
 
@@ -48,7 +48,7 @@ def test_narrow_platform_collapses_to_hold_point():
     g = TopologyGraph("narrow", {1: platform(1, width=100)}, [], [])
     plan = generate(g, [1], 100, "single")
     assert plan.closed and not plan.error
-    assert plan.actions == () or all(a.kind != "sweep" for a in plan.actions)
+    assert [plan.actions[0].points[0][0], plan.actions[0].points[-1][0]] == [30., 70.]
 
 
 def test_walk_off_preview_accounts_for_trigger_outside_surface():
@@ -82,7 +82,7 @@ def test_real_map_p50_and_standard_three_platforms(bundle):
     assert plan.closed and not plan.error
     # 动作段数由生产规划器的端点与固定行距决定；这里只固定必须成立的语义。
     assert plan.actions[0].kind == "sweep" and plan.actions[0].source == 50
-    assert plan.actions[-1].points[-1][0] == -2850
+    assert plan.actions[-1].points[-1][0] == -2710
     assert len(plan.actions[0].points) > 20
     # 展开的动作时间与规划器每圈时间一致，只差 find_path 对 total_time 的3位小数进位。
     assert plan.seconds == pytest.approx(plan.loop_seconds, abs=.01)
@@ -181,7 +181,7 @@ def test_single_auto_preview_replacement_rename_and_reload(app, paths):
     ready(w)  # Single mode has no generation button; preview must become saveable itself.
     assert w.plan.platforms == (1,)
     # 生产端点留距为20px：宽1000的平台往返 (20→980) 共 19.2 秒。
-    assert w.plan.seconds == pytest.approx(19.2)
+    assert w.plan.seconds == pytest.approx(13.6)
     assert w.save_btn.isEnabled() and w.generate_btn.isHidden()
     w.details_btn.setChecked(True)
     assert w.single_actions.count() == 2

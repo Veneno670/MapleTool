@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QSpi
 from m7.theme import label
 
 DEFAULTS = {"interval_factor": 10, "interval_s": None, "sweep_laps": 1, "tolerance_px": None,
-            "chase_on_platform": False}
+            "chase_on_platform": False, "offset_px": 0}
 
 
 class AnchorSettings(QFrame):
@@ -40,6 +40,10 @@ class AnchorSettings(QFrame):
             self.rows[widget] = box
             return widget
 
+        self.offset = row("定点偏移", QSpinBox())
+        self.offset.setRange(-100000, 100000)
+        self.offset.setSuffix(" px")
+        self.offset.setToolTip("相对自动定点：负数向左、正数向右，0 恢复自动位置；超出可走范围时预览会提示")
         self.interval_mode = row("巡逻间隔", QComboBox())
         self.interval_mode.addItem("倍数×往返", "factor")
         self.interval_mode.addItem("固定秒数", "fixed")
@@ -68,7 +72,8 @@ class AnchorSettings(QFrame):
         layout.addWidget(self.summary)
         self.set_values(None)
         for signal in (self.interval_mode.currentIndexChanged, self.factor.valueChanged, self.seconds.valueChanged,
-                       self.laps.valueChanged, self.tolerance.valueChanged, self.chase.toggled):
+                       self.laps.valueChanged, self.tolerance.valueChanged, self.chase.toggled,
+                       self.offset.valueChanged):
             signal.connect(self._changed)
 
     def _changed(self, *_):
@@ -83,7 +88,7 @@ class AnchorSettings(QFrame):
 
     def values(self):
         fixed = self.interval_mode.currentData() == "fixed"
-        return {"x": None, "interval_factor": self.factor.value(),
+        return {"x": None, "offset_px": self.offset.value(), "interval_factor": self.factor.value(),
                 "interval_s": self.seconds.value() if fixed else None,
                 "sweep_laps": self.laps.value(),
                 "tolerance_px": self.tolerance.value() or None,
@@ -91,7 +96,7 @@ class AnchorSettings(QFrame):
 
     def set_values(self, anchor):
         values = dict(DEFAULTS, **{k: v for k, v in (anchor or {}).items() if v is not None})
-        widgets = (self.interval_mode, self.factor, self.seconds, self.laps, self.tolerance, self.chase)
+        widgets = (self.interval_mode, self.factor, self.seconds, self.laps, self.tolerance, self.chase, self.offset)
         for widget in widgets:
             widget.blockSignals(True)
         self.interval_mode.setCurrentIndex(1 if (anchor or {}).get("interval_s") is not None else 0)
@@ -100,6 +105,7 @@ class AnchorSettings(QFrame):
         self.laps.setValue(int(values["sweep_laps"]))
         self.tolerance.setValue(int(round(values["tolerance_px"] or 0)))
         self.chase.setChecked(bool(values["chase_on_platform"]))
+        self.offset.setValue(int(values['offset_px']))
         for widget in widgets:
             widget.blockSignals(False)
         self._sync()
@@ -113,6 +119,8 @@ class AnchorSettings(QFrame):
             return
         tol = f"{summary['tolerance_px']:g} px" + ("（自动）" if summary.get("auto_tolerance") else "")
         lines = [f"定点 X {summary['x']:g} · 容差 ±{tol}"]
+        offset = summary.get('offset_px', 0)
+        lines.append(f"自动定点偏移 {offset:+g} px（负左正右）")
         if summary.get("interval_s") is None:
             lines.append("平台较短，站在定点即可覆盖，不做定时巡逻")
         else:

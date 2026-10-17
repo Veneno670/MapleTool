@@ -80,7 +80,7 @@ class CharacterProfiles:
         if not path.is_relative_to(expected.resolve()):raise ValueError('角色模板路径越界')
         return path
 
-    def capture(self,name,image,nametag,medal,*,feet=None,body=None):
+    def capture(self,name,image,nametag,medal,*,feet=None,body=None,feature_polygon=None,feature_facing=None):
         import cv2
         import numpy as np
         name=character_name(name)
@@ -91,6 +91,12 @@ class CharacterProfiles:
             if min(x,y)<0 or min(w,h)<2 or x+w>image.shape[1] or y+h>image.shape[0]:raise ValueError('截图框超出游戏画面')
             return x,y,w,h
         n=box(nametag); m=box(medal); whole=box(body) if body is not None else None
+        feature_mask=None
+        if feature_polygon is not None:
+            from src.perception.feature import polygon_mask
+            if whole is None or feature_facing not in ('left','right'):
+                raise ValueError('请先选择全身照片和角色朝向')
+            feature_mask=polygon_mask(feature_polygon,whole[2],whole[3])
         nc=(n[0]+n[2]/2,n[1]+n[3]/2); mc=(m[0]+m[2]/2,m[1]+m[3]/2)
         relative=Path('data/templates/players')/name/uuid.uuid4().hex
         directory=(self.root/relative).resolve()
@@ -115,6 +121,17 @@ class CharacterProfiles:
                     if not ok:raise ValueError('模板 PNG 编码失败')
                     (directory/(title+'.png')).write_bytes(encoded.tobytes())
                 body_meta={'body_box':list(whole),'body_offset':[nc[0]-x,nc[1]-y]}
+                if feature_mask is not None:
+                    fx,fy,fw,fh=cv2.boundingRect(feature_mask)
+                    crop=image[y+fy:y+fy+fh,x+fx:x+fx+fw]
+                    for title,pixels in (('feature',crop),('feature_mask',feature_mask[fy:fy+fh,fx:fx+fw])):
+                        ok,encoded=cv2.imencode('.png',pixels)
+                        if not ok:raise ValueError('帽子模板 PNG 编码失败')
+                        (directory/(title+'.png')).write_bytes(encoded.tobytes())
+                    body_meta['feature']={'polygon':[[float(a),float(b)] for a,b in feature_polygon],
+                                          'box':[fx,fy,fw,fh], 'offset':[nc[0]-x-fx,nc[1]-y-fy],
+                                          'facing':feature_facing,'coordinate_space':'body_native_pixels'}
+                    player['joint_identity']=True
             if feet is not None:
                 if len(feet)!=2 or any(not isinstance(v,(int,float)) or not np.isfinite(v) for v in feet):raise ValueError('脚底坐标无效')
                 player['feet_offset']=[feet[0]-nc[0],feet[1]-nc[1]]

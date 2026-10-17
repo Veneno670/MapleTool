@@ -4,15 +4,18 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 import yaml
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit,
-    QSpinBox, QDoubleSpinBox, QCheckBox, QScrollArea, QMessageBox)
+    QSpinBox, QDoubleSpinBox, QCheckBox, QScrollArea, QMessageBox, QFileDialog)
 from m7.workspace_widgets import surface, button
 from m7.workspace_widgets import label, heading, divider, Switch, DisclosureButton
 from m7.config_store import KEYS
 from m7.icons import icon
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Signal, QTimer
+from src.anticheat.audio import audio_outputs
+from src.anticheat.media import play_alert
 
 
 def merge(base, extra):
@@ -54,6 +57,10 @@ class WorkspaceSettings(QWidget):
         from m7.skill_catalog import SkillCatalog
         self.catalog=SkillCatalog(store.root) if store else None
         self.restart_pending=False
+        self._sound_preview = None
+        self._sound_timer = QTimer(self)
+        self._sound_timer.setInterval(50)
+        self._sound_timer.timeout.connect(self.poll_sound_preview)
         self.saved = None
         self.revision = None
         outer = QVBoxLayout(self)
@@ -104,6 +111,31 @@ class WorkspaceSettings(QWidget):
         row=QHBoxLayout(); col=QVBoxLayout(); col.addWidget(label('恢复等待时间')); col.addWidget(label('测谎处理完成后，等待指定时间再恢复巡逻','muted')); row.addLayout(col,1)
         self.delay=SecondsSpinBox(); self.delay.setDecimals(2); self.delay.setRange(0,60); self.delay.setSuffix('  秒'); self.delay.setFixedWidth(125)
         row.addWidget(self.delay); rl.addLayout(row); self.fields['delay']=self.delay
+        rl.addWidget(divider())
+        self.record_video=Switch('自动录像'); self.alert_sound=Switch('提示音')
+        for key,widget,title,hint_text in [
+                ('record_video',self.record_video,'检测到测谎自动录像','录制游戏窗口，测谎结束后保存视频'),
+                ('alert_sound',self.alert_sound,'检测到测谎播放提示音','固定播放 10 秒；长音频只播放前 10 秒')]:
+            row=QHBoxLayout(); col=QVBoxLayout(); col.addWidget(label(title)); col.addWidget(label(hint_text,'muted'))
+            row.addLayout(col,1); row.addWidget(widget); rl.addLayout(row); self.fields[key]=widget
+        self.sound_path=QLineEdit(); self.sound_path.setReadOnly(True)
+        self.sound_path.setPlaceholderText('未选择提示音（WAV / MP3 / WMA）')
+        self.fields['sound_path']=self.sound_path
+        row=QHBoxLayout(); row.addWidget(self.sound_path,1)
+        self.sound_choose=button('选择音频',self.choose_sound,'folder-open'); row.addWidget(self.sound_choose)
+        rl.addLayout(row)
+        rl.addWidget(label('提示音输出设备'))
+        row=QHBoxLayout()
+        self.sound_device=QComboBox(); self.fields['sound_device']=self.sound_device
+        row.addWidget(self.sound_device,1)
+        self.sound_refresh=button('刷新',self.refresh_sound_devices,'refresh'); row.addWidget(self.sound_refresh)
+        self.refresh_sound_devices()
+        rl.addLayout(row)
+        row=QHBoxLayout()
+        self.sound_test=button('测试播放', self.test_sound)
+        self.sound_status=label('试听立即生效；自动提示音需保存后重启。','muted')
+        row.addWidget(self.sound_test); row.addWidget(self.sound_status,1); rl.addLayout(row)
+        rl.addWidget(label('短音频循环至 10 秒。录像为 30 FPS，保存在 .runtime/recordings/lie-detector，可从工具记录打开。','muted'))
         rl.addSpacing(14)
         hint,hl=surface(); hint.setStyleSheet('QFrame#surface {background:#0b3040;border:1px solid #205869;}')
         row=QHBoxLayout(); glyph=label(''); glyph.setPixmap(icon('info-circle',color='#40cafa',size=26).pixmap(26,26)); glyph.setFixedWidth(32); row.addWidget(glyph)
@@ -179,19 +211,98 @@ class WorkspaceSettings(QWidget):
             self.message.setText('已加载角色资料 · 保存后重启切换角色')
         except (OSError,ValueError) as exc:self.message.setText('加载角色失败：'+str(exc))
 
+    def test_sound(self):
+        if self._sound_preview is not None:
+            self._sound_preview['stop'].set()
+            self.sound_test.setEnabled(False)
+            self.sound_status.setText('正在停止试听…')
+            return
+        path = self.sound_path.text()
+        if not Path(path).is_file():
+            self.sound_status.setText('请先选择存在的音频文件')
+            return
+        device = self.sound_device.currentData() or ''
+        job = dict(stop=threading.Event(), done=threading.Event(), error='')
+        player = play_alert
+        def run():
+            try:
+                player(path, job['stop'], duration_s=10., output_device=device)
+            except Exception as exc:
+                job['error'] = str(exc)
+            finally:
+                job['done'].set()
+        self._sound_preview = job
+        self.sound_test.setText('停止播放')
+        self.sound_status.setText('试听中（10 秒）：'+self.sound_device.currentText())
+        self._sound_timer.start()
+        threading.Thread(target=run, daemon=True, name='SoundPreview').start()
+
+    def poll_sound_preview(self):
+        job = self._sound_preview
+        if job is None or not job['done'].is_set():
+            return
+        self._sound_timer.stop()
+        self._sound_preview = None
+        self.sound_test.setText('测试播放')
+        self.sound_test.setEnabled(True)
+        self.sound_status.setText('试听失败：'+job['error'] if job['error'] else
+                                  '试听已停止' if job['stop'].is_set() else '试听结束')
+
+    def stop_sound_preview(self):
+        if self._sound_preview is not None:
+            self._sound_preview['stop'].set()
+        self._sound_timer.stop()
+
+    def choose_sound(self):
+        # A native dialog must own the host HWND, not the scaled proxy page.
+        parent = self
+        proxy = self.window().graphicsProxyWidget()
+        if proxy is not None and proxy.scene() is not None:
+            views = proxy.scene().views()
+            if views:
+                parent = views[0].window()
+        path,_=QFileDialog.getOpenFileName(parent,'选择测谎提示音',self.sound_path.text(),
+                                         '音频文件 (*.wav *.mp3 *.wma)')
+        if path:
+            self.sound_path.setText(str(Path(path).resolve()))
+            self.alert_sound.setChecked(True)
+
+    def refresh_sound_devices(self):
+        selected=self.sound_device.currentData()
+        if selected is None:selected=self.startup.get('anticheat',{}).get('alert_sound_device','')
+        self.sound_device.blockSignals(True)
+        self.sound_device.clear(); self.sound_device.addItem('系统默认播放设备','')
+        try:
+            for device_id,name in audio_outputs():
+                self.sound_device.addItem(name,device_id)
+        except Exception as exc:
+            self.sound_device.setToolTip('读取音频设备失败：'+str(exc))
+        index=self.sound_device.findData(selected)
+        if index<0:
+            self.sound_device.addItem('已保存的设备（当前未连接）',selected)
+            index=self.sound_device.count()-1
+        self.sound_device.setCurrentIndex(index)
+        self.sound_device.blockSignals(False)
+
     def defaults(self):
         c = self.startup
         return dict(character=c.get('character', {}).get('name', '林皇'), job=c.get('character',{}).get('job','法师（冰，雷）'), skill=c.get('combat',{}).get('skill','thunderbolt'),
             attack=c.get('input', {}).get('keys', {}).get('attack', 'A'), jump=c.get('input', {}).get('keys', {}).get('jump', 'ALT'),
             speed=c.get('physics', {}).get('speed_percent', 108), power=c.get('physics', {}).get('jump_percent', 100),
             enabled=c.get('anticheat', {}).get('enabled', True), solve=c.get('anticheat', {}).get('auto_solve', True),
-            resume=c.get('anticheat', {}).get('auto_resume', True), delay=c.get('anticheat', {}).get('resume_delay_s', 2))
+            resume=c.get('anticheat', {}).get('auto_resume', True), delay=c.get('anticheat', {}).get('resume_delay_s', 2),
+            record_video=c.get('anticheat',{}).get('record_video',True),
+            alert_sound=c.get('anticheat',{}).get('alert_sound_enabled',False),
+            sound_path=c.get('anticheat',{}).get('alert_sound_path',''),
+            sound_device=c.get('anticheat',{}).get('alert_sound_device',''))
 
     def values(self):
         return dict(character=self.character.currentText().strip(), job=self.job.currentText(), skill=self.skill.currentData(),
             attack=self.attack.text().strip().upper(), jump=self.jump.text().strip().upper(), speed=self.speed.value(),
             power=self.power.value(), enabled=self.enabled.isChecked(), solve=self.solve.isChecked(),
-            resume=self.resume.isChecked(), delay=self.delay.value())
+            resume=self.resume.isChecked(), delay=self.delay.value(), record_video=self.record_video.isChecked(),
+            alert_sound=self.alert_sound.isChecked(), sound_path=self.sound_path.text(),
+            sound_device=self.sound_device.currentData())
 
     @property
     def dirty(self):
@@ -200,6 +311,9 @@ class WorkspaceSettings(QWidget):
     def changed(self, *_):
         self.solve.setEnabled(self.enabled.isChecked()); self.resume.setEnabled(self.enabled.isChecked())
         self.delay.setEnabled(self.enabled.isChecked() and self.resume.isChecked())
+        self.record_video.setEnabled(self.enabled.isChecked()); self.alert_sound.setEnabled(self.enabled.isChecked())
+        self.sound_choose.setEnabled(self.enabled.isChecked())
+        self.sound_device.setEnabled(self.enabled.isChecked()); self.sound_refresh.setEnabled(self.enabled.isChecked())
         self.message.setText('有未保存修改 · 当前运行配置不会改变' if self.dirty else ('已保存，重启后生效' if self.restart_pending else '正式配置 · 仅启动时读取') if self.store else '界面草稿 · 正式保存接口待接入')
 
     def load(self):
@@ -212,6 +326,9 @@ class WorkspaceSettings(QWidget):
             self.revision = hashlib.sha256(raw).hexdigest()
             if raw:
                 data = json.loads(raw)
+                if not isinstance(data,dict):raise ValueError('草稿必须是对象')
+                for key in ('record_video','alert_sound','sound_path','sound_device'):
+                    data.setdefault(key,self.defaults()[key])
                 self.validate(data)
                 self.saved.update(data)
             self.discard()
@@ -227,7 +344,11 @@ class WorkspaceSettings(QWidget):
             if isinstance(widget, QCheckBox): widget.setChecked(value)
             elif isinstance(widget, QLineEdit): widget.setText(value)
             elif isinstance(widget, QComboBox):
-                if key == 'skill': widget.setCurrentIndex(widget.findData(value))
+                if key in ('skill','sound_device'):
+                    index=widget.findData(value)
+                    if key=='sound_device' and index<0:
+                        widget.addItem('已保存的设备（当前未连接）',value); index=widget.count()-1
+                    widget.setCurrentIndex(index)
                 else: widget.setCurrentText(value)
             else: widget.setValue(value)
         self.changed()
@@ -245,8 +366,14 @@ class WorkspaceSettings(QWidget):
         if any(k not in KEYS for k in selected) or len(set(selected)) != len(selected): raise ValueError('按键无效或重复')
         for k in ('speed', 'power'):
             if type(values[k]) is not int or not 1 <= values[k] <= 300: raise ValueError('移动参数超出范围')
-        for k in ('enabled', 'solve', 'resume'):
+        for k in ('enabled', 'solve', 'resume', 'record_video', 'alert_sound'):
             if type(values[k]) is not bool: raise ValueError('开关值无效')
+        if not isinstance(values['sound_path'],str):raise ValueError('提示音路径须为文本')
+        if not isinstance(values['sound_device'],str):raise ValueError('提示音播放通道无效')
+        if values['alert_sound']:
+            path=Path(values['sound_path'])
+            if not path.is_absolute() or not path.is_file() or path.suffix.lower() not in ('.wav','.mp3','.wma'):
+                raise ValueError('请选择存在的 WAV、MP3 或 WMA 提示音文件')
         if type(values['delay']) not in (float, int) or not 0 <= values['delay'] <= 60: raise ValueError('恢复等待超出范围')
 
     def save(self):

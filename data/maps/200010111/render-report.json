@@ -1,0 +1,1326 @@
+{
+  "status": "ok",
+  "map_id": "200010111",
+  "source": "E:\\冒险岛online\\mxdclassic\\Maplestory_Classic_Data\\StreamingAssets\\aa\\w",
+  "map_asset": "Assets/WzAssets/Json/Map/Map/Map2/200010111.wzjson",
+  "renderer_version": 5,
+  "output": "200010111.png",
+  "output_sha256": "f47e9293733a018a6e6bab7df4b22543b6f6e2166db7ccffd75f42764cd94bd6",
+  "native_size": [
+    2080,
+    1662
+  ],
+  "scale": 1,
+  "world_bounds": [
+    -960,
+    -1321,
+    1120,
+    341
+  ],
+  "counts": {
+    "tiles": 202,
+    "objects": 80,
+    "backgrounds": 0
+  },
+  "missing": [],
+  "optional_missing": [],
+  "minimap": {
+    "output": "200010111.minimap.png",
+    "output_sha256": "96f5316bcd6a1448caa0da6d3ae0e0dde0710d190b41a5417da12e3596921325",
+    "canvas_size": [
+      130,
+      103
+    ],
+    "frame": "Map/Map/Map2/200010111/miniMap/canvas",
+    "world_size": [
+      2080,
+      1662
+    ],
+    "center": [
+      960,
+      1321
+    ],
+    "magnification": 4
+  },
+  "clean_scene": {
+    "output": "200010111.clean.png",
+    "output_sha256": "f47e9293733a018a6e6bab7df4b22543b6f6e2166db7ccffd75f42764cd94bd6",
+    "native_size": [
+      2080,
+      1662
+    ]
+  },
+  "derived_outputs": [
+    {
+      "kind": "clean",
+      "output": "200010111.clean.png",
+      "output_sha256": "f47e9293733a018a6e6bab7df4b22543b6f6e2166db7ccffd75f42764cd94bd6",
+      "size": [
+        2080,
+        1662
+      ]
+    }
+  ],
+  "layout": {
+    "output": "200010111.layout.json",
+    "output_sha256": "4f0e33e8ab3a73d1d5465e8cba040c35aefb5cafc7f2019f4eee04db6e40e629"
+  },
+  "maprender": false,
+  "presentation": null,
+  "entities": [],
+  "entity_collection": null,
+  "backgrounds": [],
+  "assets": {
+    "bundles": [
+      {
+        "file": "json_573635e18aaf09bb1af0a8f165b71c75.bundle",
+        "size": 57932717,
+        "sha256": "7c70da9ef9503d02fb3b549874f491fd31f92a2f04ccfdb4b7196d376829270c"
+      },
+      {
+        "file": "spritesheet_fa1998bbc1509b70c09550e4d5a164c7.bundle",
+        "size": 640452685,
+        "sha256": "e52c8591f20c4fb97d30b90083679660ff427eb3cf0b2a937e66d43dabb56a5a"
+      }
+    ],
+    "sheets": [
+      "Map/Map/Map2/200010111",
+      "Map/Tile/dryRock2",
+      "Map/Tile/pastelBrokenBrick",
+      "Map/Obj/acc3",
+      "Map/Obj/connect"
+    ],
+    "decoded_texture_pages": 5,
+    "unique_sprites": 54,
+    "sprites": {
+      "Map/Map/Map2/200010111/miniMap/canvas": {
+        "key": "9c9268275e883c004919dd681ec67321",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 130,
+          "height": 103
+        },
+        "origin": [
+          65.0,
+          51.0
+        ],
+        "size": [
+          130,
+          103
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Map/Map2/200010111/miniMap/canvas.png",
+        "png_sha256": "96f5316bcd6a1448caa0da6d3ae0e0dde0710d190b41a5417da12e3596921325"
+      },
+      "Map/Tile/dryRock2/edD/0": {
+        "key": "b07dafe382f55c9c339f75c08500f226",
+        "page": 0,
+        "rect": {
+          "x": 230,
+          "y": 61,
+          "width": 83,
+          "height": 57
+        },
+        "origin": [
+          43.0,
+          0.0
+        ],
+        "size": [
+          83,
+          57
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/dryRock2/edD/0.png",
+        "png_sha256": "608f3628daed5201e7f16b30842cbfb19eb543a3308ebfed389db8f6e54754ff"
+      },
+      "Map/Tile/dryRock2/edU/0": {
+        "key": "9bbe986f9ec0cdc323bb1563d70d3a34",
+        "page": 0,
+        "rect": {
+          "x": 56,
+          "y": 219,
+          "width": 89,
+          "height": 35
+        },
+        "origin": [
+          48.0,
+          35.0
+        ],
+        "size": [
+          89,
+          35
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/dryRock2/edU/0.png",
+        "png_sha256": "5bd02c0a5154bb691c359b04aa28cacb4c247a1fe996522e25936eb1417b3765"
+      },
+      "Map/Tile/pastelBrokenBrick/enH0/0": {
+        "key": "227d8ca4420d8a7f229759670d870d78",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 201,
+          "width": 90,
+          "height": 40
+        },
+        "origin": [
+          0.0,
+          40.0
+        ],
+        "size": [
+          90,
+          40
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/enH0/0.png",
+        "png_sha256": "36e54bfb82cef0c3353f9a09cdedf9996c6c6b8609ea47059b9f1c6d114fdf80"
+      },
+      "Map/Tile/pastelBrokenBrick/enH0/1": {
+        "key": "1d4901845047f02c877b9647964a0695",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 183,
+          "width": 90,
+          "height": 41
+        },
+        "origin": [
+          0.0,
+          41.0
+        ],
+        "size": [
+          90,
+          41
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/enH0/1.png",
+        "png_sha256": "b1fee0e22cabfe3cb8b44ab2418c34f30720200fe39e85c5f0be28b2b26d6fb4"
+      },
+      "Map/Tile/pastelBrokenBrick/bsc/2": {
+        "key": "daa82150ced82465b6711ccbd343f219",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/bsc/2.png",
+        "png_sha256": "9ab3f0dc902ef569796f353600f75c72a7f2911dce813e38092b37dca73fdabb"
+      },
+      "Map/Tile/pastelBrokenBrick/enH1/1": {
+        "key": "2b5a1023b14f172317a9a3a0338efe47",
+        "page": 0,
+        "rect": {
+          "x": 297,
+          "y": 0,
+          "width": 90,
+          "height": 33
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          33
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/enH1/1.png",
+        "png_sha256": "fbd67dd5d471706db18979eca5c49757743d23f1f093f4a0207c79e39ce7df2d"
+      },
+      "Map/Tile/pastelBrokenBrick/edU/0": {
+        "key": "fc7d78cb4da55259611bb0201147e1b8",
+        "page": 0,
+        "rect": {
+          "x": 297,
+          "y": 156,
+          "width": 75,
+          "height": 40
+        },
+        "origin": [
+          36.0,
+          40.0
+        ],
+        "size": [
+          75,
+          40
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/edU/0.png",
+        "png_sha256": "9305f6a07ffbe78b3fa97ac2facea5d6c15257d1d5ca24f903e8c46f495fcc9b"
+      },
+      "Map/Tile/pastelBrokenBrick/bsc/0": {
+        "key": "3581f0066c13ce50d2e0ceec39971d25",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 122,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/bsc/0.png",
+        "png_sha256": "e7ed56a4a4725ea817079caf18f8c19e79bb322ea8fec3b02e2f308fa63d77df"
+      },
+      "Map/Tile/pastelBrokenBrick/enV0/2": {
+        "key": "f67d6a4d0b2903a45bc74c00f60a3bed",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 34,
+          "width": 34,
+          "height": 60
+        },
+        "origin": [
+          34.0,
+          0.0
+        ],
+        "size": [
+          34,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/enV0/2.png",
+        "png_sha256": "4c5723488ebea5968ed98ba8534bedb6750034fdcd4755823706f78c1359d535"
+      },
+      "Map/Tile/pastelBrokenBrick/enH1/0": {
+        "key": "615bc91882f3ebb46c95661adc059cdf",
+        "page": 0,
+        "rect": {
+          "x": 388,
+          "y": 0,
+          "width": 90,
+          "height": 33
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          33
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/enH1/0.png",
+        "png_sha256": "d07698ecc8c2ba62b81d0a94408673b4ce540b46bd932e301c648516437d6c96"
+      },
+      "Map/Tile/pastelBrokenBrick/bsc/1": {
+        "key": "5a01ca8a1fc7dd57034dca22e6ef21c2",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 61,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/bsc/1.png",
+        "png_sha256": "4275598f870563924f6ef9e8511515ee993ad97bcef95e91183ad33e45c91060"
+      },
+      "Map/Tile/pastelBrokenBrick/edD/0": {
+        "key": "c87c60266f5adc822d553be571a3319d",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 225,
+          "width": 60,
+          "height": 29
+        },
+        "origin": [
+          31.0,
+          0.0
+        ],
+        "size": [
+          60,
+          29
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/edD/0.png",
+        "png_sha256": "edb9a687ad990a4694ec97447698fb750934c7af98ed04c5556ccf0195097d9e"
+      },
+      "Map/Tile/pastelBrokenBrick/enV1/0": {
+        "key": "613f901546b1f8940f945f68cbbe6bbf",
+        "page": 0,
+        "rect": {
+          "x": 261,
+          "y": 176,
+          "width": 35,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          35,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/enV1/0.png",
+        "png_sha256": "c6102f47d246191879726a120060f5d706818c317db3d74069a93ddf28aef0ae"
+      },
+      "Map/Obj/acc3/skyStation/set1/18/0": {
+        "key": "48a8c0920c17999f7975eeb9e50c0e6b",
+        "page": 2,
+        "rect": {
+          "x": 1536,
+          "y": 0,
+          "width": 90,
+          "height": 192
+        },
+        "origin": [
+          45.0,
+          96.0
+        ],
+        "size": [
+          90,
+          192
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/18/0.png",
+        "png_sha256": "b999b87d3eee40eaa49f8a76d12da97f2080cc234471fe20153ee8536e443ec6"
+      },
+      "Map/Obj/acc3/skyStation/artificiality/0/0": {
+        "key": "0fb977f07eed8c89dddbc95bdf1a50fc",
+        "page": 2,
+        "rect": {
+          "x": 398,
+          "y": 0,
+          "width": 280,
+          "height": 356
+        },
+        "origin": [
+          140.0,
+          178.0
+        ],
+        "size": [
+          280,
+          356
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/artificiality/0/0.png",
+        "png_sha256": "59ca6f725dc995ec1a03b3cbd6b246b088bdd3fe51c6512070e0cfbbaa68fe3a"
+      },
+      "Map/Obj/acc3/skyStation/nature/3/0": {
+        "key": "c326c47728326171b6c22102e38326cd",
+        "page": 2,
+        "rect": {
+          "x": 1307,
+          "y": 0,
+          "width": 114,
+          "height": 234
+        },
+        "origin": [
+          57.0,
+          117.0
+        ],
+        "size": [
+          114,
+          234
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/nature/3/0.png",
+        "png_sha256": "29f7b14305e16ce496f15ac3c67b1bc6d87f8fd010712e45df722b7eb4976dcc"
+      },
+      "Map/Obj/acc3/skyStation/nature/0/0": {
+        "key": "86af8010312fde60d49c65ead016e452",
+        "page": 2,
+        "rect": {
+          "x": 1328,
+          "y": 235,
+          "width": 113,
+          "height": 234
+        },
+        "origin": [
+          56.0,
+          117.0
+        ],
+        "size": [
+          113,
+          234
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/nature/0/0.png",
+        "png_sha256": "2a770e5522fcc4b9f1d78ea12a6b00499d7514d396c8aae5ae62b55df327308a"
+      },
+      "Map/Obj/acc3/skyStation/set1/8/0": {
+        "key": "acda0f31d6e142f1d3af6b3fc598089f",
+        "page": 2,
+        "rect": {
+          "x": 1488,
+          "y": 924,
+          "width": 65,
+          "height": 109
+        },
+        "origin": [
+          32.0,
+          54.0
+        ],
+        "size": [
+          65,
+          109
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/8/0.png",
+        "png_sha256": "f3d95986b9e546834dd7edabf22e1a5efa46c3c2318afe034077a20f0b0979db"
+      },
+      "Map/Obj/acc3/skyStation/set1/9/0": {
+        "key": "618ff99ec2097b144bcd12bba1633756",
+        "page": 2,
+        "rect": {
+          "x": 1489,
+          "y": 716,
+          "width": 66,
+          "height": 109
+        },
+        "origin": [
+          33.0,
+          54.0
+        ],
+        "size": [
+          66,
+          109
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/9/0.png",
+        "png_sha256": "c1f8851866c35ed7825428a23aca4d0bdbca8550253aa330e2a0679e6e534aef"
+      },
+      "Map/Obj/acc3/skyStation/set1/10/0": {
+        "key": "04931ccee6a4cf02b7fde167bea811e2",
+        "page": 2,
+        "rect": {
+          "x": 1554,
+          "y": 924,
+          "width": 65,
+          "height": 109
+        },
+        "origin": [
+          32.0,
+          54.0
+        ],
+        "size": [
+          65,
+          109
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/10/0.png",
+        "png_sha256": "bd707e73e9d386abbb1cf200bcfc173ba7dfb021d0e5f68d44c2a8080eec79ff"
+      },
+      "Map/Obj/acc3/skyStation/set1/5/0": {
+        "key": "9b9020c5005dab008edab9fe11723780",
+        "page": 2,
+        "rect": {
+          "x": 1604,
+          "y": 1230,
+          "width": 50,
+          "height": 92
+        },
+        "origin": [
+          25.0,
+          46.0
+        ],
+        "size": [
+          50,
+          92
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/5/0.png",
+        "png_sha256": "b1d2979bc58eb99b7b75ea116ebc34e8440c34875dd63d75314203fed6fc28fe"
+      },
+      "Map/Obj/acc3/skyStation/set1/4/0": {
+        "key": "ad5dfeb431c665bdb40fcd9ee846bd66",
+        "page": 2,
+        "rect": {
+          "x": 1655,
+          "y": 1230,
+          "width": 50,
+          "height": 92
+        },
+        "origin": [
+          25.0,
+          46.0
+        ],
+        "size": [
+          50,
+          92
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/4/0.png",
+        "png_sha256": "6dafa6f65dd97572f37539142d2ca755430ceb0e88bfa47f6d6983ffd235248b"
+      },
+      "Map/Obj/acc3/skyStation/set1/3/0": {
+        "key": "4becb33bf6b901c0107673554935822e",
+        "page": 2,
+        "rect": {
+          "x": 1656,
+          "y": 1137,
+          "width": 50,
+          "height": 92
+        },
+        "origin": [
+          25.0,
+          46.0
+        ],
+        "size": [
+          50,
+          92
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/3/0.png",
+        "png_sha256": "4277c36d15a6dfc3db6e74c2a661915f04369172ecb77b1af8ed89b6fc7af4f5"
+      },
+      "Map/Obj/acc3/skyStation/set1/2/0": {
+        "key": "b547f0c6fa27c3040e28501ed75c215e",
+        "page": 2,
+        "rect": {
+          "x": 1531,
+          "y": 1553,
+          "width": 66,
+          "height": 106
+        },
+        "origin": [
+          33.0,
+          53.0
+        ],
+        "size": [
+          66,
+          106
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/2/0.png",
+        "png_sha256": "c63df22539e0ae93a3a3b29bd6cb79acbbae37208784ef2b9017acc51b728afd"
+      },
+      "Map/Obj/acc3/skyStation/set1/1/0": {
+        "key": "3af7039c0f2a311434d10c89f6251d5f",
+        "page": 2,
+        "rect": {
+          "x": 1477,
+          "y": 1173,
+          "width": 65,
+          "height": 106
+        },
+        "origin": [
+          32.0,
+          53.0
+        ],
+        "size": [
+          65,
+          106
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/1/0.png",
+        "png_sha256": "9d82bdc6abaae84aec163dc9032a6327abd6fd748f9dd63c5465a1d488bde70c"
+      },
+      "Map/Obj/acc3/skyStation/set1/12/0": {
+        "key": "106d6f37ac91c7cea01870dbfbe85ddc",
+        "page": 2,
+        "rect": {
+          "x": 533,
+          "y": 872,
+          "width": 302,
+          "height": 58
+        },
+        "origin": [
+          151.0,
+          29.0
+        ],
+        "size": [
+          302,
+          58
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/12/0.png",
+        "png_sha256": "ef6220084e60146c5e42e5af31c389429cf65952875ba4c5dc83bef4fc5c90b9"
+      },
+      "Map/Obj/acc3/skyStation/set1/6/0": {
+        "key": "c89407ce0c328a8053bd7bc5ad6c8686",
+        "page": 2,
+        "rect": {
+          "x": 1604,
+          "y": 1137,
+          "width": 51,
+          "height": 92
+        },
+        "origin": [
+          25.0,
+          46.0
+        ],
+        "size": [
+          51,
+          92
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/set1/6/0.png",
+        "png_sha256": "6a07d02de78cc13a9a72eff4c6e893ee734f645e74d079e26c3b4e11077f6c96"
+      },
+      "Map/Obj/acc3/skyStation/ivy/6/0": {
+        "key": "f4d57817fe8ddfe15fa924e69b7d9469",
+        "page": 2,
+        "rect": {
+          "x": 1221,
+          "y": 475,
+          "width": 106,
+          "height": 76
+        },
+        "origin": [
+          53.0,
+          38.0
+        ],
+        "size": [
+          106,
+          76
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/6/0.png",
+        "png_sha256": "e52e9e8e11382467a3d13a2b80695d6318e6c7ac703caeea59efcfa54498ee8c"
+      },
+      "Map/Obj/acc3/skyStation/ivy/7/0": {
+        "key": "21a92a0ec3e9e06400e69173f713389c",
+        "page": 2,
+        "rect": {
+          "x": 1937,
+          "y": 92,
+          "width": 57,
+          "height": 69
+        },
+        "origin": [
+          28.0,
+          34.0
+        ],
+        "size": [
+          57,
+          69
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/7/0.png",
+        "png_sha256": "c7a053ed29fddce1ef1df30284eb578c34c461ee9b890f67a7548a95144af597"
+      },
+      "Map/Obj/acc3/skyStation/ivy/17/0": {
+        "key": "b91e45f672f6c66390a6ef1667246a36",
+        "page": 2,
+        "rect": {
+          "x": 1956,
+          "y": 0,
+          "width": 75,
+          "height": 91
+        },
+        "origin": [
+          37.0,
+          45.0
+        ],
+        "size": [
+          75,
+          91
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/17/0.png",
+        "png_sha256": "3cd01c3090809da0f663a0bc5aaf2b3f337b6bc910d7e758190f04510f631f84"
+      },
+      "Map/Obj/acc3/skyStation/ivy/18/0": {
+        "key": "53281e2e52ba0b042384b1fae52abf78",
+        "page": 2,
+        "rect": {
+          "x": 1534,
+          "y": 1660,
+          "width": 64,
+          "height": 84
+        },
+        "origin": [
+          32.0,
+          42.0
+        ],
+        "size": [
+          64,
+          84
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/18/0.png",
+        "png_sha256": "4af5952f71936b81ca6ad1dc9b5547ecabf7e1ba1052f253daa2d9bb57aa3708"
+      },
+      "Map/Obj/acc3/skyStation/ivy/21/0": {
+        "key": "04efcc06889019d4b9d4332fa27dea5c",
+        "page": 2,
+        "rect": {
+          "x": 1510,
+          "y": 1774,
+          "width": 77,
+          "height": 87
+        },
+        "origin": [
+          38.0,
+          43.0
+        ],
+        "size": [
+          77,
+          87
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/21/0.png",
+        "png_sha256": "ee2f9d8c6af82894047d854e752d49489e73a1f2ad31214f6d2d55c7533c6899"
+      },
+      "Map/Obj/acc3/skyStation/ivy/20/0": {
+        "key": "1b66a5ba0cbe8d5e75434e472cfe370f",
+        "page": 2,
+        "rect": {
+          "x": 1873,
+          "y": 0,
+          "width": 82,
+          "height": 91
+        },
+        "origin": [
+          41.0,
+          45.0
+        ],
+        "size": [
+          82,
+          91
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/20/0.png",
+        "png_sha256": "5c40ca9b21154b3d495d7cceefe00491e75315585c5246841b462315d958e60e"
+      },
+      "Map/Obj/acc3/skyStation/ivy/9/0": {
+        "key": "7b49375676f90f432d51a99d7bdad257",
+        "page": 2,
+        "rect": {
+          "x": 1384,
+          "y": 716,
+          "width": 50,
+          "height": 44
+        },
+        "origin": [
+          25.0,
+          22.0
+        ],
+        "size": [
+          50,
+          44
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/9/0.png",
+        "png_sha256": "5b4199d201ec9dc8bbbe0186afc5c1589ea64a121183b88c9dbf98aa553464db"
+      },
+      "Map/Obj/acc3/skyStation/ivy/22/0": {
+        "key": "12f174e07d8faa7754465bcd6cc46f8a",
+        "page": 2,
+        "rect": {
+          "x": 1542,
+          "y": 1446,
+          "width": 77,
+          "height": 105
+        },
+        "origin": [
+          38.0,
+          52.0
+        ],
+        "size": [
+          77,
+          105
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/22/0.png",
+        "png_sha256": "853de1e9747b2d14a4ea468d94630d34e07efb026f1401470d2c30a39dc90294"
+      },
+      "Map/Obj/acc3/skyStation/ivy/8/0": {
+        "key": "c988227a319545856e9ac1dcacccd04a",
+        "page": 2,
+        "rect": {
+          "x": 1598,
+          "y": 1552,
+          "width": 57,
+          "height": 84
+        },
+        "origin": [
+          28.0,
+          42.0
+        ],
+        "size": [
+          57,
+          84
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/8/0.png",
+        "png_sha256": "d0b4f2fdfc32ab09ace389a0e293486a19bc95a332b0f6aafa5cb9fb4fe91602"
+      },
+      "Map/Obj/acc3/skyStation/artificiality/13/0": {
+        "key": "9252bd851cde43c4001341b99e271e79",
+        "page": 2,
+        "rect": {
+          "x": 836,
+          "y": 877,
+          "width": 203,
+          "height": 91
+        },
+        "origin": [
+          101.0,
+          45.0
+        ],
+        "size": [
+          203,
+          91
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/artificiality/13/0.png",
+        "png_sha256": "e9db5c69a0c60399aa5e1ee42166edfed4ad423198f82ace813aa482a4ce752f"
+      },
+      "Map/Obj/acc3/skyStation/artificiality/32/0": {
+        "key": "f5e61f84e3321a426b28f7790c7a8f0c",
+        "page": 2,
+        "rect": {
+          "x": 1543,
+          "y": 1173,
+          "width": 60,
+          "height": 104
+        },
+        "origin": [
+          30.0,
+          52.0
+        ],
+        "size": [
+          60,
+          104
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/artificiality/32/0.png",
+        "png_sha256": "1472fe044e5b533b10e106c6be97988e588c471fb6039e7b0bdb737ba90e4b06"
+      },
+      "Map/Obj/connect/ladder/7/0/0": {
+        "key": "bb8e84d48999bf83f13a1698067f3f74",
+        "page": 0,
+        "rect": {
+          "x": 154,
+          "y": 1001,
+          "width": 69,
+          "height": 21
+        },
+        "origin": [
+          42.0,
+          10.0
+        ],
+        "size": [
+          69,
+          21
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/7/0/0.png",
+        "png_sha256": "34bc7f7fea9df830d5723bdcd8576f5d1ebae0ab76f40476e056741d2d9e626a"
+      },
+      "Map/Obj/connect/ladder/7/1/0": {
+        "key": "e34ed6182eb46b9e198ae1cf112db88e",
+        "page": 0,
+        "rect": {
+          "x": 301,
+          "y": 307,
+          "width": 74,
+          "height": 96
+        },
+        "origin": [
+          33.0,
+          48.0
+        ],
+        "size": [
+          74,
+          96
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/7/1/0.png",
+        "png_sha256": "007dcd120f5ec696d4bc7f219ccfaa7b462472ead1041b0f4c53322983cee519"
+      },
+      "Map/Obj/connect/ladder/7/3/0": {
+        "key": "e2fc9c82269a2cc0d8a3cdba0d60d292",
+        "page": 0,
+        "rect": {
+          "x": 408,
+          "y": 562,
+          "width": 62,
+          "height": 28
+        },
+        "origin": [
+          30.0,
+          14.0
+        ],
+        "size": [
+          62,
+          28
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/7/3/0.png",
+        "png_sha256": "391d9a08dbf0b136428764da3db162dcece3f1b6c70dac68c1054844bbc7b0d5"
+      },
+      "Map/Obj/acc3/skyStation/cloud/0/0": {
+        "key": "31c5141f73b1990e969a07d609b9da7b",
+        "page": 2,
+        "rect": {
+          "x": 1308,
+          "y": 965,
+          "width": 179,
+          "height": 103
+        },
+        "origin": [
+          89.0,
+          51.0
+        ],
+        "size": [
+          179,
+          103
+        ],
+        "shared_pixels_from": "4a4bbcc47a91681e68dbccf05f5ce69e",
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/cloud/0/0.png",
+        "png_sha256": "6a7b5d1e6b98e2daac0caf1dfc843240e6c1b17de3f1185215714d68ce2e2802"
+      },
+      "Map/Obj/acc3/skyStation/cloud/2/0": {
+        "key": "973c7131e50cf2f8a6dbba457da3e341",
+        "page": 2,
+        "rect": {
+          "x": 744,
+          "y": 1047,
+          "width": 300,
+          "height": 146
+        },
+        "origin": [
+          150.0,
+          73.0
+        ],
+        "size": [
+          300,
+          146
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/cloud/2/0.png",
+        "png_sha256": "d6e2362aafb0e6f05c1bfff849a802bb0bc777e46421de2d31fec18048a2f967"
+      },
+      "Map/Obj/acc3/skyStation/cloud/4/0": {
+        "key": "878d510b24106b56d77b07589b435287",
+        "page": 2,
+        "rect": {
+          "x": 1129,
+          "y": 761,
+          "width": 184,
+          "height": 99
+        },
+        "origin": [
+          92.0,
+          49.0
+        ],
+        "size": [
+          184,
+          99
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/cloud/4/0.png",
+        "png_sha256": "78f0676d297803099185ebdab8f319a3c9fe7ae373fb2c657c179b6a23b17ae1"
+      },
+      "Map/Obj/connect/ladder/7/2/0": {
+        "key": "2c926a07463cf9e37abe63baf7db3a35",
+        "page": 0,
+        "rect": {
+          "x": 317,
+          "y": 201,
+          "width": 70,
+          "height": 96
+        },
+        "origin": [
+          39.0,
+          48.0
+        ],
+        "size": [
+          70,
+          96
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/7/2/0.png",
+        "png_sha256": "19bf6bb102930cc1a13e964ed5592a7c13d6e1da39ce0455f50abf8e3929cd23"
+      },
+      "Map/Tile/pastelBrokenBrick/enV1/2": {
+        "key": "93682bc0af5837be09bd35dfd8980325",
+        "page": 0,
+        "rect": {
+          "x": 223,
+          "y": 176,
+          "width": 37,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          37,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/enV1/2.png",
+        "png_sha256": "43d705dda0bdf57bbe0221bfc95cc343a5a4470f32b4cb2570332e4d827021b9"
+      },
+      "Map/Tile/pastelBrokenBrick/enV0/1": {
+        "key": "58ff2b41f2a232b5b6df6332203a0e80",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 95,
+          "width": 33,
+          "height": 60
+        },
+        "origin": [
+          33.0,
+          0.0
+        ],
+        "size": [
+          33,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/enV0/1.png",
+        "png_sha256": "ee01157101ca1b06a1440415d461120cbcf6a222a578ba8240a057acfcf10e92"
+      },
+      "Map/Tile/pastelBrokenBrick/enV1/1": {
+        "key": "ae3141ce5fca8a09071592d8eb398963",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 176,
+          "width": 40,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          40,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/pastelBrokenBrick/enV1/1.png",
+        "png_sha256": "045adf6b629ebe73f39ce69a149f455488fc0cc55df3497167237621e57ef907"
+      },
+      "Map/Obj/acc3/skyStation/nature/6/0": {
+        "key": "3ad611710a3af8138d589e58ec95c7d0",
+        "page": 2,
+        "rect": {
+          "x": 1221,
+          "y": 239,
+          "width": 106,
+          "height": 235
+        },
+        "origin": [
+          53.0,
+          117.0
+        ],
+        "size": [
+          106,
+          235
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/nature/6/0.png",
+        "png_sha256": "938bb17374a13ad5528b358cb6f8d54b23d9aa79d0bdd57f5f7792d2c0a7bf42"
+      },
+      "Map/Obj/acc3/skyStation/ivy/5/0": {
+        "key": "985e3d328c6aa7a719713f24034e3b92",
+        "page": 2,
+        "rect": {
+          "x": 966,
+          "y": 627,
+          "width": 110,
+          "height": 77
+        },
+        "origin": [
+          55.0,
+          38.0
+        ],
+        "size": [
+          110,
+          77
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/ivy/5/0.png",
+        "png_sha256": "ff2f30684807add0e54ff91243b23bc06ddd965543c9b7a2eb2a29d6887459c3"
+      },
+      "Map/Obj/acc3/skyStation/cloud/1/0": {
+        "key": "65345b62f7c78f64905710ad1d97994f",
+        "page": 2,
+        "rect": {
+          "x": 306,
+          "y": 1900,
+          "width": 165,
+          "height": 103
+        },
+        "origin": [
+          82.0,
+          51.0
+        ],
+        "size": [
+          165,
+          103
+        ],
+        "shared_pixels_from": "910a0947c969dbb15f6575127a57cfc7",
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/cloud/1/0.png",
+        "png_sha256": "d9f40c2f71617cd03e4ff36bf5df71e66793b3b760c765ab3708fc9ae6100f3b"
+      },
+      "Map/Obj/acc3/skyStation/cloud/8/0": {
+        "key": "eaa979fc19ce9742f6c325c63c4bad4d",
+        "page": 2,
+        "rect": {
+          "x": 0,
+          "y": 1203,
+          "width": 588,
+          "height": 150
+        },
+        "origin": [
+          294.0,
+          75.0
+        ],
+        "size": [
+          588,
+          150
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/cloud/8/0.png",
+        "png_sha256": "0f320b8e01cf6f5564cee0ff5bde5886d7d9706276ceee8bed9473900683cd7f"
+      },
+      "Map/Obj/acc3/skyStation/cloud/7/0": {
+        "key": "7541a1b6802224006061f80079d9de2d",
+        "page": 2,
+        "rect": {
+          "x": 0,
+          "y": 1043,
+          "width": 743,
+          "height": 159
+        },
+        "origin": [
+          371.0,
+          79.0
+        ],
+        "size": [
+          743,
+          159
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc3/skyStation/cloud/7/0.png",
+        "png_sha256": "973c5893db70cee1b9431f1f5be85f0a895108e54826df5d051586f8ec3a5e46"
+      }
+    },
+    "json_nodes": {
+      "Map/Map/Map2/200010111": {
+        "asset_path": "Assets/WzAssets/Json/Map/Map/Map2/200010111.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "6bf32f901b11a24ebae34659cc763242c43736a70d4e25bc2a8a6b22b9ee96cf",
+        "normalization_notes": []
+      },
+      "Map/Tile/dryRock2": {
+        "asset_path": "Assets/WzAssets/Json/Map/Tile/dryRock2.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "58695c27230d124dc220cf35d8373b634112d8d4f199ff1062e38bbe1c2811ff",
+        "normalization_notes": []
+      },
+      "Map/Tile/pastelBrokenBrick": {
+        "asset_path": "Assets/WzAssets/Json/Map/Tile/pastelBrokenBrick.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "a7590e0a283f5accb9e2acf3424bd1695d0534275c6c6b640c83d1a20ecbe9e4",
+        "normalization_notes": []
+      },
+      "Map/Obj/acc3": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/acc3.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "677b5d3529448b1bc7d5a46ebffcd4d83754636c724a5e2c705344f1a60ce817",
+        "normalization_notes": []
+      },
+      "Map/Obj/connect": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/connect.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "35e1c6137fb90b46b8b0a61578a42e1a9d5d97f30ae7bb7c98290cf01808df44",
+        "normalization_notes": []
+      }
+    }
+  },
+  "assumptions": [
+    "Static scene: NPCs and monsters are not drawn",
+    "Reactor instances and animated portal effects are not drawn",
+    "Life is an offline preview pass over the static scene, not observed game positions",
+    "Backgrounds omitted; checkerboard mosaic behind the map",
+    "Painter order: layer, objects before tiles, z, zM, numeric instance ID; not verified against live client pixels"
+  ],
+  "elapsed_seconds": 23.94
+}

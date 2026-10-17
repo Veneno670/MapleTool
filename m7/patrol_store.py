@@ -45,10 +45,10 @@ def check(route):
         # 结构与控制台 patrol_route.check_anchor 一致；这里不导入生产模块（M7 隔离）。
         if mode != "anchor" or not isinstance(anchor, dict):
             raise ValueError("anchor 参数只用于单平台定点模式")
-        allowed = {"x", "tolerance_px", "interval_factor", "interval_s", "sweep_laps", "chase_on_platform"}
+        allowed = {"x", "offset_px", "tolerance_px", "interval_factor", "interval_s", "sweep_laps", "chase_on_platform"}
         if set(anchor) - allowed:
             raise ValueError("anchor 含未知字段")
-        for key in ("x", "tolerance_px", "interval_factor", "interval_s"):
+        for key in ("x", "offset_px", "tolerance_px", "interval_factor", "interval_s"):
             value = anchor.get(key)
             if value is not None and not finite(value):
                 raise ValueError(f"anchor.{key} 必须是有限数字")

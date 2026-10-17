@@ -30,8 +30,8 @@ def test_real_map_sweep_route_snakes_the_two_densest_long_platforms():
     p39 = sorted(p.x for p in route.points if p.platform_id == 39)
     assert p50[0] < -2500 and p50[1] > -200 and p39[0] < -2500 and p39[1] > -1000
     assert route.static_spawns == 24
-    # 两次换台都应是便宜的连接，不绕远路。
-    assert route.transition_s < 15.
+    # 端点现在由平台边界和技能范围决定，换台成本包含端点到导航位置的步行。
+    assert route.transition_s == pytest.approx(18.924)
 
 
 def scene(tmp_path, mobs=()):
@@ -91,19 +91,21 @@ def test_in_range_mob_is_cast_while_walk_continues_without_cancel_or_quota(tmp_p
         assert owner == 'sweep' and action.kind == 'walk'
         casts = 0
         for i in range(8):
-            now = t+1.+i*1.
+            now = t+action.timeout_s*(i+1)/10  # 在动作期限内持续更新，专门验证行走施法。
             frame(c, now, [mob(10+i, x=120)])
             l.tick(now)
-            assert l.worker is not None and not l._action_cancel.is_set()
+            assert l.worker is not None and not l._action_cancel.is_set(), (i, l._cancel_reason, action)
             casts = c.driver.downs.count('attack')
-        assert casts == 8 and l.status()['sweep']['walking_casts'] == 8
-        assert l.fsm.stats.total_casts == 8
+        assert casts == 1 and l.status()['sweep']['walking_casts'] == 1
+        assert 'attack' in c.driver.active
+        assert l.fsm.stats.total_casts == 1  # One hold start, not inferred game casts.
     finally:
         l.stop_session()
 
 
 def test_walking_cast_respects_real_cooldown(tmp_path):
     l, c = scene(tmp_path)
+    c.cfg['combat']['attack_mode'] = 'tap'
     try:
         t = time.perf_counter()
         frame(c, t); l.tick(t)

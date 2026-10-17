@@ -316,7 +316,7 @@ def asset_fingerprint():
 
 def detect_cast(directory, meta, cfg, detector):
     pcfg = cfg['perception']
-    player = PlayerDetector(ROOT/'data/templates/player', pcfg['player'])
+    player = PlayerDetector(ROOT/cfg['character']['template_dir'], pcfg['player'])
     fw, fh = cfg['window']['client_size']
     x, y, w, h = meta['roi']
     rows = []

@@ -83,6 +83,21 @@ class AnchorPatrol:
     def note_kill(self):
         self.kills[self.state] += 1
 
+    def begin_return(self, now):
+        """意外掉落终止本轮扫荡；由外层导航回站位后再重新计时。"""
+        if self.state == 'sweep':
+            self.events.append({'timestamp': now, 'kind': 'anchor_sweep_aborted',
+                                'reason': 'off_platform', 'arrivals': self.sweep_arrivals})
+        self.sweep_arrivals = 0
+        self.sweep_started = self.deferred_since = None
+        self._enter('recenter', now, 'off_platform')
+
+    def finish_return(self, now):
+        self.next_sweep_at = now+self.plan.interval_s
+        self.last_engaged = None
+        self._last_update = now
+        self._enter('hold', now, 'returned')
+
     def chase_target(self, x, mobs):
         """范围外、在本平台上的怪：走到它前方技能半宽-余量处；已足够近或无目标返回None。"""
         lo, hi = self.plan.bounds

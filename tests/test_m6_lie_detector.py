@@ -154,6 +154,20 @@ def _real_minigame(core):
     core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
 
 
+def test_media_receives_detector_states_and_failure_does_not_block_combat_pause():
+    calls=[]
+    core=_fake_core(_FakeCombat(),pause_session=True)
+    core.detector_media=SimpleNamespace(on_state=lambda state,stamp:calls.append((state,stamp)))
+    core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
+    assert calls == [('COUNTDOWN',0.)]
+    assert core.combat.pauses == ['lie_detector_pause']
+    def broken(*args):raise OSError('media failure')
+    core=_fake_core(_FakeCombat(),pause_session=True)
+    core.detector_media=SimpleNamespace(on_state=broken)
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    assert core.combat.pauses == ['lie_detector_pause']
+
+
 @pytest.mark.parametrize("state,running,expect", [
     (DetectorState.COUNTDOWN, True, "lie_detector_countdown"),
     (DetectorState.IDLE, True, None),

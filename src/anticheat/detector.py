@@ -129,9 +129,11 @@ class LieDetectorMonitor:
 class AntiCheatLoop(threading.Thread):
     """从 CaptureManager 取最新帧喂给 LieDetectorMonitor，不占用小地图定位线程。"""
 
-    def __init__(self, capture, monitor: LieDetectorMonitor, on_tick: Callable[[], None] | None = None):
+    def __init__(self, capture, monitor: LieDetectorMonitor, on_tick: Callable[[], None] | None = None,
+                 on_frame=None):
         super().__init__(daemon=True, name="AntiCheatLoop")
         self.capture, self.monitor, self.on_tick = capture, monitor, on_tick
+        self.on_frame = on_frame
         self._stop = threading.Event()
         self.last_error = ""
 
@@ -141,6 +143,8 @@ class AntiCheatLoop(threading.Thread):
             t_next = time.perf_counter() + self.monitor.period
             try:
                 pkt = self.capture.get_frame()
+                if pkt is not None and self.on_frame is not None:
+                    self.on_frame(pkt)
                 if pkt is not None and (pkt.backend, pkt.frame_id) != last_id:
                     last_id = (pkt.backend, pkt.frame_id)
                     self.monitor.check_frame(pkt.image, pkt.timestamp)

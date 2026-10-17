@@ -140,6 +140,7 @@ def test_departure_waits_for_real_cast_cooldown(tmp_path):
     from src.combat.fsm import CombatState
     from tests.test_combat_integration import TestCore
     c=TestCore(tmp_path); c.cfg['patrol']['full_spawn_route']=True
+    c.cfg['combat']['attack_mode'] = 'tap'  # This test covers the optional tap-mode cooldown.
     c.map_doc={'life':[dict(type='m',x=x,cy=100,fh=1) for x in (100,900)]}
     l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344)); l.start_session(True)
     try:

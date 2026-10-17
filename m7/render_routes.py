@@ -178,7 +178,21 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=No
     if not math.isfinite(margin) or margin < 0:
         raise ValueError("平台端点留距无效")
     planning = planner_config(speed, cfg=cfg)
-    plan = plan_multi_platform(graph, ids, planning, guard=guard)
+    if mode == 'anchor':
+        from src.combat.patrol_route import anchor_plan, check_anchor, RouteError
+        try:
+            check_anchor(anchor or {})
+            ap = anchor_plan(graph, ids[0], planning, overrides=anchor,
+                             spawn_xs=guard.spawn_xs.get(ids[0], []) if guard else [])
+        except RouteError as exc:
+            return PatrolPlan(ids, (), False, str(exc))
+        left, right = [p.x for p in ap.sweep_points]
+        actions = tuple(Action(1, 'sweep', ids[0], ids[0],
+                               surface_points(graph.platforms[ids[0]], a, b),
+                               abs(b-a)/speed, closure=i == 1)
+                        for i, (a, b) in enumerate(((left, right), (right, left))))
+        return PatrolPlan(ids, actions, True, loop_seconds=ap.loop_seconds, anchor=ap.summary())
+    plan = plan_multi_platform(graph, ids, planning, guard=guard, mode=mode)
     if plan.errors:
         return PatrolPlan(ids, (), False, _first_unreachable(graph, ids, speed, planning))
     bounds = {}

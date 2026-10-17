@@ -1,0 +1,1062 @@
+{
+  "status": "ok",
+  "map_id": "103000202",
+  "source": "E:\\冒险岛online\\mxdclassic\\Maplestory_Classic_Data\\StreamingAssets\\aa\\w",
+  "map_asset": "Assets/WzAssets/Json/Map/Map/Map1/103000202.wzjson",
+  "renderer_version": 5,
+  "output": "103000202.png",
+  "output_sha256": "9fae4764553de8f4fc684c7d531ffa21d5d39f6d70c5eb7694462f20c02b2ee9",
+  "native_size": [
+    3967,
+    1274
+  ],
+  "scale": 1,
+  "world_bounds": [
+    -636,
+    -630,
+    3331,
+    644
+  ],
+  "counts": {
+    "tiles": 594,
+    "objects": 128,
+    "backgrounds": 0
+  },
+  "missing": [],
+  "optional_missing": [],
+  "minimap": {
+    "output": "103000202.minimap.png",
+    "output_sha256": "b8ae930def92446c321c7f68e94ab65e8c7470dc3eef6558f9b6185f5ad576b3",
+    "canvas_size": [
+      247,
+      79
+    ],
+    "frame": "Map/Map/Map1/103000202/miniMap/canvas",
+    "world_size": [
+      3967,
+      1274
+    ],
+    "center": [
+      636,
+      630
+    ],
+    "magnification": 4
+  },
+  "clean_scene": {
+    "output": "103000202.clean.png",
+    "output_sha256": "9fae4764553de8f4fc684c7d531ffa21d5d39f6d70c5eb7694462f20c02b2ee9",
+    "native_size": [
+      3967,
+      1274
+    ]
+  },
+  "derived_outputs": [
+    {
+      "kind": "clean",
+      "output": "103000202.clean.png",
+      "output_sha256": "9fae4764553de8f4fc684c7d531ffa21d5d39f6d70c5eb7694462f20c02b2ee9",
+      "size": [
+        3967,
+        1274
+      ]
+    }
+  ],
+  "layout": {
+    "output": "103000202.layout.json",
+    "output_sha256": "140480c37b3110730e54c6fd0aec2de038dc9ce75364f0601ad35279454a425c"
+  },
+  "maprender": false,
+  "presentation": null,
+  "entities": [],
+  "entity_collection": null,
+  "backgrounds": [],
+  "assets": {
+    "bundles": [
+      {
+        "file": "json_573635e18aaf09bb1af0a8f165b71c75.bundle",
+        "size": 57932717,
+        "sha256": "7c70da9ef9503d02fb3b549874f491fd31f92a2f04ccfdb4b7196d376829270c"
+      },
+      {
+        "file": "spritesheet_fa1998bbc1509b70c09550e4d5a164c7.bundle",
+        "size": 640452685,
+        "sha256": "e52c8591f20c4fb97d30b90083679660ff427eb3cf0b2a937e66d43dabb56a5a"
+      }
+    ],
+    "sheets": [
+      "Map/Map/Map1/103000202",
+      "Map/Obj/dungeon",
+      "Map/Tile/rustSubway",
+      "Map/Obj/connect",
+      "Map/Tile/graySubway"
+    ],
+    "decoded_texture_pages": 5,
+    "unique_sprites": 42,
+    "sprites": {
+      "Map/Map/Map1/103000202/miniMap/canvas": {
+        "key": "89d2bc693deb74bde429cee876e4d7ea",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 247,
+          "height": 79
+        },
+        "origin": [
+          123.0,
+          39.0
+        ],
+        "size": [
+          247,
+          79
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Map/Map1/103000202/miniMap/canvas.png",
+        "png_sha256": "b8ae930def92446c321c7f68e94ab65e8c7470dc3eef6558f9b6185f5ad576b3"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/10/0": {
+        "key": "989c512cec3b26a15c1d06c82571335f",
+        "page": 8,
+        "rect": {
+          "x": 1606,
+          "y": 1045,
+          "width": 57,
+          "height": 85
+        },
+        "origin": [
+          28.0,
+          42.0
+        ],
+        "size": [
+          57,
+          85
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/10/0.png",
+        "png_sha256": "95ddcc456962422108630d7e13f7c460dcb37779f5bd4c47d08b71123862a6ab"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/11/0": {
+        "key": "d34d31558358bb1e868aadd323a75f27",
+        "page": 8,
+        "rect": {
+          "x": 260,
+          "y": 619,
+          "width": 28,
+          "height": 39
+        },
+        "origin": [
+          11.0,
+          20.0
+        ],
+        "size": [
+          28,
+          39
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/11/0.png",
+        "png_sha256": "390507628b5a51e7e11efceeff4d10e80a9b8813024a6950fb0ca925e2c3a345"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/5/0": {
+        "key": "179c17eb8984ce89707d3188113b0f05",
+        "page": 8,
+        "rect": {
+          "x": 1413,
+          "y": 1283,
+          "width": 74,
+          "height": 103
+        },
+        "origin": [
+          37.0,
+          51.0
+        ],
+        "size": [
+          74,
+          103
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/5/0.png",
+        "png_sha256": "96cf31427e1f054de1069a404a03eb280f2ee94ab58ff4c274700f7832376ee5"
+      },
+      "Map/Obj/dungeon/metroSubway/gate/1/0": {
+        "key": "9e4fca691bfe33acf2bb7e921612a5b5",
+        "page": 8,
+        "rect": {
+          "x": 1664,
+          "y": 887,
+          "width": 335,
+          "height": 258
+        },
+        "origin": [
+          167.0,
+          129.0
+        ],
+        "size": [
+          335,
+          258
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/gate/1/0.png",
+        "png_sha256": "63e7c0302940819d0c0dfc040068d0c173e6e3b42eb9cd6f2ef606d15b48b43e"
+      },
+      "Map/Obj/dungeon/metroSubway/gate/2/0": {
+        "key": "7779a95ce1df2852a8614071cf27bbfd",
+        "page": 8,
+        "rect": {
+          "x": 638,
+          "y": 603,
+          "width": 185,
+          "height": 266
+        },
+        "origin": [
+          92.0,
+          133.0
+        ],
+        "size": [
+          185,
+          266
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/gate/2/0.png",
+        "png_sha256": "12aaed1a3f2ca920ff4511ecab15ac172addf1ea4798c59f1ddf4e72fedde415"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/9/0": {
+        "key": "fe282c255f2306208052779b59aafe20",
+        "page": 8,
+        "rect": {
+          "x": 2000,
+          "y": 820,
+          "width": 44,
+          "height": 90
+        },
+        "origin": [
+          22.0,
+          45.0
+        ],
+        "size": [
+          44,
+          90
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/9/0.png",
+        "png_sha256": "ec253e28bd5eb253f807ef5b5319571375822b50655ffae5bcb08e0838f5faeb"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/12/0": {
+        "key": "928555e24dec2605730ff8dcb4d6dbd3",
+        "page": 8,
+        "rect": {
+          "x": 422,
+          "y": 679,
+          "width": 51,
+          "height": 144
+        },
+        "origin": [
+          22.0,
+          86.0
+        ],
+        "size": [
+          51,
+          144
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/12/0.png",
+        "png_sha256": "4a7a88a71a8b25b41fcb20b3b03c98c19a83c1a0c1593e88a0ba6279907e2125"
+      },
+      "Map/Tile/rustSubway/enH1/0": {
+        "key": "4687f98201d06e822ef3353a5c81c173",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 122,
+          "width": 90,
+          "height": 17
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          17
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/rustSubway/enH1/0.png",
+        "png_sha256": "513b2669a483c27fdc12706d74f8cdbde4cfb46911227275b1fa2c04ffe052e8"
+      },
+      "Map/Tile/rustSubway/enH0/1": {
+        "key": "432f7a9d0c57df8b829dbe6ca45fff0f",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 44,
+          "width": 90,
+          "height": 20
+        },
+        "origin": [
+          0.0,
+          20.0
+        ],
+        "size": [
+          90,
+          20
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/rustSubway/enH0/1.png",
+        "png_sha256": "bd47d54e497e561dda8ce2a7769b77f2f923a68ae53d168d487b6a9c25a93d93"
+      },
+      "Map/Tile/rustSubway/edU/0": {
+        "key": "0046153473e066be2afdaf2b67cfd91c",
+        "page": 0,
+        "rect": {
+          "x": 215,
+          "y": 61,
+          "width": 52,
+          "height": 20
+        },
+        "origin": [
+          36.0,
+          19.0
+        ],
+        "size": [
+          52,
+          20
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/rustSubway/edU/0.png",
+        "png_sha256": "1225dc58ae847399c72612e5bb12bd72fd8997888b0404c8f9bb4596fee0f923"
+      },
+      "Map/Tile/rustSubway/edD/0": {
+        "key": "4f6a75535ac4b946ae1ca2f8efb9ad98",
+        "page": 0,
+        "rect": {
+          "x": 215,
+          "y": 82,
+          "width": 40,
+          "height": 17
+        },
+        "origin": [
+          32.0,
+          0.0
+        ],
+        "size": [
+          40,
+          17
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/rustSubway/edD/0.png",
+        "png_sha256": "1045a59d7b565f8a36d1e9e9ba77fbebe55a5ecb10fc92e2da380a01140dbba6"
+      },
+      "Map/Tile/rustSubway/enH1/1": {
+        "key": "1bddbf1543646b3e427e27ea6af73bfa",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 223,
+          "width": 90,
+          "height": 17
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          17
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/rustSubway/enH1/1.png",
+        "png_sha256": "45e696b5a5380d4c81b8139257c6a80ff0c4376c35838a536daf3367d69a8861"
+      },
+      "Map/Tile/rustSubway/enH0/2": {
+        "key": "6d79cb451f00df4ffe757c48e48700e8",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 23,
+          "width": 90,
+          "height": 20
+        },
+        "origin": [
+          0.0,
+          20.0
+        ],
+        "size": [
+          90,
+          20
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/rustSubway/enH0/2.png",
+        "png_sha256": "e784583731c25502809b8840d512cc18b7312868ce33dd922458f53e8559f552"
+      },
+      "Map/Tile/rustSubway/enH0/0": {
+        "key": "f13e0157842dba0325bca56a8c59b344",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 65,
+          "width": 90,
+          "height": 20
+        },
+        "origin": [
+          0.0,
+          20.0
+        ],
+        "size": [
+          90,
+          20
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/rustSubway/enH0/0.png",
+        "png_sha256": "095dba475e8ab667aeb5822d58cd2c9ebe622ccf9abec88eccb00a9d716baf1a"
+      },
+      "Map/Tile/rustSubway/enH0/3": {
+        "key": "c51490aa93a7e7a1301dcee11fef7bfd",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 22
+        },
+        "origin": [
+          0.0,
+          20.0
+        ],
+        "size": [
+          90,
+          22
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/rustSubway/enH0/3.png",
+        "png_sha256": "d102860cbdac790fa2d645c1e033aaac4ad9b3e31542ecea073c03fd1524a57f"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/1/0": {
+        "key": "446e04587a73f04c20986b33e203fd5c",
+        "page": 8,
+        "rect": {
+          "x": 0,
+          "y": 619,
+          "width": 66,
+          "height": 202
+        },
+        "origin": [
+          33.0,
+          101.0
+        ],
+        "size": [
+          66,
+          202
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/1/0.png",
+        "png_sha256": "2fbc64cb7d6a3157f4fddfe0d741632038ec8c6a2d0103e45872a1bf6067a4ee"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/0/0": {
+        "key": "0b1d897c4cc200ef3deeee553f8d57a1",
+        "page": 8,
+        "rect": {
+          "x": 1488,
+          "y": 1283,
+          "width": 66,
+          "height": 101
+        },
+        "origin": [
+          33.0,
+          50.0
+        ],
+        "size": [
+          66,
+          101
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/0/0.png",
+        "png_sha256": "cb982707fb9d3dde0ec114f11c84f87c7c3b8c29c51b95c32da7377c8046f509"
+      },
+      "Map/Obj/dungeon/metroSubway/gate/0/0": {
+        "key": "39a53df896aeb0462f7c33cd6514d36a",
+        "page": 8,
+        "rect": {
+          "x": 126,
+          "y": 679,
+          "width": 77,
+          "height": 166
+        },
+        "origin": [
+          38.0,
+          83.0
+        ],
+        "size": [
+          77,
+          166
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/gate/0/0.png",
+        "png_sha256": "27602614a84c0ee4c46c80132d5944ebb9015e6f1846329f9f8a40a337c5edf2"
+      },
+      "Map/Obj/connect/ladder/5/0/0": {
+        "key": "b87bec038e8e9e3c9afec8c665efa731",
+        "page": 0,
+        "rect": {
+          "x": 788,
+          "y": 466,
+          "width": 40,
+          "height": 24
+        },
+        "origin": [
+          21.0,
+          12.0
+        ],
+        "size": [
+          40,
+          24
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/5/0/0.png",
+        "png_sha256": "4007a9e1f9ce79ba02c9fe3486da6e994bcce6b0eb9b5d1dd899eb18a7b00c50"
+      },
+      "Map/Obj/connect/ladder/5/3/0": {
+        "key": "abe124c8f88f1ec61e3491d4e6e0318e",
+        "page": 0,
+        "rect": {
+          "x": 470,
+          "y": 420,
+          "width": 39,
+          "height": 54
+        },
+        "origin": [
+          19.0,
+          27.0
+        ],
+        "size": [
+          39,
+          54
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/5/3/0.png",
+        "png_sha256": "0d134bf64cb34b272ad85842fa51c35de030dec0018f7f003613e2e4900b3dfd"
+      },
+      "Map/Obj/connect/ladder/5/2/0": {
+        "key": "47a4ae79f7691820c96c046a5644d303",
+        "page": 0,
+        "rect": {
+          "x": 744,
+          "y": 738,
+          "width": 39,
+          "height": 20
+        },
+        "origin": [
+          19.0,
+          10.0
+        ],
+        "size": [
+          39,
+          20
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/5/2/0.png",
+        "png_sha256": "003477144cddb98bdce4f4dd8b9ef468fb662df08c9d0fd538cf370e249ed91f"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/14/0": {
+        "key": "08b84785f2ef76140d54c16bcfa553d3",
+        "page": 8,
+        "rect": {
+          "x": 204,
+          "y": 811,
+          "width": 125,
+          "height": 67
+        },
+        "origin": [
+          62.0,
+          33.0
+        ],
+        "size": [
+          125,
+          67
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/14/0.png",
+        "png_sha256": "0b865bba9b3f0cb98ccc2199902919bd576669a9fc3d7ee51024a6734fbfc7ce"
+      },
+      "Map/Tile/graySubway/bsc/0": {
+        "key": "21b3ebda27e44603cefea67d8f03f043",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 122,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/bsc/0.png",
+        "png_sha256": "cf4385e2d0797df85627c6b7f6e285b16222e7ed5222924c9051f43a01ef966e"
+      },
+      "Map/Tile/graySubway/enH1/0": {
+        "key": "9c7b42a07cbe4ccad6b20ed29ba8efe5",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 183,
+          "width": 90,
+          "height": 56
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          56
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/enH1/0.png",
+        "png_sha256": "0737d7e1902aec6ec1dffd7036723acd1db22a1ee62913c99d71551dc09b5e53"
+      },
+      "Map/Tile/graySubway/enH1/1": {
+        "key": "e49bd0b5f743b86ac95b805143510b2a",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 0,
+          "width": 90,
+          "height": 54
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          54
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/enH1/1.png",
+        "png_sha256": "8ce94949d105a8e3e8e0b3af911009b43ccad695ff955bcc8e0a53301b85d311"
+      },
+      "Map/Tile/graySubway/bsc/2": {
+        "key": "d4dcf3a7c41d940eda08b77ab1d94aed",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/bsc/2.png",
+        "png_sha256": "5c39aec10d9a56f5d0ebcd5fc8eb3eb8bcb2348e6d6bec7eef94d78fb71c716c"
+      },
+      "Map/Tile/graySubway/bsc/1": {
+        "key": "544f08483dd581c42c1dc4b1c08e7064",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 61,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/bsc/1.png",
+        "png_sha256": "e85b049ecc88360bfe7177e5610d06afaed810a69839fc831b843619fbceee3e"
+      },
+      "Map/Tile/graySubway/enH0/0": {
+        "key": "0ec933f4ab7204c5ebe1c9d989a364cb",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 0,
+          "width": 90,
+          "height": 39
+        },
+        "origin": [
+          0.0,
+          39.0
+        ],
+        "size": [
+          90,
+          39
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/enH0/0.png",
+        "png_sha256": "df9d4094a3c51aef75de46745f6478a02b511a05847360da3eeb98681e8e3679"
+      },
+      "Map/Tile/graySubway/enV0/1": {
+        "key": "24900224dba9211ae0d97491528a6983",
+        "page": 0,
+        "rect": {
+          "x": 364,
+          "y": 0,
+          "width": 48,
+          "height": 60
+        },
+        "origin": [
+          48.0,
+          0.0
+        ],
+        "size": [
+          48,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/enV0/1.png",
+        "png_sha256": "0535e1a87873ffa02f0258926feefee782609e76dbd4560c36962e3d4468fee2"
+      },
+      "Map/Tile/graySubway/enV1/1": {
+        "key": "8c146961a932d48afe9b107d834afcf3",
+        "page": 0,
+        "rect": {
+          "x": 413,
+          "y": 0,
+          "width": 42,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          42,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/enV1/1.png",
+        "png_sha256": "5482217062cba4af93739805e4ec284c6352d055db3f5e74777a55947c716531"
+      },
+      "Map/Tile/graySubway/enV0/0": {
+        "key": "3ad141c3b3d0ee7c5194f061967b1fab",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 40,
+          "width": 48,
+          "height": 60
+        },
+        "origin": [
+          48.0,
+          0.0
+        ],
+        "size": [
+          48,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/enV0/0.png",
+        "png_sha256": "44a94b4e8fdba8ecc830fd30ffcaf4e674e67f39301fc3b1921a7ecde37191b9"
+      },
+      "Map/Tile/graySubway/enV1/0": {
+        "key": "b3e68e2d53bbe10dcfaff1b286b3d736",
+        "page": 0,
+        "rect": {
+          "x": 456,
+          "y": 0,
+          "width": 42,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          42,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/enV1/0.png",
+        "png_sha256": "c21b50a5564089a515b301602c29eff1dd5fa0092c7296afcf45ef69d1a0a1fc"
+      },
+      "Map/Tile/graySubway/enH0/1": {
+        "key": "bec85fbeebabc6981e71876e08591584",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 200,
+          "width": 90,
+          "height": 44
+        },
+        "origin": [
+          0.0,
+          44.0
+        ],
+        "size": [
+          90,
+          44
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/enH0/1.png",
+        "png_sha256": "34776f60fc1b7f9167964f4865fa40854b290f384917164270756ed3263f8a07"
+      },
+      "Map/Tile/graySubway/edD/0": {
+        "key": "82e2fd1996fc58a422e3fcb07d8b277f",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 101,
+          "width": 91,
+          "height": 45
+        },
+        "origin": [
+          48.0,
+          0.0
+        ],
+        "size": [
+          91,
+          45
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/graySubway/edD/0.png",
+        "png_sha256": "d552335020c13e670ff581f53bf0d65255011785add21f29d805340eaa593523"
+      },
+      "Map/Obj/dungeon/metroSubway/foot/0/0": {
+        "key": "ccdbc8e4d6c95518649f0a4be334be60",
+        "page": 8,
+        "rect": {
+          "x": 289,
+          "y": 546,
+          "width": 348,
+          "height": 132
+        },
+        "origin": [
+          174.0,
+          66.0
+        ],
+        "size": [
+          348,
+          132
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/foot/0/0.png",
+        "png_sha256": "7336c54ba6d21a9ea8891bef8e929dbc90edc75fcd79a21c42b03ee9f5a7b0a5"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/2/0": {
+        "key": "03c5ef7a95b38f5e3615a6586e55e1f6",
+        "page": 8,
+        "rect": {
+          "x": 824,
+          "y": 711,
+          "width": 218,
+          "height": 104
+        },
+        "origin": [
+          109.0,
+          52.0
+        ],
+        "size": [
+          218,
+          104
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/2/0.png",
+        "png_sha256": "fa44cc9b68e0aef5abccf277c182b817273b3ad7b6968421123827be12bf727f"
+      },
+      "Map/Obj/connect/ladder/4/2/0": {
+        "key": "31f24444eb4d9593adbcb96d58e5badb",
+        "page": 0,
+        "rect": {
+          "x": 214,
+          "y": 341,
+          "width": 37,
+          "height": 18
+        },
+        "origin": [
+          18.0,
+          9.0
+        ],
+        "size": [
+          37,
+          18
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/4/2/0.png",
+        "png_sha256": "f60d1658b8502b72f547359f26e52a99419764af28d5e409012acd2b6c9828ac"
+      },
+      "Map/Obj/connect/ladder/4/3/0": {
+        "key": "a6db212b9a547fc3495551a89b35ee88",
+        "page": 0,
+        "rect": {
+          "x": 742,
+          "y": 917,
+          "width": 37,
+          "height": 51
+        },
+        "origin": [
+          18.0,
+          25.0
+        ],
+        "size": [
+          37,
+          51
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/4/3/0.png",
+        "png_sha256": "221185dbd518e13353e208f96415cb2479c1ec0284cc201b4268e3d49fc3eeab"
+      },
+      "Map/Obj/connect/ladder/4/0/0": {
+        "key": "b6bf0a2f61c21a3ac6ad3bda3f790e31",
+        "page": 0,
+        "rect": {
+          "x": 700,
+          "y": 738,
+          "width": 43,
+          "height": 23
+        },
+        "origin": [
+          23.0,
+          11.0
+        ],
+        "size": [
+          43,
+          23
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/4/0/0.png",
+        "png_sha256": "396776251bc80250364f81b6b1e70b5282bf069b7905dc19bbfdbf0ae909cdff"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/3/0": {
+        "key": "8b7d7352b5cb6777832b59a275035667",
+        "page": 8,
+        "rect": {
+          "x": 1175,
+          "y": 749,
+          "width": 58,
+          "height": 73
+        },
+        "origin": [
+          29.0,
+          36.0
+        ],
+        "size": [
+          58,
+          73
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/3/0.png",
+        "png_sha256": "9746ab291173c52e5be41b781a364f57f41a40e6c3ee9c6f6af5609435f2cb90"
+      },
+      "Map/Obj/dungeon/metroSubway/acc/4/0": {
+        "key": "ba0d9567558c6fc67675edcd0f00aa81",
+        "page": 8,
+        "rect": {
+          "x": 67,
+          "y": 619,
+          "width": 58,
+          "height": 202
+        },
+        "origin": [
+          29.0,
+          101.0
+        ],
+        "size": [
+          58,
+          202
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon/metroSubway/acc/4/0.png",
+        "png_sha256": "fb1177d8fd2a8c710c4ba74b62cea3a4dd52b12796f85f1fca3dbe8c9802e71b"
+      }
+    },
+    "json_nodes": {
+      "Map/Map/Map1/103000202": {
+        "asset_path": "Assets/WzAssets/Json/Map/Map/Map1/103000202.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "dffd9a68875a310df14559db31dca33a9fc62500cf68730f2daa455d9128224e",
+        "normalization_notes": []
+      },
+      "Map/Obj/dungeon": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/dungeon.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "52a70a496055bf3bed1d72d87d361059ff749fbe65c85a0406c08f7a12170f61",
+        "normalization_notes": []
+      },
+      "Map/Tile/rustSubway": {
+        "asset_path": "Assets/WzAssets/Json/Map/Tile/rustSubway.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "6eeadaf7f21bff02afcc8e031a10cead87908e20fdda461f48c6d5dfa898cb4f",
+        "normalization_notes": []
+      },
+      "Map/Obj/connect": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/connect.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "35e1c6137fb90b46b8b0a61578a42e1a9d5d97f30ae7bb7c98290cf01808df44",
+        "normalization_notes": []
+      },
+      "Map/Tile/graySubway": {
+        "asset_path": "Assets/WzAssets/Json/Map/Tile/graySubway.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "50ce13625788089730ea2fac51e5221def5e6ec62e25fde5efd9da2c8227cb6f",
+        "normalization_notes": []
+      }
+    }
+  },
+  "assumptions": [
+    "Static scene: NPCs and monsters are not drawn",
+    "Reactor instances and animated portal effects are not drawn",
+    "Life is an offline preview pass over the static scene, not observed game positions",
+    "Backgrounds omitted; checkerboard mosaic behind the map",
+    "Painter order: layer, objects before tiles, z, zM, numeric instance ID; not verified against live client pixels"
+  ],
+  "elapsed_seconds": 27.8
+}

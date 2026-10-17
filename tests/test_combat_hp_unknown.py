@@ -34,11 +34,15 @@ def test_hp_unknown_does_not_block_sweep_attack_while_walking(tmp_path):
         frame(core, now)
         combat.tick(now)
         core.driver.active.add('right')
-        frame(core, now+6., mobs=[mob()])
-        combat.tick(now+6.)
+        # 第二个 tick 必须落在当前行走动作期限内：超过 action_timeout 的取消属于导航超时，
+        # 与 HP 失读无关，这里只验证同一动作仍按住攻击键继续行走。
+        later = now+1.
+        frame(core, later, mobs=[mob()])
+        combat.tick(later)
         status = combat.status()
         assert status['running'] and status['hp_state'] == 'unknown'
         assert status['sweep']['walking_casts'] == 1
+        assert status['attack_key_held'] and 'attack' in core.driver.active
         assert not combat._action_cancel.is_set()
     finally:
         combat.stop_session()

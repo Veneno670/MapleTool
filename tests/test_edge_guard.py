@@ -65,7 +65,7 @@ def test_inset_depends_on_spawn_distance(cfg):
 def test_inset_is_capped_by_skill_reach_and_short_platform(cfg):
     g = graph()
     opts = settings(cfg)
-    assert end_cap(g.platforms[1], cfg, opts) == pytest.approx(169-30)
+    assert end_cap(g.platforms[1], cfg, opts) == pytest.approx(170-30)
     short = TopologyGraph('t', {1: plat(1, 0, 300, 100), 2: plat(2, -400, -50, 400)},
                           [], [], [Edge(1, 1, 2, 'walk_off', 'left', (0, 5), (-60, -60), .3),
                                    Edge(3, 2, 1, 'jump', 'right', (-60, -50), (10, 10), 8.)])
@@ -77,12 +77,12 @@ def test_inset_is_capped_by_skill_reach_and_short_platform(cfg):
 def test_disabled_keeps_original_endpoints(cfg):
     cfg['patrol_route']['edge_guard'] = {'enabled': False}
     plan = plan_multi_platform(graph(), [1], cfg, guard=ctx(50, 950))
-    margin = cfg['motion']['edge_margin']
+    margin = 160.
     assert [p.x for p in plan.points] == [margin, 1000-margin]
 
 
 def test_planner_moves_endpoints_inward_and_shortens_loop(cfg):
-    margin = cfg['motion']['edge_margin']
+    margin = 160.
     plain = plan_multi_platform(graph(), [1], cfg)
     guarded = plan_multi_platform(graph(), [1], cfg, guard=ctx(500, 950))
     assert [p.x for p in guarded.points] == [margin+40, 1000-margin-80]
@@ -92,14 +92,14 @@ def test_planner_moves_endpoints_inward_and_shortens_loop(cfg):
 
 def test_x_range_still_wins_and_inset_applies_inside_it(cfg):
     points = single_platform_points(graph(), 1, cfg, (200, 800), (40, 80))
-    assert [p.x for p in points] == [240, 720]
+    assert [p.x for p in points] == [400, 560]
 
 
 def test_runtime_extra_is_bounded_by_cap(cfg):
     context = ctx(500, 950)
     context.runtime_extra[(1, 'right')] = 1000
     g = platform_guard(graph(), 1, cfg, [1], context)
-    assert g.right.inset == pytest.approx(169-30) and '已到上限' in g.right.reason
+    assert g.right.inset == pytest.approx(170-30) and '已到上限' in g.right.reason
 
 
 # ---- 运行时：同一端被击落多次后本会话加收一次，总量有上限 ----
@@ -129,7 +129,7 @@ def test_repeated_falls_at_one_end_add_one_bounded_inset(tmp_path, monkeypatch, 
     loop, core, frame = live(tmp_path, monkeypatch)
     try:
         before = [p.x for p in loop.sweep.main]
-        assert max(before) == 1000-cfg['motion']['edge_margin']-80        # 规划时已内缩 80
+        assert max(before) == 1000-160-80        # 规划时已内缩 80
         t = time.perf_counter()
         fall_from_right_end(loop, core, frame, t)
         assert [p.x for p in loop.sweep.main] == before          # 第一次不加收

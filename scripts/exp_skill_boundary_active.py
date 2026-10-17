@@ -361,7 +361,7 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
     # 所有分析门限/采集参数在首键前冻结；默认配置与A5检测参数不被在线改动。
     active['edge_margin'] = cfg['motion']['edge_margin']
     graph = load_or_build(ROOT/'data/maps'/cfg['bot']['map_id'], Physics.from_cfg(cfg['physics']), BuildParams.from_cfg(cfg['topology']))
-    player = PlayerDetector(ROOT/'data/templates/player', cfg['perception']['player'])
+    player = PlayerDetector(ROOT/cfg['character']['template_dir'], cfg['perception']['player'])
     cv2.setNumThreads(cfg['perception']['opencv_threads'])
     out.mkdir(parents=True, exist_ok=resume)
     manifest = existing or {'schema_version': 2, 'method': 'active_boundary_patrol', 'created': datetime.now().isoformat(),

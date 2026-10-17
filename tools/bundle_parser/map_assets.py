@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import gc
 import posixpath
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,11 +18,13 @@ try:
     from .maple_bundle import safe_relative, sha256_file
     from .text_json import parse_text_json
     from .wzjs import decode_wzjs
+    from .stream_bundle import load_bundle, source_digest
 except ImportError:  # pragma: no cover - supports direct script execution
     import wzss
     from maple_bundle import safe_relative, sha256_file
     from text_json import parse_text_json
     from wzjs import decode_wzjs
+    from stream_bundle import load_bundle, source_digest
 
 
 @dataclass
@@ -46,7 +50,7 @@ class MapAssets:
         self.bundle_info = []
         self.nodes: dict[str, dict] = {}
         self.sheets: dict[str, dict] = {}
-        self.textures: dict[tuple[str, int], Image.Image] = {}
+        self.textures: dict[tuple[str, int], Image.Image] = OrderedDict()
         self.frames: dict[tuple[str, str, int], Frame] = {}
         self.used: dict[str, dict] = {}
         # Logical sheets share the actual selected bundle owner. Retaining a
@@ -54,21 +58,42 @@ class MapAssets:
         self.bundle_envs: dict[Path, Any] = {}
         self.bundle_digests: dict[Path, str] = {}
         self.node_sources: dict[str, dict] = {}
+        self.bundle_inventory = {}
+        self.bundle_stats = {}
 
-    def _find_env(self, pattern: str, resource: str):
+    def close(self):
+        for env in self.bundle_envs.values():
+            owner = getattr(env, "stream_owner", None)
+            if owner:
+                owner.close()
+        self.json_env = None
+        self.json_envs.clear()
+        self.sheet_envs.clear()
+        self.bundle_envs.clear()
+        self.textures.clear()
+        self.frames.clear()
+
+    def _find_env(self, pattern: str, resource: str | tuple[str, ...]):
+        resources = (resource,) if isinstance(resource, str) else resource
         candidates = sorted(self.source.glob(pattern), key=lambda p: p.stat().st_size, reverse=True)
         for path in candidates:
             path = path.resolve()
-            digest = sha256_file(path)
+            stat = path.stat()
+            stamp = (stat.st_size, stat.st_mtime_ns)
+            if path in self.bundle_stats and stamp != self.bundle_stats[path]:
+                raise ValueError(f"Original source bundle changed during rendering: {path.name}")
+            if path in self.bundle_inventory and not any(p in self.bundle_inventory[path] for p in resources):
+                continue
             env = self.bundle_envs.get(path)
-            if env is not None:
-                if digest != self.bundle_digests[path]:
-                    raise ValueError(f"Original source bundle changed during rendering: {path.name}")
-            else:
-                env = UnityPy.load(str(path))
-            if resource in env.container:
+            if env is None:
+                env = load_bundle(path)
+                self.bundle_inventory[path] = set(env.container)
+                self.bundle_stats[path] = stamp
+            if any(candidate in env.container for candidate in resources):
                 if path not in self.bundle_envs:
-                    if sha256_file(path) != digest:
+                    digest = source_digest(path)
+                    after = path.stat()
+                    if (after.st_size, after.st_mtime_ns) != stamp:
                         raise ValueError(f"Original source bundle changed during loading: {path.name}")
                     self.bundle_envs[path] = env
                     self.bundle_digests[path] = digest
@@ -77,6 +102,14 @@ class MapAssets:
                     )
                     print(f"资源包: {path.name}", flush=True)
                 return env
+            # UnityPy environments contain cycles. Reclaim a rejected bundle
+            # before decompressing the next one, rather than accumulating GBs.
+            if path not in self.bundle_envs:
+                owner = getattr(env, "stream_owner", None)
+                if owner:
+                    owner.close()
+                del env
+                gc.collect()
         raise FileNotFoundError(f"在{pattern}中找不到资源: {resource}")
 
     def load_map(self, map_id: str) -> dict:
@@ -169,16 +202,18 @@ class MapAssets:
 
     def load_sheet(self, sheet: str) -> dict:
         if sheet not in self.sheets:
-            path = f"Assets/WzAssets/SpriteSheet/CN/{sheet}.wzspritesheet"
+            # The client ships both WZSS v5 and legacy inline sprite sheets.
+            paths = tuple(f"Assets/WzAssets/SpriteSheet/CN/{sheet}{suffix}"
+                          for suffix in (".wzspritesheet", ".asset"))
             env = self.sheet_envs.get(sheet)
             if env is None:
-                env = self._find_env("spritesheet_*.bundle", path)
+                env = self._find_env("spritesheet_*.bundle", paths)
                 self.sheet_envs[sheet] = env
-            if path not in env.container:
-                raise FileNotFoundError(f"图集索引不存在: {path}")
-            self.sheets[sheet] = wzss.decode_wzss(
-                env.container[path].deref().get_raw_data()
-            )
+            path = next((p for p in paths if p in env.container), None)
+            if path is None:
+                raise FileNotFoundError(f"图集索引不存在: {paths}")
+            decode = wzss.decode_legacy_sheet if path.endswith(".asset") else wzss.decode_wzss
+            self.sheets[sheet] = decode(env.container[path].deref().get_raw_data())
         return self.sheets[sheet]
 
     def load_texture(self, sheet: str, page: int) -> Image.Image:
@@ -193,7 +228,12 @@ class MapAssets:
             if path not in env.container:
                 raise FileNotFoundError(f"纹理页不存在: {path}")
             texture = env.container[path].deref().read()
+            if texture.m_Width * texture.m_Height > 16 * 1024 * 1024:
+                raise ValueError("Texture exceeds low-memory decode limit (16M pixels)")
             self.textures[key] = texture.image.convert("RGBA")
+            while len(self.textures) > 1 and sum(im.width * im.height * 4 for im in self.textures.values()) > 64 * 1024 * 1024:
+                self.textures.popitem(last=False)
+        self.textures.move_to_end(key)
         return self.textures[key]
 
     def frame(self, sheet: str, path: str, time_ms: int = 0) -> Frame:

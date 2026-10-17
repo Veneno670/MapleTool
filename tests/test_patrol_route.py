@@ -113,7 +113,7 @@ def test_single_points_span_whole_platform_inside_edge_margin(real):
     from src.combat.patrol_route import single_platform_points
     graph, cfg = real
     p = graph.platforms[50]
-    margin = cfg['motion']['edge_margin']
+    margin = 160.
     points = single_platform_points(graph, 50, cfg)
     assert [q.platform_id for q in points] == [50, 50]
     assert points[0].x == pytest.approx(p.x_min+margin) and points[1].x == pytest.approx(p.x_max-margin)
@@ -147,10 +147,10 @@ def test_x_range_limits_patrol_segment():
     cfg = load_config()
     graph = synthetic(flat(1, 0, 2000, 100))
     points = single_platform_points(graph, 1, cfg, x_range=(500., 1200.))
-    assert [q.x for q in points] == [500., 1200.]
+    assert [q.x for q in points] == [660., 1040.]
     # 超出平台的范围被钳到边距内。
     points = single_platform_points(graph, 1, cfg, x_range=(-500., 300.))
-    assert points[0].x == 20.
+    assert [p.x for p in points] == [150.]
 
 
 @pytest.mark.parametrize('x_range', [(1500., 1600.), (900., 400.)])
@@ -165,8 +165,7 @@ def test_too_narrow_or_inverted_range_is_error(x_range):
 def test_platform_narrower_than_margins_is_error():
     from src.combat.patrol_route import RouteError, single_platform_points
     graph = synthetic(flat(1, 0, 30, 100))
-    with pytest.raises(RouteError, match='太窄'):
-        single_platform_points(graph, 1, load_config())
+    assert [p.x for p in single_platform_points(graph, 1, load_config())] == [15.]
 
 
 def test_unknown_platform_is_error():

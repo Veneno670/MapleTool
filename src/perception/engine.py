@@ -32,6 +32,7 @@ class PerceptionSnapshot:
     error: str
     fresh_s: float
     stale_s: float
+    warnings: tuple[str, ...] = ()
 
     def brief(self, now=None):
         now = time.perf_counter() if now is None else now
@@ -43,6 +44,7 @@ class PerceptionSnapshot:
             fresh = not stale and now - mob.last_seen <= self.fresh_s
             data = mob.brief()
             data.update(fresh=fresh, in_range=fresh and mob.track_id in self.attack.in_range)
+            data['min_overlap_area'] = self.attack.min_overlap_area
             mobs.append(data)
             if fresh:
                 fresh_ids.add(mob.track_id)
@@ -65,7 +67,8 @@ class PerceptionSnapshot:
                 "timestamp": self.observation.packet.timestamp, "age_s": round(age, 3),
                 "stale": stale, "pose": self.observation.pose.brief(),
                 "player": self.player.brief(), "mobs": mobs, "attack": attack,
-                "processing_ms": round(self.processing_ms, 2), "error": self.error}
+                "processing_ms": round(self.processing_ms, 2), "error": self.error,
+                "warnings": list(self.warnings)}
 
     def workspace_overlay(self,now=None):
         return self.overlay(now,workspace=True)
@@ -104,6 +107,7 @@ class PerceptionSnapshot:
 class PerceptionEngine:
     def __init__(self, template_root: Path, mob_ids, cfg: dict):
         self.cfg = cfg.get("perception", {})
+        self.runtime_cfg = cfg
         self.skill = selected_skill(cfg)
         character=cfg.get('character',{})
         name=character.get('name')
@@ -120,6 +124,8 @@ class PerceptionEngine:
                                 {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])})
         self.tracker = MobTracker(self.cfg.get("tracker", {}))
         self._projected = None
+        from src.perception.continuity import PlayerContinuity
+        self.continuity = PlayerContinuity(self.cfg.get('continuity', {}))
         self._process_lock = threading.RLock()
         self._detector_pool = None
         self._closed = False
@@ -136,6 +142,7 @@ class PerceptionEngine:
         with self._process_lock:
             self.mobs = detector
             self.tracker.reset()
+            self.continuity.reset()
 
     def _detect_mobs(self, packet):
         started = time.perf_counter()
@@ -175,19 +182,31 @@ class PerceptionEngine:
         if detect_mobs:
             detections, mobs_elapsed = future.result() if future is not None else self._detect_mobs(pkt)
         tracking_started = time.perf_counter()
+        if getattr(self.player, 'joint_identity', False):
+            # Do not revive a rejected/expired identity with the old stationary anchor.
+            self.continuity.reset()
+        else:
+            player = self.continuity.update(pkt.image, player, pose, trusted, pkt.timestamp,
+                                            float(self.cfg.get('screen_to_world', 1.)),
+                                            keys=observation.keys,
+                                            stationary_allowed=observation.stationary_allowed)
         projection = None
         if player.found and player.feet and pose.ok and pose.x is not None and pose.feet_y is not None:
             projection = WorldProjection(player.feet, (pose.x, pose.feet_y), float(self.cfg.get("screen_to_world", 1.)))
         projected = projection is not None
-        if self._projected is not None and self._projected != projected:
-            self.tracker.reset()
         self._projected = projected
         if detect_mobs:
             mobs = self.tracker.update(detections, pkt.timestamp, projection)
         else:
             mobs = self.tracker.predict(pkt.timestamp, projection)
+        delays = self.cfg.get('spawn_wait_ms', {}).get(str(self.runtime_cfg.get('bot', {}).get('map_id', '')), {})
+        mobs = tuple(replace(m, attack_ready=(m.first_seen is not None and
+                     pkt.timestamp >= m.first_seen + float(delays.get(m.mob_id, 0)) / 1000))
+                     if delays.get(m.mob_id, 0) else m for m in mobs)
         attack = evaluate_attack((pose.x, pose.feet_y) if projected else None, mobs,
-                                 self.skill, observation.facing, projection)
+                                 self.skill, observation.facing, projection,
+                                 getattr(self.mobs, 'attack_overlap_area', 1500) *
+                                 (projection.scale ** 2 if projected else 1))
         finished=time.perf_counter()
         timings=getattr(self,'timings',None)
         if timings is not None:
@@ -198,7 +217,8 @@ class PerceptionEngine:
         return PerceptionSnapshot(observation, player, mobs, attack,
                                   (time.perf_counter()-started)*1000, self.mobs.last_error,
                                   float(self.cfg.get("tracker", {}).get("fresh_s", .5)),
-                                  float(self.cfg.get("stale_s", .5)))
+                                  float(self.cfg.get("stale_s", .5)),
+                                  tuple(getattr(self.mobs, "asset_warnings", ())))
 
 
 class PerceptionLoop(threading.Thread):

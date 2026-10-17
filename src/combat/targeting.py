@@ -1,5 +1,5 @@
 """范围优先、最近且可达；死亡动画额外过滤，处理 F55。"""
-from src.common.skills import selected_skill
+from src.common.skills import selected_skill, cast_interval_s
 from dataclasses import dataclass
 import math
 
@@ -20,7 +20,7 @@ def live_mobs(perception):
     if not pose.get('ok') or not finite_position((pose.get('x'), pose.get('feet_y'))):
         return []
     return [m for m in perception.get('mobs', [])
-            if m.get('fresh') is True and not str(m.get('action', '')).startswith('die')
+            if m.get('fresh') is True and m.get('attack_ready', True) and not str(m.get('action', '')).startswith('die')
             and finite_position(m.get('world')) and isinstance(m.get('track_id'), int)]
 
 
@@ -55,7 +55,9 @@ def coverage_at(mobs, x, y, skill, inset, facing=None):
         return 0
     directions = (facing,) if facing else (('left', 'right') if skill.get('needs_facing') else ('right',))
     bounds = [attack_bounds(skill, d, inset) for d in directions]
-    counts = [sum(intersects(m.get('world_bbox'), box, x, y) for m in mobs) for box in bounds]
+    counts = [sum(intersects(m.get('world_bbox'), box, x, y,
+                             m.get('min_overlap_area', 0)) for m in mobs
+                  if m.get('attack_ready', True)) for box in bounds]
     return min(max(counts, default=0), int(skill['mob_count']))
 
 
@@ -88,8 +90,11 @@ class TargetSelector:
 
     def targets(self, perception, now):
         combat = self.cfg['combat']
+        recent_s = min(combat['recent_attack_s'], cast_interval_s(self.cfg))
+        if combat.get('attack_mode') == 'hold':
+            recent_s = 0
         self.last_attacked = {i: t for i, t in self.last_attacked.items()
-                              if now-t < combat['recent_attack_s']}
+                              if now < t + recent_s}
         for i, until in list(self.unreachable_until.items()):
             if now >= until:
                 del self.unreachable_until[i]

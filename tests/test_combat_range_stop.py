@@ -74,7 +74,9 @@ def test_range_stop_never_interrupts_navigation_or_cooldown(tmp_path, monkeypatc
     loop, core, current = approaching(tmp_path, monkeypatch)
     try:
         if scenario == 'navigate': loop._action_kind = 'navigate'
-        elif scenario == 'cooldown': loop.caster.last_cast_time = 9.9
+        elif scenario == 'cooldown':
+            core.cfg['combat']['attack_mode'] = 'tap'
+            loop.caster.last_cast_time = 9.9
         elif scenario == 'dead': core.snapshot['mobs'][0]['action'] = 'die1'
         else: core.snapshot['stale'] = True
         loop.tick(10.)

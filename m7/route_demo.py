@@ -107,7 +107,8 @@ class RouteDemo(QWidget):
         self.pause()
         self.timeline = None
         self.elapsed = 0.
-        if plan and plan.closed and not plan.error:
+        stationary = bool(plan and plan.closed and not plan.error and not plan.actions)
+        if plan and plan.closed and not plan.error and plan.actions:
             self.timeline = RouteTimeline(plan)
         for w in (self.play_btn,self.reset_btn,self.step_btn,self.speed,self.loop,self.progress):
             w.setEnabled(self.timeline is not None)
@@ -116,6 +117,7 @@ class RouteDemo(QWidget):
         self.progress.blockSignals(False)
         self.frame_changed.emit(None)
         self.message.setText("离线演示 · 就绪 · 跳跃/爬绳按规划连线示意" if self.timeline
+                             else "离线演示 · 当前方案无需移动" if stationary
                              else "离线演示 · 请先生成或载入有效路线")
 
     def toggle(self):

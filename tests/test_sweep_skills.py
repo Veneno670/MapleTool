@@ -45,7 +45,7 @@ def test_custom_skill_cast_preserves_held_direction_and_filters_candidates():
     caster = CastController(driver, config(), wait=lambda _: False, skill_name='front')
     result = caster.cast(sweep_cast_view(scene(), config(), direction='right'), direction='right')
     assert result['ok'] and result['track_ids'] == [2]
-    assert driver.downs == ['custom'] and driver.active == {'right'}
+    assert driver.downs == ['custom'] and driver.active == {'right', 'custom'}
 
 
 def test_stationary_cast_turns_to_rear_and_only_reports_facing_candidates():

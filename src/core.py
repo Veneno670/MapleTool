@@ -46,6 +46,8 @@ class ConsoleCore:
         )
         self.windows = WindowManager(cfg)
         self.capture = CaptureManager(cfg, self.windows)
+        from src.common.stop_snapshot import StopSnapshot
+        self.stop_snapshots = StopSnapshot(self.runtime/'shots'/'stops', self.capture)
         self._allow = threading.Event()   # 「允许控制」：每次启动默认关闭
         self.driver = InputDriver(cfg["input"]["keys"], input_backend or SendInputBackend(),
                                   gate=self._gate)
@@ -89,6 +91,8 @@ class ConsoleCore:
         self.combat = CombatLoop(self, self.map_doc)
 
         ac = cfg.get("anticheat", {})
+        from src.anticheat.media import DetectorMedia
+        self.detector_media = DetectorMedia(None, self.runtime/'recordings'/'lie-detector', ac, self.emit)
         self._resume_lock = threading.RLock()
         self._resume_at = self._resume_deadline = self._resume_strategy = None
         self._resume_route = None         # 被打断会话的指定平台路线；None 即全图巡逻
@@ -110,7 +114,8 @@ class ConsoleCore:
                                                  self.mouse.click, ac)
             except ValueError as exc:
                 log.error("测谎通过弹窗自动确认不可用：%s", exc)
-        self.anticheat = AntiCheatLoop(self.capture, self.lie_detector, on_tick=self._anticheat_tick)
+        self.anticheat = AntiCheatLoop(self.capture, self.lie_detector, on_tick=self._anticheat_tick,
+                                      on_frame=self.detector_media.offer_frame)
         from src.input.hotkey import HotkeyWatcher
         self.emergency_key = str(cfg["input"].get("emergency_key", "F12"))
         self.hotkey = HotkeyWatcher(self.emergency_key, self._emergency_hotkey)
@@ -237,6 +242,12 @@ class ConsoleCore:
         self.emit({"type": "lie_detector", "from": event.old_state.value,
                    "state": event.state.value, "message": event.message,
                    "monotonic":event.timestamp,"transient":event.transient})
+        media = getattr(self, 'detector_media', None)
+        if media is not None:
+            try:
+                media.on_state(event.state.value, event.timestamp)
+            except Exception:
+                log.exception('测谎录像/提示音启动失败')
         if event.state.value == "ACTIVE":
             self.mouse.begin()
         elif event.old_state.value == "ACTIVE":
@@ -504,6 +515,11 @@ class ConsoleCore:
         self._sinks.append(sink)
 
     def emit(self, event: dict) -> None:
+        snapshots = getattr(self, 'stop_snapshots', None)
+        if snapshots is not None and (event.get('kind') == 'session_stop' or event.get('type') == 'stop'):
+            evidence = snapshots.save(event.get('reason', 'unknown'), followup=event.get('type') == 'stop')
+            if evidence is not None:
+                event = dict(event, stop_snapshot=evidence)
         event = {"ts": datetime.now().strftime("%H:%M:%S.%f")[:-3],
                  "wall_time": time.time(), **event}
         for sink in self._sinks:
@@ -579,6 +595,12 @@ class ConsoleCore:
             try:operation()
             except Exception:log.exception('核心关闭模块失败，继续回收其他模块')
         self.driver.release_all()
+        snapshots = getattr(self, 'stop_snapshots', None)
+        if snapshots is not None:
+            snapshots.save('core_shutdown', followup=True)
+        media = getattr(self, 'detector_media', None)
+        if media is not None:
+            media.close()
         time.sleep(0.05)
 
 
@@ -608,7 +630,14 @@ class VisionLoop(threading.Thread):
                         locate_started=time.perf_counter()
                         pose = loc.update(pkt.image, pkt.timestamp)
                         self.core.timings.add('localization',(time.perf_counter()-locate_started)*1000)
-                        self.core.observations.publish(pkt, pose, self.core.driver.active, self.core.driver.facing)
+                        combat = self.core.combat
+                        anchor = getattr(combat, '_anchor', None)
+                        stationary = bool(combat.running and not combat.paused and anchor
+                            and anchor.state in ('hold', 'recenter') and combat.worker is None
+                            and pose.ok and pose.platform_id == anchor.plan.point.platform_id
+                            and pose.x is not None and abs(pose.x-anchor.anchor_x) <= anchor.plan.tolerance_px)
+                        self.core.observations.publish(pkt, pose, self.core.driver.active,
+                                                       self.core.driver.facing, stationary)
                     except Exception:
                         log.exception("localization failed")
                 # 小地图与当前地图对不上（换图/配置地图不符）时，约每秒识别一次实际所在地图

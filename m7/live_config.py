@@ -15,6 +15,9 @@ FIELD_PATHS = {
     'power': ('physics','jump_percent'), 'enabled': ('anticheat','enabled'),
     'solve': ('anticheat','auto_solve'), 'resume': ('anticheat','auto_resume'),
     'delay': ('anticheat','resume_delay_s'),
+    'record_video': ('anticheat','record_video'), 'alert_sound': ('anticheat','alert_sound_enabled'),
+    'sound_path': ('anticheat','alert_sound_path'),
+    'sound_device': ('anticheat','alert_sound_device'),
 }
 
 class LiveConfigStore:
@@ -63,6 +66,8 @@ class LiveConfigStore:
                 raise ValueError('角色配置已被外部修改，请重新选择角色')
             profile=self.profiles.read(name)
             for key,path in FIELD_PATHS.items():
+                if key not in values and key in ('record_video','alert_sound','sound_path','sound_device'):
+                    continue  # Older callers preserve saved media settings.
                 node=profile
                 for part in path[:-1]:
                     if part not in node: node[part]={}
