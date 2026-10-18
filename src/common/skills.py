@@ -112,6 +112,44 @@ def intersects(box, bounds, x, y, min_overlap_area=0):
         return False
 
 
+def hit_bounds(skill, direction='right', error_world=None):
+    """命中判定框（相对脚底，世界像素）；位置有误差时按误差内缩，内缩为空返回 None。
+
+    位置估计的误差必须在**所有**命中判定处生效：感知首判、技能泛化重算、
+    朝向重算、首次施法与持续按键都调用这里，不能各写一套（02A §9.1）。
+    """
+    left, top, right, bottom = attack_bounds(skill, direction)
+    if error_world is None:
+        return left, top, right, bottom
+    try:
+        ex, ey = (float(v) for v in error_world)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (math.isfinite(ex) and math.isfinite(ey)) or ex < 0 or ey < 0:
+        return None
+    left, top, right, bottom = left+ex, top+ey, right-ex, bottom-ey
+    return (left, top, right, bottom) if right > left and bottom > top else None
+
+
+def perception_inset(perception):
+    """感知快照里的位置误差内缩量（世界像素）。
+
+    缺失（旧快照/无定点估计）返回 (0, 0)；存在但非法（NaN/负数/长度错）返回 None，
+    调用方必须失败关闭，不能把无效误差当成零误差。
+    """
+    attack = (perception or {}).get('attack') or {}
+    value = attack.get('error_world')
+    if value is None:
+        return (0., 0.)
+    try:
+        ex, ey = (float(v) for v in value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (math.isfinite(ex) and math.isfinite(ey)) or ex < 0 or ey < 0:
+        return None
+    return (ex, ey)
+
+
 def horizontal_reach(skill):
     """Reach to either side after turning, including origin offset and near gaps."""
     boxes = [attack_bounds(skill, d) for d in ('left', 'right')]

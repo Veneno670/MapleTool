@@ -19,12 +19,20 @@ class AttackView:
     in_range: tuple[int, ...]
     nearest_outside: int | None
     min_overlap_area: float = 0
+    judge_box_world: tuple | None = None    # 位置有误差时的保守判定框（只用于命中判定）
+    error_world: tuple | None = None        # 判定框内缩量（世界像素），来源是位置误差半宽
 
     def brief(self):
         return asdict(self)
 
 
-def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None, min_overlap_area=0):
+def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None, min_overlap_area=0,
+                    error_screen=None):
+    """位置有误差时按最坏情况仍命中的目标施法：判定框内缩，绝不放宽攻击框（02A §9.1）。
+
+    error_screen 是自己脚底位置的误差半宽（屏幕像素）。怪物坐标由同一投影推得，
+    世界侧的锚点误差共享并相互抵消，所以只内缩屏幕侧误差换算到世界的部分。
+    """
     feet = _coordinates(world_feet, 2)
     if feet is None:
         return AttackView(None, None, (), None)
@@ -35,20 +43,32 @@ def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None, 
         raise ValueError("技能范围/原点偏移无效")
     if facing not in ("left", "right"):
         raise ValueError("朝向必须为 left/right")
-    from src.common.skills import attack_bounds, intersects
+    error = (0., 0.) if error_screen is None else _coordinates(error_screen, 2)
+    if error is None or error[0] < 0 or error[1] < 0:
+        # 误差无效（NaN/负数/长度错误）：本帧不输出可用攻击几何
+        return AttackView(None, None, (), None)
+    from src.common.skills import attack_bounds, hit_bounds, intersects
     left, top, right, bottom = attack_bounds(skill, facing)
     box = (feet[0]+left, feet[1]+top, right-left, bottom-top)
     screen = projection.box_to_screen(box) if projection is not None else None
+    scale = projection.scale if projection is not None else 1.
+    inset = (error[0]*scale, error[1]*scale)
+    # 判定框与战斗层（技能泛化、朝向重算、首次施法、持续按键）共用 hit_bounds
+    judge = hit_bounds(skill, facing, inset if error != (0., 0.) else None)
+    usable = judge is not None
+    judge_box = None if judge is None else (
+        feet[0]+judge[0], feet[1]+judge[1], judge[2]-judge[0], judge[3]-judge[1])
     in_range, outside = [], []
     for track in tracks:
         anchor = _coordinates(track.world, 2)
         target = _coordinates(track.world_bbox, 4)
         if not track.fresh or not getattr(track, 'attack_ready', True) or anchor is None or target is None or target[2] <= 0 or target[3] <= 0:
             continue
-        overlap = intersects(target, (left, top, right, bottom), *feet, min_overlap_area)
+        overlap = usable and intersects(target, judge, *feet, min_overlap_area)
         if overlap:
             in_range.append(track.track_id)
         else:
             outside.append((math.dist(feet, anchor), track.track_id))
     return AttackView(box, tuple(screen) if screen is not None else None,
-                      tuple(in_range), min(outside)[1] if outside else None, min_overlap_area)
+                      tuple(in_range), min(outside)[1] if outside else None, min_overlap_area,
+                      judge_box, (inset[0], inset[1]) if error != (0., 0.) else None)

@@ -43,17 +43,23 @@ class CastController:
                 self._held_key = self._held_skill = None
                 return
             skill = self.cfg['skills'][self.skill_name]
-            from src.common.skills import attack_bounds, intersects
+            from src.common.skills import hit_bounds, intersects, perception_inset
             pose = perception.get('pose', {})
             targets = live_mobs(perception)
             if perception.get('player', {}).get('source') == 'continuity':
                 # Only visual evidence for the original targets can sustain a bridged hold.
                 targets = [m for m in targets if m.get('track_id') in self._held_targets
                            and 0 <= perception.get('timestamp', 0)-m.get('last_seen', -1e9) <= .15]
-            if skill.get('needs_facing') and can_attack(perception):
-                bounds = attack_bounds(skill, self.driver.facing)
-                targets = [m for m in targets if intersects(m.get('world_bbox'), bounds,
-                           pose['x'], pose['feet_y'], m.get('min_overlap_area', 0))]
+            inset = perception_inset(perception)
+            if skill.get('needs_facing') and can_attack(perception) and inset is not None:
+                bounds = hit_bounds(skill, self.driver.facing, inset)
+                targets = [] if bounds is None else [
+                    m for m in targets if intersects(m.get('world_bbox'), bounds,
+                                                    pose['x'], pose['feet_y'],
+                                                    m.get('min_overlap_area', 0))]
+            elif inset is None:
+                # 位置误差非法：失败关闭，不能把无效误差当成零误差继续按住
+                targets = []
             else:
                 targets = [m for m in targets if m.get('in_range')]
             if (not self.hold_mode or not allowed or self._held_skill != self.skill_name
@@ -79,6 +85,10 @@ class CastController:
             return {'ok': False, 'reason': 'await_visual_confirmation'}
         if not can_attack(perception):
             return {'ok': False, 'reason': 'player_not_grounded'}
+        from src.common.skills import hit_bounds, intersects, perception_inset
+        inset = perception_inset(perception)
+        if inset is None:
+            return {'ok': False, 'reason': 'position_uncertain'}
         mobs = [m for m in live_mobs(perception) if m.get('in_range')]
         if not self.ready() or (not mobs and not self.cfg['skills'][self.skill_name].get('needs_facing')):
             return {'ok': False, 'reason': 'no_target_or_cooldown'}
@@ -86,14 +96,14 @@ class CastController:
         pose = perception['pose']
         mobs.sort(key=lambda m: (abs(m['world'][0]-pose['x']), m['track_id']))
         if skill['needs_facing']:
-            from src.common.skills import attack_bounds, intersects
             directions = (direction,) if direction in ('left', 'right') else ('left', 'right')
             choices = {}
             for facing in directions:
-                bounds = attack_bounds(skill, facing)
-                choices[facing] = [m for m in live_mobs(perception)
-                                  if intersects(m.get('world_bbox'), bounds, pose['x'], pose['feet_y'],
-                                                m.get('min_overlap_area', 0))]
+                bounds = hit_bounds(skill, facing, inset)
+                choices[facing] = [] if bounds is None else [
+                    m for m in live_mobs(perception)
+                    if intersects(m.get('world_bbox'), bounds, pose['x'], pose['feet_y'],
+                                  m.get('min_overlap_area', 0))]
             facing = max(directions, key=lambda d: (min(len(choices[d]), int(skill['mob_count'])),
                                                     -min((abs(m['world'][0]-pose['x']) for m in choices[d]), default=float('inf')),
                                                     -min((m['track_id'] for m in choices[d]), default=float('inf')),

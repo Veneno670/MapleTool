@@ -615,6 +615,27 @@ class VisionLoop(threading.Thread):
         self.fps = 0.0
         self.identify_period = float(core.cfg.get("minimap", {}).get("identify_period_s", 1.0))
 
+    @staticmethod
+    def _stationary_reason(combat, pose) -> str:
+        """定点上下文是否成立，以及不成立的原因（区分“暂时占用”和“已退出定点”）。
+
+        ``worker``：存在战斗动作线程（施法/走位），短暂占用；``pose``：本帧定位不足以确认
+        仍在定点（黄点丢失或偏离容差）；这两者是同一会话内的软状态；``session``/``paused``/
+        ``off_anchor`` 表示会话结束、暂停或已不在定点，必须立即停止位置输出（02A §4）。
+        """
+        if not (getattr(combat, 'running', False) and not getattr(combat, 'paused', False)):
+            return 'session'
+        anchor = getattr(combat, '_anchor', None)
+        if anchor is None or anchor.state not in ('hold', 'recenter'):
+            return 'off_anchor'
+        if getattr(combat, 'worker', None) is not None:
+            return 'worker'
+        point = anchor.plan.point
+        if (pose is None or not pose.ok or pose.platform_id != point.platform_id
+                or pose.x is None or abs(pose.x-anchor.anchor_x) > anchor.plan.tolerance_px):
+            return 'pose'
+        return ''
+
     def run(self) -> None:
         last_id, count, t0 = None, 0, time.perf_counter()
         identify_at = 0.0
@@ -631,13 +652,11 @@ class VisionLoop(threading.Thread):
                         pose = loc.update(pkt.image, pkt.timestamp)
                         self.core.timings.add('localization',(time.perf_counter()-locate_started)*1000)
                         combat = self.core.combat
-                        anchor = getattr(combat, '_anchor', None)
-                        stationary = bool(combat.running and not combat.paused and anchor
-                            and anchor.state in ('hold', 'recenter') and combat.worker is None
-                            and pose.ok and pose.platform_id == anchor.plan.point.platform_id
-                            and pose.x is not None and abs(pose.x-anchor.anchor_x) <= anchor.plan.tolerance_px)
-                        self.core.observations.publish(pkt, pose, self.core.driver.active,
-                                                       self.core.driver.facing, stationary)
+                        reason = self._stationary_reason(combat, pose)
+                        self.core.observations.publish(
+                            pkt, pose, self.core.driver.active, self.core.driver.facing,
+                            reason == '', reason,
+                            int(getattr(combat, '_start_generation', 0)))
                     except Exception:
                         log.exception("localization failed")
                 # 小地图与当前地图对不上（换图/配置地图不符）时，约每秒识别一次实际所在地图

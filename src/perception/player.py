@@ -70,6 +70,11 @@ class PlayerDetector:
         self._full_at = -math.inf       # 有跟踪中心时全屏粗检的最近一次时间
         self._challenger = None         # 跳变候选的 (中心, 连续帧数)：design/02 §3.4 防误认
         self.diag = {}                  # 每帧诊断：阶段、投票数、拒绝原因（只写不读，供实机取证）
+        self._own = None                # 自己可行的屏幕区域 (x, y, r)，由定点模块给出
+        self._others = ()               # 本帧可信的其他玩家/队友屏幕区域
+        self._learn = True              # 是否允许更新在线外观模板
+        self._defer_learn = False       # 定点仲裁下推迟到 commit_learning 再写模板
+        self._pending_learn = None      # 待仲裁的 (画面, 名牌中心, 时间, 朝向)
         self.parts = []
         self.missing = []
         self._last_center = None
@@ -142,13 +147,24 @@ class PlayerDetector:
                         (x, y, width, height), label == "full")
 
     def detect(self, frame: np.ndarray, ts: float, facing: str = "right", world=None,
-               world_trusted: bool = False) -> PlayerView:
+               world_trusted: bool = False, others=(), own=None, learn: bool = True,
+               defer_learn: bool = False) -> PlayerView:
         """world：本帧小地图定位的世界坐标 (x, feet_y)，没有有效定位时为 None。
         整身兜底用它区分自己与外观相近的其他玩家。
         world_trusted：小地图黄点高置信（形状吻合、无歧义、连续帧一致）。只有可信时才用它
-        否决名牌候选——黄点识别出错不能反过来把真正的自己判成别人。"""
+        否决名牌候选——黄点识别出错不能反过来把真正的自己判成别人。
+        others：本帧可信的其他玩家/队友屏幕区域 ((x, y, r), ...)，在接受候选和学习模板之前生效。
+        own：自己可行的屏幕区域 (x, y, r)；与 others 明显分离时，命中他人区域的候选不能成为自己。
+        learn：允许更新在线外观模板；estimated/uncertain 与点位重叠期间必须为 False。
+        defer_learn：把模板写入推迟到 ``commit_learning``；定点仲裁下必须为 True，
+        否则会出现“先学习、后被状态机拒绝”的顺序漏洞（审核 F4）。"""
         self._world = world
         self._world_trusted = bool(world_trusted and world is not None)
+        self._own = self._region(own)
+        self._others = tuple(r for r in (self._region(item) for item in others or ()) if r)
+        self._learn = bool(learn)
+        self._defer_learn = bool(defer_learn)
+        self._pending_learn = None
         self.last_identity = 'unknown'
         if self.joint_identity:
             return self._detect_joint(frame, ts, facing)
@@ -157,6 +173,76 @@ class PlayerDetector:
             self._verified = (view.nametag_center, ts, self._world)
             self.last_identity = 'verified'
         return view
+
+    def _learn_now(self, frame, center, ts, facing):
+        """写模板；defer_learn 时只登记候选，等本帧仲裁通过后再写。"""
+        if self._defer_learn:
+            self._pending_learn = (frame, center, float(ts), facing)
+            return True
+        return self.body.learn(frame, center, ts, facing)
+
+    def commit_learning(self, allow: bool) -> bool:
+        """仲裁通过后才真正写入在线外观模板；不通过则丢弃（失败关闭）。"""
+        pending, self._pending_learn = self._pending_learn, None
+        if pending is None:
+            return False
+        if not allow or self.body is None:
+            return False
+        frame, center, ts, facing = pending
+        self.body.learn(frame, center, ts, facing)
+        return True
+
+    @staticmethod
+    def _region(value):
+        """(x, y, r) 屏幕区域；无效或半径非正时丢弃（不硬排除）。"""
+        if value is None:
+            return None
+        try:
+            x, y, r = (float(v) for v in value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not all(math.isfinite(v) for v in (x, y, r)) or r <= 0:
+            return None
+        return (x, y, r)
+
+    def feet_of(self, center):
+        """名牌中心 → 脚底屏幕坐标（与定点模块的 own/others 同一语义）。"""
+        try:
+            dx, dy = self.cfg.get("feet_offset", [0, -9])
+            return (float(center[0])+float(dx), float(center[1])+float(dy))
+        except (TypeError, ValueError, IndexError):
+            return None
+
+    def _other_conflict(self, center) -> str:
+        """候选与他人的关系：'' 可直接使用 / 'other' 他人 / 'ambiguous' 与自己区域重叠。
+
+        own/others 是**脚底**屏幕区域（定点模块按脚底估计），而候选来自名牌/帽子/身体
+        中心，因此比较前必须统一换算到脚底；不能靠扩大半径掩盖坐标偏移（审核 R6）。
+        """
+        if not self._others:
+            return ''
+        feet = self.feet_of(center)
+        if feet is None:
+            return ''
+        hit = next((r for r in self._others if math.dist(feet, r[:2]) <= r[2]), None)
+        if hit is None:
+            return ''
+        if self._own is not None and math.dist(feet, self._own[:2]) <= self._own[2] + hit[2]:
+            return 'ambiguous'
+        self.diag.setdefault('rejected', []).append('other_player')
+        self.diag['projection_conflict'] = True
+        return 'other'
+
+    def _others_allow(self, center) -> bool:
+        verdict = self._other_conflict(center)
+        if verdict == 'other':
+            self.last_identity = 'rejected_other'
+            return False
+        if verdict == 'ambiguous':
+            self.diag.setdefault('rejected', []).append('other_overlap')
+            self.last_identity = 'ambiguous'
+            return False
+        return True
 
     def _detect_joint(self, frame, ts, facing):
         """Acquire with a full nameplate plus the selected hat; occlusion never establishes or renews identity."""
@@ -214,9 +300,10 @@ class PlayerDetector:
         self._confirmed = (view.nametag_center, ts, 'joint_labels', self._world)
         self._verified = ((view.nametag_center, ts, self._world) if self._world_trusted else None)
         self.diag['identity'] = self.last_identity
-        # Learn only after the joint labels plus selected appearance passed; never from medal-only evidence.
-        if self.body is not None and self.feature.configured:
-            self.body.learn(frame, view.nametag_center, ts, facing)
+        # Learn only after the joint labels plus selected appearance passed; never from medal-only
+        # evidence, and never while identity/position is ambiguous (02A §8).
+        if self.body is not None and self.feature.configured and self._learn:
+            self._learn_now(frame, view.nametag_center, ts, facing)
         match = self._feature_at(frame, view.nametag_center) if self.feature.configured else None
         return replace(view, identity=self.last_identity, reason='name_and_medal_confirmed',
                        visual_facing=match.facing if match else None)
@@ -270,6 +357,8 @@ class PlayerDetector:
 
             def ok(candidate):
                 if accept(candidate) is None or self._identity(candidate, ts) is False:
+                    return False
+                if not self._others_allow(candidate):
                     return False
                 return trusted or self._near_center(candidate, w, h)
 
@@ -349,8 +438,10 @@ class PlayerDetector:
         return True
 
     def _accept(self, ts):
-        """给名牌投票共识用的过滤器：与小地图运动矛盾的簇不参与选择。"""
+        """给名牌投票共识用的过滤器：与他人区域冲突或与小地图运动矛盾的簇不参与选择。"""
         def accept(center):
+            if not self._others_allow(center):
+                return False
             ok = self._identity(center, ts)
             if ok is False:
                 self.last_identity = 'rejected'
@@ -413,8 +504,8 @@ class PlayerDetector:
             view = self._nametag(frame, gray, wide, budget, started, facing, ts, w, h) if wide else view
         if view.found:
             self._confirmed = (view.nametag_center, ts, "nametag", self._world)
-            if self.body is not None:
-                self.body.learn(frame, view.nametag_center, ts, facing)
+            if self.body is not None and self._learn:
+                self._learn_now(frame, view.nametag_center, ts, facing)
             return view
         if not local:
             body = self._body(frame, gray, ts, facing)
@@ -458,14 +549,22 @@ class PlayerDetector:
         if gate is None:
             return None
         search, accept = gate
-        match = self.body.detect(frame, gray, search, accept, strict=age > float(cfg.get("strict_after_s", 2.0)))
+
+        def accepted(candidate):
+            # 身体兜底同样要过他人区域约束：命中后立即刷新 _confirmed，事后无法补救（审核 R7）
+            score = accept(candidate)
+            if score is None:
+                return None
+            return score if self._others_allow(candidate) else None
+
+        match = self.body.detect(frame, gray, search, accepted,
+                                 strict=age > float(cfg.get("strict_after_s", 2.0)))
         if match is None:
             return None
         self._confirmed = (match.center, ts, "body", self._world)
         self._last_center = match.center
         self._pending_search = []
-        dx, dy = self.cfg.get("feet_offset", [0, -9])
-        feet = (match.center[0] + dx, match.center[1] + dy)
+        feet = self.feet_of(match.center)
         bw, bh = self.cfg.get("body_size", [45, 55])
         return PlayerView(True, match.center, feet, (feet[0] - bw / 2, feet[1] - bh, bw, bh),
                           match.score, match.votes, facing, "nametag occluded; body appearance", ts,

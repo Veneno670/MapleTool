@@ -831,6 +831,19 @@ class CombatLoop(threading.Thread):
                 'feet_y':pose.feet_y,'remaining_px':remaining,'owner':self._owner,
                 'goal_platform':self._action_platform,'goal_x':self._action_x}
 
+    def _stationary_tracking(self) -> bool:
+        """新定点位置维持是否启用（配置开关）。"""
+        cfg = ((self.cfg.get('perception') or {}).get('player') or {}).get('stationary_tracking') or {}
+        return bool(cfg.get('enabled', False))
+
+    def _stationary_usable(self, perception) -> bool:
+        """定点估计位置是否可用于替代主视口可见性（仅在启用的定点上下文内）。"""
+        if not self._stationary_tracking() or self._anchor is None:
+            return False
+        state = (perception or {}).get('stationary_player') or {}
+        return (state.get('position_usable') is True
+                and state.get('mode') in ('observed', 'estimated'))
+
     def _anchor_recovery_jump(self, navigation, now):
         """定点长期失去综合人物证据：同一次失识别仅尝试一次原地跳跃。"""
         if (self._anchor is None or self._anchor_jump_since is None
@@ -2016,17 +2029,23 @@ class CombatLoop(threading.Thread):
                          and not perception.get('stale', True) and not perception.get('error')
                          and perception.get('pose', {}).get('ok')
                          and finite_position((perception['pose'].get('x'), perception['pose'].get('feet_y'))))
+                stationary_usable = self._stationary_usable(perception)
                 if self.strategy == 'sweep' and self.cfg['sweep'].get('require_player_evidence', False):
-                    # 新帧不代表已看清角色；搜索分帧或遮挡时仍走恢复分支，保留原五秒期限。
-                    valid = valid and perception.get('player', {}).get('found') is True
+                    # 新帧不代表已看清角色；定点上下文里经校验的估计位置与主视口可见性等价，
+                    # 其余情况仍走原恢复分支并保留原五秒期限（02A §9.1）。
+                    valid = valid and (perception.get('player', {}).get('found') is True
+                                       or stationary_usable)
                 if valid and (self._last_perception_ts is None or timestamp > self._last_perception_ts):
                     self._last_valid, self._last_perception_ts = now, timestamp
                     self._recovery_attempted = False
                     self._patrol_rejoined_at = None
                     self._anchor_jump_since = None
                     self._anchor_jump_attempted = False
+                # 新定点模式不得因单纯视觉丢失自动跳跃解除遮挡（02A §2、§9.2）；
+                # 功能关闭时保留旧的“长期失识别跳一次”行为。
                 if self._anchor is not None:
-                    if perception.get('player', {}).get('found') is False:
+                    if (perception.get('player', {}).get('found') is False
+                            and not stationary_usable and not self._stationary_tracking()):
                         if self._anchor_jump_since is None:
                             self._anchor_jump_since = now
                     else:
@@ -2039,6 +2058,7 @@ class CombatLoop(threading.Thread):
                     self._perception_diagnostic = {
                         'player': {k: perception.get('player', {}).get(k)
                                    for k in ('found', 'source', 'reason')},
+                        'stationary_player': perception.get('stationary_player'),
                         'perception_pose': perception.get('pose'), 'stale': perception.get('stale'),
                         'error': perception.get('error'), 'observation_timestamp': timestamp,
                         'navigation_pose': (raw_pose.brief() if hasattr(raw_pose, 'brief') else

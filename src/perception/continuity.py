@@ -6,6 +6,48 @@ import cv2
 import numpy as np
 
 
+def scene_shift(old, image, feet=None, *, min_features: int = 12, max_shift: float = 100.):
+    """两帧之间的纯背景位移 (dx, dy) 与残差；不满足分布/质量要求时返回 None。
+
+    复用：灰度光流、往返（前后向）误差检查、空间覆盖检查；HUD 与人物附近区域不参与。
+    残差是与中位位移偏离的第 90 百分位（像素），供定点模式的误差预算使用；
+    检测失败必须返回 None，调用方不得以零位移代替（02A §6.2）。
+    """
+    a = cv2.cvtColor(old, cv2.COLOR_BGR2GRAY)
+    b = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    h, w = a.shape
+    mask = np.zeros_like(a)
+    mask[int(h*.2):int(h*.85), int(w*.05):int(w*.95)] = 255
+    if feet is not None:
+        x, y = (int(v) for v in feet)
+        mask[max(0, y-110):min(h, y+65), max(0, x-100):min(w, x+100)] = 0
+    pts = cv2.goodFeaturesToTrack(a, 160, .03, 18, mask=mask)
+    if pts is None or len(pts) < min_features:
+        return None
+    nxt, status, _ = cv2.calcOpticalFlowPyrLK(a, b, pts, None)
+    if nxt is None:
+        return None
+    back, backwards, _ = cv2.calcOpticalFlowPyrLK(b, a, nxt, None)
+    if back is None:
+        return None
+    good = (status.ravel() == 1) & (backwards.ravel() == 1)
+    good &= np.linalg.norm((back-pts).reshape(-1, 2), axis=1) < 1
+    positions = pts.reshape(-1, 2)[good]
+    shifts = (nxt-pts).reshape(-1, 2)[good]
+    if len(shifts) < min_features:
+        return None
+    shift = np.median(shifts, axis=0)
+    inliers = np.linalg.norm(shifts-shift, axis=1) < 2
+    stable = positions[inliers]
+    if (len(stable) < min_features or inliers.mean() < .7 or np.linalg.norm(shift) > max_shift
+            or np.ptp(stable[:, 0]) < w*.3 or np.ptp(stable[:, 1]) < h*.2):
+        return None
+    residual = float(np.percentile(np.linalg.norm(shifts-shift, axis=1)[inliers], 90))
+    if not np.isfinite(residual):
+        return None
+    return shift, residual
+
+
 class PlayerContinuity:
     def __init__(self, cfg):
         self.max_s = float(cfg.get('max_s', .4))
@@ -96,32 +138,5 @@ class PlayerContinuity:
     @staticmethod
     def _scene_shift(old, image, feet):
         # Track distributed scene features, excluding HUD and the occluded player.
-        a = cv2.cvtColor(old, cv2.COLOR_BGR2GRAY)
-        b = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        h, w = a.shape
-        mask = np.zeros_like(a)
-        mask[int(h*.2):int(h*.85), int(w*.05):int(w*.95)] = 255
-        x, y = map(int, feet)
-        mask[max(0, y-110):min(h, y+65), max(0, x-100):min(w, x+100)] = 0
-        pts = cv2.goodFeaturesToTrack(a, 160, .03, 18, mask=mask)
-        if pts is None or len(pts) < 12:
-            return None
-        nxt, status, _ = cv2.calcOpticalFlowPyrLK(a, b, pts, None)
-        if nxt is None:
-            return None
-        back, backwards, _ = cv2.calcOpticalFlowPyrLK(b, a, nxt, None)
-        if back is None:
-            return None
-        good = (status.ravel() == 1) & (backwards.ravel() == 1)
-        good &= np.linalg.norm((back-pts).reshape(-1, 2), axis=1) < 1
-        positions = pts.reshape(-1, 2)[good]
-        shifts = (nxt-pts).reshape(-1, 2)[good]
-        if len(shifts) < 12:
-            return None
-        shift = np.median(shifts, axis=0)
-        inliers = np.linalg.norm(shifts-shift, axis=1) < 2
-        stable = positions[inliers]
-        if (len(stable) < 12 or inliers.mean() < .7 or np.linalg.norm(shift) > 100
-                or np.ptp(stable[:, 0]) < w*.3 or np.ptp(stable[:, 1]) < h*.2):
-            return None
-        return shift
+        measured = scene_shift(old, image, feet)
+        return None if measured is None else measured[0]

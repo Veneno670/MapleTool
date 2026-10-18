@@ -359,6 +359,22 @@ perception:
       speed_x_px_s: 200       # 横向最大移速（px/s，略高于 walk_speed）
       speed_y_px_s: 700       # 纵向最大速度（px/s，跳跃/下落）
       max_gate_px: 160
+    stationary_tracking:      # 定点模式位置维持（docs/design/02A）；启用时误差上限必须显式给出
+      enabled: false          # 默认关闭；回放及实机标定后再启用，旧配置缺少该字段时保留原行为
+      min_dot_confidence: 0.7 # 复用可信黄点门限（0~1）；低于此时该帧不作为位置约束
+      max_constraint_age_s: 0.5 # 完整位置约束的最长有效期（秒）；超过即不可用于攻击
+      max_position_error_px: 20.0 # 位置误差半宽上限（屏幕 px）；超过转入 uncertain
+      actor_margin_px: 14.0   # 他人排他区域的基础余量（屏幕 px）
+      scene_residual_px: 0.5  # 单次背景位移残差的误差下限（屏幕 px）；未实机标定
+      anchor_error_px: 3.0    # 视觉锚点（脚底）标定误差（屏幕 px）；取自 feet_offset 复核误差
+      scale_error_ratio: 0.02 # 世界/屏幕比例标定相对误差上界
+      quantum_error_px: 8.0   # 缺少地图步长时的小地图半像素量化上界（屏幕 px，geo.step/2≈8）
+      max_world_jump_px: 24.0 # 同平台内相对锚点允许的最大位移（世界 px）；超出即停用估计
+      min_actor_confidence: 0.5 # 他人点位最低置信（0~1）；低于此时不硬排除
+      min_scene_features: 12  # 背景光流最少有效特征点数；不足视为背景匹配失败
+      jump_confirm_frames: 2  # 世界位置跳变后连续多少帧一致才重设位置参考
+      conflict_frames: 2      # 强视觉与预测矛盾后连续多少帧一致才重建锚点
+      anchor_forget_s: 10.0   # 完整位置约束缺失超过此时长即清除锚点（会话结束/长时间离开定点）
   mobs:
     scale: 1.0               # Bundle原尺寸实景匹配；五种怪都有真实回放支持
     coarse_scale: 0.5        # 搜索画面金字塔比例
@@ -508,6 +524,14 @@ minimap:
   dot_ambiguous_margin: 0.15   # 另一黄色候选形状分差距小于此值即为歧义
   dot_max_jump: 12             # 两帧黄点跳变超过此像素需重新连续确认
   dot_confirm_frames: 3        # 连续一致帧数达到此值才算高置信
+  # 其他玩家（红）/队友（橙）点位：默认阈值是待标定初值，必须用国服截图核对后记录
+  actor_other_hsv: [[0, 120, 120, 8, 255, 255], [172, 120, 120, 180, 255, 255]] # 红：含 Hue 环绕（0~179）
+  actor_party_hsv: [[9, 120, 140, 22, 255, 255]]   # 橙：队友，与黄色自身点相邻时标记歧义
+  actor_area: [4, 80]          # 点位连通域面积范围（canvas px²）
+  actor_max_side: 12           # 点位最大边长（canvas px）
+  actor_merge_area: 120        # 超过此面积仍无法分离时按粘连处理（标记歧义）
+  actor_overlap_px: 3.0        # 与黄点/另一颜色距离小于此值即标记歧义
+  actor_max_aspect: 1.6        # 点位长宽比上限；更细长说明是线条或粘连（标记歧义）
   identify_period_s: 1.0       # 定位失败时识别当前地图的间隔（秒）
 
 localization:
