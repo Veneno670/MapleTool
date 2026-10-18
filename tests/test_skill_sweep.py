@@ -90,7 +90,7 @@ def test_missing_any_gate_prevents_calibration():
 
 
 def observation(t, mobs, feet=(350, 200)):
-    return {'t': t, 'file': f'{t:.2f}.png', 'player': {'feet': feet},
+    return {'t': t, 'file': f'{t:.2f}.png', 'self': {'position': 'unusable' if feet is None else 'visual', 'feet_screen': feet},
             'detections': [{'mob_id': '0130100', 'bbox': b, 'action': action, 'score': .9}
                            for b, action in mobs]}
 

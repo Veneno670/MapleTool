@@ -25,9 +25,10 @@ import numpy as np
 
 from src.common.config import load_config
 from src.perception.mobs import MobDetector, iou
-from src.perception.player import PlayerDetector
 from src.perception.projection import WorldProjection
 from src.perception.tracker import MobTracker
+from src.player.contract import TrackingContext
+from src.player.tracker import SelfTracker
 
 
 def _vector(values, size):
@@ -54,8 +55,10 @@ def _percentiles(values):
 
 
 def _found(rows):
-    found = sum(bool(row["player"]["found"]) for row in rows)
-    return {"frames": len(rows), "found": found,
+    # 位置可用 = 直接看见自己或遮挡估计；只看 position，不自行组合其他条件（06A §10.4）
+    found = sum(row["self"]["position"] in ("visual", "estimated") for row in rows)
+    seen = sum(bool(row["self"]["seen"]) for row in rows)
+    return {"frames": len(rows), "found": found, "seen": seen,
             "found_ratio": found / len(rows) if rows else None}
 
 
@@ -125,8 +128,9 @@ def evaluate_predictions(rows, labels=None, *, exclude=(), iou_threshold=0.5):
         if annotation.get("player_feet") is not None:
             feet_labelled += 1
             expected = _vector(annotation["player_feet"], 2)
-            if row["player"]["found"] and row["player"].get("feet") is not None:
-                error_distances.append(math.dist(_vector(row["player"]["feet"], 2), expected))
+            state = row["self"]
+            if state["position"] in ("visual", "estimated") and state.get("feet_screen") is not None:
+                error_distances.append(math.dist(_vector(state["feet_screen"], 2), expected))
             else:
                 missed += 1
         if "mobs" not in annotation:
@@ -188,7 +192,10 @@ def run_dataset(dataset, labels=None, *, cfg=None, template_root=None, mob_ids=N
         map_file = ROOT / "data/maps" / str(cfg["bot"]["map_id"]) / "map.json"
         map_doc = json.loads(map_file.read_text(encoding="utf-8"))
         mob_ids = sorted({str(life["id"]).zfill(7) for life in map_doc.get("life", []) if life.get("type") == "m"})
-    player = PlayerDetector(template_root / "player", pcfg.get("player", {}))
+    directory = (ROOT / cfg["character"]["template_dir"] if cfg.get("character", {}).get("template_dir")
+                 else Path(template_root) / "player")
+    player = SelfTracker(directory, pcfg.get("self_tracking", {}),
+                         float(pcfg.get("screen_to_world", 1.)), pcfg.get("exclude", []))
     mobs = MobDetector(template_root / "mobs", mob_ids,
                        {**pcfg.get("mobs", {}), "exclude": pcfg.get("exclude", [])})
     records, errors = [], []
@@ -214,11 +221,13 @@ def run_dataset(dataset, labels=None, *, cfg=None, template_root=None, mob_ids=N
             if pixels is None:
                 raise ValueError(f"无法读取截图: {image_path}")
             started = time.perf_counter()
-            view = player.detect(pixels, timestamp, row.get("facing", "right"))
+            state = player.update(pixels, pose, TrackingContext("patrol", 0),
+                                  timestamp, int(row.get("frame_id", 0)))
             player_ms = (time.perf_counter() - started) * 1000
             projection = None
-            if view.found and view.feet and pose.get("ok") and pose.get("x") is not None and pose.get("feet_y") is not None:
-                projection = WorldProjection(view.feet, (pose["x"], pose["feet_y"]), float(pcfg.get("screen_to_world", 1)))
+            if state.position in ("visual", "estimated") and pose.get("ok") and pose.get("x") is not None and pose.get("feet_y") is not None:
+                projection = WorldProjection(state.feet_screen, (pose["x"], pose["feet_y"]),
+                                             float(pcfg.get("screen_to_world", 1)))
             projected = projection is not None
             if previous_projection is not None and previous_projection != projected:
                 tracker.reset()
@@ -237,7 +246,7 @@ def run_dataset(dataset, labels=None, *, cfg=None, template_root=None, mob_ids=N
             scene = row.get("scene", directories[0] if directories else dataset.name)
             records.append({"file": relative, "scene": scene,
                             "timestamp": timestamp, "facing": row.get("facing", "right"),
-                            "player": view.brief(),
+                            "self": state.brief(),
                             "detections": [{"mob_id": d.mob_id, "bbox": list(d.bbox), "score": d.score,
                                             "action": d.action} for d in detections],
                             "tracked": [track.brief() for track in tracks],

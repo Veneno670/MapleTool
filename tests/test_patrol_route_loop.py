@@ -244,29 +244,27 @@ def fall_to_p1(loop, core, t, seconds=.6):
     return t+.1*(k-1)
 
 
-def test_fall_confirmed_after_half_second_then_returns_and_rejoins(tmp_path):
+def test_fall_confirmed_then_reports_off_route_clue(tmp_path):
+    """掉落确认后只提交 off_route 线索：旧的自派回归动作与“回归失败即停止”已删除（06B §9.6）。"""
     loop, core = scene(tmp_path)
+    clues = []
+    loop.recovery.report = lambda clue: clues.append(clue)
     try:
         t = time.perf_counter()
         fall_to_p1(loop, core, t, seconds=.3)
         assert 'patrol_off_route' not in kinds(loop)
-        end = fall_to_p1(loop, core, t+10, seconds=.7)
+        fall_to_p1(loop, core, t+10, seconds=.7)
         event = next(e for e in loop.events if e['kind'] == 'patrol_off_route')
         assert event['from_platform'] == 1 and event['to_point']['platform_id'] == 2
         assert loop._cancel_reason == 'patrol_off_route'
-        assert loop.status()['sweep']['patrol_route']['returning'] is True
-        finish(loop, False, 'patrol_off_route')
-        frame(core, end+.1, pid=1, x=50.); loop.tick(end+.1)
-        action, owner = loop.dispatched[-1]
-        assert action.kind == 'navigate' and action.platform_id == 2
-        assert loop._sweep_failures == 0                 # 主动取消不计导航失败
-        finish(loop, True)
-        frame(core, end+1., x=480.); loop.tick(end+1.)
-        rejoin = next(e for e in loop.events if e['kind'] == 'patrol_rejoined')
-        assert rejoin['platform'] == 2 and rejoin['seconds'] > 0
+        assert [clue.kind for clue in clues] == ['off_route']
+        assert clues[0].detail['platform_id'] == 1
+        assert clues[0].detail['target']['platform_id'] == 2
         info = loop.status()['sweep']['patrol_route']
+        # returning 由脱困模块的 active + primary==off_route 推导；P1 的 supervisor 恒不接管
         assert info['returning'] is False and info['off_route_count'] == 1
         assert info['last_off_route']['platform'] == 1
+        assert loop.running
     finally:
         loop.stop_session()
 
@@ -301,8 +299,11 @@ def test_transit_platform_on_planned_leg_is_not_off_route(tmp_path):
         loop.stop_session()
 
 
-def test_return_failures_stop_with_patrol_return_failed(tmp_path):
+def test_return_failures_do_not_stop_and_keep_single_clue(tmp_path):
+    """回归动作失败不再停止会话；同一段跌落在脱困处理前不重复提交线索。"""
     loop, core = scene(tmp_path)
+    clues = []
+    loop.recovery.report = lambda clue: clues.append(clue)
     try:
         t = time.perf_counter()
         end = fall_to_p1(loop, core, t, seconds=.7)
@@ -310,26 +311,25 @@ def test_return_failures_stop_with_patrol_return_failed(tmp_path):
         for k in range(1, 5):
             frame(core, end+k, pid=1, x=50.)
             loop.tick(end+k)
-            if not loop.running:
-                break
             finish(loop, False, '导航失败')
             loop.tick(end+k+.05)
-            if not loop.running:
-                break
-        assert not loop.running and loop.stop_reason == 'patrol_return_failed'
-        assert not core.driver.active
+        assert loop.running and not loop.stop_reason
+        # 第一次提交的是掉落线索；后续导航失败可以再补 navigation_failed，但都不停止会话
+        assert clues[0].kind == 'off_route'
     finally:
         loop.stop_session()
 
 
-def test_multi_route_fall_rejoins_nearest_route_point(tmp_path):
-    # 环线P1→P2→P1，掉到路线外的P3；回归目标应是成本最低的路线点，之后继续环线。
+def test_multi_route_fall_reports_nearest_route_point(tmp_path):
+    # 从 P3 掉到 P1：回归目标是成本最低的路线点，交给脱困模块执行（06B §9.6）
     edges = [Edge(1, 1, 2, 'jump', 'right', (0, 1000), (0, 1000), 1),
              Edge(2, 2, 1, 'jump', 'left', (0, 1000), (0, 1000), 1),
              Edge(3, 3, 1, 'jump', 'left', (0, 1000), (0, 1000), 1),
              Edge(4, 3, 2, 'jump', 'right', (0, 1000), (0, 1000), 1)]
     loop, core = scene(tmp_path, route=route_obj((1, 2), 'multi'),
                        graph=three_platforms(edges), start_pid=1, start_x=50.)
+    clues = []
+    loop.recovery.report = lambda clue: clues.append(clue)
     try:
         t = time.perf_counter()
         frame(core, t); loop.worker = None; loop.tick(t)
@@ -339,8 +339,10 @@ def test_multi_route_fall_rejoins_nearest_route_point(tmp_path):
         event = next(e for e in loop.events if e['kind'] == 'patrol_off_route')
         assert event['from_platform'] == 3
         assert event['to_point']['platform_id'] in (1, 2)
+        assert [clue.kind for clue in clues] == ['off_route']
+        assert clues[0].detail['target']['platform_id'] in (1, 2)
         info = loop.status()['sweep']['patrol_route']
-        assert info['returning'] is True and info['off_route_count'] == 1
+        assert info['returning'] is False and info['off_route_count'] == 1
         assert info['last_off_route']['platform'] == 3
     finally:
         loop.stop_session()
@@ -557,3 +559,25 @@ def test_stop_while_paused_clears_pause(tmp_path):
     loop.pause('lie_detector_pause')
     loop.stop_session('user_stop')
     assert loop.paused is None and not loop.resume()
+
+
+def test_tick_grounds_with_fresh_localization_not_navigation_view(tmp_path, monkeypatch):
+    """落地判定必须用本拍 _grounded() 的结果，不能是导航视图里的那份。
+
+    断言落到 caster.maintain 真正收到的 perception：导航视图这一拍说“已落地”，
+    而本拍 M3 定位判定“未落地”，最终交给施法门控的必须是 False。
+    """
+    loop, core = scene(tmp_path)
+    seen = []
+    monkeypatch.setattr(loop, '_grounded', lambda: False)
+    monkeypatch.setattr(loop.caster, 'maintain',
+                        lambda perception, allowed=True: seen.append(perception))
+    try:
+        t = time.perf_counter()
+        frame(core, t)      # 导航视图的 ground.update 由 scene 的桩返回 True
+        assert loop._patrol_navigation_view(t)['pose']['grounded'] is True
+        loop.tick(t)
+        assert seen, '本拍必须走到施法门控'
+        assert seen[-1]['pose']['grounded'] is False
+    finally:
+        loop.stop_session()

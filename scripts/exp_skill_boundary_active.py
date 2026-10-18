@@ -29,7 +29,8 @@ import numpy as np
 from scripts.collect_frames import coherent_frame
 from scripts.exp_skill_sweep import ready, request, recording_quality, roi_at
 from src.common.config import load_config
-from src.perception.player import PlayerDetector
+from src.player.contract import TrackingContext
+from src.player.tracker import SelfTracker
 from src.topology.builder import BuildParams, Physics
 from src.topology.cache import load_or_build
 from src.topology.planner import find_path
@@ -96,7 +97,7 @@ def vertical_surface_presets(mob, probes, graph, accessible, cfg):
 
 
 def generate_tasks(snapshot, positions, graph, cfg):
-    if snapshot.get('stale') or not snapshot.get('player', {}).get('found'):
+    if snapshot.get('stale') or snapshot.get('self', {}).get('position') not in ('visual', 'estimated'):
         return []
     pose = snapshot['pose']
     accessible = reachable(graph, pose)
@@ -219,7 +220,8 @@ def select_destination_target(task, snapshot, tolerance, roi_size=None):
     if mob is not None:
         return mob, 'reacquired_original'
     pose = snapshot.get('pose') or {}
-    if snapshot.get('stale') or not pose.get('ok') or not snapshot.get('player', {}).get('found'):
+    if (snapshot.get('stale') or not pose.get('ok')
+            or snapshot.get('self', {}).get('position') not in ('visual', 'estimated')):
         return None, None
     dx, dy = task['relative_offset']
     expected = pose['x']-dx, pose['feet_y']-dy
@@ -231,7 +233,7 @@ def select_destination_target(task, snapshot, tolerance, roi_size=None):
         return min(choices)[2], 'new_target_at_destination'
     if roi_size is not None:
         # 预设目标已移动也保留ROI里其它实际活怪；记录偏离意图，不筛自动标签。
-        feet = snapshot['player'].get('feet')
+        feet = snapshot['self'].get('feet_screen')
         if feet:
             fw, fh = roi_size
             visible = []
@@ -302,16 +304,17 @@ def wait_still(player, cfg):
     while time.perf_counter() < deadline:
         png, meta = coherent_frame()
         image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
-        view = player.detect(image, meta['timestamp'])
-        trace.append({'t': meta['timestamp'], 'found': view.found, 'feet': view.feet,
-                      'remaining_s': deadline-time.perf_counter()})
-        if view.found:
+        view = player.update(image, None, TrackingContext('patrol', 0), meta['timestamp'], 0)
+        usable = view.position in ('visual', 'estimated') and view.feet_screen is not None
+        trace.append({'t': meta['timestamp'], 'usable': usable, 'feet': view.feet_screen,
+                      'reason': view.reason, 'remaining_s': deadline-time.perf_counter()})
+        if usable:
             if first and meta['timestamp']-first[0] >= cfg['still_window_s']:
-                if math.dist(view.feet, first[1]) < cfg['still_threshold_px']:
+                if math.dist(view.feet_screen, first[1]) < cfg['still_threshold_px']:
                     return png, meta, image, view
                 first = None
             if first is None:
-                first = meta['timestamp'], view.feet
+                first = meta['timestamp'], view.feet_screen
         else:
             first = None
         time.sleep(cfg['poll_s'])
@@ -361,7 +364,9 @@ def collect(out, positions_path, target_samples=None, interval_s=None, max_nav_t
     # 所有分析门限/采集参数在首键前冻结；默认配置与A5检测参数不被在线改动。
     active['edge_margin'] = cfg['motion']['edge_margin']
     graph = load_or_build(ROOT/'data/maps'/cfg['bot']['map_id'], Physics.from_cfg(cfg['physics']), BuildParams.from_cfg(cfg['topology']))
-    player = PlayerDetector(ROOT/cfg['character']['template_dir'], cfg['perception']['player'])
+    pcfg = cfg['perception']
+    player = SelfTracker(ROOT/cfg['character']['template_dir'], pcfg['self_tracking'],
+                         float(pcfg.get('screen_to_world', 1.)), pcfg.get('exclude', []))
     cv2.setNumThreads(cfg['perception']['opencv_threads'])
     out.mkdir(parents=True, exist_ok=resume)
     manifest = existing or {'schema_version': 2, 'method': 'active_boundary_patrol', 'created': datetime.now().isoformat(),

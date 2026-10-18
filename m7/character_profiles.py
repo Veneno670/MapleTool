@@ -93,7 +93,7 @@ class CharacterProfiles:
         n=box(nametag); m=box(medal); whole=box(body) if body is not None else None
         feature_mask=None
         if feature_polygon is not None:
-            from src.perception.feature import polygon_mask
+            from src.player.templates import polygon_mask
             if whole is None or feature_facing not in ('left','right'):
                 raise ValueError('请先选择全身照片和角色朝向')
             feature_mask=polygon_mask(feature_polygon,whole[2],whole[3])
@@ -112,7 +112,7 @@ class CharacterProfiles:
             body_meta={}
             if whole is not None:
                 # 帽子至名牌的整身外观：GrabCut 抠出角色前景作为掩码，名牌/勋章被遮挡时兜底识别
-                from src.perception.body import foreground_mask
+                from src.player.templates import foreground_mask
                 x,y,w,h=whole
                 mask=foreground_mask(image,whole)
                 if np.count_nonzero(mask)<mask.size*0.1:raise ValueError('整身框内未分离出角色，请框选帽子到名牌的整个人物')
@@ -138,7 +138,8 @@ class CharacterProfiles:
             meta={'character':name,'captured_at':datetime.now(timezone.utc).isoformat(),
                   'client_size':[image.shape[1],image.shape[0]],'nametag_box':list(n),'medal_box':list(m),**player,**body_meta}
             (directory/'meta.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8')
-            return self.save(name,{'character':{'template_dir':relative.as_posix()},'perception':{'player':player}})
+            # 偏移量只写进 meta.json：角色档案不再保存 perception.player 段（06A §5.1）
+            return self.save(name,{'character':{'template_dir':relative.as_posix()}})
         except Exception:
             # This directory was created by this call and is not published yet.
             if not directory.resolve().is_relative_to(self.root/'data/templates/players'):raise ValueError('模板清理路径越界')
@@ -154,5 +155,4 @@ class CharacterProfiles:
         relative=Path('data/templates/players/林皇')/uuid.uuid4().hex
         directory=self.root/relative;directory.mkdir(parents=True)
         for name in ('meta.json','nametag.png','medal.png'):shutil.copy2(legacy/name,directory/name)
-        self.save('林皇',{'character':{'template_dir':relative.as_posix()},
-                         'perception':{'player':{k:meta[k] for k in ('medal_offset','feet_offset') if k in meta}}})
+        self.save('林皇',{'character':{'template_dir':relative.as_posix()}})

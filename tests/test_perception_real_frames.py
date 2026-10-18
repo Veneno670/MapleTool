@@ -2,26 +2,9 @@ from pathlib import Path
 import cv2
 import pytest
 from src.common.config import ROOT, load_config
-from src.perception.player import PlayerDetector
 from src.perception.mobs import MobDetector, iou
 
-# M4 legacy nameplate/medal geometry fixture; joint identity has its own suite.
-LEGACY_PLAYER = ROOT/"tests/fixtures/player_legacy"
-
-
-@pytest.mark.parametrize("file,feet", [
-    ("m4-player-standing.png", (72.5,81)),
-    ("m4-player-pets.png", (92,81)),
-    ("m4-player-rope.png", (92,81)),
-    ("m4-player-pillar.png", (93,73)),
-])
-def test_real_name_medal_and_pet_overlap_fixture(file, feet):
-    detector = PlayerDetector(LEGACY_PLAYER, {**load_config()["perception"]["player"],
-                                              "joint_identity": False})
-    image = cv2.imread(str(ROOT/"tests/fixtures"/file))
-    view = detector.detect(image, 1., "left")
-    assert view.found and view.feet == pytest.approx(feet, abs=4)
-    assert view.votes >= 2 and view.facing == "left"
+# 人物识别的真实夹具用例随旧实现删除；新模块在 P2 用 scripts/replay_self_tracking.py 覆盖。
 
 
 @pytest.mark.parametrize("file,mob_id,bbox", [

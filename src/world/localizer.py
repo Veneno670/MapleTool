@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from src.minimap.tracker import MinimapParams, MinimapResult, MinimapTracker
 from src.topology.model import TopologyGraph
 from src.world.filter import InputAwareHorizontalKalman, KalmanParams
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -40,26 +44,6 @@ class MapGeometry:
 
 
 @dataclass(frozen=True)
-class WorldActor:
-    """小地图红/橙点位解算后的世界坐标（脚底语义，不进入自身 Kalman 或平台粘滞）。"""
-
-    kind: str                       # other=其他玩家；party=队友
-    world: tuple[float, float]      # 点位中心世界坐标 + dot_feet_offset（脚底）
-    canvas: tuple[float, float]     # 完整 canvas 坐标
-    confidence: float = 0.0
-    ambiguous: bool = False
-    error_world: tuple[float, float] = (0.0, 0.0)   # 量化/脚底语义误差半宽（世界像素）
-
-    def brief(self) -> dict:
-        return {'kind': self.kind,
-                'world': [round(self.world[0], 2), round(self.world[1], 2)],
-                'canvas': [round(self.canvas[0], 2), round(self.canvas[1], 2)],
-                'confidence': round(float(self.confidence), 3), 'ambiguous': bool(self.ambiguous),
-                'error_world': [round(float(self.error_world[0]), 2),
-                                round(float(self.error_world[1]), 2)]}
-
-
-@dataclass(frozen=True)
 class Pose:
     ok: bool
     reason: str
@@ -71,7 +55,7 @@ class Pose:
     platform_id: int | None = None
     rope_id: int | None = None
     minimap: MinimapResult | None = None
-    actors: tuple = ()               # 同帧其他玩家/队友点位（WorldActor）
+    others: tuple = ()               # 同帧其他玩家/队友点位（src.player.OtherDot）
     step: tuple[float, float] | None = None   # 小地图单像素对应的世界尺寸（量化步长）
 
     def brief(self) -> dict:
@@ -83,13 +67,12 @@ class Pose:
             "feet_y": None if self.feet_y is None else round(self.feet_y, 1),
             "platform": self.platform_id, "rope": self.rope_id,
             "step": None if self.step is None else [round(self.step[0], 3), round(self.step[1], 3)],
-            "actors": [actor.brief() for actor in self.actors],
+            "others": [dot.brief() for dot in self.others],
             "minimap": None if m is None else {
                 "inner_box": m.inner_box, "offset": m.offset, "score": round(m.match_score, 3),
                 "held": m.offset_from_hold, "dot": m.dot_local, "area": m.dot_area,
                 "other_yellow": len(m.candidates), "shape": round(m.dot_shape, 3),
-                "confidence": m.confidence, "ambiguous": m.ambiguous,
-                "actors": len(getattr(m, 'actors', ()))},
+                "confidence": m.confidence, "ambiguous": m.ambiguous},
         }
 
 
@@ -106,6 +89,11 @@ class Localizer:
         self.rope_tolerance = float(lcfg["rope_tolerance"])
         self.sticky_tolerance = float(lcfg["sticky_tolerance"])
         self.end_slack = float(lcfg["end_slack"])
+        # 红/橙点位检测运行在这里：只读像素，不影响黄点、Kalman 与平台吸附。
+        from src.player.others import OtherDotDetector
+        self.others = OtherDotDetector(cfg.get("minimap", {}).get("others"), self.geo,
+                                       self.dot_feet_offset, self.tracker.canvas,
+                                       overlay_diff=float(cfg["minimap"]["overlay_diff"]))
         self._last_platform = None
         self.kalman = InputAwareHorizontalKalman(
             KalmanParams.from_cfg(cfg["kalman"], float(cfg["physics"]["walk_speed"])),
@@ -171,19 +159,17 @@ class Localizer:
                         self.kalman.x, self.kalman.v = x, 0.0
             pose = Pose(True, "", t, raw_x, raw_y, x, feet,
                         platform.id if platform else None, rope.id if rope else None, mres,
-                        self._world_actors(mres), self.geo.step)
+                        self._others(frame, mres, t), self.geo.step)
         self.latest = pose
         return pose
 
-    def _world_actors(self, mres) -> tuple:
-        """红/橙点位 → 世界坐标（点位到脚底沿用 dot_feet_offset）；不进入 Kalman 或平台粘滞。"""
-        actors = []
-        step = self.geo.step
-        for actor in getattr(mres, 'actors', ()) or ():
-            try:
-                wx, wy = self.geo.canvas_to_world(*actor.canvas)
-            except (TypeError, ValueError):
-                continue
-            actors.append(WorldActor(actor.kind, (wx, wy + self.dot_feet_offset), actor.canvas,
-                                     actor.confidence, actor.ambiguous, (step[0]/2., step[1]/2.)))
-        return tuple(actors)
+    def _others(self, frame: np.ndarray, mres: MinimapResult, t: float) -> tuple:
+        """本帧其他玩家/队友点位；黄点失败时没有可用排他证据，返回空元组。"""
+        if not mres.ok:
+            self.others.reset()
+            return ()
+        try:
+            return self.others.update(frame, mres, t)
+        except (ValueError, cv2.error):
+            log.exception('小地图点位检测失败，本帧没有排他证据')
+            return ()

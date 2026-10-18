@@ -31,6 +31,9 @@ from src.combat.sweep import build_sweep_route
 from src.combat.sweep_adaptive import SweepAdaptive, attributed_death
 from src.combat.scanning import PlatformScanner
 from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform, coverage_at
+from src.player.contract import TrackingContext
+from src.recovery.contract import Clue, RecoveryInputs
+from src.recovery.supervisor import RecoverySupervisor
 
 log = logging.getLogger(__name__)
 
@@ -121,16 +124,13 @@ class CombatLoop(threading.Thread):
         self._custom_route = None
         self._anchor = None               # 单平台定点状态机（M8）；其他模式为None
         self.route_source = None
-        self._patrol_leg = self._patrol_off_since = self._patrol_returning_since = None
+        self._patrol_leg = self._patrol_off_since = None
         self._patrol_off_count, self._patrol_last_off = 0, None
-        self._patrol_return_deadline = self._patrol_return_target = None
-        self._patrol_return_landed = False
-        self._patrol_return_failures = 0
-        self._patrol_off_platform = self._patrol_rejoined_at = None
-        self._perception_failure = None
-        self._anchor_jump_since = None
-        self._anchor_jump_attempted = False
+        self._patrol_off_platform = None
         self._perception_diagnostic = {}
+        # 统一脱困：所有 A/B 类异常只提交线索，由它决定接管、核实与是否停止（06B §9.1）。
+        self.recovery = RecoverySupervisor(self.cfg)
+        self._recovery_taken = False
         from src.combat.sweep_motion import CoastModel
         # 滑行模型跨会话保留：同一角色移速下的实测值，不随路线重置。
         self._sweep_coast = CoastModel(float(self.cfg['sweep'].get('flow_coast_px', 30.)))
@@ -198,7 +198,7 @@ class CombatLoop(threading.Thread):
 
     def _record(self, event):
         if self.strategy == 'sweep' and self.sweep_hazards and event.get('kind') in (
-                'player_occlusion_recovery', 'sweep_unstick_jump', 'sweep_perception_failure', 'perception_timeout'):
+                'sweep_unstick_jump', 'sweep_perception_failure'):
             pose = self._get_pose() if self._get_pose else None
             self.sweep_hazards.record(event.get('platform_id', getattr(pose, 'platform_id', None)),
                 event.get('x', getattr(pose, 'x', None)), event['kind'], event['timestamp'])
@@ -347,7 +347,7 @@ class CombatLoop(threading.Thread):
                 if self.caster.last_cast_time is not None and not self.caster.ready():
                     self.fsm.state = CombatState.COOLDOWN
                 self.fsm.stats.session_start = time.time()
-                self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
+                self._session_started = self._hp_valid = self._progress = time.perf_counter()
                 self._status_now = self._session_started
                 if self.strategy == 'sweep':
                     # B11按本次会话计量，旧会话的启动峰值不能污染新一轮实测。
@@ -400,7 +400,7 @@ class CombatLoop(threading.Thread):
                         self.patrol = PlatformPatrolFSM(route, route_cfg, self.core.motion.graph)
                         self.scheduler = ThreeAnchorScheduler(self.sites, self.cfg, triangle)
                         # 固定主环规划在会话计时外完成，不混入供给/击杀率或感知超时。
-                        self._session_started = self._last_valid = self._hp_valid = self._progress = time.perf_counter()
+                        self._session_started = self._hp_valid = self._progress = time.perf_counter()
                         self._status_now = self._session_started
                         self.fsm.stats.session_start = time.time()
                     self.memory = MobMemory(self.spawns, self.sites, self.core.motion.graph, self.cfg, self._session_started)
@@ -414,13 +414,7 @@ class CombatLoop(threading.Thread):
                     self._clear_reported = set()
                     self._leg_prediction = None
                 self._session_ended = None
-                self._last_perception_ts = None
-                self._perception_failure = None
-                self._anchor_jump_since = None
-                self._anchor_jump_attempted = False
                 self._perception_diagnostic = {}
-                self._recovery_attempted = False
-                self._rope_recovery_attempted = False
                 self._kills = set()
                 self._last_signature = None
                 self._motion_goal = self._motion_best = self._motion_pose_t = None
@@ -434,6 +428,7 @@ class CombatLoop(threading.Thread):
                 self._action_cancel.clear()
                 self.core.executor.cancel.clear()
                 self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
+                self.recovery.reset('session_start')
                 self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
                 if self.strategy == 'sweep':
                     self._record({'timestamp': self._session_started, 'kind': 'sweep_route_selected',
@@ -462,18 +457,6 @@ class CombatLoop(threading.Thread):
             was_running = self.running
             if was_running:
                 self._session_ended = time.perf_counter()
-                if reason == 'possible_stuck':
-                    now = self._status_now or self._session_ended
-                    self._record({'timestamp': self._session_ended, 'kind': 'possible_stuck',
-                                  'action': self._action_kind if self.worker else None,
-                                  'owner': self._owner if self.worker else None,
-                                  'action_started': self._action_started if self.worker else None,
-                                  'last_progress': self._progress,
-                                  'no_progress_s': round(self._stuck_elapsed(now), 3),
-                                  'last_motion_progress': self.last_motion_progress})
-                if self.strategy == 'sweep' and reason == 'perception_timeout':
-                    self._record({'timestamp': self._session_ended, 'kind': 'perception_timeout',
-                                  **self._perception_diagnostic})
                 if self.strategy == 'sweep' and self.sweep_hazards:
                     try:
                         self.sweep_hazards.save()
@@ -489,6 +472,7 @@ class CombatLoop(threading.Thread):
             self.running, self.stop_reason = False, reason
             self.paused = self._paused_at = None
             self.state = 'emergency' if emergency else 'stopped'
+            self.recovery.reset(reason)
             if self._owns_control:
                 self._action_cancel.set()
                 self.core.executor.cancel.set()
@@ -508,6 +492,7 @@ class CombatLoop(threading.Thread):
             self.state = 'paused'
             self._cancel_action(reason)
             self.core.driver.release_all()
+            self.recovery.freeze(self._paused_at)
             self._record({'timestamp': self._paused_at, 'kind': 'session_pause', 'reason': reason})
             return True
 
@@ -521,15 +506,11 @@ class CombatLoop(threading.Thread):
                           'paused_s': round(now-self._paused_at, 3)})
             if self._anchor:
                 self._anchor.shift(now-self._paused_at)   # 暂停期间定时巡逻计时冻结
-            if self._patrol_return_deadline is not None:
-                self._patrol_return_deadline += now-self._paused_at
-            if self._anchor_jump_since is not None:
-                self._anchor_jump_since += now-self._paused_at
             self.paused = self._paused_at = None
             self.state = 'running'
-            self._last_valid = self._hp_valid = self._progress = now
-            self._recovery_attempted = False
+            self._hp_valid = self._progress = now
             self._patrol_off_since = None
+            self.recovery.thaw(now)
             return True
 
     def _check_gate(self, now):
@@ -545,6 +526,96 @@ class CombatLoop(threading.Thread):
                 self.stop_session('external_stop_or_focus_lost')
         elif self.paused == 'focus_lost':
             self.resume(now)
+
+    def tracking_context(self) -> TrackingContext:
+        """本帧跟踪上下文（06B §9.2）。
+
+        ``VisionLoop`` 在另一线程读取，必须在锁内取一致快照：模式、会话代号与定点锚点要来自
+        同一时刻，不能拼出“上一会话的定点 + 这一会话的代号”。
+        """
+        with self._lock:
+            session = self._start_generation
+            if not self.running:
+                return TrackingContext('idle', session)
+            if self.paused:
+                return TrackingContext('paused', session)
+            if self.recovery.state == 'active':
+                # 脱困接管期间人物识别按“人物在移动”处理，不享受定点无上限估计
+                return TrackingContext('recovering', session)
+            anchor = self._anchor
+            if anchor is not None and anchor.state == 'hold':
+                point = anchor.plan.point
+                return TrackingContext('stationary', session,
+                                       (point.platform_id, float(anchor.anchor_x),
+                                        float(anchor.plan.tolerance_px)))
+            return TrackingContext('patrol', session)
+
+    def _frame_fresh(self, perception, now) -> bool:
+        """快照本身是否新鲜：只看帧时间戳与 stale/error（06B §3.2、§4）。
+
+        定位是否可用**不**在这里：那由 ``nav_pose`` 表达。把两者混在一起会让“小地图定位丢失”
+        在 5 秒时被当成 ``frame_stale``，而它应该是 8 秒时的 ``pose_lost``。
+        """
+        timestamp = perception.get('timestamp')
+        return bool(isinstance(timestamp, (int, float)) and math.isfinite(timestamp)
+                    and now-timestamp <= self.cfg['perception']['stale_s']
+                    and not perception.get('stale', True) and not perception.get('error'))
+
+    def _recovery_inputs(self, perception, frame_fresh: bool, navigation, now) -> RecoveryInputs:
+        """把本拍的调度状态整理成脱困模块的输入；人物识别结果只写诊断，不参与判断。"""
+        pose = perception.get('pose') or {}
+        anchor = None
+        if self._anchor is not None:
+            point = self._anchor.plan.point
+            anchor = (point.platform_id, float(self._anchor.anchor_x),
+                      float(self._anchor.plan.tolerance_px))
+        moving = bool(self.worker is not None and self._owner != 'unstuck'
+                      and self._action_kind in ('walk', 'navigate'))
+        if not moving and self.strategy != 'sweep' and self.fsm is not None:
+            moving = self.fsm.state == CombatState.APPROACH
+        climbing = bool(self.worker is not None and self._action_kind == 'navigate') \
+            or bool({'up', 'down'} & self.core.driver.active)
+        platform, x = pose.get('platform'), pose.get('x')
+        on_route = None
+        if self._custom_route and isinstance(platform, int) and x is not None:
+            on_route = self._patrol_on_route(platform, x)
+        progress_ts = max(self._progress, self._action_started) if self.worker else self._progress
+        return RecoveryInputs(
+            now=now, mode='stationary' if self._anchor is not None else 'patrol',
+            frame_fresh=bool(frame_fresh), nav_pose=(navigation or {}).get('pose'),
+            moving_action=moving, progress_ts=float(progress_ts),
+            climbing_expected=climbing, anchor=anchor, on_route=on_route,
+            self_brief=perception.get('self') if isinstance(perception.get('self'), dict) else None)
+
+    def _recovery_tick(self, now) -> None:
+        """脱困接管期间的一拍：首拍接管原任务，之后只执行脱困指令（06B §6.2、§9.3）。"""
+        if not self._recovery_taken:
+            self._recovery_taken = True
+            self._cancel_action('recovery_takeover')
+            self.caster.release()
+            self.core.driver.release_all()
+        if self.worker is not None:
+            return
+        command = self.recovery.next_command(now)
+        if command is None:
+            return      # 第 0 级等待或核验等待：本拍不提交任何动作
+        if command.kind in ('navigate', 'walk'):
+            self._submit(CombatAction(command.kind, command.platform_id, command.x,
+                                      timeout_s=command.timeout_s), 'unstuck', now)
+        else:
+            self._submit(CombatAction('unstuck', command.platform_id, command.x,
+                                      timeout_s=command.timeout_s, params=(command,)),
+                         'unstuck', now)
+
+    def _on_recovered(self, kind, now) -> None:
+        """脱困成功收尾：补上原回归完成时该做的收尾（06B §9.6）。"""
+        if kind != 'off_route':
+            return
+        self._record({'timestamp': now, 'kind': 'patrol_return_complete'})
+        if self._anchor is not None:
+            self._anchor.finish_return(now)
+            while self._anchor.events:
+                self._record(self._anchor.events.pop(0))
 
     def status(self):
         with self._lock:
@@ -584,6 +655,7 @@ class CombatLoop(threading.Thread):
                     'last_motion_progress': self.last_motion_progress,
                     'event_log': str(self._log_path) if self._log_path else None,
                     'events': list(self.events)[-20:], 'mode': self.mode, 'strategy': self.strategy,
+                    'recovery': self.recovery.status().brief(),
                     **(self._dynamic_status() if self.mode == 'dynamic' and self.memory and self.strategy != 'sweep' else {}),
                     **({'sweep': dict(self.sweep.status(), **self._sweep_counts,
                                       **self._sweep_extra_status(),
@@ -638,6 +710,10 @@ class CombatLoop(threading.Thread):
                 if not self._motion_cancel.is_set() and self.core._gate():
                     if action.kind == 'cast':
                         result = self.caster.cast(self.core.perception_status())
+                    elif action.kind == 'unstuck':
+                        # 脱困动作在动作线程内执行；成败最终由 supervisor 核验（06B §9.7）
+                        from src.recovery.executor import run as run_unstuck
+                        result = run_unstuck(self.core, action.params[0], self._motion_wait)
                     else:
                         ok, reason = True, ''
                         if action.kind == 'navigate':
@@ -683,7 +759,7 @@ class CombatLoop(threading.Thread):
                         if ok and not self._motion_cancel.is_set() and remaining > 0:
                             # Travel中间跳仅到平台；预测落点不是必须抵达的工作坐标。
                             # 交回实际Pose重规划，终点由单独walk完成。离绳/逼近仍需走位。
-                            if action.kind != 'navigate' or owner not in ('travel', 'sweep', 'patrol_return'):
+                            if action.kind != 'navigate' or owner not in ('travel', 'sweep', 'unstuck'):
                                 platform = self.core.motion.graph.platforms[action.platform_id]
                                 stages['walk_start'] = time.perf_counter()
                                 try:
@@ -697,7 +773,7 @@ class CombatLoop(threading.Thread):
                                     else:
                                         tolerance = (min(self.cfg['motion']['walk_tolerance'],
                                                          self._anchor.plan.tolerance_px)
-                                                     if owner == 'patrol_return' and self._anchor else
+                                                     if owner == 'unstuck' and self._anchor else
                                                      self.sweep.arrival_tolerance() if owner == 'sweep' and self._platform_patrol_no_rope() else None)
                                         ok = self.core.motion.walk_to_x(action.x, bounds=(None if self._platform_patrol_no_rope() and owner == 'sweep' else (platform.x_min, platform.x_max)),
                                                                         timeout=remaining, tolerance=tolerance)
@@ -766,20 +842,10 @@ class CombatLoop(threading.Thread):
                 return
         elif owner == 'anchor_chase':
             pass   # 小步追只是同平台走位，不计路线到达或导航失败
-        elif owner == 'patrol_return':
-            if result.get('ok'):
-                self._patrol_return_failures = 0
-            elif reason not in ('lie_detector_pause', 'focus_lost', 'patrol_rejoined'):
-                self._patrol_return_failures += 1
-                if self._patrol_return_failures >= self.cfg['sweep']['max_nav_failures']:
-                    self._fail_patrol_return('navigation_failed', now)
-                    return
-        elif owner == 'rope_recovery':
-            # 离绳只恢复可规划位置，不记工作点到达/出生清空。
-            if not result.get('ok'):
-                self.stop_session('rope_recovery_failed')
-                return
-        elif owner in ('scan', 'recovery', 'site_return'):
+        elif owner == 'unstuck':
+            # 脱困动作的成败只交给 supervisor 核验，不计入任何原任务的成败统计（06B §9.7）
+            self.recovery.on_action_result(result, now)
+        elif owner in ('scan', 'site_return'):
             # 扫描/遮挡横移不代表跨平台到达，不计巡逻失败或刷新清完计时。
             pass
         elif reason == 'priority_attack':
@@ -830,91 +896,6 @@ class CombatLoop(threading.Thread):
             self.last_motion_progress = {'timestamp':now,'pose_timestamp':pose.t,'x':pose.x,
                 'feet_y':pose.feet_y,'remaining_px':remaining,'owner':self._owner,
                 'goal_platform':self._action_platform,'goal_x':self._action_x}
-
-    def _stationary_tracking(self) -> bool:
-        """新定点位置维持是否启用（配置开关）。"""
-        cfg = ((self.cfg.get('perception') or {}).get('player') or {}).get('stationary_tracking') or {}
-        return bool(cfg.get('enabled', False))
-
-    def _stationary_usable(self, perception) -> bool:
-        """定点估计位置是否可用于替代主视口可见性（仅在启用的定点上下文内）。"""
-        if not self._stationary_tracking() or self._anchor is None:
-            return False
-        state = (perception or {}).get('stationary_player') or {}
-        return (state.get('position_usable') is True
-                and state.get('mode') in ('observed', 'estimated'))
-
-    def _anchor_recovery_jump(self, navigation, now):
-        """定点长期失去综合人物证据：同一次失识别仅尝试一次原地跳跃。"""
-        if (self._anchor is None or self._anchor_jump_since is None
-                or self._anchor_jump_attempted or self.worker is not None
-                or self._patrol_returning_since is not None or navigation is None
-                or now-self._anchor_jump_since < self.cfg['combat']['anchor_recovery_jump_after_s']):
-            return
-        pose = navigation['pose']
-        if (pose['grounded'] is not True or pose['rope'] is not None
-                or not self._patrol_on_route(pose['platform'], pose['x'])
-                or {'left', 'right', 'up', 'down', 'jump'} & self.core.driver.active):
-            return
-        self._anchor_jump_attempted = True
-        self.caster.release()
-        self._record({'timestamp': now, 'kind': 'anchor_recognition_jump',
-                      'platform_id': pose['platform'], 'x': pose['x'],
-                      'missing_s': round(now-self._anchor_jump_since, 3)})
-        self.core.driver.key_down('jump')
-        try:
-            self.core.executor.cancel.wait(self.cfg['combat']['anchor_recovery_jump_ms']/1000)
-        finally:
-            self.core.driver.key_up('jump')
-
-    def _recover_player(self, perception, now):
-        # 定点模式不通过横移恢复人物识别；短时连续性仍由原感知/攻击逻辑判断。
-        # 定时巡逻、站位回正和掉落回归由各自状态机调度。
-        if self._anchor is not None:
-            return
-        player = perception.get('player') or {}
-        if (self.worker is not None or self._recovery_attempted or not self._get_pose
-                or now-self._last_valid < self.cfg['combat']['perception_recovery_after_s']
-                or player.get('found') is not False):
-            return
-        pose = self._get_pose()
-        if not self.ground.update(pose, now):
-            return
-        platform = self.core.motion.graph.platforms.get(pose.platform_id)
-        if platform is None:
-            return
-        margin = self.cfg['motion']['edge_margin']
-        lo, hi = platform.x_min+margin, platform.x_max-margin
-        if self.mode == 'dynamic' and self._site_id is not None and self.site_state != 'travel':
-            site = next(s for s in self.sites if s.id == self._site_id)
-            if site.platform_id == pose.platform_id:
-                lo, hi = max(lo, site.window[0]), min(hi, site.window[1])
-        if not lo <= pose.x <= hi:
-            # 扫荡落在边缘缓冲区时，只允许从已确认的平台范围向安全区内恢复。
-            # 平台外、未落地、绳上及旧策略仍按原规则拒绝，不能向边缘外横移。
-            if (self.strategy != 'sweep' or not self.cfg['sweep'].get('recovery_from_edge', False)
-                    or not platform.x_min <= pose.x <= platform.x_max or lo > hi):
-                return
-        step = self.cfg['combat']['perception_recovery_px']
-        target = max(lo, pose.x-step) if pose.x-lo > hi-pose.x else min(hi, pose.x+step)
-        targets = rope_safe_positions([target], platform, self.core.motion.graph, self.cfg)
-        tops = [r.x for r in self.core.motion.graph.ropes
-                if platform.surface_y_at(r.x) is not None
-                and abs(platform.surface_y_at(r.x)-r.y1) <= self.cfg['combat']['platform_tolerance_px']]
-        targets = [x for x in targets if lo <= x <= hi and abs(x-pose.x) <= step
-                   and all(abs(x-r) >= self.cfg['motion']['rope_clear_px'] for r in tops)]
-        if not targets:
-            return
-        target = min(targets, key=lambda x: abs(x-target))
-        if abs(target-pose.x) <= self.cfg['motion']['walk_tolerance']:
-            return
-        remaining = self.cfg['combat']['perception_timeout_s']-(now-self._last_valid)-self.period
-        if remaining <= 0:
-            return
-        self._recovery_attempted = True
-        self._record({'timestamp': now, 'kind': 'player_occlusion_recovery',
-                      'platform_id': pose.platform_id, 'x': target})
-        self._submit(CombatAction('walk', pose.platform_id, target, timeout_s=remaining), 'recovery', now)
 
     def _stop_in_range_walk(self, perception, now):
         # 斜坡行走不断改变 raw_y；停止行走不必先满足“可以施法”的纵向稳定门控。
@@ -1046,7 +1027,11 @@ class CombatLoop(threading.Thread):
         else:
             candidates = rope_safe_positions([lo, hi], platform, self.core.motion.graph, self.cfg)
             def fraction(x):
-                shifted = dict(perception, pose=dict(pose, x=x, feet_y=platform.surface_y_at(x)))
+                # 假设站到 x：视野矩形以人物识别给出的脚底世界坐标为锚点（06A §10.4），
+                # 所以这里必须把 self 的世界坐标一起假设过去，否则算出来的仍是原地视野。
+                y = platform.surface_y_at(x)
+                shifted = dict(perception, pose=dict(pose, x=x, feet_y=y),
+                               self=dict(perception.get('self') or {}, feet_world=(x, y)))
                 return visible_fraction(lo, hi, platform.surface_y_at, view_rect(shifted, self.cfg), self.cfg)
             candidates = [x for x in candidates if lo <= x <= hi and abs(x-pose['x']) > tolerance]
             if not candidates:
@@ -1067,64 +1052,12 @@ class CombatLoop(threading.Thread):
             self._record(event)
         self.travel.events.clear()
 
-    def _triangle_rope_recovery(self, perception, now):
-        """仅三点策略：已知挂绳无平台时调用M3现有离绳能力，一次失败即停。"""
-        if self.strategy not in ('three_anchor', 'sweep'):
-            return False
-        if self.worker and self._owner == 'rope_recovery':
-            if now-self._action_started >= self._action_timeout:
-                self._cancel_action('action_timeout')
-            return True
-        pose = perception['pose']
-        if pose.get('platform') is not None:
-            self._rope_recovery_attempted = False
-            return False
-        if pose.get('rope') is None or self.worker is not None:
-            return False
-        current = self._get_pose() if self._get_pose else None
-        if (current is None or not current.ok or current.platform_id is not None
-                or current.rope_id != pose['rope']
-                or not 0 <= now-current.t <= self.cfg['motion']['pose_timeout']):
-            self.stop_session('rope_recovery_pose_unconfirmed')
-            return True
-        if self._rope_recovery_attempted:
-            self.stop_session('rope_recovery_unconfirmed')
-            return True
-        graph = self.core.motion.graph
-        rope = next((r for r in graph.ropes if r.id == pose['rope']), None)
-        candidates = []
-        if rope and rope.upper_exit:
-            from src.combat.sites import _safe_anchor
-            for edge in graph.edges:
-                if edge.rope_id == rope.id and edge.action == 'climb_up':
-                    platform = graph.platforms[edge.target]
-                    x = _safe_anchor(rope.x, platform, graph, self.cfg)
-                    y = platform.surface_y_at(x) if x is not None else None
-                    if y is not None:
-                        candidates.append((abs(y-rope.y1), edge.target, x))
-        if not candidates:
-            self.stop_session('rope_recovery_unavailable')
-            return True
-        _, pid, x = min(candidates)
-        self._rope_recovery_attempted = True
-        self.fsm.yield_to_patrol(now)
-        self._record({'timestamp': now, 'kind': 'rope_exit_recovery',
-                      'rope_id': rope.id, 'platform_id': pid, 'x': x})
-        self._submit(CombatAction('navigate', pid, x,
-                                 timeout_s=self.cfg['combat']['stuck_timeout_s']), 'rope_recovery', now)
-        return True
-
     def _dynamic_tick(self, perception, now):
         self._status_now = now
         self.memory.observe(perception, view_rect(perception, self.cfg), now)
         pose = perception['pose']
         inside = (can_attack(perception) and self.fsm.allows_range_interrupt(perception)
                   and any(m.get('in_range') for m in live_mobs(perception)))
-        if (self.worker and self._owner == 'recovery'
-                and pose.get('platform') != self._action_platform):
-            self._cancel_action('recovery_pose_changed')
-            self._dynamic_events()
-            return
         if (self.worker and self._owner in ('combat', 'site_return') and self._action_kind == 'walk'
                 and pose.get('platform') != self._action_platform):
             self._cancel_action('site_pose_changed')
@@ -1141,9 +1074,6 @@ class CombatLoop(threading.Thread):
             self._site_id = None
             self.site_state, self._site_started = 'camp', None
             self.fsm.yield_to_patrol(now)
-        if self._triangle_rope_recovery(perception, now):
-            self._dynamic_events()
-            return
         owed = any(self.memory.debt_age(i, now) > self.cfg['sched']['max_uncleared_s']-
                    self.cfg['sched']['debt_lead_s'] for i in self.memory.spawn_states)
         cleared = self._site_id is not None and self.memory.site_clear(self._site_id, now)
@@ -1218,7 +1148,7 @@ class CombatLoop(threading.Thread):
         else:
             self._stop_in_range_walk(perception, now)
             if (self.worker and self._action_kind == 'walk'
-                    and (self._owner in ('site_return', 'recovery') or
+                    and (self._owner == 'site_return' or
                          (self._owner == 'combat' and self.fsm.state == CombatState.ATTACK))
                     and inside and self.caster.ready(now) and not {'jump', 'up', 'down'} & self.core.driver.active
                     and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)):
@@ -1253,9 +1183,6 @@ class CombatLoop(threading.Thread):
         if signature != self._last_signature:
             self._progress, self._last_signature = now, signature
         self._note_motion_progress(now)
-        active = self.worker is not None or self.fsm.state in (CombatState.APPROACH, CombatState.ATTACK)
-        if active and self._stuck_elapsed(now) >= self.cfg['combat']['stuck_timeout_s']:
-            self.stop_session('possible_stuck')
         self._dynamic_events()
 
     def _prepare_sweep(self):
@@ -1426,11 +1353,8 @@ class CombatLoop(threading.Thread):
     # ---- 指定路线掉落回归（规格§4.6） ----
 
     def _patrol_reset(self, pose):
-        self._patrol_off_since = self._patrol_returning_since = None
-        self._patrol_return_deadline = self._patrol_return_target = None
-        self._patrol_return_landed = False
-        self._patrol_return_failures = 0
-        self._patrol_off_platform = self._patrol_rejoined_at = None
+        self._patrol_off_since = None
+        self._patrol_off_platform = None
         self._patrol_last_on = None
         self._edge_falls = {}
         self._patrol_leg = None
@@ -1454,7 +1378,7 @@ class CombatLoop(threading.Thread):
         pose = self._get_pose() if self._get_pose else None
         observed_at = max(now, time.perf_counter())  # M3 may publish a newer frame after this tick began.
         mm = getattr(pose, 'minimap', None)
-        confidence = self.cfg['perception'].get('player', {}).get('identity', {}).get('min_dot_confidence', .7)
+        confidence = self.cfg['perception'].get('self_tracking', {}).get('min_dot_confidence', .7)
         valid = (pose is not None and pose.ok and mm is not None and mm.ok
                  and not mm.ambiguous and not mm.offset_from_hold and mm.confidence >= confidence
                  and all(isinstance(v, (int, float)) and math.isfinite(v)
@@ -1464,58 +1388,6 @@ class CombatLoop(threading.Thread):
             self.ground.update(None, now)
             return None
         return {'pose': dict(pose.brief(), timestamp=pose.t, grounded=self.ground.update(pose, observed_at))}
-
-    def _fail_patrol_return(self, reason, now):
-        self._record({'timestamp': now, 'kind': 'patrol_return_failed', 'reason': reason,
-                      **self._perception_diagnostic})
-        self.stop_session('patrol_return_failed')
-
-    def _finish_patrol_return(self, now):
-        self._record({'timestamp': now, 'kind': 'patrol_return_complete',
-                      'seconds': round(now-self._patrol_returning_since, 3)})
-        self._patrol_returning_since = self._patrol_return_deadline = self._patrol_return_target = None
-        self._patrol_rejoined_at = now  # 巡逻使用有限重捕获窗口；定点另按站位证据等待。
-        if self._anchor:
-            self._anchor.finish_return(now)
-            while self._anchor.events:
-                self._record(self._anchor.events.pop(0))
-
-    def _patrol_return_tick(self, navigation, now):
-        """掉落确认后独占动作到回归完成；总预算不随重试、视觉帧或中间落地重置。"""
-        self.caster.release()
-        if navigation is None:
-            self._fail_patrol_return('pose_lost', now)
-            return
-        if now >= self._patrol_return_deadline:
-            self._fail_patrol_return('timeout', now)
-            return
-        if self.worker:
-            if now-self._action_started >= self._action_timeout:
-                self._cancel_action('action_timeout')
-            return
-        pose = navigation['pose']
-        if not pose['grounded'] or pose['rope'] is not None:
-            return
-        pid, x = pose['platform'], pose['x']
-        target = self._patrol_return_target
-        if self._patrol_on_route(pid, x):
-            if not self._anchor or abs(x-target.x) <= max(self._anchor.plan.tolerance_px,
-                                                         self.cfg['motion']['min_tolerance']):
-                self._finish_patrol_return(now)
-                return
-            # 重叠 foothold 的当前 id 可能更短；以所选平台边界约束回站位，避免目标被截短。
-            action = CombatAction('walk', target.platform_id, target.x,
-                                  timeout_s=self._patrol_return_deadline-now)
-        else:
-            if self.sweep._plan(pid, x, target) is None:
-                self._fail_patrol_return('no_path', now)
-                return
-            action = CombatAction('navigate', target.platform_id, target.x,
-                                  timeout_s=self._patrol_return_deadline-now)
-        self._record({'timestamp': now, 'kind': 'patrol_return_action', 'action': action.kind,
-                      'start_pose': pose, 'platform_id': action.platform_id, 'x': action.x,
-                      'remaining_s': round(action.timeout_s, 3)})
-        self._submit(action, 'patrol_return', now)
 
     def _patrol_watch(self, perception, now):
         """落地在路线外且不在本段规划途经平台上持续确认时长后，改为回到最近的路线点。"""
@@ -1528,20 +1400,11 @@ class CombatLoop(threading.Thread):
             return
         if self._patrol_on_route(pid, x):
             self._patrol_off_since = None
-            if pid in self._custom_route['platforms'] and self._patrol_returning_since is None:
+            if pid in self._custom_route['platforms']:
                 self._patrol_last_on = (pid, x)
-            if (self._patrol_returning_since is not None and not self._patrol_return_landed
-                    and pose.get('grounded') is True):
-                self._record({'timestamp': now, 'kind': 'patrol_rejoined', 'platform': pid,
-                              'seconds': round(now-self._patrol_returning_since, 3)})
-                self._patrol_return_landed = True
-                if self._anchor is None and self.worker is None:
-                    self._finish_patrol_return(now)
             key = (pid, self.sweep.phase, self.sweep.index)
             if self._patrol_leg is None or self._patrol_leg[0] != key:
                 self._patrol_leg = (key, self._patrol_leg_platforms(pid, x))
-            return
-        if self._patrol_returning_since is not None:
             return
         if self._patrol_leg is None:
             self._patrol_leg = (None, self._patrol_leg_platforms(pid, x))
@@ -1559,8 +1422,7 @@ class CombatLoop(threading.Thread):
         self._patrol_off_since = None
         if self.worker:
             self._cancel_action('patrol_off_route')
-        if self._patrol_returning_since is None:
-            self._edge_guard_fall(now)
+        self._edge_guard_fall(now)
         if self._anchor:
             self._anchor.begin_return(now)
             self._anchor_route([self._anchor.plan.point])
@@ -1573,29 +1435,24 @@ class CombatLoop(threading.Thread):
         self._patrol_leg = (('return', pid), (set(plan.platforms) if plan else set()) | {pid})
         self._patrol_off_count += 1
         self._patrol_last_off = {'platform': pid, 'x': x, 'timestamp': now}
-        if self._patrol_returning_since is None:
-            self._patrol_returning_since = now
-        self._patrol_return_target = target
-        self._patrol_return_landed = False
-        self._patrol_return_failures = 0
-        opts = self.cfg['sweep']
-        budget = max(self.cfg['patrol_route'].get('return_timeout_min_s', 60.),
-                     opts['nav_timeout_min_s'],
-                     opts['nav_timeout_k']*(plan.total_time if plan else 0.)+opts['nav_timeout_margin_s'])
-        self._patrol_return_deadline = now+budget
         self._sweep_hold_until = None
         self._record({'timestamp': now, 'kind': 'patrol_off_route', 'from_platform': pid, 'x': x,
                       'to_point': {'platform_id': target.platform_id, 'x': target.x},
-                      'estimate_s': round(plan.total_time, 3) if plan else None, 'budget_s': round(budget, 3)})
-        if plan is None:
-            self._fail_patrol_return('no_path', now)
+                      'estimate_s': round(plan.total_time, 3) if plan else None})
+        # 掉落回归不再自己派发动作，改为提交线索由统一脱困处理（06B §9.6）
+        self.recovery.report(Clue('off_route', now, {
+            'platform_id': pid, 'x': x,
+            'target': {'platform_id': target.platform_id, 'x': target.x},
+            'no_path': plan is None}))
 
     def _patrol_route_status(self):
         extra = {'anchor': self._anchor.status(self._status_now)} if self._anchor and self._status_now else {}
+        recovery = self.recovery.status()
+        returning = recovery.primary == 'off_route' and recovery.state == 'active'
         return dict(self._custom_route, off_route_count=self._patrol_off_count,
-                    last_off_route=self._patrol_last_off, returning=self._patrol_returning_since is not None,
-                    return_remaining_s=(max(0., self._patrol_return_deadline-self._status_now)
-                                        if self._patrol_return_deadline is not None else None),
+                    last_off_route=self._patrol_last_off, returning=returning,
+                    return_remaining_s=(max(0., recovery.budget_s-recovery.elapsed_s)
+                                        if returning else None),
                     **extra)
 
     # ---- 单平台定点（M8_ANCHOR_PATROL_SPEC §2） ----
@@ -1657,9 +1514,6 @@ class CombatLoop(threading.Thread):
             self._record({'timestamp': now, 'kind': 'anchor_chase', 'x': x, 'goal_x': goal,
                           'reason': 'rope_clear' if reposition is not None else 'mob_on_platform'})
         return anchor.moves
-
-    def _sweep_stop_reason(self, reason):
-        return 'patrol_return_failed' if self._custom_route and self._patrol_returning_since is not None else reason
 
     def _select_sweep_skill(self):
         name = self.cfg['combat'].get('skill', 'thunderbolt')
@@ -1818,8 +1672,12 @@ class CombatLoop(threading.Thread):
                 self._sweep_failures += 1
                 if (self._sweep_failures >= self.cfg['sweep']['max_nav_failures']
                         and not self._sweep_skip_tower(now, result.get('reason', ''))):
-                    self.stop_session(self._sweep_stop_reason('sweep_navigation_failed'))
-                    return False
+                    # 同一目标连续导航失败只提交线索；是否停止由脱困模块决定（06B §9.4）
+                    self.recovery.report(Clue('navigation_failed', now, {
+                        'reason': result.get('reason', ''),
+                        'platform_id': self._action_platform, 'x': self._action_x,
+                        'kind': self._action_kind, 'failures': self._sweep_failures}))
+                    self._sweep_failures = 0
         return True
 
     def _sweep_cast(self, perception, now, mode):
@@ -1919,8 +1777,6 @@ class CombatLoop(threading.Thread):
             self._sweep_holding_since = None
         if self.worker and now-self._action_started >= self._action_timeout:
             self._cancel_action('action_timeout')
-        if self._triangle_rope_recovery(perception, now):
-            return
         self._sweep_unstick(now)
         vertical = bool({'jump', 'up', 'down'} & self.core.driver.active)
         in_range = [m for m in live_mobs(perception) if m.get('in_range')]
@@ -1971,15 +1827,17 @@ class CombatLoop(threading.Thread):
             elif kind == 'no_path':
                 self._sweep_failures += 1
                 if self._sweep_failures >= cfg['max_nav_failures'] and not self._sweep_skip_tower(now, 'no_path'):
-                    self.stop_session(self._sweep_stop_reason('sweep_no_path')); return
+                    # 规划不出路径同样只提交线索，由脱困模块决定后续（06B §9.4）
+                    self.recovery.report(Clue('navigation_failed', now, {
+                        'reason': 'no_path', 'platform_id': pose.get('platform'),
+                        'x': pose.get('x'), 'kind': kind, 'failures': self._sweep_failures}))
+                    self._sweep_failures = 0
         signature = (self.sweep.index, self.sweep.laps, self.fsm.stats.total_casts)
         if self.caster.holding:
             self._progress = now  # Continuous input is intentional activity, not an idle action.
         if signature != self._last_signature:
             self._progress, self._last_signature = now, signature
         self._note_motion_progress(now)
-        if self.worker is not None and self._stuck_elapsed(now) >= self.cfg['combat']['stuck_timeout_s']:
-            self.stop_session('possible_stuck')
 
     def tick(self, now=None):
         now = time.perf_counter() if now is None else now
@@ -2011,7 +1869,8 @@ class CombatLoop(threading.Thread):
             try:
                 perception = self.core.perception_status()
                 if self.strategy == 'sweep' and self.sweep_hazards:
-                    occluded = perception.get('player', {}).get('found') is False
+                    # 人物识别不可用只在扫荡风险里记一笔，不再作为停止条件（06B §9.8）
+                    occluded = perception.get('self', {}).get('position') == 'unusable'
                     pose = self._get_pose() if self._get_pose else None
                     if occluded and pose and pose.ok:
                         if self._sweep_occluded_since is None:
@@ -2024,41 +1883,20 @@ class CombatLoop(threading.Thread):
                         self._sweep_occluded_since = None
                         self._sweep_occlusion_reported = False
                 timestamp = perception.get('timestamp')
-                valid = (isinstance(timestamp, (int, float)) and math.isfinite(timestamp)
-                         and now-timestamp <= self.cfg['perception']['stale_s']
-                         and not perception.get('stale', True) and not perception.get('error')
-                         and perception.get('pose', {}).get('ok')
+                # 脱困的 frame_stale 只看快照本身；定位是否可用另由 nav_pose 表达（06B §3.2、§4）
+                frame_fresh = self._frame_fresh(perception, now)
+                # 调度有效性另外还要求定位可用；人物识别结果不再是停止条件（06B §9.3）
+                valid = (frame_fresh and perception.get('pose', {}).get('ok')
                          and finite_position((perception['pose'].get('x'), perception['pose'].get('feet_y'))))
-                stationary_usable = self._stationary_usable(perception)
-                if self.strategy == 'sweep' and self.cfg['sweep'].get('require_player_evidence', False):
-                    # 新帧不代表已看清角色；定点上下文里经校验的估计位置与主视口可见性等价，
-                    # 其余情况仍走原恢复分支并保留原五秒期限（02A §9.1）。
-                    valid = valid and (perception.get('player', {}).get('found') is True
-                                       or stationary_usable)
-                if valid and (self._last_perception_ts is None or timestamp > self._last_perception_ts):
-                    self._last_valid, self._last_perception_ts = now, timestamp
-                    self._recovery_attempted = False
-                    self._patrol_rejoined_at = None
-                    self._anchor_jump_since = None
-                    self._anchor_jump_attempted = False
-                # 新定点模式不得因单纯视觉丢失自动跳跃解除遮挡（02A §2、§9.2）；
-                # 功能关闭时保留旧的“长期失识别跳一次”行为。
-                if self._anchor is not None:
-                    if (perception.get('player', {}).get('found') is False
-                            and not stationary_usable and not self._stationary_tracking()):
-                        if self._anchor_jump_since is None:
-                            self._anchor_jump_since = now
-                    else:
-                        self._anchor_jump_since = None
+                # 指定路线的导航视图（脱困模块的 nav_pose 来源）；其余策略沿用感知快照里的定位
                 navigation = (self._patrol_navigation_view(now)
                               if self.strategy == 'sweep' and self._custom_route else None)
                 if not valid or (self.strategy == 'sweep' and self._custom_route):
                     raw_pose = self._get_pose() if self._get_pose else None
                     age = max(now, time.perf_counter())-raw_pose.t if raw_pose is not None else None
                     self._perception_diagnostic = {
-                        'player': {k: perception.get('player', {}).get(k)
-                                   for k in ('found', 'source', 'reason')},
-                        'stationary_player': perception.get('stationary_player'),
+                        'self': {k: perception.get('self', {}).get(k)
+                                 for k in ('identity', 'position', 'reason')},
                         'perception_pose': perception.get('pose'), 'stale': perception.get('stale'),
                         'error': perception.get('error'), 'observation_timestamp': timestamp,
                         'navigation_pose': (raw_pose.brief() if hasattr(raw_pose, 'brief') else
@@ -2067,14 +1905,7 @@ class CombatLoop(threading.Thread):
                         'navigation_trusted': navigation is not None,
                         'keys': sorted(self.core.driver.active),
                         'action': self._action_kind if self.worker else None,
-                        'owner': self._owner if self.worker else None,
-                        'returning': self._patrol_returning_since is not None}
-                if not valid and self._perception_failure is None:
-                    self._perception_failure = now
-                    self._record({'timestamp': now, 'kind': 'perception_unavailable',
-                                  **self._perception_diagnostic})
-                elif valid:
-                    self._perception_failure = None
+                        'owner': self._owner if self.worker else None}
                 self.hp = self.hp_reader() if valid else None
                 if self.hp is not None:
                     self._hp_valid = now
@@ -2082,6 +1913,21 @@ class CombatLoop(threading.Thread):
                     self.hp_warning = current/maximum < self.cfg['combat']['hp_stop_ratio']
                     if self.hp_warning:
                         self.stop_session('hp_below_threshold', emergency=True); return
+                checkpoint('perception_and_health')
+                # 统一脱困：旧的 A/B 类停止入口已换成线索，这里统一观察；接管时独占本拍（06B §9.3）
+                self.recovery.observe(self._recovery_inputs(perception, frame_fresh, navigation, now))
+                while self.recovery.events:
+                    event = self.recovery.events.popleft()
+                    self._record(event)
+                    if event.get('kind') == 'recovery_succeeded':
+                        # 脱困成功收尾：补上原回归完成时该做的收尾（06B §9.6）
+                        self._on_recovered(event.get('primary'), now)
+                if self.recovery.state == 'failed':
+                    self.stop_session('recovery_failed'); return
+                if self.recovery.state == 'active':
+                    self._recovery_tick(now)
+                    return
+                self._recovery_taken = False
                 # 用户由宠物自动补给；HP失读仅报告unknown，不中断巡逻或攻击。
                 if self.strategy == 'sweep' and self._custom_route:
                     if navigation is not None:
@@ -2090,35 +1936,15 @@ class CombatLoop(threading.Thread):
                         self._patrol_off_since = None
                     if not self.running:
                         return
-                    if self._patrol_returning_since is not None:
-                        self._patrol_return_tick(navigation, now)
-                        return
-                wait_since = max(self._last_valid, self._patrol_rejoined_at or float('-inf'))
-                # 定点所有阶段统一处理：可信 M3 定位仍在更新时，人物遮挡、
-                # 搜索分帧或主视口帧延迟不触发五秒停机。此处不授权攻击，
-                # 不伪造人物识别或刷新 _last_valid；其它巡逻保留原期限。
-                anchor_wait = self._anchor is not None and navigation is not None
-                if not anchor_wait and now-wait_since >= self.cfg['combat']['perception_timeout_s']:
-                    self.stop_session('perception_timeout'); return
-                checkpoint('perception_and_health')
                 if not valid:
                     self.caster.release()
                     if self.mode == 'dynamic' and self.memory:
                         self.memory.observe(perception, None, now)
                     # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
-                    # 新动作仅允许下方受限横移恢复；5 秒保护、定位超时和急停仍有效。
                     if self.worker and self._action_kind == 'cast':
                         self._cancel_action('perception_unavailable')
-                    if self.worker and self._owner == 'recovery':
-                        pose = self._get_pose()
-                        if (pose is None or not pose.ok or pose.platform_id != self._action_platform
-                                or pose.rope_id is not None or not 0 <= now-pose.t <= self.cfg['motion']['pose_timeout']):
-                            self._cancel_action('recovery_pose_changed')
                     if self.worker and now-self._action_started >= self._action_timeout:
                         self._cancel_action('action_timeout')
-                    if self._patrol_rejoined_at is None:
-                        self._recover_player(perception, now)
-                    self._anchor_recovery_jump(navigation, now)
                     return
                 if profile is not None:
                     profile['phase'] = 'ground_and_kills'
@@ -2166,10 +1992,7 @@ class CombatLoop(threading.Thread):
                 self._stop_in_range_walk(perception, now)
                 repositioning = (self._owner == 'combat' and self.worker and self._action_kind == 'walk'
                                  and self.fsm.state == CombatState.ATTACK)
-                if (self.worker and self._owner == 'recovery'
-                        and perception['pose'].get('platform') != self._action_platform):
-                    self._cancel_action('recovery_pose_changed')
-                if (self.worker and (self._owner == 'recovery' or repositioning
+                if (self.worker and (repositioning
                         or (self._owner == 'patrol' and not self.patrol.full_sweep)) and inside and self.caster.ready(now)
                         and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)):
                     # 避绳横移一旦离开遮挡区即可施法，不必等 M3 最终停稳等待。
@@ -2232,10 +2055,6 @@ class CombatLoop(threading.Thread):
                 if signature != self._last_signature:
                     self._progress, self._last_signature = now, signature
                 self._note_motion_progress(now)
-                # 有意等待刷怪/空闲不是卡死；活动状态才适用 30 秒门限。
-                active = self.worker is not None or self.fsm.state in (CombatState.APPROACH, CombatState.ATTACK)
-                if active and self._stuck_elapsed(now) >= self.cfg['combat']['stuck_timeout_s']:
-                    self.stop_session('possible_stuck')
                 for machine in (self.fsm, self.patrol):
                     while machine.events:
                         self._record(asdict(machine.events.popleft()))

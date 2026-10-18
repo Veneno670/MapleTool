@@ -29,6 +29,19 @@ class EventBuffer:
             return [self._events.popleft() for _ in range(min(max(0, limit), len(self._events)))]
 
 
+def player_state_text(state) -> str:
+    """人物识别一栏：直接看见（强/弱）、遮挡估计 ±Npx、不可用（原因）。"""
+    if not isinstance(state, dict):
+        return "未识别"
+    position = state.get("position")
+    if position == "visual":
+        return "直接看见（强）" if state.get("evidence") == "strong" else "直接看见（弱）"
+    if position == "estimated":
+        error = state.get("error_screen") or (0., 0.)
+        return f"遮挡估计 ±{max(float(error[0]), float(error[1])):.0f}px"
+    return "不可用（" + str(state.get("reason") or "原因未知") + "）"
+
+
 def event_text(event):
     timestamp = datetime.fromtimestamp(event.timestamp).strftime("%H:%M:%S")
     payload = event.payload
@@ -139,7 +152,7 @@ class DiagnosticsPanel(QWidget):
             "施法次数：" + number(stats.get("casts")),
             "估算击杀：" + number(stats.get("total_kills")),
             "决策峰值(ms)：" + number(c.get("max_tick_ms")),
-            "人物识别：" + {"nametag": "名牌/勋章", "body": "整身外观（名牌被遮挡）"}.get((p.get("player") or {}).get("source"), "未识别"),
+            "人物识别：" + player_state_text(p.get("self")),
             "感知耗时(ms)：" + number(p.get("processing_ms")),
             "感知FPS：" + number(p.get("fps"))]))
         self.stats.setText(self.stats.text() + "\n" + "  ·  ".join([

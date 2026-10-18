@@ -22,10 +22,28 @@ def mob(i=1, x=100, pid=1, fresh=True, in_range=True, action='stand'):
                 fresh=fresh, in_range=in_range, action=action)
 
 
-def perception(mobs=(), pid=1, x=100, ts=0):
+def self_state(feet=None, position=None, evidence='strong', world=(100., 100.)):
+    """人物识别快照（06A §5.2 的键）。
+
+    默认 position='unusable'（未给出脚底）：与旧夹具“没有玩家脚底 → 没有视野矩形”等价。
+    需要视野/遮挡计算的用例显式给出 feet 或 position；world 是与脚底屏幕坐标同一帧的世界坐标。
+    """
+    if position is None:
+        position = 'unusable' if feet is None else 'visual'
+    usable = position != 'unusable'
+    return dict(identity='locked' if usable else 'unknown', seen=position == 'visual',
+                evidence=evidence if position == 'visual' else 'none', position=position,
+                feet_screen=list(feet) if usable else None,
+                feet_world=list(world) if usable else None,
+                error_screen=[0., 0.] if usable else None,
+                nametag_box=None, body_box=None, last_seen_ts=None, last_strong_ts=None,
+                reason='tracked_strong' if usable else 'no_strong_evidence')
+
+
+def perception(mobs=(), pid=1, x=100, ts=0, feet=None):
     return dict(timestamp=ts, stale=False, pose=dict(ok=True, x=x, feet_y=pid*100,
                                                   platform=pid, rope=None),
-                mobs=list(mobs), player=dict(found=True), error='')
+                mobs=list(mobs), self=self_state(feet, world=(x, pid*100)), error='')
 
 
 def selector():

@@ -43,7 +43,7 @@ def test_vertical_surface_probe_reaches_edge_on_lateral_slope_only():
     mob = {'mob_id': 'a', 'track_id': 1, 'fresh': True, 'action': 'move',
            'world': [300, 200], 'world_bbox': [280, 150, 40, 50]}
     snapshot = {'pose': {'ok': True, 'platform': 1, 'x': 300, 'feet_y': 200},
-                'player': {'found': True}, 'mobs': [mob]}
+                'self': {'position': 'visual', 'seen': True}, 'mobs': [mob]}
     positions = {'positions': [], 'bbox_edge_probes': {
         'box': [-170, 170, -70, 70], 'distances': [-10, 0, 10]}}
     cfg = {'platform_y_tolerance_px': 12, 'edge_margin': 20}
@@ -70,7 +70,7 @@ def test_candidates_reject_walls_edges_and_unreachable_platforms():
                                  3: platform(3, 0, 600, 200)}, [], [])
     graph.edges = [Edge(1, 1, 2, 'down_jump', 'none', (0, 600), (0, 600), 1)]
     snapshot = {'pose': {'ok': True, 'platform': 1, 'x': 100, 'feet_y': 100},
-        'player': {'found': True}, 'mobs': [{'mob_id': 'a', 'track_id': 1, 'fresh': True,
+        'self': {'position': 'visual', 'seen': True}, 'mobs': [{'mob_id': 'a', 'track_id': 1, 'fresh': True,
         'action': 'move', 'world': [100, 100]}]}
     positions = {'positions': [{'label': str(i), 'offset': p, 'expected': 'diagnostic'}
                               for i, p in enumerate([[0, 0], [0, 60], [0, 100], [-100, 0], [0, 30]])]}
@@ -103,11 +103,11 @@ def test_reacquisition_requires_unique_nearby_live_mob():
 def test_destination_can_select_new_target_without_claiming_same_identity():
     task = {'mob_id': 'a', 'mob_track_id': 1, 'mob_world': [100, 200], 'relative_offset': [-170, 0]}
     mob = {'mob_id': 'b', 'track_id': 2, 'world': [1170, 200], 'fresh': True, 'action': 'move'}
-    snapshot = {'pose': {'ok': True, 'x': 1000, 'feet_y': 200}, 'player': {'found': True}, 'mobs': [mob]}
+    snapshot = {'pose': {'ok': True, 'x': 1000, 'feet_y': 200}, 'self': {'position': 'visual', 'seen': True}, 'mobs': [mob]}
     assert active.select_destination_target(task, snapshot, 50) == (mob, 'new_target_at_destination')
     mob['world'][0] = 1300
     assert active.select_destination_target(task, snapshot, 50) == (None, None)
-    snapshot['player']['feet'] = [500, 400]
+    snapshot['self']['feet_screen'] = [500, 400]
     mob['bbox'] = [750, 370, 40, 40]
     assert active.select_destination_target(task, snapshot, 50, [700, 400]) == (mob, 'visible_roi_after_target_moved')
     mob['bbox'][0] = 900

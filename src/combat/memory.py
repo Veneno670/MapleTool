@@ -196,7 +196,8 @@ class MobMemory:
     def observe(self, perception, rect, now):
         p = perception or {}
         ts, frame = p.get('timestamp'), p.get('frame_id')
-        fresh = (rect is not None and p.get('player',{}).get('found') and p.get('pose',{}).get('ok')
+        fresh = (rect is not None and p.get('self',{}).get('position') in ('visual','estimated')
+                 and p.get('pose',{}).get('ok')
                  and finite_position((p.get('pose',{}).get('x'),p.get('pose',{}).get('feet_y')))
                  and not p.get('stale',True) and not p.get('error') and isinstance(ts,(int,float))
                  and math.isfinite(ts) and math.isfinite(now)

@@ -33,9 +33,8 @@ def scene(tmp_path):
 
 
 def frame(core, t, mobs=(), pid=1, x=100):
-    core.snapshot = perception(mobs, pid, x, t)
+    core.snapshot = perception(mobs, pid, x, t, feet=(653, 412))
     core.snapshot['pose']['grounded'] = True
-    core.snapshot['player']['feet'] = (653, 412)
 
 
 def finish(loop, result):
@@ -265,7 +264,7 @@ def test_dynamic_debt_forces_tour_even_with_recent_local_kill(tmp_path):
     loop.memory.site_states[site.id].last_kill = t
     frame(core, t+.2, pid=site.platform_id, x=site.anchor_x)
     # 无屏幕脚底时不构造空区证明，确保此测试仅检验欠债派发。
-    core.snapshot['player'].pop('feet')
+    core.snapshot['self']['position'] = 'unusable'
     loop.tick(t+.2)
     assert loop.travel.site_id == neighbor.id
     assert loop.status()['sched_reason'] == 'debt'
@@ -352,13 +351,8 @@ def test_camp_without_site_still_casts_in_range_during_failure_cooldown(tmp_path
     loop.stop_session()
 
 
-def test_dynamic_valid_recovery_frame_cancels_walk_after_platform_changed(tmp_path):
-    loop, core = scene(tmp_path); t = time.perf_counter()
-    loop._submit(CombatAction('walk', 1, 200), 'recovery', t)
-    frame(core, t+.2, pid=2, x=100)
-    loop.tick(t+.2)
-    assert loop._cancel_reason == 'recovery_pose_changed'
-    loop.stop_session()
+# 旧的 'recovery' 遮挡横移动作（owner='recovery'）已整体删除（06B §9.5）；
+# 同平台行走在平台变化时取消由 site_return 用例覆盖。
 
 
 def test_dynamic_fallen_site_uses_travel_to_return_instead_of_wrong_platform_walk(tmp_path):
@@ -385,7 +379,7 @@ def test_dynamic_engage_walk_is_cancelled_when_its_source_platform_changes(tmp_p
 def test_dynamic_low_visibility_returns_to_anchor_inside_window(tmp_path):
     loop, core = scene(tmp_path); t = time.perf_counter(); site = arrived(loop, core, t)
     frame(core, t+.2, pid=site.platform_id, x=site.window[1])
-    core.snapshot['player']['feet'] = (1500, 412)
+    core.snapshot['self']['feet_screen'] = [1500, 412]
     loop.tick(t+.2)
     assert loop.memory.site_states[site.id].visible_fraction < .8
     assert loop.dispatched[-1][1] == 'site_return'
@@ -398,7 +392,7 @@ def test_dynamic_low_visibility_returns_to_anchor_inside_window(tmp_path):
 def test_dynamic_low_visibility_at_anchor_scans_without_clearing_spawn(tmp_path):
     loop, core = scene(tmp_path); t = time.perf_counter(); site = arrived(loop, core, t)
     frame(core, t+.2, pid=site.platform_id, x=site.anchor_x)
-    core.snapshot['player']['feet'] = (1300, 412)
+    core.snapshot['self']['feet_screen'] = [1300, 412]
     loop.tick(t+.2)
     action, owner, _ = loop.dispatched[-1]
     assert owner == 'site_return' and action.kind == 'walk'
@@ -430,15 +424,8 @@ def test_debt_status_preserves_historical_peak_after_clear(tmp_path):
     assert loop.status()['current_max_debt_age_s'] == 0.
     loop.stop_session()
 
-
-def test_dynamic_recovered_player_reclaims_recovery_walk_for_in_range_cast(tmp_path):
-    loop, core = scene(tmp_path); t = time.perf_counter(); site = arrived(loop, core, t)
-    loop._submit(CombatAction('walk', site.platform_id, site.window[1]), 'recovery', t)
-    frame(core, t+.2, [mob(99)], pid=site.platform_id, x=site.anchor_x)
-    loop.tick(t+.2)
-    assert loop._cancel_reason == 'priority_attack'
-    assert not any(a.kind == 'cast' for a, _, _ in loop.dispatched)
-    loop.stop_session()
+# 旧的 'recovery' 遮挡横移入口已整体删除（06B §9.5）；同平台行走被攻击抢占由
+# test_dynamic_observation_walk_is_reclaimed_before_priority_cast 覆盖。
 
 
 def test_camp_without_site_can_avoid_rope_top_before_casting(tmp_path):

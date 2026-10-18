@@ -126,7 +126,7 @@ class TemplateCapture(QDialog):
     def feature_changed(self,*args):
         valid=False
         if len(self.boxes)==3 and self.feet is not None and self.direction.currentIndex()>0:
-            from src.perception.feature import polygon_mask
+            from src.player.templates import polygon_mask
             try:
                 polygon_mask(self.polygon.points,self.boxes[2][2],self.boxes[2][3]);valid=True
             except ValueError:pass

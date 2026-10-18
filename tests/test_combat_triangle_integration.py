@@ -121,7 +121,7 @@ def test_route_preparation_time_is_not_live_session_time(tmp_path,monkeypatch):
     l=CombatLoop(c,doc,hp_reader=lambda:(1344,1344))
     try:
         l.start_session(True,strategy='three_anchor')
-        assert l._session_started==110. and l._last_valid==110.
+        assert l._session_started==110. and l._progress==110.
         assert all(st.last_cleared==110. for st in l.memory.spawn_states.values())
     finally:l.stop_session()
 

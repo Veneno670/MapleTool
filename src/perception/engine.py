@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.common.skills import selected_skill
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 import logging
@@ -15,9 +15,10 @@ import cv2
 from src.perception.attack import AttackView, evaluate_attack
 from src.perception.mobs import MobDetector
 from src.perception.observation import FrameObservation
-from src.perception.player import PlayerDetector, PlayerView
 from src.perception.projection import WorldProjection
 from src.perception.tracker import MobTracker, TrackedMob
+from src.player.contract import SelfObservation
+from src.player.tracker import SelfTracker
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class PerceptionSnapshot:
     observation: FrameObservation
-    player: PlayerView
+    self_obs: SelfObservation
     mobs: tuple[TrackedMob, ...]
     attack: AttackView
     processing_ms: float
@@ -33,10 +34,7 @@ class PerceptionSnapshot:
     fresh_s: float
     stale_s: float
     warnings: tuple[str, ...] = ()
-    stationary_player: object | None = None   # StationaryPlayerState；关闭时恒为 None
-    stationary_regions: tuple = ()             # 他人预期区域 (x, y, r, trusted)，只供调试画面
-    projection_source: str | None = None       # visual / stationary：本帧攻击几何的来源
-    player_diag: dict = field(default_factory=dict)   # 识别阶段诊断（拒绝原因等），只读诊断
+    projection_source: str | None = None   # visual / estimated：本帧攻击几何的来源；不可用时 None
 
     def brief(self, now=None):
         now = time.perf_counter() if now is None else now
@@ -67,15 +65,11 @@ class PerceptionSnapshot:
         attack["nearest_outside"] = min(outside)[1] if outside else None
         if stale:
             attack.update(box_world=None, box_screen=None)
-        stationary = self.stationary_player
         return {"frame_id": self.observation.packet.frame_id,
                 "timestamp": self.observation.packet.timestamp, "age_s": round(age, 3),
                 "stale": stale, "pose": self.observation.pose.brief(),
-                "player": self.player.brief(), "mobs": mobs, "attack": attack,
-                "player_diag": {k: v for k, v in self.player_diag.items()
-                                if k in ('rejected', 'identity', 'clusters', 'projection_conflict')},
+                "self": self.self_obs.brief(), "mobs": mobs, "attack": attack,
                 "projection_source": None if stale else self.projection_source,
-                "stationary_player": None if stationary is None else stationary.brief(),
                 "processing_ms": round(self.processing_ms, 2), "error": self.error,
                 "warnings": list(self.warnings)}
 
@@ -88,18 +82,36 @@ class PerceptionSnapshot:
         def rectangle(box, color):
             x, y, w, h = (int(round(v)) for v in box)
             cv2.rectangle(image, (x, y), (x+w, y+h), color, 1)
-        if self.player.found and not result["stale"]:
-            if self.player.body_box:
-                rectangle(self.player.body_box, (255, 200, 0))
-            if self.player.feet:
-                cv2.drawMarker(image, tuple(int(round(v)) for v in self.player.feet), (0, 255, 255), cv2.MARKER_CROSS, 12, 1)
-            if self.player.nametag_center:
-                x, y = self.player.nametag_center
-                # 名牌被遮挡、靠整身外观识别时用橙色框，便于实机区分来源
-                body = self.player.source == "body"
-                rectangle((x-23, y-8, 46, 16), (0, 140, 255) if body else (255, 200, 0))
-                if body:
-                    cv2.putText(image, "BODY", (int(x-23), int(y+20)), cv2.FONT_HERSHEY_SIMPLEX, .4, (0, 140, 255), 1)
+        state = result["self"]
+        if not result["stale"] and state["position"] != 'unusable':
+            if state["position"] == 'visual':
+                # 直接看见自己：整牌/弱证据用不同颜色，弱证据额外标注，避免和强证据混淆
+                strong = state["evidence"] == 'strong'
+                color = (180, 220, 60) if strong else (0, 150, 255)
+                if state["nametag_box"]:
+                    rectangle(state["nametag_box"], color)
+                if state["body_box"]:
+                    rectangle(state["body_box"], color)
+                if state["feet_screen"]:
+                    cv2.drawMarker(image, tuple(int(round(v)) for v in state["feet_screen"]),
+                                   (0, 255, 255), cv2.MARKER_CROSS, 12, 1)
+                if not strong:
+                    x, y = (state["nametag_box"] or state["feet_screen"])[:2]
+                    cv2.putText(image, "WEAK", (int(x), int(y)+20), cv2.FONT_HERSHEY_SIMPLEX,
+                                .4, (0, 150, 255), 1)
+            else:
+                # 遮挡估计：红色斜十字与误差框，绝不得画成直接识别的样式（需求 §8）
+                x, y = state["feet_screen"]
+                ex, ey = state["error_screen"]
+                cv2.drawMarker(image, (int(round(x)), int(round(y))), (0, 0, 255),
+                               cv2.MARKER_TILTED_CROSS, 14, 1)
+                rectangle((x-ex, y-ey, 2*ex, 2*ey), (0, 0, 255))
+                cv2.putText(image, f'EST +-{max(ex, ey):.0f}px',
+                            (int(round(x))-46, int(round(y-ey))-4), cv2.FONT_HERSHEY_SIMPLEX,
+                            .4, (0, 0, 255), 1)
+        for region in state["others"]:
+            cv2.circle(image, (int(round(region["x"])), int(round(region["y"]))),
+                       int(round(region["r"])), (255, 0, 0) if region["trusted"] else (120, 120, 120), 1)
         if result["attack"]["box_screen"]:
             rectangle(result["attack"]["box_screen"], (255, 0, 255))
         for mob in result["mobs"]:
@@ -108,19 +120,8 @@ class PerceptionSnapshot:
             rectangle(mob["bbox"], color)
             x, y = (int(v) for v in mob["bbox"][:2])
             cv2.putText(image, f'{mob["track_id"]}:{mob["mob_id"]}', (x, max(12, y-3)), cv2.FONT_HERSHEY_SIMPLEX, .4, color, 1)
-        state = result.get("stationary_player")
-        if state is not None and state["position_usable"] and not result["stale"]:
-            # 估计位置与误差框用红色虚标：不得画成成功视觉识别（02A §10）
-            x, y = state["feet_screen"]
-            ex, ey = state["error_screen"]
-            cv2.drawMarker(image, (int(round(x)), int(round(y))), (0, 0, 255), cv2.MARKER_TILTED_CROSS, 14, 1)
-            rectangle((x-ex, y-ey, 2*ex, 2*ey), (0, 0, 255))
-            cv2.putText(image, f'EST {state["mode"]} +-{max(ex, ey):.0f}px',
-                        (int(round(x))-46, int(round(y-ey))-4), cv2.FONT_HERSHEY_SIMPLEX, .4, (0, 0, 255), 1)
-        stationary = self.stationary_regions
-        for rx, ry, radius, trusted in stationary:
-            cv2.circle(image, (int(round(rx)), int(round(ry))), int(round(radius)),
-                       (255, 0, 0) if trusted else (120, 120, 120), 1)
+        cv2.putText(image, f'{state["identity"]} / {state["position"]} / {state["reason"]}',
+                    (240, 36), cv2.FONT_HERSHEY_SIMPLEX, .4, (0, 255, 255), 1)
         cv2.putText(image, f'frame {result["frame_id"]} {self.processing_ms:.1f}ms' + (' STALE' if result["stale"] else ''),
                     (240, 20), cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 255, 255), 1)
         return image
@@ -141,19 +142,15 @@ class PerceptionEngine:
             relative=character.get('template_dir')
             directory=(root/relative).resolve() if relative else expected
             if not directory.is_relative_to(expected):raise ValueError('角色模板路径越界')
-        self.player = PlayerDetector(directory, self.cfg.get("player", {}))
+        # 人物识别的门面（06A §10.1）；self.tracker 是怪物跟踪器，名字不能复用。
+        self.self_tracker = SelfTracker(directory, self.cfg.get("self_tracking", {}),
+                                        float(self.cfg.get("screen_to_world", 1.)),
+                                        self.cfg.get("exclude", []))
         self.mobs = MobDetector(Path(template_root) / "mobs", mob_ids,
                                 {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])})
         self.tracker = MobTracker(self.cfg.get("tracker", {}))
         self._projected = None
-        from src.perception.continuity import PlayerContinuity
-        self.continuity = PlayerContinuity(self.cfg.get('continuity', {}))
-        from src.perception.stationary import StationaryParams, StationaryPlayer
-        self.stationary_params = StationaryParams.from_cfg(
-            self.cfg.get('player', {}).get('stationary_tracking'))
-        self.stationary = (StationaryPlayer(self.stationary_params,
-                                            float(self.cfg.get('screen_to_world', 1.)))
-                           if self.stationary_params.enabled else None)
+        self._last_mobs: tuple = ()
         self._process_lock = threading.RLock()
         self._detector_pool = None
         self._closed = False
@@ -170,10 +167,8 @@ class PerceptionEngine:
         with self._process_lock:
             self.mobs = detector
             self.tracker.reset()
-            self.continuity.reset()
-            # 换图/会话结束：清除定点锚点，不跨会话复活（02A §4）
-            if self.stationary is not None:
-                self.stationary.reset('map_changed', mode='lost')
+            self._last_mobs = ()
+            self.self_tracker.reset('map_changed')
 
     def _detect_mobs(self, packet):
         started = time.perf_counter()
@@ -196,34 +191,11 @@ class PerceptionEngine:
             future = self._detector_pool.submit(self._detect_mobs, pkt)
         player_started = time.perf_counter()
         try:
-            world = ((pose.x, pose.feet_y) if pose is not None and pose.ok
-                     and pose.x is not None and pose.feet_y is not None else None)
-            mm = getattr(pose, 'minimap', None) if world is not None else None
-            trusted = bool(mm is not None and not getattr(mm, 'ambiguous', True)
-                           and getattr(mm, 'confidence', 0.) >= float(
-                               self.cfg.get('player', {}).get('identity', {}).get('min_dot_confidence', .7)))
             scale = float(self.cfg.get("screen_to_world", 1.))
-            reason = getattr(observation, 'stationary_reason', '')
-            session = getattr(observation, 'stationary_session', None)
-            # 本帧是否由定点模块仲裁：只取决于上下文与是否主动移动，检测前即可确定
-            arbitrate = bool(self.stationary is not None
-                             and self.stationary.authoritative(reason, observation.keys))
-            # 检测前先算独立预测：自己的可行区域与他人排他区域必须在接受候选前生效（02A §7）
-            prediction = None
-            if self.stationary is not None:
-                prediction = self.stationary.predict(
-                    pkt.image, pose, pkt.timestamp,
-                    stationary_allowed=observation.stationary_allowed,
-                    keys=observation.keys, scale=scale, reason=reason, session=session)
-            extra = {}
-            if isinstance(self.player, PlayerDetector):
-                extra['world_trusted'] = trusted
-                extra['defer_learn'] = arbitrate       # 模板写入推迟到仲裁之后（审核 F4）
-                if prediction is not None:
-                    extra['own'] = prediction.own
-                    extra['others'] = prediction.others
-                    extra['learn'] = prediction.learning
-            player = self.player.detect(pkt.image, pkt.timestamp, observation.facing, world=world, **extra)
+            # 人物用上一帧怪物框排除自身区域，不等待本帧怪物检测（06A §10.2）。
+            mob_boxes = tuple(mob.bbox for mob in self._last_mobs if mob.bbox is not None)
+            self_obs = self.self_tracker.update(pkt.image, pose, observation.context,
+                                                pkt.timestamp, pkt.frame_id, mob_boxes)
         except BaseException:
             # 不留下仍在使用检测器/本帧的任务；下一帧和换图都须等其退出。
             if future is not None:
@@ -233,67 +205,24 @@ class PerceptionEngine:
         if detect_mobs:
             detections, mobs_elapsed = future.result() if future is not None else self._detect_mobs(pkt)
         tracking_started = time.perf_counter()
-        stationary_state = None
-        if self.stationary is not None:
-            stationary_state = self.stationary.update(
-                pkt.image, pose, player, pkt.timestamp,
-                stationary_allowed=observation.stationary_allowed, keys=observation.keys,
-                scale=scale, frame_id=pkt.frame_id, actors=getattr(pose, 'actors', ()),
-                reason=reason, session=session)
-        # 模板学习放到仲裁之后：检测期只登记候选，这里才真正写入（审核 F4）
-        if isinstance(self.player, PlayerDetector):
-            self.player.commit_learning(
-                True if self.stationary is None else self.stationary.learning_after_update(stationary_state))
-        if getattr(self.player, 'joint_identity', False):
-            # Do not revive a rejected/expired identity with the old stationary anchor.
-            self.continuity.reset()
-        elif arbitrate:
-            # 定点会话由新模块负责位置维持：不恢复旧合成 found=True 路径
-            self.continuity.reset()
-        else:
-            player = self.continuity.update(pkt.image, player, pose, trusted, pkt.timestamp,
-                                            scale, keys=observation.keys,
-                                            stationary_allowed=observation.stationary_allowed)
         projection = None
         feet_world = None
         error_screen = None
         projection_source = None
-        if arbitrate:
-            # 由同一个位置可用性决策控制所有投影分支：原始检测结果不能绕过仲裁（02A §9.1）
-            allowed = bool(stationary_state is not None
-                           and stationary_state.position_usable
-                           and stationary_state.mode in ('observed', 'estimated')
-                           and stationary_state.feet_screen is not None
-                           and stationary_state.feet_world is not None)
-            if allowed:
-                projection = WorldProjection(stationary_state.feet_screen,
-                                             stationary_state.feet_world, scale)
-                feet_world = stationary_state.feet_world
-                # 直接确认（observed）的脚底就是视觉脚底，不额外内缩；
-                # 只有估计位置才带误差
-                if stationary_state.mode == 'estimated':
-                    error_screen = stationary_state.error_screen
-                    projection_source = 'stationary'
-                else:
-                    projection_source = 'visual'
-        elif player.found and player.feet and pose.ok and pose.x is not None and pose.feet_y is not None:
-            projection = WorldProjection(player.feet, (pose.x, pose.feet_y), scale)
-            feet_world = (pose.x, pose.feet_y)
-            projection_source = 'visual'
-        elif (stationary_state is not None and stationary_state.position_usable
-              and stationary_state.feet_screen is not None and stationary_state.feet_world is not None):
-            # 未启用新模块的兜底路径；预测不改写 player.found，也不延长怪物新鲜度
-            projection = WorldProjection(stationary_state.feet_screen,
-                                         stationary_state.feet_world, scale)
-            feet_world = stationary_state.feet_world
-            error_screen = stationary_state.error_screen
-            projection_source = 'stationary'
+        if self_obs.position != 'unusable':
+            projection = WorldProjection(self_obs.feet_screen, self_obs.feet_world, scale)
+            feet_world = self_obs.feet_world
+            projection_source = self_obs.position
+            # 强视觉锚点不带误差；弱证据与遮挡估计都按误差内缩攻击判定框（06A §10.2）
+            if not (self_obs.position == 'visual' and self_obs.evidence == 'strong'):
+                error_screen = self_obs.error_screen
         projected = projection is not None
         self._projected = projected
         if detect_mobs:
             mobs = self.tracker.update(detections, pkt.timestamp, projection)
         else:
             mobs = self.tracker.predict(pkt.timestamp, projection)
+        self._last_mobs = mobs
         delays = self.cfg.get('spawn_wait_ms', {}).get(str(self.runtime_cfg.get('bot', {}).get('map_id', '')), {})
         mobs = tuple(replace(m, attack_ready=(m.first_seen is not None and
                      pkt.timestamp >= m.first_seen + float(delays.get(m.mob_id, 0)) / 1000))
@@ -310,15 +239,13 @@ class PerceptionEngine:
             if detect_mobs:timings.add('mobs',mobs_elapsed*1000)
             timings.add('tracking_attack',(finished-tracking_started)*1000)
             timings.add('perception',(finished-started)*1000)
-        return PerceptionSnapshot(observation, player, mobs, attack,
-                                  (time.perf_counter()-started)*1000, self.mobs.last_error,
-                                  float(self.cfg.get("tracker", {}).get("fresh_s", .5)),
-                                  float(self.cfg.get("stale_s", .5)),
-                                  tuple(getattr(self.mobs, "asset_warnings", ())),
-                                  stationary_state,
-                                  tuple(self.stationary.regions) if self.stationary is not None else (),
-                                  projection_source,
-                                  dict(getattr(self.player, 'diag', {}) or {}))
+        return PerceptionSnapshot(observation=observation, self_obs=self_obs, mobs=mobs,
+                                  attack=attack, processing_ms=(time.perf_counter()-started)*1000,
+                                  error=self.mobs.last_error,
+                                  fresh_s=float(self.cfg.get("tracker", {}).get("fresh_s", .5)),
+                                  stale_s=float(self.cfg.get("stale_s", .5)),
+                                  warnings=tuple(getattr(self.mobs, "asset_warnings", ())),
+                                  projection_source=projection_source)
 
 
 class PerceptionLoop(threading.Thread):

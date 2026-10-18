@@ -87,12 +87,21 @@ def test_loop_emergency_hp_stops_and_releases_keys(tmp_path):
     assert not c.driver.active and c.executor.cancel.is_set()
 
 
-def test_loop_stale_perception_stops_at_five_seconds(tmp_path):
+def test_loop_stale_perception_reports_clue_instead_of_stopping(tmp_path):
+    """旧 5 秒断流停止已删除；断流交给统一脱困的 frame_stale 线索（06B §9.4）。"""
     l, c = loop(tmp_path); l.start_session(True)
+    seen = []
+    original = l.recovery.observe
+    l.recovery.observe = lambda inputs: (seen.append(inputs), original(inputs))[1]
     t = time.perf_counter(); c.snapshot = perception(ts=t)
-    l.tick(t); c.snapshot['stale'] = True
+    l.tick(t)
+    assert seen[-1].frame_fresh is True
+    c.snapshot['stale'] = True
     l.tick(t+4.999); assert l.status()['running']
-    l.tick(t+5.); assert not l.status()['running']
+    l.tick(t+5.)
+    assert l.status()['running'] and not l.status()['stop_reason']
+    assert seen[-1].frame_fresh is False
+    l.stop_session()
 
 
 def test_loop_does_not_count_repeated_death_frames(tmp_path):
@@ -245,7 +254,7 @@ def test_transient_combat_perception_loss_does_not_abort_valid_m3_navigation(tmp
         entered.set(); leave.wait(2)
         return SimpleNamespace(ok=True, reason='')
     c.navigator.navigate = moving
-    l.start_session(True); t = l._last_valid
+    l.start_session(True); t = l._progress
     l._submit(CombatAction('navigate', 1, 100), 'patrol', t)
     try:
         assert entered.wait(1)
@@ -254,8 +263,8 @@ def test_transient_combat_perception_loss_does_not_abort_valid_m3_navigation(tmp
         assert l.running and not l._action_cancel.is_set()
         assert not c.driver.downs
         l.tick(t+5.)
-        assert not l.running and l.stop_reason == 'perception_timeout'
-        assert l._action_cancel.is_set()
+        # 断流不再停止会话：已由 M3 定位监控的动作继续执行
+        assert l.running and not l._action_cancel.is_set()
     finally:
         l.stop_session(); leave.set(); l.worker.join(2); l.tick(time.perf_counter())
 

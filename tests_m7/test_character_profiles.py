@@ -7,6 +7,12 @@ import yaml
 from src.common.config import load_config
 
 
+def _self_perception():
+    """人物识别配置段：直接沿用 default.yaml，避免测试里重写 50 多个阈值。"""
+    import copy
+    return copy.deepcopy(load_config()['perception'])
+
+
 def base_root(tmp_path):
     root=tmp_path
     (root/'config').mkdir()
@@ -23,8 +29,11 @@ def test_named_capture_profile_and_restart_are_isolated(tmp_path):
     profile=store.read('另一个角色')
     directory=root/profile['character']['template_dir']
     assert np.array_equal(cv2.imdecode(np.frombuffer((directory/'nametag.png').read_bytes(),np.uint8),1),image[30:40,40:80])
-    assert profile['perception']['player']['medal_offset']==[0.,15.]
-    assert profile['perception']['player']['feet_offset']==[-2.,-13.]
+    meta=json.loads((directory/'meta.json').read_text(encoding='utf-8'))
+    # 偏移量只保存在 meta.json：角色档案不再写 perception.player 段
+    assert meta['medal_offset']==[0.,15.]
+    assert meta['feet_offset']==[-2.,-13.]
+    assert 'perception' not in profile
     store.save('另一个角色',{'physics':{'speed_percent':120},'character':{'job':'测试职业'}})
     assert store.read('另一个角色')['character']['template_dir']==profile['character']['template_dir']
     (root/'config/local.yaml').write_text('character: {name: 另一个角色}\nunrelated: kept\n',encoding='utf-8')
@@ -50,9 +59,11 @@ def test_missing_character_never_uses_shared_template(tmp_path):
     from src.perception.engine import PerceptionEngine
     root=base_root(tmp_path); legacy=root/'data/templates/player';legacy.mkdir(parents=True)
     cv2.imwrite(str(legacy/'nametag.png'),np.zeros((15,45,3),np.uint8))
-    cfg={'character':{'name':'新角色'},'perception':{},'skills':{'thunderbolt':{}},'combat':{}}
+    cfg={'character':{'name':'新角色'},'perception':_self_perception(),
+         'skills':{'thunderbolt':{}},'combat':{}}
     engine=PerceptionEngine(root/'data/templates',[],cfg)
-    assert 'nametag' in engine.player.missing
+    assert not engine.self_tracker.ready
+    assert 'nametag' in engine.self_tracker.missing
     assert not (root/'data/templates/players/新角色').exists()
 
 
@@ -74,11 +85,12 @@ def test_runtime_template_resolution_uses_startup_snapshot_not_later_profile(tmp
     profile=store.capture('林皇',np.full((40,80,3),20,np.uint8),(2,2,20,8),(2,20,24,8),feet=(12,0))
     original=root/profile['character']['template_dir']
     store.capture('林皇',np.full((40,80,3),200,np.uint8),(2,2,20,8),(2,20,24,8),feet=(12,0))
-    cfg={**profile,'skills':{'thunderbolt':{}},'combat':{}}
+    cfg={**profile,'perception':_self_perception(),'skills':{'thunderbolt':{}},'combat':{}}
     engine=PerceptionEngine(root/'data/templates',[],cfg)
-    assert engine.player.parts
+    assert engine.self_tracker.templates.nametag is not None
     # The first capture is retained and used by the already selected configuration.
-    assert all(float(part.gray.mean())==20 for part in engine.player.parts)
+    assert engine.self_tracker.templates.directory == (root/original).resolve()
+    assert float(engine.self_tracker.templates.nametag.mean())==20
     assert original.exists()
 
 
@@ -103,7 +115,7 @@ def test_capture_saves_full_body_template_and_offset(tmp_path):
     import cv2, json
     from m7.character_profiles import CharacterProfiles
     from src.common.config import ROOT
-    from src.perception.player import PlayerDetector
+    from src.player.tracker import SelfTracker
     root=base_root(tmp_path);store=CharacterProfiles(root)
     image=cv2.imread(str(ROOT/'tests/fixtures/m8-body-walk0.png'))
     # 名牌中心 (159.5,150.5)：名牌 45x15、整身 64x78 从帽子到名牌下沿
@@ -112,8 +124,10 @@ def test_capture_saves_full_body_template_and_offset(tmp_path):
     assert (directory/'body.png').is_file() and (directory/'body_mask.png').is_file()
     meta=json.loads((directory/'meta.json').read_text(encoding='utf-8'))
     assert meta['body_box']==[127,65,64,93] and meta['body_offset']==[32.5,85.5]
-    detector=PlayerDetector(directory,{**profile['perception']['player'],'body':{'learn':False}})
-    assert len(detector.body.static)==2
+    tracker=SelfTracker(directory,load_config()['perception']['self_tracking'],1.)
+    assert tracker.ready
+    assert tracker.templates.body is not None and tracker.templates.body_mask is not None
+    assert tracker.templates.body_offset==pytest.approx((32.5,85.5))
 
 
 def test_capture_rejects_body_box_without_character(tmp_path):

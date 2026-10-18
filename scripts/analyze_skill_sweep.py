@@ -28,7 +28,8 @@ import numpy as np
 from scripts.exp_skill_sweep import recording_quality
 from scripts.skill_sweep_model import acceptance, censor_cap, fit_samples, review_metrics
 from src.perception.mobs import MobDetector, iou
-from src.perception.player import PlayerDetector
+from src.player.contract import TrackingContext
+from src.player.tracker import SelfTracker
 
 
 HIT_ACTIONS = ('hit1', 'die1')
@@ -188,7 +189,7 @@ def annotate_cast(cast_id, station_id, frames, key_t, cfg, cap, directory=None, 
         audit['reasons'].append('missing_pre_frames')
         return [], audit
     ref = pre[-1]
-    feet = [frames[i]['player'].get('feet') for i in pre]
+    feet = [frames[i]['self'].get('feet_screen') for i in pre]
     observed = [f for f in feet if f is not None]
     if len(observed) < 3 or longest_missing(feet) >= cfg['missing_frames']:
         audit['reasons'].append('player_pre_missing')
@@ -243,11 +244,11 @@ def annotate_cast(cast_id, station_id, frames, key_t, cfg, cap, directory=None, 
             if delta == 0:
                 candidates = [ref]  # 按键前最后一帧；不会误用按键后帧。
             else:
-                candidates = [i for i in post if track.get(i) is not None and frames[i]['player'].get('feet') is not None]
+                candidates = [i for i in post if track.get(i) is not None and frames[i]['self'].get('feet_screen') is not None]
             nearest = min(candidates, key=lambda i: (abs(frames[i]['t']-key_t-delta/1000), frames[i]['t'])) if candidates else None
             if nearest is None or abs(frames[nearest]['t']-key_t-delta/1000)*1000 > cfg['position_tolerance_ms']:
                 continue
-            same_feet = frames[nearest]['player'].get('feet')
+            same_feet = frames[nearest]['self'].get('feet_screen')
             mob = track.get(nearest)
             if same_feet is None or mob is None:
                 continue
@@ -262,7 +263,7 @@ def annotate_cast(cast_id, station_id, frames, key_t, cfg, cap, directory=None, 
         samples.append({'sample_id': f'{cast_id}/m{target:03d}', 'cast_id': cast_id,
                         'station_id': station_id, 'mob_id': detection['mob_id'],
                         'before_file': frames[ref]['file'], 'before_bbox': detection['bbox'],
-                        'before_feet': frames[ref]['player'].get('feet'),
+                        'before_feet': frames[ref]['self'].get('feet_screen'),
                         'hit': hit, 'confidence': min([d['score'] for d in track.values() if d] or [0]),
                         'hit_evidence': evidence, 'positions': positions, 'position_frames': position_frames,
                         'track': [{'file': frames[i]['file'], 't': frames[i]['t'], 'detection': d}
@@ -316,7 +317,8 @@ def asset_fingerprint():
 
 def detect_cast(directory, meta, cfg, detector):
     pcfg = cfg['perception']
-    player = PlayerDetector(ROOT/cfg['character']['template_dir'], pcfg['player'])
+    player = SelfTracker(ROOT/cfg['character']['template_dir'], pcfg['self_tracking'],
+                          float(pcfg.get('screen_to_world', 1.)), pcfg.get('exclude', []))
     fw, fh = cfg['window']['client_size']
     x, y, w, h = meta['roi']
     rows = []
@@ -327,9 +329,9 @@ def detect_cast(directory, meta, cfg, detector):
         # ROI嵌回Client Area，A5搜索区域/固定UI屏蔽/脚底搜索不改变。
         image = np.zeros((fh, fw, 3), np.uint8)
         image[y:y+h, x:x+w] = crop
-        view = player.detect(image, frame['t'])
+        state = player.update(image, None, TrackingContext('patrol', 0), frame['t'], 0)
         detections = detector.detect(image, frame['t'])
-        rows.append({'file': frame['file'], 't': frame['t'], 'player': view.brief(),
+        rows.append({'file': frame['file'], 't': frame['t'], 'self': state.brief(),
                      'detections': [{'mob_id': d.mob_id, 'bbox': list(d.bbox), 'score': d.score,
                                      'action': d.action} for d in detections]})
     return rows
@@ -521,7 +523,7 @@ def analyze(datasets, out, redetect=False, review_path=None, verify=False, final
         raise ValueError('检测模板初始化失败: '+detector.last_error)
     assets = asset_fingerprint()
     detector_source = hashlib.sha256(b''.join((ROOT/p).read_bytes() for p in (
-        'src/perception/mobs.py', 'src/perception/player.py'))).hexdigest()
+        'src/perception/mobs.py', 'src/player/tracker.py', 'src/player/contract.py'))).hexdigest()
     samples, audits, locations = [], [], {}
     seen_recordings, stations = set(), []
     station_map = {}

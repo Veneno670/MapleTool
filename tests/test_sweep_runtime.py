@@ -206,13 +206,25 @@ def test_dynamic_start_keeps_selected_skill_after_custom_sweep(tmp_path):
         loop.stop_session()
 
 
-def test_perception_timeout_records_current_time_and_persists_hazard(tmp_path):
+def test_stale_perception_no_longer_stops_and_occlusion_still_records_hazard(tmp_path):
+    """旧的断流停止入口已删除；感知断流改由统一脱困的 frame_stale 线索接手（06B §9.4）。
+
+    扫荡风险点（人物识别不可用）仍然只记录、不停止，并带当前时间写入风险库。
+    """
     from src.combat.sweep_hazards import HazardStore
     loop, core = scene(tmp_path)
-    loop.sweep_hazards = HazardStore('test', tmp_path/'hazards')
-    loop.stop_session('perception_timeout')
-    assert loop.sweep_hazards.clusters
-    assert loop.sweep_hazards.clusters[0]['time'] > 0
+    try:
+        loop.sweep_hazards = HazardStore('test', tmp_path/'hazards')
+        t = time.perf_counter()
+        frame(core, t); loop.tick(t)
+        core.snapshot['stale'] = True
+        for k in range(1, 8):
+            loop.tick(t+k)
+        assert loop.running and loop.status()['stop_reason'] == ''
+        assert loop.sweep_hazards.clusters
+        assert loop.sweep_hazards.clusters[0]['time'] > 0
+    finally:
+        loop.stop_session()
 
 
 def test_starting_from_ring_tail_does_not_count_incomplete_calibration_lap(tmp_path):

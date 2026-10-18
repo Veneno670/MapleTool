@@ -3,6 +3,8 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+# pytest 临时目录：TEMP 不可写时会落在仓库根目录，别让它进库
+pytest-of-*/
 
 # Per-character configuration and captured identity templates stay local.
 config/characters/

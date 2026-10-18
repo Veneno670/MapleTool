@@ -171,7 +171,12 @@ class WorkspaceWindow(QMainWindow):
         self.frames.setCurrentIndex(1)
         s=snapshot.system; c=snapshot.combat
         paused='游戏失焦 · 已暂停' if c.get('paused')=='focus_lost' else '测谎确认'
-        self.status.setText({'idle':'待机','running':'巡逻中','paused':paused,'stopped':'已停止','emergency':'已急停'}.get(c.get('state'),str(c.get('state') or '未知')))
+        recovery=c.get('recovery') or {}
+        running='巡逻中'
+        if c.get('state')=='running' and recovery.get('state')=='active':
+            # 只显示脱困当前步骤：用户只需要知道“正常运行 / 脱困中 / 脱困失败已停止”
+            running='脱困中：'+str(recovery.get('step_text') or '处理异常')
+        self.status.setText({'idle':'待机','running':running,'paused':paused,'stopped':'已停止','emergency':'已急停'}.get(c.get('state'),str(c.get('state') or '未知')))
         self.status_fields['map'].setText('地图：'+str(s.get('map_id','—')))
         if not (self.live_binding and self.live_binding.frame_poller):
             self.status_fields['fps'].setText('采集：'+('—' if s.get('capture_fps') is None else str(s['capture_fps']))+' FPS')

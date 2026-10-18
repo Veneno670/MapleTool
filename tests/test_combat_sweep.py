@@ -206,8 +206,11 @@ def test_arrival_advances_waypoint_and_counts_laps(tmp_path):
         l.stop_session()
 
 
-def test_navigation_failures_stop_the_session_after_limit(tmp_path):
+def test_navigation_failures_report_clue_instead_of_stopping(tmp_path):
+    """导航连续失败改为提交 navigation_failed 线索；是否停止由统一脱困决定（06B §9.4）。"""
     l, c = scene(tmp_path)
+    clues = []
+    l.recovery.report = lambda clue: clues.append(clue)
     try:
         t = time.perf_counter()
         target = next(p for p in l.sweep.points if p.platform_id == 2)
@@ -219,7 +222,9 @@ def test_navigation_failures_stop_the_session_after_limit(tmp_path):
             assert l.dispatched[-1][0].kind == 'navigate'
             finish(l, False, 'nav failed')
             l.tick(t+k+0.1)
-        assert not l.running and l.stop_reason == 'sweep_navigation_failed'
+        assert l.running and not l.stop_reason
+        assert [clue.kind for clue in clues] == ['navigation_failed']
+        assert clues[0].detail['failures'] == 3
     finally:
         l.stop_session()
 
@@ -326,7 +331,7 @@ def test_m3_walk_success_counts_as_arrival_even_when_player_is_occluded(tmp_path
         assert action.kind == 'walk' and l._sweep_kind == 'walk'
         before = (l.sweep.phase, l.sweep.index, l.sweep.arrivals)
         finish(l, True)
-        frame(c, t+1.); c.snapshot['player'] = dict(found=False); c.snapshot['pose']['ok'] = False
+        frame(c, t+1.); c.snapshot['self'] = {'position': 'unusable', 'seen': False}; c.snapshot['pose']['ok'] = False
         l.tick(t+1.)
         assert l.sweep.arrivals == before[2]+1 and l.sweep.index != before[1]
         assert any(e.get('kind') == 'sweep_waypoint' and e.get('source') == 'm3_walk' for e in l.events)
@@ -350,7 +355,7 @@ def test_prewalk_success_is_not_an_arrival(tmp_path):
 
 
 def test_blocked_walk_taps_jump_once_per_cooldown(tmp_path):
-    # E4：从P22走出后落在P39上方小台阶，按住左键被21px墙挡住约40秒，最终possible_stuck。
+    # E4：从P22走出、在P39上方小台阶，按住方向约21px墙挡住约40秒无进展。
     l, c = scene(tmp_path)
     try:
         t = time.perf_counter()

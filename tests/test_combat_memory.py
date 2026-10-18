@@ -23,7 +23,8 @@ def setup_memory(overlap=False, zone=(0, 100)):
 
 def p(now, mobs=(), found=True, frame=None):
     return dict(timestamp=now, frame_id=now if frame is None else frame, stale=False, error='',
-                player=dict(found=found), pose=dict(ok=True, x=50, feet_y=100, platform=1), mobs=list(mobs))
+                self=dict(position='visual' if found else 'unusable', seen=found),
+                pose=dict(ok=True, x=50, feet_y=100, platform=1), mobs=list(mobs))
 
 
 def mob(track=1, pid=2, x=50, action='stand', inside=False):
@@ -104,7 +105,7 @@ def test_invalid_observation_does_not_extend_site_empty_interval(invalid):
     memory, _ = setup_memory()
     memory.observe(p(1), rect(), 1)
     observation = p(3)
-    if invalid == 'unknown_player': observation['player']['found'] = False
+    if invalid == 'unknown_player': observation['self']['position'] = 'unusable'
     if invalid == 'stale': observation['stale'] = True
     if invalid == 'duplicate': observation['frame_id'] = 1
     if invalid == 'backward': observation['timestamp'] = .5

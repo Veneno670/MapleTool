@@ -93,7 +93,7 @@ def main():
                 for observation in observations:
                     result = engine.process(observation)
                     samples[parallel].append(result.processing_ms)
-                    outputs.append({'player': asdict(result.player),
+                    outputs.append({'self': asdict(result.self_obs),
                                     'mobs': [asdict(mob) for mob in result.mobs],
                                     'attack': asdict(result.attack), 'error': result.error})
                 if reference is None:
@@ -104,7 +104,8 @@ def main():
                 engine.close()
     report = {'map_id': current_map, 'frames': args.frames, 'rounds': args.rounds,
               'outputs_equal': True, 'opencv_threads': cv2.getNumThreads(),
-              'player_found_frames': sum(item['player']['found'] for item in reference),
+              'player_found_frames': sum(item['self']['position'] in ('visual', 'estimated')
+                                          for item in reference),
               'mob_tracks_total': sum(len(item['mobs']) for item in reference)}
     for parallel, values in samples.items():
         report['parallel' if parallel else 'serial'] = {

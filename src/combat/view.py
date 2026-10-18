@@ -15,18 +15,27 @@ class ViewRect:
 
 
 def view_rect(perception, cfg):
-    player, pose = (perception or {}).get('player', {}), (perception or {}).get('pose', {})
-    if not player.get('found') or not pose.get('ok'):
+    self_obs, pose = (perception or {}).get('self', {}), (perception or {}).get('pose', {})
+    # 位置依据是否成立只看人物识别的 position：visual 直接看见自己，estimated 是遮挡估计。
+    if self_obs.get('position') not in ('visual', 'estimated') or not pose.get('ok'):
         return None
     try:
-        projection = WorldProjection(player.get('feet'), (pose.get('x'), pose.get('feet_y')),
+        # 锚点必须用人物识别给出的那一对坐标（脚底屏幕 + 同一帧脚底世界），
+        # 与感知引擎里的投影保持一致；遮挡估计时两者可能与 pose 的读数不同（06A §10.4）。
+        projection = WorldProjection(self_obs.get('feet_screen'), self_obs.get('feet_world'),
                                      perception.get('screen_to_world', cfg['perception']['screen_to_world']))
         x, y, w, h = cfg['perception']['mobs']['search_box']
         x0, y0 = projection.to_world((x, y))
         x1, y1 = projection.to_world((x+w, y+h))
+        if self_obs.get('position') == 'estimated' and self_obs.get('error_screen'):
+            # 估计位置带误差：视野矩形四边按误差（屏幕 px × 比例）向内收缩，不能假装精确
+            ex, ey = (float(v) * projection.scale for v in self_obs['error_screen'])
+            x0, x1, y0, y1 = x0+ex, x1-ex, y0+ey, y1-ey
+            if x1 <= x0 or y1 <= y0:
+                return None
         boxes = list(cfg['perception'].get('exclude', ()))
-        if player.get('body_box'):
-            boxes.append(player['body_box'])
+        if self_obs.get('body_box'):
+            boxes.append(self_obs['body_box'])
         occlusions = tuple(projection.box_to_world(box) for box in boxes)
         return ViewRect(x0, x1, y0, y1, occlusions)
     except (ValueError, TypeError, KeyError):

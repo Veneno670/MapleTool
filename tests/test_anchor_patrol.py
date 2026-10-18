@@ -29,33 +29,35 @@ def anchor_route(anchor=None, pid=2, name='定点'):
 # ---- 路线文件 ----
 
 
-@pytest.mark.parametrize('state', ['hold', 'recenter', 'chase', 'sweep'])
-def test_anchor_never_dispatches_occlusion_recovery(tmp_path, state):
+def test_anchor_never_dispatches_occlusion_recovery(tmp_path):
+    """定点模式不因看不到自己而横移或停止：旧的遮挡横移恢复已整体删除（06B §9.5）。"""
     loop, core = anchor_scene(tmp_path)
     try:
         now = time.perf_counter()
         frame(core, now)
-        core.snapshot['player'] = {'found': False, 'reason': 'name_occluded'}
-        loop._last_valid = now - 2.
-        loop._anchor.state = state
-        loop._recover_player(core.snapshot, now)
-        assert not loop.dispatched
+        core.snapshot['self'] = {'position': 'unusable', 'seen': False}
+        for k in range(1, 60):
+            frame(core, now+k)
+            loop.tick(now+k)
         assert 'player_occlusion_recovery' not in kinds(loop)
-        assert not loop._recovery_attempted
+        assert loop.running and not loop.stop_reason
+        assert not any(owner == 'recovery' for _, owner in loop.dispatched)
     finally:
         loop.stop_session()
 
 
-def test_single_patrol_still_dispatches_occlusion_recovery(tmp_path):
+def test_single_patrol_occlusion_does_not_move_or_stop(tmp_path):
+    """单平台巡逻同样不再为解除遮挡而横移：遮挡只影响攻击许可。"""
     loop, core = scene(tmp_path)
     try:
         now = time.perf_counter()
         frame(core, now)
-        core.snapshot['player'] = {'found': False, 'reason': 'name_occluded'}
-        loop._last_valid = now - 2.
-        loop._recover_player(core.snapshot, now)
-        assert loop.dispatched[-1][1] == 'recovery'
-        assert 'player_occlusion_recovery' in kinds(loop)
+        core.snapshot['self'] = {'position': 'unusable', 'seen': False}
+        for k in range(1, 40):
+            frame(core, now+k)
+            loop.tick(now+k)
+        assert 'player_occlusion_recovery' not in kinds(loop)
+        assert loop.running and not loop.stop_reason
     finally:
         loop.stop_session()
 
@@ -315,22 +317,23 @@ def test_loop_chase_switch(tmp_path):
         loop.stop_session()
 
 
-def test_loop_fall_off_route_returns_to_anchor_platform(tmp_path):
+def test_loop_fall_off_route_reports_clue_for_anchor_platform(tmp_path):
+    """定点掉落只提交 off_route 线索；回归动作由脱困模块负责（06B §9.6）。"""
     from tests.test_patrol_route_loop import fall_to_p1
     loop, core = anchor_scene(tmp_path)
+    clues = []
+    loop.recovery.report = lambda clue: clues.append(clue)
     try:
         t = time.perf_counter()
         end = fall_to_p1(loop, core, t, seconds=.7)
         assert 'patrol_off_route' in kinds(loop)
+        assert [clue.kind for clue in clues] == ['off_route']
+        assert clues[0].detail['target']['platform_id'] == 2
+        assert loop.running and not loop.stop_reason
         finish(loop, False, 'patrol_off_route')
         frame(core, end+.1, pid=1, x=50.); loop.tick(end+.1)
         action, _ = loop.dispatched[-1]
         assert action.kind == 'navigate' and action.platform_id == 2
-        finish(loop, True)
-        frame(core, end+1., x=300.); loop.tick(end+1.)
-        assert 'patrol_rejoined' in kinds(loop)
-        action, _ = loop.dispatched[-1]
-        assert action.kind == 'walk' and action.x == 500.         # 回到平台后走回定点
     finally:
         loop.stop_session()
 

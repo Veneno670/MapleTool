@@ -16,12 +16,12 @@ def packet():
 def test_stop_saves_full_frame_with_age_and_reason(tmp_path):
     capture = NS(latest=packet())
     saver = StopSnapshot(tmp_path, capture)
-    result = saver.save('perception_timeout')
+    result = saver.save('frame_stale')
     image = cv2.imdecode(np.fromfile(result['image_path'], dtype=np.uint8), cv2.IMREAD_COLOR)
     assert np.array_equal(image, capture.latest.image)
     assert result['frame_age_s'] >= 6
     data = json.loads(next(tmp_path.glob('*.json')).read_text(encoding='utf-8'))
-    assert data['reason'] == 'perception_timeout'
+    assert data['reason'] == 'frame_stale'
     assert saver.save('emergency', followup=True) is None
     saver.save('next_session_stop')
     assert len(list(tmp_path.glob('*.png'))) == 2

@@ -1,5 +1,6 @@
 """人工标签评估的分母、类别与重复匹配边界。"""
 
+import copy
 import importlib
 import json
 import os
@@ -19,10 +20,19 @@ def evaluator():
         pytest.fail("缺少离线感知评估脚本")
 
 
+def config(**perception):
+    """回放用的最小配置：沿用真实 default.yaml 的感知段（含 self_tracking 全部键）。"""
+    from src.common.config import load_config
+    values = copy.deepcopy(load_config()["perception"])
+    values.update(perception)
+    return {"bot": {"map_id": "103010000"}, "perception": values}
+
+
 def prediction(file="standing/00000.png", detections=(), feet=None, found=False, elapsed=10):
     return {"file": file, "scene": file.split("/")[0],
-            "player": {"found": found, "feet": feet}, "detections": list(detections),
-            "processing_ms": elapsed}
+            "self": {"position": "visual" if found else "unusable",
+                      "seen": bool(found), "feet_screen": feet},
+            "detections": list(detections), "processing_ms": elapsed}
 
 
 def mob(kind, box, score=1):
@@ -119,8 +129,7 @@ def test_replay_recurses_indexes_and_uses_real_detectors(tmp_path):
         cv2.imwrite(str(directory / "00000.png"), image)
         (directory / "index.jsonl").write_text(json.dumps({"file": "00000.png", "scene": scene,
             "timestamp": 2, "facing": "left", "pose": {"ok": False}}) + "\n", encoding="utf-8")
-    cfg = {"bot": {"map_id": "103010000"}, "perception": {"exclude": []}}
-    result = evaluator().run_dataset(tmp_path, cfg=cfg, template_root=tmp_path / "absent", mob_ids=[])
+    result = evaluator().run_dataset(tmp_path, cfg=config(), template_root=tmp_path / "absent", mob_ids=[])
     assert result["frames"] == 2 and set(result["scenes"]) == {"standing", "jump"}
     assert result["mobs"]["status"] == "not_measured" and result["player"]["found"] == 0
 
@@ -131,7 +140,7 @@ def test_replay_accepts_dataset_relative_label_path(tmp_path):
     cv2.imwrite(str(directory / "0.png"), np.full((30, 40, 3), 35, np.uint8))
     (directory / "index.jsonl").write_text('{"file":"0.png","timestamp":1,"pose":{"ok":false}}\n', encoding="utf-8")
     labels = {"frames": [{"file": "scene/0.png", "mobs": []}]}
-    result = evaluator().run_dataset(tmp_path, labels=labels, cfg={"perception": {}},
+    result = evaluator().run_dataset(tmp_path, labels=labels, cfg=config(),
                                      template_root=tmp_path / "absent", mob_ids=[])
     assert result["mobs"]["status"] == "measured" and result["mobs"]["labelled_frames"] == 1
     assert set(result["scenes"]) == {"scene"}
@@ -161,4 +170,4 @@ def test_replay_rejects_pose_timestamp_from_another_frame(tmp_path):
     cv2.imwrite(str(tmp_path / "0.png"), np.full((30, 40, 3), 35, np.uint8))
     (tmp_path / "index.jsonl").write_text('{"file":"0.png","timestamp":2,"pose":{"timestamp":1,"ok":true,"x":0,"feet_y":0}}\n', encoding="utf-8")
     with pytest.raises(ValueError, match="同一帧"):
-        evaluator().run_dataset(tmp_path, cfg={"perception": {}}, template_root=tmp_path / "absent", mob_ids=[])
+        evaluator().run_dataset(tmp_path, cfg=config(), template_root=tmp_path / "absent", mob_ids=[])

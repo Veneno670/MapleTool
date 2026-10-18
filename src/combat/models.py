@@ -12,6 +12,7 @@ class CombatAction:
     edge_id: int | None = None  # 扫荡连续下降时指定下一条拓扑边；旧动作不指定
     edge_ids: tuple = ()        # 扫荡连续下台阶：同方向下降边链，edge_id为其首边
     then_x: float | None = None # 下降链落到末台后继续同向走到的x；None按原落点停下
+    params: tuple = ()          # 脱困动作指令（kind='unstuck' 时为 (RecoveryCommand,)）
 
 
 @dataclass(frozen=True)

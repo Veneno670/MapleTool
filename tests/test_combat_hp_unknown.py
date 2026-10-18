@@ -48,17 +48,22 @@ def test_hp_unknown_does_not_block_sweep_attack_while_walking(tmp_path):
         combat.stop_session()
 
 
-def test_hp_unknown_keeps_perception_timeout(tmp_path):
+def test_hp_unknown_does_not_disable_stale_frame_handling(tmp_path):
+    """HP 失读不影响断流处理：旧的 5 秒断流停止删除后，
+    断流交给统一脱困的 frame_stale 线索，这里断言脱困模块确实拿到了 frame_fresh=False（06B §9.4）。"""
     combat, core = loop(tmp_path)
     combat.hp_reader = lambda: None
     combat.start_session(True)
+    seen = []
+    original = combat.recovery.observe
+    combat.recovery.observe = lambda inputs: (seen.append(inputs), original(inputs))[1]
     try:
         now = combat._session_started
         frame(core, now)
         combat.tick(now)
         core.snapshot['stale'] = True
         combat.tick(now+5.)
-        assert not combat.running
-        assert combat.stop_reason == 'perception_timeout'
+        assert combat.running and not combat.stop_reason
+        assert seen and seen[-1].frame_fresh is False
     finally:
         combat.stop_session()

@@ -72,11 +72,6 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   event_buffer: 1000          # 内存保留最近事件数；完整事件写运行目录
   profile_tick_details: false # 诊断开关：定位/落地/事件输出分别记录墙钟和本线程CPU耗时
   narrow_jump_runup: true     # 用户授权的M3窄窗口助跑起跳；false保留停稳对位对照
-  perception_timeout_s: 5.0   # 感知持续不可用/未更新则停止（秒）
-  anchor_recovery_jump_after_s: 30.0 # 仅定点：持续无综合人物证据后原地跳一次
-  anchor_recovery_jump_ms: 80 # 跳跃键时长；同一次识别丢失不重复跳
-  perception_recovery_after_s: 1.0 # 玩家名牌遮挡超过一秒且动作空闲时，用新鲜M3定位横移一次
-  perception_recovery_px: 120 # 遮挡恢复最大横移距离；仍限制在当前平台安全区和五秒总期限
   stuck_timeout_s: 30.0       # 连续无状态变化且无施法/移动进展则停止（秒）
   motion_progress_px: 20     # 新鲜M3定位朝动作目标累计至少20px净接近才算移动进展，忽略抖动
   hp_stop_ratio: 0.30         # HP 低于 30% 停止并报警；不自动吃药
@@ -164,7 +159,6 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   tower_max_age_s: 300.0      # 补环出生点最长未清时间兜底
   hazard_enabled: true       # 风险点记录与路线规避；false关闭
   recovery_from_edge: true   # 已确认站在平台边缘缓冲区时允许向内横移恢复；false保留旧规则
-  require_player_evidence: true # 扫荡须有当前帧玩家识别才刷新感知期限；false保留仅看帧新鲜度的旧口径
   hazard_clear_px: 60         # 路线点避开风险簇的安全距离
   hazard_jump_ahead_px: 30    # 已记录台阶前方提示距离
   hazard_stall_s: 0.3         # 已记录台阶处补跳前的停滞时长
@@ -285,11 +279,6 @@ preview:
   fps: 30                     # 独立画面刷新目标，可设 60；实际帧率取决于采集和绘制
 
 perception:
-  continuity:
-    settle_s: 0.3             # 定点连续稳定确认；以下容差是试用策略
-    stable_px: 3.0            # 原始及滤波世界位置相对锁定点的最大偏差
-    camera_stable_px: 1.5     # 镜头相对锁定画面的最大位移，避免逐帧累积漂移
-    max_s: 0.4               # 短时遮挡试用上限；需可信小地图及画面位移，仅维持已按住的攻击
   fps: 12                     # 独立感知循环，目标 10~15 次/秒
   tracking_fps: 30            # 30 FPS 同帧预览；两次模板扫描之间按当前帧投影外推轨迹
   opencv_threads: 1           # 避免 OpenCV 线程池拖慢小地图定位
@@ -302,79 +291,63 @@ perception:
     - [0, 690, 1366, 78]      # 底部聊天和状态栏
     - [1205, 610, 161, 82]    # 右下快捷栏
     - [1330, 0, 36, 36]       # 右上图标
-  player:
-    min_score: 0.72           # 整牌最低相关分数与颜色一致率
-    part_score: 0.75          # 分块最低相关分数
-    min_votes: 2              # 最少独立模板投票
-    cluster_px: 6             # 同一名牌投票最大距离
-    roi_half_size: [400, 300] # 首选中心 ROI，失败才全屏寻找
-    tracking_roi_half_size: [140, 90] # 后续帧先在最近名牌附近真实投票，失败回退
-    joint_identity: true     # 身份必须命中整牌姓名；帽子/称号只提高排序分，被技能特效遮住不影响识别
-    identity_hold_s: 0.8     # 联合确认后遮挡跟踪上限；特征命中不续期
-    challenger_frames: 2     # 与上一帧中心跳变超过 challenger_px 的候选需连续帧一致才替换
-    challenger_px: 60        # 单帧允许的中心跳变（像素）；超出即视为可疑候选
-    wide_search_interval_s: 0.5 # 有跟踪中心时全屏粗检最短间隔，其余帧只做局部与中心区域
-    row_score: 0.65          # 上/下重叠小块与边缘小块最低分；整牌仍用 min_score
-    feature: {min_score: 0.88, margin: 0.03} # 原始尺寸多边形帽子；镜像歧义时朝向未知
-    search_budget_ms: 80     # 扩大搜索的阶段间软预算；剩余区域下一帧重搜，0保留单帧全回退
-    center_weight: 0.6        # 离屏幕中心距离的先验权重：离中心半个对角线扣0.3，压过外观相近的边缘玩家
-    center_track_px: [160, 180] # 跟踪到的名牌在中心此范围外时重新在中心区域找（实测自身偏移 x≤115）
-    center_track_dy: 60       # 自身名牌通常在画面中心偏下约60px（实测35~95）
-    identity:                 # 小地图身份核验（名牌屏幕位移须与黄点世界位移一致）
-      enabled: true
-      min_dot_confidence: 0.7 # 黄点置信低于此值或有歧义时不核验，退回居中先验
-      max_age_s: 0.3          # 参照（上次核验通过）超过此时长作废，不让旧参照连锁出错
-      slack_px: 12            # 残差(屏幕位移-世界位移)基础余量：<0.2s相邻帧镜头位移最大17px
-      camera_px_s: [120, 250] # 镜头自身移动速度上限（横/纵，纵向含跳跃下落），余量随间隔增长
-    color_weight: 0.10        # 模板颜色指纹权重
-    feet_offset: [-4.5, -14.5] # 名牌中心到脚底；20帧视觉鞋底核对最大误差2.5px
-    body_size: [45, 55]       # 调试用身体框宽高
-    medal_offset: [0.5, 18]   # 名牌中心到勋章中心
-    max_candidates: 3        # 每块模板最多候选数
-    color_hue_tolerance: 18   # HSV 色相最大差（OpenCV 0~179）
-    color_sat_tolerance: 75   # HSV 饱和度最大差
-    color_value_tolerance: 75 # HSV 亮度最大差
-    body:                     # 整身外观兜底：名牌/勋章被遮挡时在上次位置附近按「帽子至名牌」外观重新定位
-      enabled: true
-      learn: true             # 名牌清晰时在线学习当前外观；false 时只用截取的 body.png
-      learn_interval_s: 0.5   # 名牌清晰时每隔此时长在线学一次当前姿势外观（GrabCut 抠前景）
-      max_dynamic: 6          # 在线外观模板上限（每个含左右镜像）
-      dynamic_ttl_s: 120      # 在线模板有效期；换装/换图后自动淘汰
-      learn_similar: 0.93     # 与已有模板相关度高于此值只刷新时间，保留不同姿势
-      propose_score: 0.45     # 整体带掩码匹配的提名分数
-      part_score: 0.62        # 六分块核对分数
-      min_votes: 2            # 最少分块投票
-      cluster_px: 6           # 分块投票一致半径
-      min_color: 0.45         # 色相直方图相交下限，排除同形异色的其他玩家
-      relock_s: 8.0           # 名牌最后一次确认后，最多靠整身追踪多久
-      strict_after_s: 2.0     # 超过此时长未见名牌，提高分数与票数要求
-      # 防误认其他玩家：有小地图定位时，自己的屏幕位移必须落在「0 ~ 小地图世界位移」±余量内
-      slack_px: 8             # 镜头跟随余量；录像实测 0.15s 内 p99 偏差约 6px
-      slack_px_s: 40          # 余量随丢失时长增长（px/s）；0.6s 内 p99 约 25px
-      rival_separation_px: 20 # 两个候选相距超过此值、
-      rival_margin: 0.15      # 排名差小于此值时视为歧义，本帧放弃输出
-      require_pose: false     # true：没有小地图定位时不使用整身兜底
-      # 无小地图定位时的退回门控：按最大移速估计
-      gate_px: 8              # 基础半径；再加 速度×丢失时长
-      speed_x_px_s: 200       # 横向最大移速（px/s，略高于 walk_speed）
-      speed_y_px_s: 700       # 纵向最大速度（px/s，跳跃/下落）
-      max_gate_px: 160
-    stationary_tracking:      # 定点模式位置维持（docs/design/02A）；启用时误差上限必须显式给出
-      enabled: false          # 默认关闭；回放及实机标定后再启用，旧配置缺少该字段时保留原行为
-      min_dot_confidence: 0.7 # 复用可信黄点门限（0~1）；低于此时该帧不作为位置约束
-      max_constraint_age_s: 0.5 # 完整位置约束的最长有效期（秒）；超过即不可用于攻击
-      max_position_error_px: 20.0 # 位置误差半宽上限（屏幕 px）；超过转入 uncertain
-      actor_margin_px: 14.0   # 他人排他区域的基础余量（屏幕 px）
-      scene_residual_px: 0.5  # 单次背景位移残差的误差下限（屏幕 px）；未实机标定
-      anchor_error_px: 3.0    # 视觉锚点（脚底）标定误差（屏幕 px）；取自 feet_offset 复核误差
-      scale_error_ratio: 0.02 # 世界/屏幕比例标定相对误差上界
-      quantum_error_px: 8.0   # 缺少地图步长时的小地图半像素量化上界（屏幕 px，geo.step/2≈8）
-      max_world_jump_px: 24.0 # 同平台内相对锚点允许的最大位移（世界 px）；超出即停用估计
-      min_actor_confidence: 0.5 # 他人点位最低置信（0~1）；低于此时不硬排除
-      min_scene_features: 12  # 背景光流最少有效特征点数；不足视为背景匹配失败
-      jump_confirm_frames: 2  # 世界位置跳变后连续多少帧一致才重设位置参考
-      conflict_frames: 2      # 强视觉与预测矛盾后连续多少帧一致才重建锚点
-      anchor_forget_s: 10.0   # 完整位置约束缺失超过此时长即清除锚点（会话结束/长时间离开定点）
+  # ---- 人物识别（06A）。阈值全部是待实机标定的初值；改这里不用改代码。----
+  self_tracking:
+    min_dot_confidence: 0.7    # 小地图黄点置信度低于此值时只允许强证据给位置（06A §7.4）
+    glyph_s_max: 60            # 名牌字形掩码：低饱和（白字）像素入选
+    glyph_v_min: 170           # 名牌字形掩码：亮度下限
+    plate_color_min: 0.6       # 底板颜色一致率下限；别人的名牌在这里被排除
+    name_strong_score: 0.9     # 整牌强证据分数下限（§5.2）
+    name_strong_margin: 0.08    # 同一位置两个峰的分数差下限（区分度要求）
+    name_part_score: 0.8       # 分段名字（弱）分数下限
+    medal_score: 0.8           # 勋章（弱）分数下限
+    hat_score: 0.88            # 帽子（弱）分数下限
+    body_score: 0.62           # 整身（弱）分数下限
+    cluster_px: 6              # 同一脚底聚类的最大间距
+    acquire_peaks: 8           # 整帧最多取几个整牌峰（§5.4）
+    acquire_hits: 3            # 建立身份需要的连续强命中次数（§6.2）
+    acquire_window_s: 1.0      # 这些命中必须落在这个窗口内
+    acquire_residual_px: 12    # 建立身份时脚底残差上限
+    gate_min_px: 24            # 跟踪门控最小半径
+    gate_error_mult: 2.0       # 门控半径 = 估计误差 × 此倍数
+    gate_speed_patrol_px_s: 220  # 巡逻时门控随时间扩张的速度
+    gate_speed_stationary_px_s: 60  # 定点时的扩张速度
+    gate_max_px: 160           # 门控半径上限
+    weak_consistency_px: 6     # 弱簇与估计位置的一致容差（§6.3）
+    challenger_hits: 3         # 挑战者需要的命中次数（§6.5）
+    challenger_window_s: 1.0   # 挑战者命中窗口
+    challenger_quiet_s: 1.0    # 挑战者出现前自己必须安静这么久
+    challenger_scan_s: 1.0     # 整帧扫描挑战者的间隔；出现后改逐帧局部复核
+    ambiguous_clear_s: 0.5     # 连续无歧义这么久才退出歧义（§6.6）
+    identity_hold_patrol_s: 3.0    # 巡逻时完全看不到自己多久判丢失
+    identity_hold_stationary_s: 10.0  # 定点时的丢失时限（遮挡估计不计时限）
+    patrol_estimate_max_s: 2.0     # 巡逻时估计位置最多用多久（§7.4）
+    resume_gate_px: 40         # 测谎恢复后只在暂停前位置这么多像素内接受证据（§6.7）
+    resume_timeout_s: 5.0      # 恢复后这么久没接受证据就判丢失
+    max_error_px: 20.0         # 位置误差上限，超过即不可用
+    max_world_jump_px: 48.0    # 世界坐标单帧跳变上限
+    anchor_error_strong_px: 3.0   # 强证据锚点误差
+    anchor_error_weak_px: 6.0     # 弱证据锚点误差
+    scale_error_ratio: 0.02    # 镜头比例误差：每移动 1px 世界距离增加的比例误差
+    conflict_frames: 2         # 视觉与估计矛盾连续多少帧后作废估计（§7.5）
+    scene_min_features: 12     # 背景位移估计的最少特征点
+    scene_inlier_ratio: 0.6    # 内点比例下限
+    scene_spread_x: 0.3        # 特征点在 x 方向的分布下限
+    scene_spread_y: 0.2        # 特征点在 y 方向的分布下限
+    scene_max_shift_px: 120    # 单帧位移幅度上限，超过判为不可信
+    scene_rebase_px: 30        # 相对参考画面位移超过此值即换参考（不超过光流可靠覆盖的约 40 px）
+    scene_rebase_inlier_margin: 0.05  # 内点比例离下限这么近时也提前换参考，避免特征点移出画面
+    scene_residual_floor_px: 0.05  # 每次换参考至少记这么多残差
+    scene_self_mask: [200, 175]    # 测背景位移时排除自己脚底附近的区域（宽, 高）
+    others_margin_px: 14       # 他人点位排除半径的额外余量
+    wide_budget_ms: 40         # 整帧扫描单帧最多花多少毫秒（§5.4）
+    learn_enabled: true        # 是否允许在线学习整身模板（§9）
+    learn_interval_s: 0.5      # 两次学习的最小间隔
+    learn_max_templates: 6     # 在线模板上限
+    learn_ttl_s: 120           # 在线模板存活时间
+    learn_similar: 0.93        # 与已有模板这么像就只刷新时间
+    learn_isolation_px: 80     # 这个范围内有他人点位就不学
+    label_tolerance_px: 25     # 回放脚本判定误认的容差
   mobs:
     scale: 1.0               # Bundle原尺寸实景匹配；五种怪都有真实回放支持
     coarse_scale: 0.5        # 搜索画面金字塔比例
@@ -520,18 +493,23 @@ minimap:
   dot_max_side: 12
   background_bgr: [60, 60, 60] # canvas 透明处游戏绘制的深灰底
   overlay_diff: 35             # 与对齐 canvas 的最大通道差 ≥ 此值才算叠加标记（黄点）
+  # ---- 小红/橙点（06A §8）。只用来排除别人，不当作“是自己”的证据。----
+  others:
+    min_pixels: 6          # 小点最少像素
+    max_pixels: 30         # 小点最多像素
+    min_side: 2            # 最小边长
+    max_side: 8            # 最大边长
+    min_fill: 0.35         # 外接框填充率下限
+    self_overlap_px: 3.0   # 与自己黄点重叠这么多像素就丢弃
+    match_px: 8.0          # 跨帧同一红点的匹配距离
+    confirm_frames: 2      # 连续多少帧出现才算确认
+    max_missed: 1          # 允许漏检几帧
+    red_hsv: [[0, 170, 175, 12, 255, 255], [170, 170, 175, 179, 255, 255]]
+    orange_hsv: [[9, 120, 140, 22, 255, 255]]
   dot_min_shape: 0.5           # 与标准6×6黄点形状的IoU下限（真黄点实测≥0.73，平台线/文字≤0.43）
   dot_ambiguous_margin: 0.15   # 另一黄色候选形状分差距小于此值即为歧义
   dot_max_jump: 12             # 两帧黄点跳变超过此像素需重新连续确认
   dot_confirm_frames: 3        # 连续一致帧数达到此值才算高置信
-  # 其他玩家（红）/队友（橙）点位：默认阈值是待标定初值，必须用国服截图核对后记录
-  actor_other_hsv: [[0, 120, 120, 8, 255, 255], [172, 120, 120, 180, 255, 255]] # 红：含 Hue 环绕（0~179）
-  actor_party_hsv: [[9, 120, 140, 22, 255, 255]]   # 橙：队友，与黄色自身点相邻时标记歧义
-  actor_area: [4, 80]          # 点位连通域面积范围（canvas px²）
-  actor_max_side: 12           # 点位最大边长（canvas px）
-  actor_merge_area: 120        # 超过此面积仍无法分离时按粘连处理（标记歧义）
-  actor_overlap_px: 3.0        # 与黄点/另一颜色距离小于此值即标记歧义
-  actor_max_aspect: 1.6        # 点位长宽比上限；更细长说明是线条或粘连（标记歧义）
   identify_period_s: 1.0       # 定位失败时识别当前地图的间隔（秒）
 
 localization:
@@ -586,3 +564,22 @@ motion:                        # MotionController（M3 实测：滑行 ≈16px�
   leave_ms: 150                # 起跳后至少过这么久才允许松键（起跳时目标可能与源平台 x 重叠，F35）
   land_timeout: 2.5
   pose_timeout: 0.5            # 超过该时间无有效定位即中止
+
+# ---- 统一脱困（06B）。所有阈值在这里；每一轮都必须经预算检查。----
+recovery:
+  episode_budget_s: 300.0   # 一次脱困的总预算（秒）
+  wait_cap_s: 180.0         # 连等待类动作也算进等待预算，避免无限等
+  level_attempts: 3         # 同一级动作最多尝试次数
+  max_actions: 12           # 一轮脱困最多动作数
+  action_timeout_s: 20.0    # 单个动作超时
+  step_back_ms: 400         # 后退按键时长
+  hop_ms: 80                # 小跳按键时长
+  frame_stale_s: 5.0        # 画面多久没更新算过期线索
+  pose_lost_s: 8.0          # 定位丢失多久触发脱困
+  unexpected_rope_s: 3.0    # 非预期上绳持续多久触发
+  no_progress_s: 15.0       # 多久没有进展触发
+  verify_settle_s: 0.3      # 动作后等待稳定
+  verify_hold_s: 2.0        # 验证期内要维持多久
+  verify_timeout_s: 5.0     # 验证超时
+  probation_s: 60.0         # 脱困成功后的观察期
+  same_place_px: 200.0      # 判定“还是原地”的距离

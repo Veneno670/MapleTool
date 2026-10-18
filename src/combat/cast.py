@@ -18,7 +18,6 @@ class CastController:
         self.last_cast_time = None
         self._held_key = None
         self._held_skill = None
-        self._held_targets = set()
         self._lock = threading.RLock()
 
     @property
@@ -34,7 +33,6 @@ class CastController:
             if self._held_key is not None:
                 self.driver.key_up(self._held_key)
             self._held_key = self._held_skill = None
-            self._held_targets.clear()
 
     def maintain(self, perception, allowed=True):
         """Revalidate a held key each observation; never invent repeated casts."""
@@ -46,10 +44,6 @@ class CastController:
             from src.common.skills import hit_bounds, intersects, perception_inset
             pose = perception.get('pose', {})
             targets = live_mobs(perception)
-            if perception.get('player', {}).get('source') == 'continuity':
-                # Only visual evidence for the original targets can sustain a bridged hold.
-                targets = [m for m in targets if m.get('track_id') in self._held_targets
-                           and 0 <= perception.get('timestamp', 0)-m.get('last_seen', -1e9) <= .15]
             inset = perception_inset(perception)
             if skill.get('needs_facing') and can_attack(perception) and inset is not None:
                 bounds = hit_bounds(skill, self.driver.facing, inset)
@@ -66,8 +60,6 @@ class CastController:
                     or not can_attack(perception) or not targets
                     or (self.ground_guard is not None and not self.ground_guard())):
                 self.release()
-            elif perception.get('player', {}).get('source') != 'continuity':
-                self._held_targets = {m['track_id'] for m in targets}
 
     def ready(self, now=None):
         if self.hold_mode:
@@ -81,8 +73,6 @@ class CastController:
             return self._cast(perception, direction)
 
     def _cast(self, perception, direction=None):
-        if perception.get('player', {}).get('source') == 'continuity':
-            return {'ok': False, 'reason': 'await_visual_confirmation'}
         if not can_attack(perception):
             return {'ok': False, 'reason': 'player_not_grounded'}
         from src.common.skills import hit_bounds, intersects, perception_inset
@@ -127,7 +117,6 @@ class CastController:
         self.last_cast_time = self.clock()
         if self.hold_mode:
             self._held_key, self._held_skill = key, self.skill_name
-            self._held_targets = {m['track_id'] for m in candidates}
             try:
                 if self.on_cast is not None:
                     self.on_cast()

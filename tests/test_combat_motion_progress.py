@@ -31,7 +31,7 @@ def test_fresh_net_movement_prevents_false_thirty_second_stuck_stop(tmp_path,mon
         l.worker=None;l.stop_session()
 
 
-def test_new_action_does_not_inherit_idle_time_but_still_times_out(tmp_path, monkeypatch):
+def test_new_action_does_not_inherit_idle_time_but_reaches_no_progress_limit(tmp_path, monkeypatch):
     l, c, p = moving_loop(tmp_path, monkeypatch)
     try:
         # Model a newly dispatched action after a long stationary wait.
@@ -41,28 +41,29 @@ def test_new_action_does_not_inherit_idle_time_but_still_times_out(tmp_path, mon
         l.tick(p.t)
         assert l.running
         assert l._stuck_elapsed(p.t) == pytest.approx(.8)
-        # A real stationary action still reaches the unchanged thirty-second limit.
+        # 三十秒无进展仍被量出来，但旧的无进展停止入口已删除（06B §9.4），
+        # 由统一脱困的 no_progress 线索接手（P3 生效）。
         p.t = 100.1
         c.snapshot = perception([], ts=p.t)
         l.tick(p.t)
-        assert not l.running and l.stop_reason == 'possible_stuck'
-        event = next(e for e in l.events if e['kind'] == 'possible_stuck')
-        assert event['no_progress_s'] == pytest.approx(30.1)
-        assert event['action_started'] == 70.
+        assert l.running and not l.stop_reason
+        assert l._stuck_elapsed(p.t) == pytest.approx(30.1)
     finally:
         l.worker = None
         l.stop_session()
 
 
 @pytest.mark.parametrize('case',('stationary','stale','jitter','moving_away'))
-def test_no_net_progress_still_stops_at_thirty_seconds(tmp_path,monkeypatch,case):
+def test_no_net_progress_does_not_refresh_progress_and_keeps_running(tmp_path,monkeypatch,case):
+    """没有净进展时 _progress 不刷新、会话继续；停止入口交给统一脱困的 no_progress 线索。"""
     l,c,p=moving_loop(tmp_path,monkeypatch)
     try:
         p.t=41. if case!='stale' else 10.
         p.x={'stationary':100.,'stale':300.,'jitter':108.,'moving_away':50.}[case]
         c.snapshot=perception([],x=p.x,ts=41.)
         l.tick(41.)
-        assert not l.running and l.stop_reason=='possible_stuck'
+        assert l.running and not l.stop_reason
+        assert l._stuck_elapsed(41.) >= 30.
     finally:
         l.worker=None;l.stop_session()
 
