@@ -5,7 +5,7 @@
 日期：2026-10-12。依据代码：`m6` 分支 `e4d55fe`（含 M0–M5 全部已实现功能 + M6 测谎）；`m5-combat` 分支上的巡逻模式开发文档 `docs/M5_FIXED_PATROL_SPEC.md`（6aec561）。
 读者：负责 M7 控制台的 Agent。目的：在最终 UI 中为每个功能预留按钮与页面，并知道每个按钮对应哪个接口、哪些接口尚未实现。
 
-**本文只描述接口，不授权 M7 修改主程序。** M7 的隔离要求（`docs/M7_SPEC.md` §0：独立 `m7/`、模拟后端、不连接真实游戏）仍然有效；本文是将来编写真实 Backend 适配器时的依据。
+**本文描述接口，具体修改范围以当前任务授权和专项规范为准。** [M7_SPEC](M7_SPEC.md) §0 中的模拟后端、不连接真实游戏要求继续用于独立预览；真实宿主已按页首补充接入核心，不能把早期隔离任务的范围用于否定当前真实入口。下文状态表、缺口及分支信息保留 2026-10-12 的基线含义；当前使用入口见 [M7_LIVE](M7_LIVE.md)，规范关系见[文档索引](README.md)。
 
 ## 0. 状态标记
 
@@ -321,7 +321,9 @@ M7 地图页需要预留：巡逻模式单选（全图/固定平台/多平台）
 
 UI 诊断页建议：显示 `.runtime` 占用、最近会话列表（可打开 JSONL）、"导出最近日志"按钮。
 
-## 14. 已知接口缺口（真实接入前需要补）
+## 14. 接入前的接口缺口（2026-10-12 历史基线）
+
+本表保留接入设计时的差距，不作为当前待办清单。可取消启动等后续已实现接口见页首补充及 [M7_CORE_ADAPTER](M7_CORE_ADAPTER.md)。
 
 | 缺口 | 影响 | 建议 |
 |---|---|---|
@@ -335,12 +337,14 @@ UI 诊断页建议：显示 `.runtime` 占用、最近会话列表（可打开 J
 | 巡逻模式 | §7 | 等 `m5-fixed-patrol` 完成 |
 | 断线重连 | §9 | 未开始 |
 
-## 15. 分支与文档索引
+## 15. 文档入口与历史分支
+
+当前入口：[项目 README](../README.md)、[文档索引](README.md)、[M7_LIVE](M7_LIVE.md)。下表分支名称仅用于追溯当时开发来源，不要求切换到旧分支。
 
 | 内容 | 分支 | 文档 |
 |---|---|---|
 | M0–M5 已实现功能 | `m5-combat`（`m6` 包含其全部提交） | `docs/M5_REPORT.md`、`docs/M5_IMPLEMENTATION.md` |
 | 巡逻模式开发文档 | `m5-combat` | `docs/M5_FIXED_PATROL_SPEC.md` |
 | M6 测谎 | `m6` | `docs/M6_INTERFACE.md`、`src/anticheat/README.md` |
-| M7 独立控制台 | `codex/m7-console` | `docs/M7_SPEC.md`、`docs/M7_INTEGRATION.md`、`m7/contracts.py` |
+| M7 独立控制台（历史阶段） | `codex/m7-console` | [独立版设计](M7_SPEC.md)、[历史接入清单](archive/2026-10-pre-06/docs/M7_INTEGRATION.md)、[UI 契约](../m7/contracts.py) |
 | 本文 | `m6` | `docs/INTERFACES.md` |

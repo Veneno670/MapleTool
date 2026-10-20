@@ -1,5 +1,7 @@
 # M7 接口对齐与离线开发计划
 
+> 历史计划（2026-10-20 标注）：保留 2026-10-12 的任务、分支与隔离范围，复选框不代表当前待办。后续真实接入与现行依据见[文档索引](../../README.md)；归档前的交付文档位置已在下文更新为历史链接。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 在 M7 独立控制台中覆盖全项目接口所需的界面与离线交互，优先完成测谎后自动恢复展示，不连接真实游戏。
@@ -120,7 +122,7 @@
 
 ## Task 7：全链路验收与交付
 
-**Files:** 修改 `m7/offline_check.py`、`m7/offline_qa.py`、`tests_m7/test_offline.py`、`docs/M7_OFFLINE.md`、`docs/M7_REPORT.md`、`docs/M7_INTEGRATION.md`、`design-qa.md`。
+**Files（历史计划）:** 当时涉及 `m7/offline_check.py`、`m7/offline_qa.py`、`tests_m7/test_offline.py`、`docs/M7_OFFLINE.md` 及现已归档的 [M7_REPORT](../../archive/2026-10-pre-06/docs/M7_REPORT.md)、[M7_INTEGRATION](../../archive/2026-10-pre-06/docs/M7_INTEGRATION.md)、[design-qa](../../archive/2026-10-pre-06/design-qa.md)。
 
 - [ ] 新增场景：运行→测谎→恢复倒计时→原策略继续；本次取消→保持停止→下一轮可恢复；未就绪→重试→超时；急停→无迟到恢复。
 - [ ] 新增场景：固定/多平台路线保存→模拟启动→掉落返回展示；旧包和缺失接口样本；只读回放任意定位不产生控制调用。

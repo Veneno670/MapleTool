@@ -1,10 +1,10 @@
 # M7 主界面接入真实后端：开发说明
 
-日期：2026-10-14。写给接手的开发 Agent。所有内容基于 `main` 的 `d5628e3`。
+设计基线：2026-10-14，`main` 的 `d5628e3`。写给接手的开发 Agent；后续实施状态以页首更新为准。
 
 > **接入实施更新：** 用户已要求继续真实接入，当前 `run_mapletool.cmd` 默认运行 `m7.host`，使用选定的五页 `WorkspaceWindow`。本轮实现说明和操作范围见 [M7_LIVE.md](M7_LIVE.md)。角色配置、模板和本地 WZ 职业技能目录按用户追加要求独立存储。以下未接入描述为原基线，不代表当前代码；V1–V10 实机验收仍未执行。
 
-> **2026-10-14 UI定稿更新：** 先读 [M7_UI_APPROVED.md](M7_UI_APPROVED.md)。用户已确定五页导航、总览手动连接与同帧识别叠加、嵌入路线编辑器、可编辑且重启生效的正式配置、分段性能统计及北京时间测谎记录工具。本文旧的七页结构、配置只读、独立M6页和另开编辑器描述由该定稿覆盖。视觉稿及原生五页工作区已实现，真实接入尚未实现。`run_mapletool.cmd` 无参数打开新工作区；配置暂存独立草稿，连接/生产控制待接入，接入后需切换到 `m7.host`。
+> **UI 定稿与当前入口（2026-10-20 文档同步）：** 先读 [M7_UI_APPROVED.md](M7_UI_APPROVED.md)。五页导航、总览手动连接与同帧识别叠加、嵌入路线编辑器、可编辑且重启生效的正式配置、分段性能统计及北京时间测谎记录工具，覆盖本文旧的七页结构、配置只读、独立 M6 页和另开编辑器描述。当前默认入口已经是 `m7.host`，真实模式保存正式配置；独立预览保留自己的模拟后端和输出边界。下文原“现状”、实施步骤及验收表保留接入前的基线含义，不表示这些步骤仍全部待做。当前功能入口和规范关系见[文档索引](README.md)。
 
 ## 0. 目标与范围
 
@@ -21,7 +21,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `docs/M7_INTEGRATION.md` | 原定的 10 步接入清单，本文是它的落地版 |
+| [历史接入清单](archive/2026-10-pre-06/docs/M7_INTEGRATION.md) | 原定的 10 步接入清单，仅供追溯；当前接入说明见 [M7_LIVE](M7_LIVE.md) |
 | `docs/M7_CORE_ADAPTER.md` | `CoreBackend` 适配器已经做了什么、还缺什么 |
 | `docs/M6_INTERFACE.md` | M6 测谎的状态、事件、暂停与自动恢复（包括 2026-10-14 新增的瞬时误触发暂停） |
 | `docs/INTERFACES.md` | 主程序公开接口 |
@@ -29,7 +29,7 @@
 | `docs/M5_EDGE_MARGIN_PLAN.md` | 防击落端点内缩（路线状态里会带 `edge_guard`） |
 | `m7/contracts.py` | M7 的 `Backend` 协议、`UiSnapshot`、`FrameView`、`UiEvent` |
 
-## 2. 现状
+## 2. 接入前的现状（历史基线）
 
 ### 2.1 两个进程（今天用户实际的用法）
 
@@ -211,7 +211,7 @@ def cancel_auto_resume(self) -> dict    # {"cancelled": bool, "pending_was": boo
 
 ## 7. 文档
 
-- 更新 `docs/M7_INTEGRATION.md`：表格逐项标注完成情况和提交号。
+- 接入阶段原计划要求在清单中标注完成情况和提交号；该清单现已[归档](archive/2026-10-pre-06/docs/M7_INTEGRATION.md)，供历史追溯，后续当前使用说明维护在 [M7_LIVE](M7_LIVE.md)。
 - 更新 `docs/M7_CORE_ADAPTER.md`：启动、取消、路线、恢复状态的新映射。
 - 新增 `docs/M7_LIVE.md`：用户启动说明，即 `run_mapletool.cmd`、和 `run_console.cmd` 的关系、单实例提示、回退方法。
 - `docs/FINDINGS.md` 按现有格式记录实机发现。

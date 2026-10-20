@@ -2,6 +2,7 @@
 
 > 状态：初步开发方案，待详细设计，尚未实施。
 > 日期：2026-10-15。用户选择参考视觉、按键和速度融合；本次只整理方案，后续与其他待开发项目一起细化。
+> 代码依据复核：2026-10-20，已按 06 重构更新本方案的接入点；朝向融合仍未实施，本文不改变现行人物识别或攻击契约。
 
 ## 1. 目标与方案选择
 
@@ -14,6 +15,8 @@
 ## 2. 参考文档如何取舍
 
 来源：[主视口人物识别与朝向判定 §4–5](../design/02_主视口人物识别与朝向判定.md)、[设计决策 D9](../design/DECISIONS.md)。
+
+以上是算法思路来源。当前人物识别的模块、接口与身份门控按 [06 总纲](../design/06_人物识别与脱困重构_实施总纲.md) 和 [06A](../design/06A_人物识别模块开发文档.md) 核对；旧人物检测与整身模块已删除，不再作为实施接入点。
 
 原方案包含左右视觉特征匹配、强弱双门限、按键采样、水平速度辅助与攻击保护锁。其后 D9 收敛为输入驱动，视觉面部模板和 `GetAsyncKeyState` 不进入 V1。当前项目基本沿用后者；本方案根据用户选择，作为后续增强重新引入融合能力。
 
@@ -31,11 +34,11 @@
 | 位置 | 当前行为 | 后续适配 |
 |---|---|---|
 | [input_driver.py](../../src/input/input_driver.py) | `facing` 初始为 right；通过门控并调用 backend 后，左右 key_down 更新朝向；已有带时间戳的事件监听 | 保留输入职责，新增事件来源、序号与时间关联；初始 right 不能当作实际确认 |
-| [observation.py](../../src/perception/observation.py)、[core.py](../../src/core.py) | 截图与 Pose 同时刻发布，附发布时读取的按键和朝向 | 建立采集时间对应的输入历史，避免旧截图配上更新的转向事件；输入状态需一致地读取 |
-| [player.py](../../src/perception/player.py) | `PlayerView.facing` 沿用输入；`visual_facing` 只在整身兜底结果中作为诊断 | 分开输入意图、视觉候选和融合结果；正常名牌定位成功时也应能提取局部朝向特征 |
-| [body.py](../../src/perception/body.py) | 在线模板用输入朝向标注，生成镜像标签；静态模板朝向可为 None | 保留整身定位用途；不能直接把这些标签当独立真值去证明输入正确 |
-| [engine.py](../../src/perception/engine.py) | 人物检测与攻击盒计算都接收 `observation.facing` | 发布同帧融合状态，攻击盒、预览与战斗使用统一语义 |
-| [cast.py](../../src/combat/cast.py) | 单向技能比较两侧覆盖；静止时按 `driver.facing` 决定是否点按转身；当前默认点按 30ms | 目标方向与有效朝向分开，必要时执行有界转向确认并重新评估目标 |
+| [observation.py](../../src/perception/observation.py)、[core.py](../../src/core.py) | 截图与同帧 Pose 发布，附发布时读取的按键、输入朝向和 `TrackingContext` | 建立采集时间对应的输入历史，避免旧截图配上更新的转向事件；输入状态需一致地读取 |
+| [player/tracker.py](../../src/player/tracker.py)、[player/contract.py](../../src/player/contract.py) | `SelfTracker.update` 接收画面、Pose、跟踪上下文及帧时间/编号，输出 `SelfObservation`；现契约没有视觉朝向字段 | 复用已确认身份和可靠位置确定局部朝向 ROI；先设计融合结果的契约与唯一写入方，不能把 `position='visual'` 解释为朝向已确认 |
+| [player/evidence.py](../../src/player/evidence.py)、[player/appearance.py](../../src/player/appearance.py) | 帽子/整身证据及在线外观学习服务于身份与定位，使用原图和镜像模板对；在线学习受身份、可见性、隔离等条件约束 | 保留定位用途；镜像匹配与学习模板当前不提供独立朝向真值，后续须另外设计方向标签和证据来源 |
+| [engine.py](../../src/perception/engine.py) | 人物跟踪结果为 `self_obs`，快照通过 `brief()['self']` 发布；攻击范围计算仍使用 `observation.facing` | 设计同帧融合状态的发布和消费方式，攻击盒、预览与战斗使用统一语义；不将输入朝向冒充人物视觉输出 |
+| [cast.py](../../src/combat/cast.py) | 单向技能比较两侧覆盖；静止时按 `driver.facing` 决定是否点按转身，时长来自 `combat.facing_tap_ms` | 目标方向与有效朝向分开，必要时执行有界转向确认并重新评估目标 |
 | [loop.py](../../src/combat/loop.py) | 行走施法从唯一按住的左右键取得方向 | 保留移动控制权，不能由视觉模块擅自反向发键；冲突交给战斗控制器处理 |
 | [skills.py](../../src/common/skills.py) | 已有 WZ 范围镜像、原点偏移及 `needs_facing` | 复用范围计算，不重建一套参考文档的固定攻击距离 |
 
@@ -106,7 +109,7 @@
 
 诊断至少展示三种方向、来源、可信状态、左右视觉分数及差值、速度来源、输入事件时间、图像时间、保护期和冲突原因。沿用同帧快照与现有事件日志，界面不能把“输入推断”显示成“已确认”。
 
-可复用并扩展 [test_m0.py](../../tests/test_m0.py)、[test_perception_body.py](../../tests/test_perception_body.py)、[test_perception_engine.py](../../tests/test_perception_engine.py)、[test_sweep_skills.py](../../tests/test_sweep_skills.py) 和 [test_wz_skill_runtime.py](../../tests/test_wz_skill_runtime.py)。
+可复用并扩展 [test_m0.py](../../tests/test_m0.py)、[人物契约测试](../../tests/test_player_contract.py)、[视觉证据测试](../../tests/test_player_evidence.py)、[人物跟踪测试](../../tests/test_player_tracker.py)、[新人物感知接入测试](../../tests/test_player_engine.py)、[test_perception_engine.py](../../tests/test_perception_engine.py)、[test_sweep_skills.py](../../tests/test_sweep_skills.py) 和 [test_wz_skill_runtime.py](../../tests/test_wz_skill_runtime.py)。这些现有测试验证各自当前职责，不代表朝向融合已实现或已有独立视觉朝向真值。
 
 ## 8. 后续详细版待定项
 

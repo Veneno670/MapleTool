@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 # pytest 临时目录：TEMP 不可写时会落在仓库根目录，别让它进库
 pytest-of-*/
+mapletool-test-config-*/
 
 # Per-character configuration and captured identity templates stay local.
 config/characters/
