@@ -1,6 +1,6 @@
-"""统一脱困包入口；与 ``src.player`` 互不导入，只通过战斗循环与感知快照交换信息。"""
+"""统一脱困（06B）：A/B 类异常只提交线索，由 ``RecoverySupervisor`` 决定接管、核实与是否停止。"""
 
-from src.recovery.contract import Clue, RecoveryCommand, RecoveryInputs, RecoveryStatus
+from src.recovery.contract import Clue, RecoveryCommand, RecoveryInputs
 from src.recovery.supervisor import RecoverySupervisor
 
-__all__ = ['RecoverySupervisor', 'Clue', 'RecoveryInputs', 'RecoveryCommand', 'RecoveryStatus']
+__all__ = ['RecoverySupervisor', 'Clue', 'RecoveryInputs', 'RecoveryCommand']

@@ -29,7 +29,7 @@ import numpy as np
 from scripts.collect_frames import coherent_frame
 from scripts.exp_skill_sweep import ready, request, recording_quality, roi_at
 from src.common.config import load_config
-from src.player.contract import TrackingContext
+from types import SimpleNamespace
 from src.player.tracker import SelfTracker
 from src.topology.builder import BuildParams, Physics
 from src.topology.cache import load_or_build
@@ -304,8 +304,10 @@ def wait_still(player, cfg):
     while time.perf_counter() < deadline:
         png, meta = coherent_frame()
         image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
-        view = player.update(image, None, TrackingContext('patrol', 0), meta['timestamp'], 0)
-        usable = view.position in ('visual', 'estimated') and view.feet_screen is not None
+        found = player.locate_once(image)
+        view = SimpleNamespace(feet_screen=found[0] if found else None, position='visual' if found else 'unusable',
+                               reason='located' if found else 'not_located')
+        usable = view.feet_screen is not None
         trace.append({'t': meta['timestamp'], 'usable': usable, 'feet': view.feet_screen,
                       'reason': view.reason, 'remaining_s': deadline-time.perf_counter()})
         if usable:

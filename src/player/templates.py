@@ -1,8 +1,7 @@
-"""角色模板：加载名牌/勋章/整身/帽子模板，派生字形与底板掩码，并提供截取流程用的掩码工具。
+"""角色模板加载与模板截取用的掩码工具（06A §5.1）。
 
-模板目录由调用方按 ``character.template_dir`` 解析并做越界检查（见 ``PerceptionEngine``）；
-本文件只读文件、只校验内容。任何一个必需文件缺失或数值非法都让 ``ready`` 为假或直接抛
-``ValueError``，绝不替调用方猜默认值。
+模板目录由 ``character.template_dir`` 指定（越界检查在 ``PerceptionEngine``）。偏移量全部以
+**名牌中心**为基准，见 06A §4。本文件只做读取与派生掩码，不做匹配。
 """
 
 from __future__ import annotations
@@ -15,228 +14,200 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-# 整身前景分割（GrabCut）的迭代次数上限：越大越慢，4 次已能让测试与截取流程稳定收敛。
-FOREGROUND_ITERATIONS = 4
-FOREGROUND_PAD = 8
+REQUIRED = ('nametag', 'medal', 'meta')
 
 
-def _read_image(path: Path, flags: int):
-    """按中文路径安全读图；缺失或解码失败返回 None（调用方决定这是否致命）。"""
-    if not path.is_file():
-        return None
+def polygon_mask(points, w: int, h: int) -> np.ndarray:
+    """多边形 → ``h×w`` 的 0/255 掩码；给帽子模板截取用。非法多边形抛中文 ``ValueError``。"""
+    if isinstance(w, bool) or isinstance(h, bool) or not isinstance(w, int) or not isinstance(h, int) \
+            or w <= 0 or h <= 0:
+        raise ValueError('掩码尺寸必须是正整数')
     try:
-        image = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), flags)
-    except (OSError, cv2.error):
-        return None
-    return image if image is not None and image.size else None
-
-
-def _offset(value, label: str) -> tuple[float, float] | None:
-    """模板偏移必须是两个有限实数；存在但非法时失败关闭。"""
-    if value is None:
-        return None
-    try:
-        x, y = (float(v) for v in value)
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError(f'模板 {label} 必须是两个实数') from None
-    if not (math.isfinite(x) and math.isfinite(y)):
-        raise ValueError(f'模板 {label} 必须是有限数')
-    return (x, y)
-
-
-def _segments_cross(a, b, c, d) -> bool:
-    """两条线段是否真正相交（端点接触不算）：用叉积判定各自跨过对方所在直线。"""
-    def cross(p, q, r):
-        return (float(q[0]) - float(p[0])) * (float(r[1]) - float(p[1])) \
-            - (float(q[1]) - float(p[1])) * (float(r[0]) - float(p[0]))
-    return cross(a, b, c) * cross(a, b, d) < 0 and cross(c, d, a) * cross(c, d, b) < 0
-
-
-def _check_polygon(points, width: int, height: int) -> np.ndarray:
-    try:
-        vertices = np.asarray(points, dtype=float)
+        pts = [(float(x), float(y)) for x, y in points]
     except (TypeError, ValueError):
-        raise ValueError('帽子多边形至少需要三个有效顶点，且必须位于全身图片内') from None
-    if (vertices.ndim != 2 or vertices.shape[1] != 2 or len(vertices) < 3
-            or not np.isfinite(vertices).all()):
-        raise ValueError('帽子多边形至少需要三个有效顶点，且必须位于全身图片内')
-    if (vertices < 0).any() or (vertices[:, 0] >= width).any() or (vertices[:, 1] >= height).any():
-        raise ValueError('帽子多边形顶点必须位于全身图片内')
-    pixels = np.rint(vertices).astype(np.int32)
-    count = len(pixels)
-    for i in range(count):
-        for j in range(i + 2, count):
-            if (j + 1) % count == i:      # 相邻边共用顶点，不算交叉
-                continue
-            if _segments_cross(pixels[i], pixels[(i + 1) % count],
-                               pixels[j], pixels[(j + 1) % count]):
-                raise ValueError('帽子多边形边线不能交叉')
-    if cv2.contourArea(pixels) < 16:
-        raise ValueError('帽子多边形面积过小')
-    return pixels
-
-
-def polygon_mask(points, width: int, height: int) -> np.ndarray:
-    """把多边形顶点画成 ``(height, width)`` 的 0/255 掩码。
-
-    顶点数不足、越界、边线交叉或面积过小都抛中文 ``ValueError``——截取流程需要用户重新框选。
-    """
-    if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
-        raise ValueError('帽子多边形的目标图片尺寸必须为正整数')
-    pixels = _check_polygon(points, width, height)
-    mask = np.zeros((height, width), np.uint8)
-    cv2.fillPoly(mask, [pixels], 255)
+        raise ValueError('多边形顶点必须是 (x, y) 坐标') from None
+    if len(pts) < 3:
+        raise ValueError('多边形至少需要 3 个顶点')
+    if not all(math.isfinite(x) and math.isfinite(y) for x, y in pts):
+        raise ValueError('多边形顶点必须是有限数')
+    if not all(0 <= x <= w and 0 <= y <= h for x, y in pts):
+        raise ValueError('多边形顶点超出图片范围')
+    if _self_intersects(pts):
+        raise ValueError('多边形的边不能交叉')
+    mask = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(mask, [np.round(np.asarray(pts)).astype(np.int32)], 255)
+    if np.count_nonzero(mask) < 16:
+        raise ValueError('多边形面积太小（至少 16 像素）')
     return mask
 
 
-def foreground_mask(image: np.ndarray, rect, iterations: int = FOREGROUND_ITERATIONS) -> np.ndarray:
-    """用 GrabCut 把 ``rect`` 内的角色从背景里分出来，返回 rect 尺寸的 0/255 掩码。"""
-    if not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3:
-        raise ValueError('整身前景分割需要 BGR 三通道图像')
+def _self_intersects(pts) -> bool:
+    def cross(o, a, b):
+        return (a[0]-o[0])*(b[1]-o[1]) - (a[1]-o[1])*(b[0]-o[0])
+
+    def proper(p1, p2, q1, q2):
+        d1, d2 = cross(q1, q2, p1), cross(q1, q2, p2)
+        d3, d4 = cross(p1, p2, q1), cross(p1, p2, q2)
+        return d1*d2 < 0 and d3*d4 < 0
+
+    edges = [(pts[i], pts[(i+1) % len(pts)]) for i in range(len(pts))]
+    for i, (a1, a2) in enumerate(edges):
+        for j in range(i+1, len(edges)):
+            # 相邻边共享顶点，不算交叉
+            if j == i+1 or (i == 0 and j == len(edges)-1):
+                continue
+            if proper(a1, a2, *edges[j]):
+                return True
+    return False
+
+
+def foreground_mask(image: np.ndarray, rect) -> np.ndarray:
+    """在 ``rect`` 内用 GrabCut 分离角色前景，返回 rect 尺寸的 0/255 掩码。"""
+    if not isinstance(image, np.ndarray) or image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError('截图必须是 BGR uint8')
     try:
         x, y, w, h = (int(v) for v in rect)
     except (TypeError, ValueError):
-        raise ValueError('整身框必须是 (x, y, w, h) 四个整数') from None
-    if w <= 0 or h <= 0:
-        raise ValueError('整身框的宽高必须为正')
-    if x < 0 or y < 0 or x + w > image.shape[1] or y + h > image.shape[0]:
-        raise ValueError('整身框必须位于游戏画面内')
-    # 四周留出背景边带，GrabCut 才知道框外属于背景；返回时再裁掉边带。
-    x0, y0 = max(0, x - FOREGROUND_PAD), max(0, y - FOREGROUND_PAD)
-    x1 = min(image.shape[1], x + w + FOREGROUND_PAD)
-    y1 = min(image.shape[0], y + h + FOREGROUND_PAD)
-    crop = np.ascontiguousarray(image[y0:y1, x0:x1])
+        raise ValueError('前景框必须是 (x, y, w, h)') from None
+    H, W = image.shape[:2]
+    if w < 4 or h < 4 or x < 0 or y < 0 or x+w > W or y+h > H:
+        raise ValueError('前景框超出图片或太小')
+    # 给 GrabCut 留一圈背景：框外 8 像素（贴图边时就少留）
+    pad = 8
+    x0, y0, x1, y1 = max(0, x-pad), max(0, y-pad), min(W, x+w+pad), min(H, y+h+pad)
+    crop = image[y0:y1, x0:x1]
     mask = np.zeros(crop.shape[:2], np.uint8)
-    background = np.zeros((1, 65), np.float64)
-    foreground = np.zeros((1, 65), np.float64)
-    cv2.grabCut(crop, mask, (x - x0, y - y0, w, h), background, foreground,
-                int(iterations), cv2.GC_INIT_WITH_RECT)
-    keep = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
-    return keep[y - y0:y - y0 + h, x - x0:x - x0 + w]
+    inner = (x-x0, y-y0, w, h)
+    bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
+    try:
+        cv2.grabCut(crop, mask, inner, bgd, fgd, 3, cv2.GC_INIT_WITH_RECT)
+    except cv2.error:
+        return np.zeros((h, w), np.uint8)
+    fg = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+    return np.ascontiguousarray(fg[y-y0:y-y0+h, x-x0:x-x0+w])
+
+
+def glyph_mask(image: np.ndarray, s_max: float, v_min: float) -> np.ndarray:
+    """名牌/勋章上的白色文字像素。
+
+    装饰名牌两端的云朵也是白色，而且是同款名牌共用的装饰，没有区分度；所以只保留
+    **不接触模板边界**的白色连通域。全部接触边界（极少见）时退回全部白色像素。
+    """
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    white = ((hsv[..., 1] <= s_max) & (hsv[..., 2] >= v_min)).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=8)
+    h, w = white.shape
+    keep = np.zeros_like(white, bool)
+    for i in range(1, count):
+        x, y, bw, bh = stats[i, :4]
+        if x > 0 and y > 0 and x+bw < w and y+bh < h:
+            keep |= labels == i
+    return keep if keep.any() else white.astype(bool)
 
 
 @dataclass(frozen=True)
-class FeatureTemplate:
-    """帽子多边形模板（原图与水平镜像各一份，朝向随之取反）。"""
+class TextTemplate:
+    """名牌或勋章上“文字区域”的匹配模板：灰度文字块 + 底板像素与颜色。"""
+    gray: np.ndarray            # 文字框内灰度（float32）
+    color: np.ndarray           # 文字框内 BGR
+    plate: np.ndarray           # 文字框内底板像素（非字形）布尔掩码
+    box: tuple[int, int, int, int]   # 文字框在整张模板里的 (x, y, w, h)
+    columns: tuple[tuple[int, int], ...]   # 三段分段在文字框内的列区间 [x0, x1)
 
-    image: np.ndarray
-    mask: np.ndarray
-    offset: tuple          # 帽子裁剪左上角 → 名牌中心
-    facing: str            # 截取时的角色朝向
+
+def text_template(image: np.ndarray, s_max: float, v_min: float) -> TextTemplate | None:
+    """没有任何白色文字像素时返回 ``None``：这样的模板没有区分度，不能用来确认身份。"""
+    glyph = glyph_mask(image, s_max, v_min)
+    if np.count_nonzero(glyph) < 4:
+        return None
+    ys, xs = np.nonzero(glyph)
+    h, w = glyph.shape
+    x0, x1 = max(0, int(xs.min())-1), min(w, int(xs.max())+2)
+    y0, y1 = max(0, int(ys.min())-1), min(h, int(ys.max())+2)
+    crop = image[y0:y1, x0:x1]
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    plate = ~glyph[y0:y1, x0:x1]
+    # 三段按字形像素的列分布等分，保证每段都含有文字而不是只有底板
+    cols = np.nonzero(glyph[y0:y1, x0:x1].any(axis=0))[0]
+    edges = [int(cols[min(len(cols)-1, round(i*len(cols)/3))]) for i in range(3)] + [x1-x0]
+    edges[0] = 0
+    columns = tuple((edges[i], max(edges[i]+2, edges[i+1])) for i in range(3))
+    return TextTemplate(gray, crop.copy(), plate, (x0, y0, x1-x0, y1-y0), columns)
+
+
+def _image(path: Path, flags=cv2.IMREAD_COLOR):
+    if not path.is_file():
+        return None
+    data = np.fromfile(str(path), np.uint8)
+    image = cv2.imdecode(data, flags) if data.size else None
+    return image
+
+
+def _offset(meta: dict, key: str):
+    value = meta.get(key)
+    if (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                    for v in value)):
+        return float(value[0]), float(value[1])
+    return None
 
 
 class PlayerTemplates:
-    """角色模板集合；``ready`` 表示名牌、勋章与偏移都齐备，可供人物识别使用。"""
+    """一个角色的全部模板。``ready`` 为假时人物识别每帧输出 ``templates_missing``。"""
 
-    def __init__(self, directory, cfg: dict | None = None):
-        self.directory = Path(directory)
-        cfg = dict(cfg or {})
-        self.glyph_s_max = float(cfg.get('glyph_s_max', 60))
-        self.glyph_v_min = float(cfg.get('glyph_v_min', 170))
-        self.meta: dict = {}
+    def __init__(self, directory: Path, glyph_s_max: float, glyph_v_min: float):
+        self.directory = Path(directory).resolve()
         self.missing: list[str] = []
-        self.nametag = None
-        self.nametag_glyph_mask = None
-        self.nametag_plate_mask = None
-        self.medal = None
-        self.body = None
-        self.body_mask = None
-        self.body_offset = None
-        self.feature: list[FeatureTemplate] = []
-        self.feet_offset = None
-        self.medal_offset = None
-        self._load()
-
-    # ---- 加载 ----
-    def _load(self) -> None:
-        self._load_meta()
-        self.nametag = _read_image(self.directory / 'nametag.png', cv2.IMREAD_COLOR)
-        self.medal = _read_image(self.directory / 'medal.png', cv2.IMREAD_COLOR)
-        for name, image in (('nametag', self.nametag), ('medal', self.medal)):
-            if image is None or min(image.shape[:2]) < 2:
-                self.missing.append(name)
-        if self.nametag is not None and min(self.nametag.shape[:2]) >= 2:
-            self._split_nametag()
-        self._load_body()
-        self._load_feature()
-
-    def _load_meta(self) -> None:
-        path = self.directory / 'meta.json'
-        if not path.is_file():
+        self.nametag = _image(self.directory/'nametag.png')
+        self.medal = _image(self.directory/'medal.png')
+        meta = {}
+        meta_path = self.directory/'meta.json'
+        if meta_path.is_file():
+            try:
+                meta = json.loads(meta_path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                meta = None
+        else:
+            meta = None
+        self.meta = meta if isinstance(meta, dict) else {}
+        self.feet_offset = _offset(self.meta, 'feet_offset')
+        self.medal_offset = _offset(self.meta, 'medal_offset')
+        if self.nametag is None or min(self.nametag.shape[:2]) < 4:
+            self.missing.append('nametag'); self.nametag = None
+        if self.medal is None or min(self.medal.shape[:2]) < 4:
+            self.missing.append('medal'); self.medal = None
+        if meta is None or self.feet_offset is None or self.medal_offset is None:
             self.missing.append('meta')
-            return
-        try:
-            meta = json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            self.missing.append('meta')
-            return
-        if not isinstance(meta, dict):
-            raise ValueError('角色模板 meta.json 必须是对象')
-        self.meta = meta
-        self.feet_offset = _offset(meta.get('feet_offset'), 'feet_offset')
-        self.medal_offset = _offset(meta.get('medal_offset'), 'medal_offset')
-        if self.feet_offset is None:
-            self.missing.append('feet_offset')
-        if self.medal_offset is None:
-            self.missing.append('medal_offset')
+        self.name_text = self.medal_text = None
+        if self.nametag is not None:
+            self.name_text = text_template(self.nametag, glyph_s_max, glyph_v_min)
+            if self.name_text is None:
+                self.missing.append('nametag_glyph')
+        if self.medal is not None:
+            self.medal_text = text_template(self.medal, glyph_s_max, glyph_v_min)
+            if self.medal_text is None:
+                self.missing.append('medal_glyph')
 
-    def _split_nametag(self) -> None:
-        """名牌拆成字形掩码（白字）与底板掩码（其余像素，供底板颜色核对）。"""
-        hsv = cv2.cvtColor(self.nametag, cv2.COLOR_BGR2HSV)
-        saturation, value = hsv[..., 1], hsv[..., 2]
-        glyph = (saturation <= self.glyph_s_max) & (value >= self.glyph_v_min)
-        self.nametag_glyph_mask = np.where(glyph, 255, 0).astype(np.uint8)
-        self.nametag_plate_mask = np.where(glyph, 0, 255).astype(np.uint8)
-        if int(self.nametag_glyph_mask.sum()) == 0:
-            # 字形掩码为空说明阈值与这张名牌不匹配：模板按不可用处理，不猜默认值也不崩溃
-            self.nametag_glyph_mask = self.nametag_plate_mask = None
-            self.missing.append('glyph')
+        # 可选：整身模板（带前景掩码）
+        self.body = _image(self.directory/'body.png')
+        self.body_mask = _image(self.directory/'body_mask.png', cv2.IMREAD_GRAYSCALE)
+        self.body_offset = _offset(self.meta, 'body_offset')
+        if (self.body is None or self.body_mask is None or self.body_offset is None
+                or self.body.shape[:2] != self.body_mask.shape[:2]
+                or np.count_nonzero(self.body_mask) < 16):
+            self.body = self.body_mask = self.body_offset = None
+        # 可选：帽子多边形
+        self.feature = _image(self.directory/'feature.png')
+        self.feature_mask = _image(self.directory/'feature_mask.png', cv2.IMREAD_GRAYSCALE)
+        feature = self.meta.get('feature') if isinstance(self.meta.get('feature'), dict) else {}
+        self.feature_offset = _offset(feature, 'offset')
+        self.feature_facing = feature.get('facing') if feature.get('facing') in ('left', 'right') else None
+        if (self.feature is None or self.feature_mask is None or self.feature_offset is None
+                or self.feature.shape[:2] != self.feature_mask.shape[:2]
+                or np.count_nonzero(self.feature_mask) < 16):
+            self.feature = self.feature_mask = self.feature_offset = None
+            self.feature_facing = None
 
-    def _load_body(self) -> None:
-        body = _read_image(self.directory / 'body.png', cv2.IMREAD_COLOR)
-        if body is None:
-            return
-        mask = _read_image(self.directory / 'body_mask.png', cv2.IMREAD_GRAYSCALE)
-        if mask is None or mask.shape != body.shape[:2]:
-            mask = np.full(body.shape[:2], 255, np.uint8)
-        offset = _offset(self.meta.get('body_offset'), 'body_offset')
-        if offset is None:
-            return      # 没有偏移就无法反推名牌中心，整身模板不参与
-        self.body, self.body_mask, self.body_offset = body, mask, offset
-
-    def _load_feature(self) -> None:
-        meta = self.meta.get('feature')
-        if not isinstance(meta, dict):
-            return
-        image = _read_image(self.directory / 'feature.png', cv2.IMREAD_COLOR)
-        mask = _read_image(self.directory / 'feature_mask.png', cv2.IMREAD_GRAYSCALE)
-        if image is None or mask is None or image.shape[:2] != mask.shape or int(mask.sum()) == 0:
-            raise ValueError('帽子模板图片或掩码无效，请重新截取角色模板')
-        offset = _offset(meta.get('offset'), '帽子偏移')
-        facing = meta.get('facing')
-        if offset is None or facing not in ('left', 'right'):
-            raise ValueError('帽子模板缺少偏移或朝向，请重新截取角色模板')
-        for mirrored in (False, True):
-            img = cv2.flip(image, 1) if mirrored else image
-            msk = cv2.flip(mask, 1) if mirrored else mask
-            off = (image.shape[1] - offset[0], offset[1]) if mirrored else offset
-            face = {'left': 'right', 'right': 'left'}[facing] if mirrored else facing
-            self.feature.append(FeatureTemplate(img, msk, off, face))
-
-    # ---- 查询 ----
     @property
     def ready(self) -> bool:
-        return (self.nametag is not None and self.medal is not None and bool(self.meta)
-                and self.nametag_glyph_mask is not None
-                and self.feet_offset is not None and self.medal_offset is not None)
-
-    def nametag_center_to_feet(self, center) -> tuple[float, float]:
-        """名牌中心 → 脚底屏幕坐标。"""
-        if self.feet_offset is None:
-            raise ValueError('角色模板缺少 feet_offset，无法换算脚底坐标')
-        return (float(center[0]) + self.feet_offset[0], float(center[1]) + self.feet_offset[1])
-
-    def nametag_center_to_medal(self, center) -> tuple[float, float]:
-        if self.medal_offset is None:
-            raise ValueError('角色模板缺少 medal_offset，无法反推勋章位置')
-        return (float(center[0]) + self.medal_offset[0], float(center[1]) + self.medal_offset[1])
+        return not self.missing

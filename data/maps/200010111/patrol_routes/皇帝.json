@@ -101,9 +101,9 @@
     ]
   },
   "anchor": {
-    "offset_px": 60,
+    "offset_px": 55,
     "interval_factor": 10,
-    "interval_s": 60,
+    "interval_s": 120,
     "sweep_laps": 1,
     "tolerance_px": 15,
     "chase_on_platform": false

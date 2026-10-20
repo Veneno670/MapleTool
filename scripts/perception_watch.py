@@ -69,7 +69,10 @@ def watch(seconds=30, shots=0, jsonl=None):
                "fps": result.get("fps"), "ms": result.get("processing_ms"),
                "stale": result.get("stale"), "error": result.get("error"),
                "projection_source": result.get("projection_source"),
-               "error_world": attack.get("error_world")}
+               "error_world": attack.get("error_world"),
+               # 诊断：门控、候选簇、背景位移与估计误差分量；平台/小地图质量用于核对遮挡期的定位
+               "diag": state.get("diag"), "platform": (result.get("pose") or {}).get("platform"),
+               "minimap": (result.get("pose") or {}).get("minimap")}
         rows.append(row)
         print(json.dumps(row, ensure_ascii=False), flush=True)
         if shots and time.perf_counter()-last_shot >= shots:

@@ -220,3 +220,38 @@ def test_scaled_native_viewport_routes_mouse_and_popups(app,paths,tmp_path):
         assert w.settings.job.view().isVisible()
         w.settings.job.hidePopup(); w.settings.discard()
     finally:w.close()
+
+
+def _snapshot(self_state, stale=False):
+    return SimpleNamespace(perception={'self': self_state, 'stale': stale}, frame=None, timestamp=1.,
+                           system={'map_id': '200000000'}, combat={'state': 'stopped'})
+
+
+def test_overview_shows_self_tracking_status_with_fixed_width(app, paths, tmp_path):
+    w = WorkspaceWindow(paths, root=tmp_path)
+    w.show()
+    field = w.status_fields['self']
+    assert field.text() == '人物：—'
+    states = [
+        ({'identity': 'locked', 'position': 'visual', 'evidence': 'strong', 'reason': 'tracked_strong'}, '人物：直接看见'),
+        ({'identity': 'locked', 'position': 'visual', 'evidence': 'weak', 'reason': 'tracked_weak'}, '人物：看见（弱）'),
+        ({'identity': 'ambiguous', 'position': 'estimated', 'evidence': 'none', 'error_screen': [11.4, 11.],
+          'reason': 'ambiguous_overlap'}, '人物：估计 ±11px'),
+        ({'identity': 'unknown', 'position': 'unusable', 'evidence': 'none', 'reason': 'no_strong_evidence'}, '人物：未识别'),
+        ({'identity': 'locked', 'position': 'unusable', 'evidence': 'none', 'reason': 'scene_unmeasured'}, '人物：位置不可用'),
+        ({'identity': 'unknown', 'position': 'unusable', 'evidence': 'none', 'reason': 'templates_missing'}, '人物：缺少模板'),
+    ]
+    widths = set()
+    for state, text in states:
+        w.set_frame_source(True, _snapshot(state), update_preview=False)
+        assert field.text() == text
+        widths.add(field.width())
+        assert field.fontMetrics().horizontalAdvance(field.text()) <= field.width()
+    assert len(widths) == 1                      # 文字变化时宽度不变，状态栏不跳动
+    w.set_frame_source(True, _snapshot(states[2][0]), update_preview=False)
+    assert '暂时分不清' in field.toolTip() and '±11px' in field.toolTip()
+    w.set_frame_source(True, _snapshot(states[0][0], stale=True), update_preview=False)
+    assert field.text() == '人物：—'
+    w.set_frame_source(False)
+    assert field.text() == '人物：—'
+    w.close()

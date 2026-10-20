@@ -9,6 +9,7 @@ from m7.workspace_records import WorkspaceDiagnostics, WorkspaceTools
 from m7.preview import PreviewPanel
 from m7.workspace_widgets import label, heading, divider, Switch, UpwardComboBox
 from m7.icons import icon
+from m7.diagnostics import SELF_STATUS_TEXTS, self_status
 
 
 class WorkspaceWindow(QMainWindow):
@@ -92,18 +93,26 @@ class WorkspaceWindow(QMainWindow):
 
     def make_overview(self):
         w=QWidget(); layout=QVBoxLayout(w); layout.setContentsMargins(0,0,0,0); layout.setSpacing(16)
-        row=QHBoxLayout(); overview_title=label('实时游戏画面','title'); overview_title.setStyleSheet('font-size:20px;'); row.addWidget(overview_title)
+        # 状态栏加了人物识别一项：间距收紧到 12，标题不换行，1280 宽时整行仍放得下
+        row=QHBoxLayout(); row.setSpacing(12); overview_title=label('实时游戏画面','title'); overview_title.setStyleSheet('font-size:20px;'); overview_title.setWordWrap(False); row.addWidget(overview_title)
         self.overlay=QCheckBox('同帧识别标注'); self.overlay.setChecked(True); row.addWidget(self.overlay); row.addStretch()
         self.overlay.setToolTip('勾选后随识别结果刷新；取消勾选显示独立刷新的实时原图')
         self.status=label('未连接','muted'); self.status.setWordWrap(False)
         self.status_fields={}
-        for key,asset,title in [('connection','circle-filled','未连接'),('map','map-pin','地图：—'),('m6','activity','M6：—'),('fps','device-desktop','采集：—'),('laps','refresh','总圈数：—')]:
+        for key,asset,title in [('connection','circle-filled','未连接'),('self','user','人物：—'),('map','map-pin','地图：—'),('m6','activity','M6：—'),('fps','device-desktop','采集：—'),('laps','refresh','总圈数：—')]:
             if key!='connection':
                 separator=QFrame(); separator.setFixedSize(1,32); separator.setStyleSheet('background:#254b61;'); row.addWidget(separator)
             block=QWidget(); br=QHBoxLayout(block); br.setContentsMargins(10,0,8,0); br.setSpacing(7)
             glyph=label(''); glyph.setPixmap(icon(asset,color='#30ded2' if key=='m6' else '#99b2c3',size=20).pixmap(20,20)); br.addWidget(glyph)
             value=self.status if key=='connection' else label(title,'muted'); value.setWordWrap(False); br.addWidget(value)
             self.status_fields[key]=value; row.addWidget(block)
+            if key=='self':
+                # 人物状态随帧变化：按最长文字固定宽度，避免状态栏左右跳动
+                self.self_glyph=glyph
+                self.self_glyphs={tone:icon('user',color=color,size=20).pixmap(20,20)
+                                  for tone,color in (('ok','#30ded2'),('warn','#f0b44c'),('idle','#99b2c3'))}
+                self._self_width=None
+                value.setToolTip('人物识别：暂无数据')
         layout.addLayout(row)
         legend=QHBoxLayout()
         for text,color in [('青色：人物','#42dce4'),('绿色：怪物','#70de88'),('紫色：攻击范围','#bc79ed')]:
@@ -163,6 +172,7 @@ class WorkspaceWindow(QMainWindow):
             if self.editor:self.editor.setEnabled(True)
             self.status.setText('未连接')
             for key,title in [('map','地图：—'),('m6','M6：—'),('fps','采集：—'),('laps','总圈数：—')]:self.status_fields[key].setText(title)
+            self.set_self_status(None)
             return
         stale=bool(snapshot.perception.get('stale')) or (snapshot.frame is not None and snapshot.timestamp-snapshot.frame.timestamp>1.5)
         if update_preview:
@@ -178,12 +188,24 @@ class WorkspaceWindow(QMainWindow):
             running='脱困中：'+str(recovery.get('step_text') or '处理异常')
         self.status.setText({'idle':'待机','running':running,'paused':paused,'stopped':'已停止','emergency':'已急停'}.get(c.get('state'),str(c.get('state') or '未知')))
         self.status_fields['map'].setText('地图：'+str(s.get('map_id','—')))
+        self.set_self_status(snapshot.perception.get('self'),stale)
         if not (self.live_binding and self.live_binding.frame_poller):
             self.status_fields['fps'].setText('采集：'+('—' if s.get('capture_fps') is None else str(s['capture_fps']))+' FPS')
         self.status_fields['laps'].setText('总圈数：'+str(c.get('sweep',{}).get('laps','—')))
         self.diagnostics.set_snapshot(snapshot)
         if self.editor:
             self.editor.setEnabled(not(c.get('running') or c.get('action_running')))
+
+    def set_self_status(self,state,stale=False):
+        text,tone,tip=self_status(state,stale)
+        value=self.status_fields['self']
+        value.ensurePolished()
+        width=max(value.fontMetrics().horizontalAdvance(t) for t in SELF_STATUS_TEXTS)+4
+        if width!=self._self_width:
+            # 字体在样式表生效后才确定：每次按当前字体量一次最长文字，宽度固定，状态栏不随帧左右跳
+            self._self_width=width; value.setFixedWidth(width)
+        value.setText(text); value.setToolTip(tip)
+        self.self_glyph.setPixmap(self.self_glyphs[tone])
 
     def accept_events(self,events):
         self.diagnostics.accept_events(events)

@@ -1,146 +1,127 @@
-"""小地图红/橙点位检测（06A §8.1）。
+"""06A §12 #17：小地图红/橙点检测，以及屏幕排除区域换算。"""
 
-合成小地图画面：静态底图里带红橙装饰、画面里再画上"玩家点位"，验证取色、底图差分、
-连通域过滤、跨帧确认、漏检容忍、黄点歧义与滚动偏移下的 canvas 坐标。
-"""
 import numpy as np
 import pytest
 
 from src.common.config import load_config
 from src.minimap.tracker import MinimapResult
-from src.player.contract import OtherDot
-from src.player.others import OtherDotDetector, OthersParams
+from src.player.camera import CameraModel
+from src.player.others import OtherDotDetector, screen_regions
+from src.player.scene import SceneShift
+from src.player.tracker import SelfTrackingParams
+from src.world.localizer import MapGeometry
+from tests._player_synth import dot, params
 
-WIDTH, HEIGHT = 100, 80
-BACKGROUND = (60, 60, 60)
-RED = (0, 0, 255)          # HSV 色相 0：落在 red_hsv 第一段
-RED_WRAP = (10, 0, 255)    # HSV 色相约 178：落在 red_hsv 第二段（色相环绕）
-ORANGE = (0, 140, 255)     # HSV 色相约 16：橙色队友
-
-
-class Geometry:
-    """canvas 坐标 → 世界坐标的桩；比例 2 便于检查换算。"""
-
-    step = (2., 2.)
-
-    @staticmethod
-    def canvas_to_world(cx, cy):
-        return (cx * 2., cy * 2.)
+RED = (40, 30, 230)       # BGR，HSV ≈ (0~2, 220, 230)
+ORANGE = (20, 140, 250)   # HSV ≈ (16, 235, 250)
+GEO = MapGeometry(100., 50., 1600., 800., 100, 50)   # step = 16
 
 
-def base_canvas(decoration=None):
-    canvas = np.full((HEIGHT, WIDTH, 3), BACKGROUND, np.uint8)
-    for (x, y, w, h, color) in (decoration or ()):
-        canvas[y:y + h, x:x + w] = color
-    return canvas
+def canvas():
+    rng = np.random.default_rng(1)
+    image = np.full((50, 100, 3), 70, np.uint8)
+    image[30:32, :] = (200, 200, 200)          # 平台线
+    image += rng.integers(0, 20, image.shape, dtype=np.uint8)
+    image[10:15, 80:85] = RED                  # 地图自带的红色装饰（静态）
+    return image
 
 
-def minimap(offset=(0, 0), dot_local=None):
-    return MinimapResult(True, '', (0, 0, WIDTH, HEIGHT), offset, 1., False,
-                         dot_local, None, 0, 1., [], 0., 1., False)
-
-
-def detector(canvas=None, **overrides):
+def detector(**over):
     cfg = dict(load_config()['minimap']['others'])
-    cfg.update(overrides)
-    return OtherDotDetector(cfg, Geometry(), 40., canvas, overlay_diff=35.)
+    cfg.update(over)
+    return OtherDotDetector(cfg, GEO, 40., canvas(), overlay_diff=35)
 
 
-def paint(frame, x, y, color, size=3):
-    frame[y:y + size, x:x + size] = color
+def frame_with(dots=(), offset=(0, 0), box=(5, 5, 100, 50), yellow=(50., 20.)):
+    """把静态 canvas 按 offset 裁进 inner_box，再画上点位。dots: [(kind, local_x, local_y)]。"""
+    frame = np.zeros((120, 200, 3), np.uint8)
+    x, y, w, h = box
+    c = canvas()
+    ox, oy = offset
+    region = np.zeros((h, w, 3), np.uint8)
+    x0, y0 = max(0, -ox), max(0, -oy)
+    x1, y1 = min(w, c.shape[1]-ox), min(h, c.shape[0]-oy)
+    region[y0:y1, x0:x1] = c[oy+y0:oy+y1, ox+x0:ox+x1]
+    for kind, lx, ly in dots:
+        region[ly-2:ly+3, lx-2:lx+3] = RED if kind == 'other' else ORANGE
+    frame[y:y+h, x:x+w] = region
+    mm = MinimapResult(True, '', box, offset, 1., False, yellow, (yellow[0]+ox, yellow[1]+oy), 24, 0., [], 1., 1., False)
+    return frame, mm
 
 
-def frame_with(*dots):
-    frame = np.full((HEIGHT, WIDTH, 3), BACKGROUND, np.uint8)
-    for (x, y, color) in dots:
-        paint(frame, x, y, color)
-    return frame
+def test_red_and_orange_dots_with_world_feet():
+    d = detector()
+    frame, mm = frame_with([('other', 20, 20), ('party', 60, 40)])
+    out = d.update(frame, mm, 0.)
+    kinds = sorted(o.kind for o in out)
+    assert kinds == ['other', 'party']
+    red = next(o for o in out if o.kind == 'other')
+    assert red.canvas == pytest.approx((20., 20.))
+    wx, wy = GEO.canvas_to_world(20., 20.)
+    assert red.world_feet == pytest.approx((wx, wy+40.))     # 脚底语义：加 dot_feet_offset
+    assert not red.confirmed                                  # 单帧不确认
 
 
-def test_detects_other_player_dot_and_maps_canvas_to_world_feet():
-    det = detector(base_canvas())
-    frame = frame_with((20, 20, RED))
-    assert det.update(frame, minimap(), 1.) == ()          # 只有一帧：未确认
-    dots = det.update(frame, minimap(), 2.)
-    assert len(dots) == 1
-    dot = dots[0]
-    assert isinstance(dot, OtherDot) and dot.kind == 'other' and dot.confirmed
-    assert dot.canvas == pytest.approx((21., 21.), abs=.6)
-    assert dot.world_feet == pytest.approx((42., 42. + 40.), abs=1.2)
-    assert 0. < dot.confidence <= 1. and not dot.ambiguous
+def test_static_red_decoration_is_removed_by_the_base_map_difference():
+    d = detector()
+    frame, mm = frame_with([])
+    assert d.update(frame, mm, 0.) == ()
 
 
-def test_hue_wrap_range_detects_red_near_179():
-    params = OthersParams.from_cfg({**load_config()['minimap']['others'],
-                                   'red_hsv': [[170, 100, 100, 10, 255, 255]]})
-    assert params.red_hsv == ((170, 100, 100, 179, 255, 255), (0, 100, 100, 10, 255, 255))
-    det = detector(base_canvas())
-    frame = frame_with((30, 30, RED_WRAP))
-    det.update(frame, minimap(), 1.)
-    dots = det.update(frame, minimap(), 2.)
-    assert [d.kind for d in dots] == ['other']
+def test_hue_wraparound_range_detects_red_above_170():
+    d = detector(red_hsv=[[170, 170, 175, 12, 255, 255]])
+    frame, mm = frame_with([])
+    frame[5+20-2:5+20+3, 5+20-2:5+20+3] = (80, 30, 235)      # 色相约 173（偏紫红）
+    out = d.update(frame, mm, 0.)
+    assert len(out) == 1 and out[0].kind == 'other'
 
 
-def test_static_map_decoration_is_removed_by_canvas_diff():
-    decoration = (40, 40, 4, 4, RED)
-    det = detector(base_canvas([decoration]))
-    frame = frame_with((40, 40, RED))                       # 画面里是同一块地图装饰
-    det.update(frame, minimap(), 1.)
-    assert det.update(frame, minimap(), 2.) == ()
-    # 装饰旁边的真实点位仍会检出（差分不能顺手抹掉新出现的像素）
-    paint(frame, 60, 20, RED)
-    det.update(frame, minimap(), 3.)
-    dots = det.update(frame, minimap(), 4.)
-    assert len(dots) == 1 and dots[0].canvas[0] == pytest.approx(61., abs=.6)
+def test_confirmation_over_frames_and_missed_frame_tolerance():
+    d = detector()
+    frame, mm = frame_with([('other', 20, 20)])
+    assert not d.update(frame, mm, 0.)[0].confirmed
+    second = d.update(frame, mm, .1)
+    assert second[0].confirmed and second[0].confidence > .5
+    empty, mm2 = frame_with([])
+    kept = d.update(empty, mm2, .2)                 # 漏检一帧：保留，置信减半
+    assert len(kept) == 1 and kept[0].confirmed and kept[0].confidence < second[0].confidence
+    assert d.update(empty, mm2, .3) == ()           # 超过 max_missed 就丢弃
 
 
-def test_party_dot_is_separate_kind():
-    det = detector(base_canvas())
-    frame = frame_with((50, 20, ORANGE))
-    det.update(frame, minimap(), 1.)
-    dots = det.update(frame, minimap(), 2.)
-    assert [d.kind for d in dots] == ['party']
+def test_dot_next_to_yellow_or_another_dot_is_ambiguous():
+    d = detector()
+    frame, mm = frame_with([('other', 52, 20)], yellow=(50., 20.))
+    assert d.update(frame, mm, 0.)[0].ambiguous
+    d = detector()
+    frame, mm = frame_with([('other', 20, 20), ('party', 26, 20)])
+    assert all(o.ambiguous for o in d.update(frame, mm, 0.))
 
 
-def test_missing_frames_are_tolerated_up_to_max_missed():
-    det = detector(base_canvas())
-    frame = frame_with((20, 20, RED))
-    det.update(frame, minimap(), 1.)
-    assert len(det.update(frame, minimap(), 2.)) == 1
-    empty = frame_with()
-    assert len(det.update(empty, minimap(), 3.)) == 1     # 允许漏检 1 帧
-    assert det.update(empty, minimap(), 4.) == ()          # 连续漏检 2 帧即丢弃
+def test_scrolled_and_negative_offsets_give_canvas_coordinates():
+    d = detector()
+    frame, mm = frame_with([('other', 10, 20)], offset=(30, 0), box=(5, 5, 60, 50))
+    out = d.update(frame, mm, 0.)
+    assert out[0].canvas == pytest.approx((40., 20.))
+    d = detector()
+    frame, mm = frame_with([('other', 30, 20)], offset=(-10, 0), box=(5, 5, 110, 50))
+    out = d.update(frame, mm, 0.)
+    assert len(out) == 1 and out[0].canvas == pytest.approx((20., 20.))
 
 
-def test_dot_next_to_self_yellow_dot_is_marked_ambiguous():
-    det = detector(base_canvas())
-    frame = frame_with((20, 20, RED))
-    det.update(frame, minimap(dot_local=(21., 21.)), 1.)
-    dots = det.update(frame, minimap(dot_local=(21., 21.)), 2.)
-    assert len(dots) == 1 and dots[0].ambiguous and dots[0].confirmed
+def test_failed_minimap_yields_no_dots():
+    d = detector()
+    frame, mm = frame_with([('other', 20, 20)])
+    d.update(frame, mm, 0.)
+    assert d.update(frame, MinimapResult(False, 'lost'), .1) == ()
 
 
-def test_canvas_coordinates_follow_scrolling_offset():
-    det = detector(base_canvas())
-    frame = frame_with((5, 5, RED))
-    det.update(frame, minimap(offset=(30, 20)), 1.)
-    dots = det.update(frame, minimap(offset=(30, 20)), 2.)
-    assert dots and dots[0].canvas == pytest.approx((36., 26.), abs=.6)
-    assert dots[0].world_feet == pytest.approx((72., 52. + 40.), abs=1.2)
-
-
-@pytest.mark.parametrize('size,color', [(1, RED), (6, RED)])
-def test_connected_component_limits_reject_odd_blobs(size, color):
-    det = detector(base_canvas())
-    frame = frame_with()
-    paint(frame, 20, 20, color, size=size)
-    det.update(frame, minimap(), 1.)
-    assert det.update(frame, minimap(), 2.) == ()
-
-
-def test_detector_requires_overlay_diff_and_valid_config():
-    with pytest.raises(ValueError, match='overlay_diff'):
-        OtherDotDetector(load_config()['minimap']['others'], Geometry(), 0., None,
-                         overlay_diff=float('nan'))
-    with pytest.raises(ValueError, match='缺少配置项'):
-        OtherDotDetector({}, Geometry(), 0., None, overlay_diff=35.)
+def test_screen_regions_need_the_camera_and_follow_it():
+    p = SelfTrackingParams.from_cfg(params())
+    cam = CameraModel(p, 1.)
+    dots = (dot((1260., 700.)), dot((1100., 700.), confirmed=False))
+    assert screen_regions(dots, cam, SceneShift(True), 11., 14., (16., 16.), 1.) == ()
+    cam.anchor((300., 200.), (1200., 700.), True)
+    regions = screen_regions(dots, cam, SceneShift(True, -10., 0.), 11., 14., (16., 16.), 1.)
+    assert regions[0].x == pytest.approx(350.) and regions[0].r == pytest.approx(11+14+8)
+    assert regions[0].trusted and not regions[1].trusted
+    assert screen_regions(dots, cam, SceneShift(False), 11., 14., (16., 16.), 1.) == ()

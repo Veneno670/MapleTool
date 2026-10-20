@@ -29,6 +29,26 @@ from src.perception.projection import WorldProjection
 from src.perception.tracker import MobTracker
 from src.player.contract import TrackingContext
 from src.player.tracker import SelfTracker
+from src.minimap.tracker import MinimapResult
+from src.world.localizer import Pose
+
+
+def recorded_pose(pose: dict, timestamp: float) -> Pose:
+    """录制里的 Pose 字典 → Pose；人物识别只认真正的 Pose 对象。没有记录的小地图质量按不可信处理。"""
+    if not pose.get("ok") or pose.get("x") is None or pose.get("feet_y") is None:
+        return Pose(False, str(pose.get("reason", "recorded_not_ok")), timestamp)
+    mm = pose.get("minimap") or {}
+    minimap = None
+    if mm.get("inner_box") is not None:
+        minimap = MinimapResult(True, "", tuple(mm["inner_box"]), tuple(mm.get("offset") or (0, 0)),
+                                float(mm.get("score", 0.)), bool(mm.get("held", False)),
+                                tuple(mm["dot"]) if mm.get("dot") else None, None, int(mm.get("area", 0)),
+                                timestamp, [], float(mm.get("shape", 0.)), float(mm.get("confidence", 0.)),
+                                bool(mm.get("ambiguous", False)))
+    raw = pose.get("raw") or (None, None)
+    step = tuple(pose["step"]) if pose.get("step") else None
+    return Pose(True, "", timestamp, raw[0], raw[1], float(pose["x"]), float(pose["feet_y"]),
+                pose.get("platform"), pose.get("rope"), minimap, (), step)
 
 
 def _vector(values, size):
@@ -221,7 +241,7 @@ def run_dataset(dataset, labels=None, *, cfg=None, template_root=None, mob_ids=N
             if pixels is None:
                 raise ValueError(f"无法读取截图: {image_path}")
             started = time.perf_counter()
-            state = player.update(pixels, pose, TrackingContext("patrol", 0),
+            state = player.update(pixels, recorded_pose(pose, timestamp), TrackingContext("patrol", 0),
                                   timestamp, int(row.get("frame_id", 0)))
             player_ms = (time.perf_counter() - started) * 1000
             projection = None

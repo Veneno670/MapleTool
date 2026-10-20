@@ -129,8 +129,10 @@ class CombatLoop(threading.Thread):
         self._patrol_off_platform = None
         self._perception_diagnostic = {}
         # 统一脱困：所有 A/B 类异常只提交线索，由它决定接管、核实与是否停止（06B §9.1）。
-        self.recovery = RecoverySupervisor(self.cfg)
+        self.recovery = RecoverySupervisor(self.cfg, plan_exists=self._recovery_plan_exists,
+                                           nearest_route_point=self._recovery_route_point)
         self._recovery_taken = False
+        self._tick_grounded = self._ground_pose = self._tick_thread = None
         from src.combat.sweep_motion import CoastModel
         # 滑行模型跨会话保留：同一角色移速下的实测值，不随路线重置。
         self._sweep_coast = CoastModel(float(self.cfg['sweep'].get('flow_coast_px', 30.)))
@@ -159,6 +161,8 @@ class CombatLoop(threading.Thread):
     def _grounded(self):
         with self._measure_tick('ground_pose'):
             pose = self._get_pose()
+        if threading.get_ident() == self._tick_thread:
+            self._ground_pose = pose     # 决策线程本拍的定位，导航视图复用；施法线程的读取不混进来
         with self._measure_tick('ground_update'):
             return self.ground.update(pose, time.perf_counter())
 
@@ -575,17 +579,49 @@ class CombatLoop(threading.Thread):
             moving = self.fsm.state == CombatState.APPROACH
         climbing = bool(self.worker is not None and self._action_kind == 'navigate') \
             or bool({'up', 'down'} & self.core.driver.active)
-        platform, x = pose.get('platform'), pose.get('x')
+        nav = (navigation or {}).get('pose') or {}
+        platform, x = nav.get('platform'), nav.get('x')
         on_route = None
         if self._custom_route and isinstance(platform, int) and x is not None:
             on_route = self._patrol_on_route(platform, x)
         progress_ts = max(self._progress, self._action_started) if self.worker else self._progress
+        goal = ((self._action_platform, float(self._action_x))
+                if self.worker is not None and isinstance(self._action_platform, int)
+                and isinstance(self._action_x, (int, float)) else None)
         return RecoveryInputs(
             now=now, mode='stationary' if self._anchor is not None else 'patrol',
             frame_fresh=bool(frame_fresh), nav_pose=(navigation or {}).get('pose'),
             moving_action=moving, progress_ts=float(progress_ts),
             climbing_expected=climbing, anchor=anchor, on_route=on_route,
-            self_brief=perception.get('self') if isinstance(perception.get('self'), dict) else None)
+            self_brief=perception.get('self') if isinstance(perception.get('self'), dict) else None,
+            facing=getattr(self.core.driver, 'facing', None), goal=goal)
+
+    def _recovery_plan_exists(self, pid, x, target) -> bool:
+        """脱困核验用：从当前位置到目标是否有路径（拓扑由本循环持有）。"""
+        motion = getattr(self.core, 'motion', None)
+        if motion is None or not isinstance(pid, int):
+            return False
+        from src.topology.planner import find_path
+        return find_path(motion.graph, pid, float(x), int(target[0]), motion.walk_speed) is not None
+
+    def _recovery_route_point(self, pose):
+        """最近（规划耗时最短）的路线点：扫荡/指定路线用路线点，静态巡逻用巡逻点。"""
+        motion = getattr(self.core, 'motion', None)
+        if motion is None or not pose or not isinstance(pose.get('platform'), int):
+            return None
+        if self.strategy == 'sweep' and self.sweep is not None:
+            points = [(p.platform_id, float(p.x)) for p in list(self.sweep.main)+list(self.sweep.tower)]
+        elif self.patrol is not None and self.patrol.route:
+            points = [(p.platform_id, float(p.x)) for p in self.patrol.route]
+        else:
+            return None
+        from src.topology.planner import find_path
+        best = None
+        for pid, x in points:
+            plan = find_path(motion.graph, pose['platform'], float(pose['x']), pid, motion.walk_speed, goal_x=x)
+            if plan is not None and (best is None or plan.total_time < best[0]):
+                best = (plan.total_time, (pid, x))
+        return None if best is None else best[1]
 
     def _recovery_tick(self, now) -> None:
         """脱困接管期间的一拍：首拍接管原任务，之后只执行脱困指令（06B §6.2、§9.3）。"""
@@ -595,6 +631,8 @@ class CombatLoop(threading.Thread):
             self.caster.release()
             self.core.driver.release_all()
         if self.worker is not None:
+            if self._owner == 'unstuck' and now-self._action_started >= self._action_timeout:
+                self._cancel_action('action_timeout')
             return
         command = self.recovery.next_command(now)
         if command is None:
@@ -1373,9 +1411,18 @@ class CombatLoop(threading.Thread):
         return any(same_surface(self.core.motion.graph, rp, pid, x, match)
                    for rp in self._custom_route['platforms'])
 
-    def _patrol_navigation_view(self, now):
-        """回归只依赖新鲜可信的 M3，不借用遮挡/过期的主视口感知位置。"""
-        pose = self._get_pose() if self._get_pose else None
+    def _patrol_navigation_view(self, now, perception=None):
+        """回归只依赖新鲜可信的 M3，不借用遮挡/过期的主视口感知位置。
+
+        落地状态每拍只在这里更新一次（06B §9.9）：本拍后面的施法门控直接复用 ``_tick_grounded``，
+        不再用同一帧重新起算。小地图不可信只让导航视图不可用，不清零落地计时。
+        """
+        self._tick_grounded = None
+        if not self._get_pose:
+            return self._snapshot_navigation_view(now, perception)
+        self._ground_pose = None
+        self._tick_grounded = self._grounded()
+        pose = self._ground_pose if self._ground_pose is not None else self._get_pose()
         observed_at = max(now, time.perf_counter())  # M3 may publish a newer frame after this tick began.
         mm = getattr(pose, 'minimap', None)
         confidence = self.cfg['perception'].get('self_tracking', {}).get('min_dot_confidence', .7)
@@ -1385,9 +1432,26 @@ class CombatLoop(threading.Thread):
                          for v in (pose.t, pose.raw_x, pose.raw_y, pose.x, pose.feet_y))
                  and 0 <= observed_at-pose.t <= self.cfg['motion']['pose_timeout'])
         if not valid:
-            self.ground.update(None, now)
             return None
-        return {'pose': dict(pose.brief(), timestamp=pose.t, grounded=self.ground.update(pose, observed_at))}
+        view = {'ok': True, 'x': pose.x, 'feet_y': pose.feet_y, 'raw': [pose.raw_x, pose.raw_y],
+                'platform': pose.platform_id, 'rope': pose.rope_id}
+        return {'pose': dict(view, timestamp=pose.t, grounded=self._tick_grounded)}
+
+    def _snapshot_navigation_view(self, now, perception):
+        """没有接入动作控制器（无 M3 实时定位）时，退回感知快照里同帧的小地图定位，同样的可信门槛。"""
+        pose = (perception or {}).get('pose') or {}
+        ts = (perception or {}).get('timestamp')
+        mm = pose.get('minimap')
+        confidence = self.cfg['perception'].get('self_tracking', {}).get('min_dot_confidence', .7)
+        trusted = mm is None or (not mm.get('ambiguous') and not mm.get('held')
+                                 and float(mm.get('confidence', 1.)) >= confidence)
+        valid = (pose.get('ok') and trusted and finite_position((pose.get('x'), pose.get('feet_y')))
+                 and isinstance(ts, (int, float)) and math.isfinite(ts)
+                 and 0 <= now-ts <= self.cfg['motion']['pose_timeout'])
+        if not valid:
+            return None
+        grounded = pose.get('grounded', isinstance(pose.get('platform'), int) and pose.get('rope') is None)
+        return {'pose': dict(pose, timestamp=ts, grounded=grounded is True)}
 
     def _patrol_watch(self, perception, now):
         """落地在路线外且不在本段规划途经平台上持续确认时长后，改为回到最近的路线点。"""
@@ -1854,6 +1918,7 @@ class CombatLoop(threading.Thread):
 
         with self._lock:
             checkpoint('lock')
+            self._tick_thread = threading.get_ident()
             if self.running:
                 self._status_now = now
             if self.running:
@@ -1888,9 +1953,8 @@ class CombatLoop(threading.Thread):
                 # 调度有效性另外还要求定位可用；人物识别结果不再是停止条件（06B §9.3）
                 valid = (frame_fresh and perception.get('pose', {}).get('ok')
                          and finite_position((perception['pose'].get('x'), perception['pose'].get('feet_y'))))
-                # 指定路线的导航视图（脱困模块的 nav_pose 来源）；其余策略沿用感知快照里的定位
-                navigation = (self._patrol_navigation_view(now)
-                              if self.strategy == 'sweep' and self._custom_route else None)
+                # 所有策略每拍都构造可信小地图导航视图：它是脱困 nav_pose 的唯一来源（06B §9.9）
+                navigation = self._patrol_navigation_view(now, perception)
                 if not valid or (self.strategy == 'sweep' and self._custom_route):
                     raw_pose = self._get_pose() if self._get_pose else None
                     age = max(now, time.perf_counter())-raw_pose.t if raw_pose is not None else None
@@ -1915,6 +1979,8 @@ class CombatLoop(threading.Thread):
                         self.stop_session('hp_below_threshold', emergency=True); return
                 checkpoint('perception_and_health')
                 # 统一脱困：旧的 A/B 类停止入口已换成线索，这里统一观察；接管时独占本拍（06B §9.3）
+                # 先用本拍新鲜定位登记移动进展，再判无进展：否则刚走出去的一步会被当成卡住
+                self._note_motion_progress(now)
                 self.recovery.observe(self._recovery_inputs(perception, frame_fresh, navigation, now))
                 while self.recovery.events:
                     event = self.recovery.events.popleft()
@@ -1922,6 +1988,9 @@ class CombatLoop(threading.Thread):
                     if event.get('kind') == 'recovery_succeeded':
                         # 脱困成功收尾：补上原回归完成时该做的收尾（06B §9.6）
                         self._on_recovered(event.get('primary'), now)
+                    if event.get('kind') in ('recovery_handback', 'recovery_succeeded'):
+                        # 交回原任务时从现在重新计算进展，脱困耗时不能算作原任务的无进展
+                        self._progress = now
                 if self.recovery.state == 'failed':
                     self.stop_session('recovery_failed'); return
                 if self.recovery.state == 'active':
@@ -1949,7 +2018,8 @@ class CombatLoop(threading.Thread):
                 if profile is not None:
                     profile['phase'] = 'ground_and_kills'
                 if self._get_pose:
-                    perception = dict(perception, pose=dict(perception['pose'], grounded=self._grounded()))
+                    grounded = self._tick_grounded if self._tick_grounded is not None else self._grounded()
+                    perception = dict(perception, pose=dict(perception['pose'], grounded=grounded))
                 self.caster.maintain(perception, allowed=(
                     not bool({'jump', 'up', 'down'} & self.core.driver.active)
                     and (self.worker is None or self._action_kind in ('walk', 'cast'))

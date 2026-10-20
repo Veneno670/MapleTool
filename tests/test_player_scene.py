@@ -1,164 +1,95 @@
-"""背景位移测量（06A §7.2）：合成平移、质量门槛与参考链。"""
-import cv2
+"""背景位移与镜头模型（06A §7.1–§7.3，§12 #9 #10 的单元部分）。"""
+
 import numpy as np
 import pytest
 
-from src.common.config import load_config
-from src.player.scene import SceneShift, SceneTracker
-from src.player.tracker import SelfParams
+from src.player.camera import CameraModel
+from src.player.scene import SceneShift, SceneTracker, exclusion_mask
+from src.player.tracker import SelfTrackingParams
+from tests._player_synth import params, world_texture
 
-WIDTH, HEIGHT = 400, 300
-BASE = 300
-
-
-def params():
-    return SelfParams.from_cfg(load_config()['perception']['self_tracking'])
+import cv2
 
 
-def texture(seed=7, size=(HEIGHT + 600, WIDTH + 600)):
-    """结构化背景：渐变 + 随机色块/圆，接近游戏地形，而不是逐像素噪声。
-
-    逐像素噪声在金字塔下会混叠，光流结果不能代表真实画面；这里刻意用低频结构。
-    """
-    height, width = size
-    rng = np.random.default_rng(seed)
-    yy, xx = np.mgrid[0:height, 0:width]
-    image = np.dstack([(xx * 255 // width), (yy * 255 // height),
-                       ((xx + yy) * 255 // (width + height))]).astype(np.uint8)
-    for _ in range(260):
-        x, y = int(rng.integers(0, width)), int(rng.integers(0, height))
-        radius_w, radius_h = int(rng.integers(12, 90)), int(rng.integers(10, 70))
-        color = tuple(int(v) for v in rng.integers(0, 255, 3))
-        cv2.rectangle(image, (x, y), (x + radius_w, y + radius_h), color, -1)
-    for _ in range(60):
-        center = (int(rng.integers(0, width)), int(rng.integers(0, height)))
-        cv2.circle(image, center, int(rng.integers(6, 30)),
-                   tuple(int(v) for v in rng.integers(0, 255, 3)), -1)
-    return cv2.GaussianBlur(image, (3, 3), 0)
+def p(**over):
+    return SelfTrackingParams.from_cfg(params(**over))
 
 
-def window(image, dx=0, dy=0, base=BASE):
-    """取一块与参考同尺寸的窗口：画面内容相对参考平移 (dx, dy)。"""
-    top, left = base - dy, base - dx
-    return image[top:top + HEIGHT, left:left + WIDTH].copy()
+def view(ox, oy, w=640, h=400):
+    return cv2.cvtColor(world_texture()[oy:oy+h, ox:ox+w], cv2.COLOR_BGR2GRAY)
 
 
-def test_measures_known_background_translation():
-    image = texture()
-    tracker = SceneTracker(params(), exclude=())
-    tracker.anchor(window(image))
-    assert tracker.has_reference
-    result = tracker.measure(window(image, 7, -3))
-    assert result.ok, result.reason
-    assert result.dx == pytest.approx(7., abs=.5)
-    assert result.dy == pytest.approx(-3., abs=.5)
-    assert result.features >= params().scene_min_features
-    assert 0. <= result.residual < 2.
-    assert result.brief()['ok'] is True
+def test_static_camera_measures_zero_without_error_growth():
+    s = SceneTracker(p())
+    mask = exclusion_mask((400, 640))
+    assert s.set_reference(view(500, 300), mask)
+    results = [s.measure(view(500, 300), mask) for _ in range(50)]
+    assert all(r.ok and abs(r.dx) < .05 and abs(r.dy) < .05 for r in results)
+    assert results[-1].chain_error == 0 and results[-1].residual == results[0].residual
 
 
-def test_flat_frame_is_unmeasurable_not_zero_shift():
-    flat = np.full((HEIGHT + 600, WIDTH + 600, 3), 60, np.uint8)
-    tracker = SceneTracker(params(), exclude=())
-    tracker.anchor(window(flat))
-    result = tracker.measure(window(flat))
-    assert not result.ok and result.reason in ('too_few_features', 'no_inliers')
-    # 不可用不能悄悄当成零位移：累计位移保持不动
-    assert tracker.offset == (0., 0.)
+def test_translation_is_measured_relative_to_the_reference_and_rebased():
+    s = SceneTracker(p())
+    mask = exclusion_mask((400, 640))
+    assert s.set_reference(view(500, 300), mask)
+    # 镜头向右移 → 背景在屏幕上向左移（dx 为负）
+    r = s.measure(view(510, 300), mask)
+    assert r.ok and r.dx == pytest.approx(-10, abs=.2) and r.dy == pytest.approx(0, abs=.2)
+    r = s.measure(view(540, 304), mask)          # 超过 scene_rebase_px：换参考
+    assert r.ok and r.rebased and r.dx == pytest.approx(-40, abs=.3) and r.dy == pytest.approx(-4, abs=.3)
+    r = s.measure(view(550, 304), mask)          # 新参考上继续，累计位移与链误差保留
+    assert r.ok and r.dx == pytest.approx(-50, abs=.4) and r.chain_error >= p().scene_residual_floor_px
 
 
-def test_measure_without_reference_is_rejected():
-    tracker = SceneTracker(params(), exclude=())
-    assert not tracker.measure(window(texture())).ok
-    assert tracker.measure(window(texture())).reason == 'no_reference'
+def test_textureless_background_is_unmeasured_not_zero():
+    s = SceneTracker(p())
+    flat = np.full((400, 640), 120, np.uint8)
+    assert not s.set_reference(flat, exclusion_mask(flat.shape))
+    assert not s.measure(flat, exclusion_mask(flat.shape)).ok
+    # 有参考但当前帧变成无纹理（例如黑屏）：测不出，而不是零位移
+    assert s.set_reference(view(500, 300), exclusion_mask((400, 640)))
+    r = s.measure(flat, exclusion_mask(flat.shape))
+    assert not r.ok
 
 
-def test_texture_in_one_corner_fails_spread_gate():
-    flat = np.full((HEIGHT + 600, WIDTH + 600, 3), 90, np.uint8)
-    flat[BASE:BASE + 120, BASE:BASE + 120] = texture(seed=3, size=(120, 120))
-    tracker = SceneTracker(params(), exclude=())
-    tracker.anchor(window(flat))
-    result = tracker.measure(window(flat, 4, 0))
-    assert not result.ok
-    assert result.reason in ('spread_low', 'too_few_inliers', 'inlier_ratio_low')
+def test_moving_foreground_does_not_bias_the_shift():
+    s = SceneTracker(p())
+    mask = exclusion_mask((400, 640))
+    assert s.set_reference(view(500, 300), mask)
+    frame = view(503, 300).copy()
+    frame[100:220, 200:320] = view(700, 500)[0:120, 0:120]     # 一大块独立运动的前景
+    r = s.measure(frame, mask)
+    assert r.ok and r.dx == pytest.approx(-3, abs=.3)
 
 
-def test_excluded_ui_region_does_not_move_the_estimate():
-    image = texture()
-    reference = window(image)
-    current = window(image)
-    exclude = [(0, 0, 120, 80)]
-    # 在排除的界面区域里放一块会动的色块：它不能把背景位移带偏
-    reference[10:60, 10:100] = (30, 30, 30)
-    current[10:60, 10:100] = (200, 200, 200)
-    tracker = SceneTracker(params(), exclude=exclude)
-    tracker.anchor(reference)
-    result = tracker.measure(current)
-    assert result.ok, result.reason
-    assert abs(result.dx) < .5 and abs(result.dy) < .5
+def test_camera_formula_handles_follow_and_edge_clamp():
+    cam = CameraModel(p(), 1.)
+    assert not cam.anchored
+    cam.anchor((300., 200.), (1200., 700.), True)
+    zero = SceneShift(True)
+    step = (16., 16.)
+    est = cam.estimate((1200., 700.), zero, step)
+    assert est.feet == pytest.approx((300., 200.))
+    # 地图边缘镜头夹住：背景不动，人物走 30 → 屏幕上也走 30
+    assert cam.estimate((1230., 700.), zero, step).feet == pytest.approx((330., 200.))
+    # 镜头跟随：人物走 30，背景左移 30 → 屏幕位置不变（不重复计算）
+    follow = SceneShift(True, -30., 0.)
+    assert cam.estimate((1230., 700.), follow, step).feet == pytest.approx((300., 200.))
+    # 误差 = 锚点 + 量化 + 背景 + 比例
+    e = cam.estimate((1230., 700.), follow, step).error
+    assert e[0] == pytest.approx(3+8+.02*30) and e[1] == pytest.approx(3+8)
+    assert cam.estimate((1200., 700.), SceneShift(False), step) is None
+    assert cam.estimate((1200., 700.), zero, None) is None
 
 
-def test_self_mask_and_mob_boxes_are_ignored():
-    image = texture()
-    reference = window(image)
-    current = window(image)
-    feet = (200., 260.)
-    mob = (260, 120, 60, 90)
-    reference[int(feet[1]) - 40:int(feet[1]), int(feet[0]) - 60:int(feet[0]) + 60] = 20
-    current[int(feet[1]) - 40:int(feet[1]), int(feet[0]) - 60:int(feet[0]) + 60] = 220
-    reference[mob[1]:mob[1] + mob[3], mob[0]:mob[0] + mob[2]] = 240
-    current[mob[1]:mob[1] + mob[3], mob[0]:mob[0] + mob[2]] = 10
-    tracker = SceneTracker(params(), exclude=())
-    tracker.anchor(reference, feet_screen=feet, mob_boxes=(mob,))
-    result = tracker.measure(current, feet_screen=feet, mob_boxes=(mob,))
-    assert result.ok, result.reason
-    assert abs(result.dx) < .5 and abs(result.dy) < .5
-
-
-def test_large_shift_rebases_and_keeps_total_offset():
-    image = texture()
-    tracker = SceneTracker(params(), exclude=())
-    tracker.anchor(window(image))
-    first = tracker.measure(window(image, 35, 0))      # 仍在可测范围内，但超过换参考阈值
-    assert first.ok, first.reason
-    assert first.dx == pytest.approx(35., abs=1.)
-    assert tracker.rebases == 1
-    assert tracker.offset[0] == pytest.approx(35., abs=1.)
-    assert tracker.residual >= params().scene_residual_floor_px
-    second = tracker.measure(window(image, 55, 0))     # 新参考下再 +20，累计 55 又超过阈值
-    assert second.ok and second.dx == pytest.approx(55., abs=1.5)
-    assert tracker.rebases == 2
-    assert tracker.offset[0] == pytest.approx(55., abs=1.5)
-
-
-def test_unqualified_measurement_is_never_used_for_rebase():
-    """任一质量门槛不满足 = 本帧无法测量（06A §7.2），不能以 'rebased' 混过去。"""
-    image = texture()
-    tracker = SceneTracker(params(), exclude=())
-    tracker.anchor(window(image))
-    result = tracker.measure(window(image, 50, 0))     # 50 px：内点比例已掉到门槛以下
-    assert not result.ok and result.reason == 'inlier_ratio_low'
-    assert tracker.rebases == 0 and tracker.offset == (0., 0.)
-
-
-def test_absurd_shift_is_unusable():
-    image = texture()
-    tracker = SceneTracker(params(), exclude=())
-    tracker.anchor(window(image))
-    result = tracker.measure(window(image, 260, 0))
-    assert not result.ok
-    assert result.reason in ('shift_too_large', 'no_inliers', 'inlier_ratio_low',
-                              'too_few_inliers')
-
-
-def test_reset_forgets_the_reference():
-    tracker = SceneTracker(params(), exclude=())
-    tracker.anchor(window(texture()))
-    tracker.reset()
-    assert not tracker.has_reference and tracker.rebases == 0
-    assert not tracker.measure(window(texture())).ok
-
-
-def test_background_shift_brief_is_plain_dict():
-    brief = SceneShift(True, '', 1.234, -2.345, .5, 20, .8).brief()
-    assert brief['dx'] == 1.23 and brief['dy'] == -2.35 and brief['features'] == 20
+def test_camera_scale_and_anchor_with_existing_shift():
+    cam = CameraModel(p(), 2.)
+    shift = SceneShift(True, 5., 0., .2, .1)
+    cam.anchor((100., 50.), (1000., 500.), False, shift)
+    # 同一帧：估计回到锚点
+    assert cam.estimate((1000., 500.), shift, (16., 16.)).feet == pytest.approx((100., 50.))
+    # 世界走 20（屏幕 10），背景再右移 2
+    later = SceneShift(True, 7., 0., .2, .1)
+    assert cam.estimate((1020., 500.), later, (16., 16.)).feet == pytest.approx((112., 50.))
+    with pytest.raises(ValueError):
+        CameraModel(p(), 0.)

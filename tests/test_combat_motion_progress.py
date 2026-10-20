@@ -9,7 +9,10 @@ from tests.test_combat_integration import TestCore
 
 def moving_loop(tmp_path,monkeypatch):
     c=TestCore(tmp_path)
-    pose=SimpleNamespace(ok=True,t=10.,x=100.,feet_y=100.,raw_y=80.,platform_id=1,rope_id=None)
+    # 可信小地图定位：脱困的 pose_lost 只看它，主画面是否看见人物无关（06B §4）
+    mm=SimpleNamespace(ok=True,ambiguous=False,offset_from_hold=False,confidence=1.)
+    pose=SimpleNamespace(ok=True,t=10.,x=100.,feet_y=100.,raw_x=100.,raw_y=80.,platform_id=1,rope_id=None,minimap=mm)
+    pose.brief=lambda:{'ok':True,'x':pose.x,'feet_y':pose.feet_y,'platform':pose.platform_id,'rope':pose.rope_id}
     c.motion.get_pose=lambda:pose
     monkeypatch.setattr('src.combat.loop.time.perf_counter',lambda:pose.t)
     l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344));l.start_session(True)

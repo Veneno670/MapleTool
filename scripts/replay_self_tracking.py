@@ -1,223 +1,214 @@
-"""离线回放人物识别：逐帧喂给 ``SelfTracker``，输出汇总 JSON（06A §11）。
+"""离线回放人物识别（06A §11）：每段录像独立重算 Pose，逐帧喂给 ``SelfTracker``，输出逐帧 JSONL 与汇总。
 
-用法：
-    python scripts/replay_self_tracking.py --dataset .runtime/datasets/m4 --out report.json
-    python scripts/replay_self_tracking.py --dataset .runtime/datasets/m4/standing --mode stationary
+    .venv\\Scripts\\python.exe scripts/replay_self_tracking.py <数据集目录> --map 103010000 --mode stationary
+        [--labels labels.json] [--overlay 输出目录] [--templates 模板目录] [--out 报告目录]
 
-数据集是既有录制格式：每个录制目录里有 ``index.jsonl`` 与逐帧 PNG；index 每行带
-``file`` / ``timestamp`` / ``poset``。没有标注时，误认帧与漏识别帧如实记为 ``not_measured``。
+数据集目录可以是一段录像（含 index.jsonl + PNG），也可以是包含多段录像的上级目录；
+每段录像单独统计，互不混合。没有标注时误认/漏识别如实记为 not_measured。
+labels.json：{"00012.png": {"feet": [x, y]}, "00013.png": {"absent": true}}，可只标部分帧；
+优先用 --labels（仅单段录像时），否则读取录像目录内的 labels.json。
 """
 
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import json
 import math
-from pathlib import Path
 import sys
 import time
+from collections import Counter
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import cv2
-import numpy as np
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 
-from src.common.config import load_config
-from src.minimap.tracker import MinimapResult
-from src.player.contract import OtherDot
-from src.player.contract import TrackingContext
-from src.player.tracker import SelfTracker
-from src.world.localizer import Pose
+from src.common.config import load_config  # noqa: E402
+from src.player.contract import TrackingContext  # noqa: E402
+from src.player.tracker import SelfTracker  # noqa: E402
 
-
-def _percentiles(values):
-    if not values:
-        return {'p50': None, 'p95': None, 'n': 0}
-    array = np.asarray(values, dtype=float)
-    return {'p50': round(float(np.percentile(array, 50)), 3),
-            'p95': round(float(np.percentile(array, 95)), 3), 'n': len(values)}
+LEGACY = ROOT/'tests/fixtures/player_legacy'
 
 
 def recordings(dataset: Path):
-    return sorted(path.parent for path in dataset.rglob('index.jsonl'))
+    return sorted(p.parent for p in Path(dataset).rglob('index.jsonl'))
 
 
 def read_index(recording: Path):
     rows = []
-    for line in (recording / 'index.jsonl').read_text(encoding='utf-8').splitlines():
-        line = line.strip()
-        if line:
+    for line in (recording/'index.jsonl').read_text(encoding='utf-8').splitlines():
+        if line.strip():
             rows.append(json.loads(line))
     return rows
 
 
-def pose_from(row: dict, fallback_step=None) -> Pose:
-    pose = row.get('pose') or {}
-    minimap = pose.get('minimap') or {}
-    box = minimap.get('inner_box')
-    result = None
-    if box is not None:
-        result = MinimapResult(True, '', tuple(box), tuple(minimap.get('offset') or (0, 0)),
-                               float(minimap.get('score', 1.)),
-                               bool(minimap.get('held', False)),
-                               minimap.get('dot'), None, int(minimap.get('area', 0)),
-                               float(row.get('timestamp', 0.)), [], 1.,
-                               float(minimap.get('confidence', 1.)), False)
-    raw = pose.get('raw')
-    step = pose.get('step') or fallback_step
-    dots = []
-    for dot in pose.get('others') or ():
-        try:
-            dots.append(OtherDot(dot['kind'], tuple(dot['canvas']), tuple(dot['world_feet']),
-                                 float(dot.get('confidence', 1.)),
-                                 bool(dot.get('confirmed', False)),
-                                 bool(dot.get('ambiguous', False))))
-        except (KeyError, TypeError, ValueError):
+def percentiles(values):
+    if not values:
+        return {'n': 0, 'p50': None, 'p95': None, 'max': None}
+    a = np.asarray(values, float)
+    return {'n': len(values), 'p50': round(float(np.percentile(a, 50)), 3),
+            'p95': round(float(np.percentile(a, 95)), 3), 'max': round(float(a.max()), 3)}
+
+
+def make_localizer(map_id: str, cfg: dict):
+    from src.topology.builder import BuildParams, Physics
+    from src.topology.cache import load_or_build
+    from src.world.localizer import Localizer
+    map_dir = ROOT/'data/maps'/map_id
+    graph = load_or_build(map_dir, Physics.from_cfg(cfg['physics']), BuildParams.from_cfg(cfg['topology']))
+    return Localizer(map_dir, graph, cfg)
+
+
+def context_for(mode: str, pose) -> TrackingContext:
+    if mode == 'stationary':
+        x = pose.x if pose is not None and pose.ok and pose.x is not None else 0.
+        return TrackingContext('stationary', 1, (pose.platform_id if pose is not None else None, float(x), 8.))
+    return TrackingContext(mode, 1)
+
+
+def draw(image, obs):
+    out = image.copy()
+    if obs.position == 'visual':
+        color = (180, 220, 60) if obs.evidence == 'strong' else (0, 150, 255)
+        x, y = (int(round(v)) for v in obs.feet_screen)
+        cv2.drawMarker(out, (x, y), color, cv2.MARKER_CROSS, 14, 2)
+        if obs.nametag_box:
+            bx, by, bw, bh = (int(round(v)) for v in obs.nametag_box)
+            cv2.rectangle(out, (bx, by), (bx+bw, by+bh), color, 1)
+    elif obs.position == 'estimated':
+        x, y = obs.feet_screen
+        ex, ey = obs.error_screen
+        cv2.drawMarker(out, (int(x), int(y)), (0, 0, 255), cv2.MARKER_TILTED_CROSS, 14, 1)
+        cv2.rectangle(out, (int(x-ex), int(y-ey)), (int(x+ex), int(y+ey)), (0, 0, 255), 1)
+    for r in obs.others:
+        cv2.circle(out, (int(r.x), int(r.y)), int(r.r), (255, 0, 0) if r.trusted else (128, 128, 128), 1)
+    cv2.putText(out, f'{obs.identity}/{obs.position}/{obs.reason}', (240, 36),
+                cv2.FONT_HERSHEY_SIMPLEX, .45, (0, 255, 255), 1)
+    return out
+
+
+def replay(recording: Path, *, map_id: str, mode: str, cfg: dict, templates: Path,
+           labels: dict | None, overlay: Path | None, frames_out):
+    localizer = make_localizer(map_id, cfg)
+    perception = cfg['perception']
+    tracker = SelfTracker(templates, perception['self_tracking'], float(perception.get('screen_to_world', 1.)),
+                          perception.get('exclude', []))
+    tol = tracker.p.label_tolerance_px
+    counts = {k: Counter() for k in ('identity', 'position', 'evidence', 'reason')}
+    switches = rejected = 0
+    scene_ok = scene_total = 0
+    inliers, residuals, elapsed = [], [], []
+    wrong = missed = labelled = 0
+    est_total = est_inside = 0
+    active: set[str] = set()
+    for row in read_index(recording):
+        path = recording/row['file']
+        image = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
             continue
-    return Pose(bool(pose.get('ok')), str(pose.get('reason', '')), float(row.get('timestamp', 0.)),
-                None if raw is None else float(raw[0]), None if raw is None else float(raw[1]),
-                None if pose.get('x') is None else float(pose['x']),
-                None if pose.get('feet_y') is None else float(pose['feet_y']),
-                pose.get('platform'), pose.get('rope'), result, tuple(dots),
-                None if step is None else (float(step[0]), float(step[1])))
+        ts = float(row['timestamp'])
+        keys = set(row.get('keys') or ())
+        for key in ('left', 'right'):
+            if (key in keys) != (key in active):
+                localizer.on_key(key, key in keys, ts, keys)
+        active = keys
+        pose = localizer.update(image, ts)
+        started = time.perf_counter()
+        obs = tracker.update(image, pose, context_for(mode, pose), ts, int(row.get('frame_id', 0)))
+        ms = (time.perf_counter()-started)*1000
+        elapsed.append(ms)
+        for name in ('identity', 'position', 'evidence'):
+            counts[name][getattr(obs, name)] += 1
+        counts['reason'][obs.reason] += 1
+        switches += obs.reason == 'identity_switched'
+        rejected += obs.reason.startswith('challenger_rejected')
+        scene = obs.diag.get('scene')
+        if scene is not None:
+            scene_total += 1
+            scene_ok += bool(scene['ok'])
+            if scene['ok']:
+                inliers.append(scene['inlier_ratio'])
+                residuals.append(scene['residual'])
+        label = (labels or {}).get(row['file'])
+        if label is not None:
+            labelled += 1
+            truth = label.get('feet')
+            if truth is not None:
+                if obs.position == 'unusable':
+                    missed += 1
+                elif math.dist(obs.feet_screen, truth) > tol:
+                    wrong += 1
+                if obs.position == 'estimated':
+                    est_total += 1
+                    ex, ey = obs.error_screen
+                    est_inside += abs(obs.feet_screen[0]-truth[0]) <= ex and abs(obs.feet_screen[1]-truth[1]) <= ey
+            elif label.get('absent') and obs.position != 'unusable':
+                wrong += 1
+        record = dict(obs.brief(), file=row['file'], recording=str(recording), ms=round(ms, 2),
+                      pose_ok=pose.ok, others=len(pose.others))
+        frames_out.write(json.dumps(record, ensure_ascii=False)+'\n')
+        if overlay is not None:
+            target = overlay/recording.name
+            target.mkdir(parents=True, exist_ok=True)
+            ok, data = cv2.imencode('.png', draw(image, obs))
+            if ok:
+                (target/row['file']).write_bytes(data.tobytes())
+    n = sum(counts['identity'].values())
+    share = lambda c: {k: round(v/n, 3) for k, v in sorted(c.items())} if n else {}
+    return {
+        'recording': str(recording), 'frames': n, 'mode': mode,
+        'identity': share(counts['identity']), 'position': share(counts['position']),
+        'evidence': share(counts['evidence']), 'reasons': dict(counts['reason'].most_common()),
+        'identity_switches': switches, 'challenger_rejected': rejected,
+        'scene_success_rate': round(scene_ok/scene_total, 3) if scene_total else None,
+        'scene_inlier_ratio': percentiles(inliers), 'scene_residual_px': percentiles(residuals),
+        'ms': percentiles(elapsed),
+        'labels': ({'labelled': labelled, 'wrong_frames': wrong, 'missed_frames': missed,
+                    'estimated_frames': est_total,
+                    'estimated_truth_inside_error': round(est_inside/est_total, 3) if est_total else None}
+                   if labels else 'not_measured'),
+    }
 
 
-def labels_for(path: Path | None):
-    """标注格式：{"frames": [{"file": "...", "player_feet": [x, y]}]}。"""
-    if path is None or not path.is_file():
-        return {}
-    document = json.loads(path.read_text(encoding='utf-8'))
-    result = {}
-    for row in document.get('frames', ()):
-        feet = row.get('player_feet')
-        if feet is not None:
-            result[str(row.get('file'))] = (float(feet[0]), float(feet[1]))
-    return result
-
-
-def replay(dataset: Path, *, mode='patrol', template_dir=None, labels=None, max_frames=None,
-           frame_size=None):
+def main(argv=None) -> int:
+    sys.stdout.reconfigure(encoding='utf-8')
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('dataset', type=Path)
+    ap.add_argument('--map', required=True, help='地图 ID，例如 103010000')
+    ap.add_argument('--mode', choices=('stationary', 'patrol'), default='stationary')
+    ap.add_argument('--labels', type=Path)
+    ap.add_argument('--overlay', type=Path)
+    ap.add_argument('--templates', type=Path, default=LEGACY, help='角色模板目录（默认旧录像对应的 legacy 模板）')
+    ap.add_argument('--out', type=Path, default=ROOT/'.runtime/replay_self_tracking')
+    args = ap.parse_args(argv)
+    found = recordings(args.dataset)
+    if not found:
+        print(f'没有找到 index.jsonl：{args.dataset}')
+        return 2
     cfg = load_config()
-    character = cfg.get('character', {})
-    directory = (Path(template_dir) if template_dir
-                 else ROOT / character.get('template_dir', 'data/templates/player'))
-    params_cfg = cfg['perception']['self_tracking']
-    tracker = SelfTracker(directory, params_cfg, float(cfg['perception'].get('screen_to_world', 1.)),
-                          cfg['perception'].get('exclude', []))
-    step = None
-    per_scene = {}
-    label_feet = labels_for(labels)
-    tolerance = float(params_cfg['label_tolerance_px'])
-    total = 0
-    started = time.perf_counter()
-    for recording in recordings(dataset):
-        rows = read_index(recording)
-        if max_frames:
-            rows = rows[:max_frames]
-        session = 0
-        for row in rows:
-            image_path = recording / row['file']
-            if not image_path.is_file():
-                continue
-            image = cv2.imread(str(image_path))
-            if image is None:
-                continue
-            if frame_size is not None and image.shape[:2] != frame_size:
-                continue
-            ts = float(row.get('timestamp', 0.))
-            pose = pose_from(row, step)
-            if mode == 'stationary':
-                platform = pose.platform_id if pose.platform_id is not None else 0
-                context = TrackingContext('stationary', session, (platform, pose.x or 0.,
-                                                                  cfg['motion']['min_tolerance']))
-            else:
-                context = TrackingContext(mode, session)
-            began = time.perf_counter()
-            observation = tracker.update(image, pose, context, ts, int(row.get('frame_id', total)))
-            elapsed_ms = (time.perf_counter() - began) * 1000.
-            scene = row.get('scene') or recording.parent.name
-            bucket = per_scene.setdefault(scene, {'frames': 0, 'identity': Counter(),
-                                                  'position': Counter(), 'evidence': Counter(),
-                                                  'ms': [], 'errors': [], 'estimated': 0,
-                                                  'scene_ok': 0, 'estimate_ok': 0,
-                                                  'candidates': 0, 'misidentified': 0,
-                                                  'labelled': 0, 'missed': 0})
-            bucket['frames'] += 1
-            bucket['identity'][observation.identity] += 1
-            bucket['position'][observation.position] += 1
-            bucket['evidence'][observation.evidence] += 1
-            bucket['ms'].append(elapsed_ms)
-            bucket['scene_ok'] += bool(observation.diag.get('scene_ok'))
-            bucket['estimate_ok'] += bool(observation.diag.get('estimate_ok'))
-            bucket['candidates'] += int(observation.diag.get('candidates', 0))
-            if observation.error_screen is not None:
-                bucket['estimated'] += 1
-                bucket['errors'].append(max(observation.error_screen))
-            key = f"{scene}/{row['file']}" if labels else None
-            if labels:
-                truth = label_feet.get(row['file']) or label_feet.get(key)
-                if truth is not None:
-                    bucket['labelled'] += 1
-                    if observation.feet_screen is None:
-                        bucket['missed'] += 1
-                    elif math.dist(observation.feet_screen, truth) > tolerance:
-                        bucket['misidentified'] += 1
-            total += 1
-    report = {'dataset': str(dataset), 'mode': mode, 'frames': total,
-              'template_dir': str(directory), 'templates_ready': tracker.ready,
-              'template_missing': list(tracker.missing),
-              'label_tolerance_px': tolerance,
-              'labels': 'measured' if labels else 'not_measured',
-              'wall_s': round(time.perf_counter() - started, 3)}
-    scenes = {}
-    for name, bucket in sorted(per_scene.items()):
-        frames = max(1, bucket['frames'])
-        scenes[name] = {
-            'frames': bucket['frames'],
-            'identity': dict(bucket['identity']),
-            'position': dict(bucket['position']),
-            'evidence': dict(bucket['evidence']),
-            'position_usable_ratio': round((bucket['position']['visual']
-                                            + bucket['position']['estimated']) / frames, 4),
-            'error_ratio': round(bucket['estimated'] / frames, 4),
-            'scene_measured_ratio': round(bucket['scene_ok'] / frames, 4),
-            'estimate_ratio': round(bucket['estimate_ok'] / frames, 4),
-            'mean_candidates': round(bucket['candidates'] / frames, 3),
-            'error_px': _percentiles(bucket['errors']),
-            'ms': _percentiles(bucket['ms']),
-            'labelled_frames': bucket['labelled'],
-            'misidentified_frames': bucket['misidentified'] if labels else 'not_measured',
-            'missed_frames': bucket['missed'] if labels else 'not_measured'}
-    report['scenes'] = scenes
-    report['notes'] = [
-        '误认/漏识别只有提供 --labels 时才有数；数据集没标注时如实记为 not_measured。',
-        '数据集 index 不记录小地图置信度与 step：回放按 confidence=1、step=空处理，'
-        '因此误差里不含量化项，实际会更大。',
-        '阈值仍是待实机标定的初值，本报告只说明管线行为，不当作识别效果结论。']
-    return report
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--dataset', type=Path, required=True)
-    parser.add_argument('--labels', type=Path)
-    parser.add_argument('--out', type=Path)
-    parser.add_argument('--mode', choices=('patrol', 'stationary'), default='patrol')
-    parser.add_argument('--template-dir', type=Path)
-    parser.add_argument('--max-frames', type=int)
-    args = parser.parse_args(argv)
-    report = replay(args.dataset, mode=args.mode, template_dir=args.template_dir,
-                    labels=args.labels, max_frames=args.max_frames)
-    document = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
-    if args.out:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(document + '\n', encoding='utf-8')
-    print(document)
-    return report
+    args.out.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    reports = []
+    with open(args.out/f'{stamp}-frames.jsonl', 'w', encoding='utf-8') as frames:
+        for recording in found:
+            labels = None
+            if args.labels is not None and len(found) == 1:
+                labels = json.loads(args.labels.read_text(encoding='utf-8'))
+            elif (recording/'labels.json').is_file():
+                labels = json.loads((recording/'labels.json').read_text(encoding='utf-8'))
+            report = replay(recording, map_id=args.map, mode=args.mode, cfg=cfg, templates=args.templates,
+                            labels=labels, overlay=args.overlay, frames_out=frames)
+            reports.append(report)
+            print(json.dumps(report, ensure_ascii=False))
+    summary = {'dataset': str(args.dataset), 'map': args.map, 'mode': args.mode,
+               'templates': str(args.templates), 'recordings': reports}
+    (args.out/f'{stamp}-summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(f'报告：{args.out/(stamp+"-summary.json")}')
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

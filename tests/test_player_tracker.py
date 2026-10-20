@@ -1,319 +1,246 @@
-"""SelfTracker 集成：建立/跟踪/遮挡估计/镜头移动/挑战者/暂停与重置（06A §6、§7）。
+"""06A §12 #8–#12、#14–#16、#21：SelfTracker 在合成画面上的位置估计、时限、重置与学习门禁。"""
 
-合成画面：结构化背景模拟地形，名牌 + 勋章按模板偏移画在指定脚底位置。
-"""
-import json
 import math
-from types import SimpleNamespace
+import time
 
-import cv2
 import numpy as np
 import pytest
 
-from src.common.config import load_config
-from src.minimap.tracker import MinimapResult
-from src.player.contract import OtherDot, TrackingContext
-from src.player.tracker import SelfTracker
-
-WIDTH, HEIGHT = 320, 240
-FEET = (160., 170.)
-PLATE = (40, 40, 160)
+from src.player.contract import TrackingContext
+from tests._player_synth import Actor, Scene, ctx, dot, params
+from tests.test_player_identity import ME, Run, lock, near
 
 
-def background(seed=11):
-    rng = np.random.default_rng(seed)
-    yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH]
-    image = np.dstack([(xx * 255 // WIDTH), (yy * 255 // HEIGHT),
-                       ((xx + yy) * 255 // (WIDTH + HEIGHT))]).astype(np.uint8)
-    for _ in range(120):
-        x, y = int(rng.integers(0, WIDTH)), int(rng.integers(0, HEIGHT))
-        cv2.rectangle(image, (x, y), (x + int(rng.integers(8, 40)), y + int(rng.integers(6, 30))),
-                      tuple(int(v) for v in rng.integers(0, 255, 3)), -1)
-    return cv2.GaussianBlur(image, (3, 3), 0)
+def test_stationary_long_occlusion_keeps_identity_and_error(tmp_path):
+    me = Actor(ME)
+    scene = Scene(actors=[me])
+    run = Run(tmp_path, scene)
+    locked = lock(run)
+    strong_ts = locked.last_strong_ts
+    me.occlude_name, me.medal = True, False
+    first = run.step()
+    errors = []
+    for _ in range(300):                      # 600 秒模拟时间（2 s/帧）
+        o = run.step(dt=2.)
+        assert o.identity == 'locked' and o.position == 'estimated', o.reason
+        errors.append(o.error_screen)
+    assert errors[-1] == pytest.approx(first.error_screen)        # 静止背景：误差不增长
+    assert o.last_strong_ts == strong_ts and o.last_seen_ts == locked.last_seen_ts
+    assert near(o, run.truth(), max(o.error_screen))
 
 
-def nametag(text='林皇', size=(48, 18)):
-    tag = np.full((size[1], size[0], 3), PLATE, np.uint8)
-    cv2.putText(tag, 'AB', (4, size[1] - 5), cv2.FONT_HERSHEY_SIMPLEX, .45, (255, 255, 255), 1,
-                cv2.LINE_AA)
-    return tag
+@pytest.mark.parametrize('mode', ['stationary', 'patrol'])
+def test_camera_motion_moves_the_estimate_within_its_error(tmp_path, mode):
+    me = Actor(ME)
+    scene = Scene(actors=[me])
+    run = Run(tmp_path, scene, mode=mode)
+    lock(run)
+    me.occlude_name, me.medal = True, False
+    for k in range(12):
+        # 镜头跟随：人物与镜头一起右移；以及只有镜头在动
+        scene.origin = (scene.origin[0]+3, scene.origin[1]+(1 if k % 2 else 0))
+        if k < 6:
+            me.world = (me.world[0]+3, me.world[1])
+        o = run.step()
+        assert o.position == 'estimated', o.reason
+        assert abs(o.feet_screen[0]-run.truth()[0]) <= o.error_screen[0]
+        assert abs(o.feet_screen[1]-run.truth()[1]) <= o.error_screen[1]
 
 
-def medal(size=(36, 20), seed=5):
-    rng = np.random.default_rng(seed)
-    return rng.integers(0, 255, (size[1], size[0], 3), dtype=np.uint8)
+def test_textureless_scene_makes_the_estimate_unusable(tmp_path):
+    me = Actor(ME)
+    scene = Scene(actors=[me])
+    run = Run(tmp_path, scene)
+    lock(run)
+    me.occlude_name, me.medal = True, False
+    scene.texture = False
+    o = run.step()
+    assert o.position == 'unusable' and o.reason == 'scene_unmeasured'
+    assert o.identity == 'locked'
 
 
-def templates_dir(tmp_path):
-    directory = tmp_path / 'player'
-    directory.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(directory / 'nametag.png'), nametag())
-    cv2.imwrite(str(directory / 'medal.png'), medal())
-    (directory / 'meta.json').write_text(json.dumps({
-        'character': '测试', 'medal_offset': [0., 18.], 'feet_offset': [-4., -14.]}),
-        encoding='utf-8')
-    return directory
+@pytest.mark.parametrize('bad', [dict(confidence=.3), dict(ambiguous=True), dict(held=True)])
+def test_untrusted_dot_blocks_estimate_but_not_visual(tmp_path, bad):
+    me = Actor(ME)
+    scene = Scene(actors=[me])
+    run = Run(tmp_path, scene)
+    lock(run)
+    visible = run.step(**bad)
+    assert visible.position == 'visual'           # 有视觉证据且 Pose.ok：照常 visual
+    me.occlude_name, me.medal = True, False
+    hidden = run.step(**bad)
+    assert hidden.position == 'unusable' and hidden.reason == 'dot_untrusted'
 
 
-def config(**overrides):
-    cfg = dict(load_config()['perception']['self_tracking'])
-    cfg.update(overrides)
-    return cfg
+def test_missing_pose_keeps_seen_but_no_position(tmp_path):
+    run = Run(tmp_path, Scene(actors=[Actor(ME)]))
+    lock(run)
+    o = run.step(ok=False)
+    assert o.seen and o.evidence == 'strong' and o.position == 'unusable' and o.reason == 'pose_unavailable'
 
 
-def tracker(tmp_path, **overrides):
-    return SelfTracker(templates_dir(tmp_path), config(**overrides), 1.,
-                       exclude=[(0, 0, 0, 0)])
+def test_patrol_time_limits(tmp_path):
+    me = Actor(ME)
+    run = Run(tmp_path, Scene(actors=[me]), mode='patrol')
+    lock(run)
+    me.occlude_name, me.medal = True, False
+    out = run.steps(40)                               # 4 秒
+    usable = [o for o in out if o.position == 'estimated']
+    assert usable and len(usable) <= 20               # patrol_estimate_max_s = 2
+    assert any(o.reason == 'estimate_expired' for o in out)
+    assert out[-1].identity == 'lost' and out[-1].position == 'unusable'   # identity_hold_patrol_s = 3
+    # 定点模式没有这两个时限
+    run2 = Run(tmp_path/'s', Scene(actors=[Actor(ME, occlude_name=True, medal=False)]), mode='stationary')
+    run2.scene.actors[0] = Actor(ME)
+    lock(run2)
+    run2.scene.actors[0].occlude_name = True
+    run2.scene.actors[0].medal = False
+    assert all(o.position == 'estimated' and o.identity == 'locked' for o in run2.steps(40))
 
 
-def draw_player(image, feet, *, nameplate=True, own_medal=True, tag=None, medal_image=None,
-                offset=(0, 0)):
-    """把名牌/勋章画在 ``feet`` 对应的位置（名牌中心 = feet - feet_offset）。"""
-    tag = nametag() if tag is None else tag
-    medal_image = medal() if medal_image is None else medal_image
-    center = (feet[0] - (-4.), feet[1] - (-14.))     # feet_offset = (-4,-14)
-    height, width = tag.shape[:2]
-    tx, ty = int(round(center[0] - width / 2. + offset[0])), int(round(center[1] - height / 2. + offset[1]))
-    if nameplate:
-        image[ty:ty + height, tx:tx + width] = tag
-    if own_medal:
-        mh, mw = medal_image.shape[:2]
-        mx = int(round(center[0] - mw / 2. + offset[0]))
-        my = int(round(center[1] + 18 - mh / 2. + offset[1]))
-        image[my:my + mh, mx:mx + mw] = medal_image
+def test_world_jump_is_unusable(tmp_path):
+    me = Actor(ME)
+    run = Run(tmp_path, Scene(actors=[me]))
+    lock(run)
+    me.occlude_name, me.medal = True, False
+    assert run.step().position == 'estimated'
+    jumped = run.step(world=(ME[0]+80, ME[1]))
+    assert jumped.position == 'unusable' and jumped.reason == 'world_jump'
 
 
-def pose(world=(0., 0.), ts=1., *, trusted=True, others=(), step=(2., 2.)):
-    minimap = MinimapResult(True, '', (0, 0, 100, 80), (0, 0), 1., False, None, None, 0,
-                            ts, [], 1., 1. if trusted else .2, not trusted)
-    return SimpleNamespace(ok=True, t=ts, x=world[0], feet_y=world[1], raw_x=world[0],
-                           raw_y=world[1], platform_id=1, rope_id=None, minimap=minimap,
-                           step=step, others=others)
+def test_session_and_map_changes_reset(tmp_path):
+    run = Run(tmp_path, Scene(actors=[Actor(ME)]))
+    lock(run)
+    t = run.t+.1
+    o = run.tracker.update(run.scene.render(), run.scene.pose(t, ME), TrackingContext('stationary', 2, (1, 0., 8.)), t, 50)
+    assert o.identity == 'acquiring' and o.position == 'unusable'
+    lock(run)
+    run.tracker.reset('map_changed')
+    o = run.step()
+    assert o.identity in ('unknown', 'acquiring') and o.diag.get('note') == 'map_changed'
 
 
-def other_dot(feet, *, world=(0., 0.), kind='other', confirmed=True, ambiguous=False):
-    """他人点位：本夹具里世界 (0,0) 对应脚底屏幕 FEET，k=1。"""
-    return OtherDot(kind, (0., 0.),
-                    (world[0] + feet[0] - FEET[0], world[1] + feet[1] - FEET[1]),
-                    1., confirmed, ambiguous)
+def test_pause_freezes_and_resume_gate(tmp_path):
+    me = Actor(ME)
+    scene = Scene(actors=[me])
+    run = Run(tmp_path, scene)
+    locked = lock(run)
+    run.mode = 'paused'
+    paused = run.steps(30, dt=1.)                     # 暂停 30 秒（测谎）
+    assert all(o.position == 'unusable' and o.reason == 'paused' and o.identity == 'locked' for o in paused)
+    run.mode = 'stationary'
+    # 恢复后背景参考作废；名牌被挡、只剩一致的小地图：弱证据只在读数相同时才算
+    me.occlude_name = True
+    first = run.step()
+    assert first.identity == 'locked' and first.position == 'unusable'
+    # 暂停时长不计入保持时限：last_seen 被平移
+    assert first.last_seen_ts == pytest.approx(locked.last_seen_ts+30., abs=1.1)
+    me.occlude_name = False
+    back = run.step()
+    assert back.position == 'visual' and back.evidence == 'strong'
+    # 恢复超时：一直看不到 → 丢失
+    run.mode = 'paused'
+    run.step()
+    run.mode = 'stationary'
+    me.occlude_name, me.medal = True, False
+    out = run.steps(60)
+    assert out[-1].identity == 'lost'
 
 
-def feed(watch, *, ts, feet=FEET, world=(0., 0.), bg_shift=(0, 0), nameplate=True,
-         own_medal=True, mode='patrol', session=1, trusted=True, others=(), tag=None,
-         challenger=None):
-    image = background()
-    if bg_shift != (0, 0):
-        matrix = np.float32([[1, 0, bg_shift[0]], [0, 1, bg_shift[1]]])
-        image = cv2.warpAffine(image, matrix, (WIDTH, HEIGHT), borderMode=cv2.BORDER_REPLICATE)
-    if nameplate or own_medal:
-        draw_player(image, feet, nameplate=nameplate, own_medal=own_medal, tag=tag,
-                    offset=(bg_shift[0], bg_shift[1]))
-    if challenger is not None:
-        draw_player(image, challenger, offset=(bg_shift[0], bg_shift[1]))
-    context = (TrackingContext('stationary', session, (1, feet[0], 8.))
-               if mode == 'stationary' else TrackingContext(mode, session))
-    return watch.update(image, pose(world, ts, trusted=trusted, others=others),
-                        context, ts, int(ts * 10))
+def test_shape_change_resets(tmp_path):
+    scene = Scene(actors=[Actor(ME)])
+    run = Run(tmp_path, scene)
+    lock(run)
+    scene.width = 600
+    o = run.step()
+    assert o.identity in ('unknown', 'acquiring') and o.diag.get('note') == 'shape_changed'
 
 
-def lock(watch, *, ts=1., feet=FEET, world=(0., 0.)):
-    for index in range(3):
-        observation = feed(watch, ts=ts + index * .2, feet=feet, world=world)
-    assert observation.identity == 'locked'
-    return observation
+def test_learning_gates(tmp_path):
+    me = Actor(ME, body=True)
+    scene = Scene(actors=[me])
+    run = Run(tmp_path, scene, body=True, learn_interval_s=.1)
+    out = run.steps(8)
+    assert any(o.diag.get('learn') in ('learned', 'refreshed') for o in out)
+    # 弱证据帧不学
+    me.occlude_name = True
+    weak = run.steps(3)
+    assert all(o.evidence == 'weak' and o.diag.get('learn') is None for o in weak)
+    me.occlude_name = False
+    # 附近有他人点位（即使不可信）不学
+    scene.dots = (dot((ME[0]+50, ME[1]), confirmed=False),)
+    near_other = run.steps(3)
+    assert all(o.diag.get('learn') == 'others_nearby' for o in near_other)
+    scene.dots = ()
+    # 脱困中不学
+    run.mode = 'recovering'
+    assert all(o.diag.get('learn') == 'mode' for o in run.steps(3))
 
 
-# ---- 建立身份 ----
-
-def test_single_strong_frame_does_not_lock_and_has_no_position(tmp_path):
-    watch = tracker(tmp_path)
-    observation = feed(watch, ts=1.)
-    assert observation.identity == 'acquiring'
-    assert observation.position == 'unusable' and not observation.seen
-    assert observation.reason in ('acquiring', 'session_changed')
+def test_templates_missing(tmp_path):
+    from src.player.tracker import SelfTracker
+    tracker = SelfTracker(tmp_path, params(), 1.)
+    o = tracker.update(np.zeros((100, 100, 3), np.uint8), None, ctx(), 1., 1)
+    assert not tracker.ready and o.reason == 'templates_missing' and o.position == 'unusable'
 
 
-def test_three_consistent_strong_hits_lock_identity(tmp_path):
-    watch = tracker(tmp_path)
-    observations = [feed(watch, ts=1. + index * .2) for index in range(3)]
-    assert [o.identity for o in observations[:2]] == ['acquiring', 'acquiring']
-    locked = observations[-1]
-    assert locked.identity == 'locked' and locked.seen
-    assert locked.evidence == 'strong' and locked.position == 'visual'
-    assert locked.feet_screen == pytest.approx(FEET, abs=1.)
-    assert locked.reason == 'tracked_strong'
+def test_tracking_frame_performance_smoke(tmp_path):
+    me = Actor((1400., 900.), body=True)
+    scene = Scene(width=1366, height=768, origin=(700., 400.), actors=[me])
+    run = Run(tmp_path, scene, body=True, mode='stationary')
+    lock(run)
+    frames = [scene.render() for _ in range(3)]
+    elapsed = []
+    for k in range(20):
+        run.t += .1
+        started = time.perf_counter()
+        run.tracker.update(frames[k % 3], scene.pose(run.t, me.world), ctx(), run.t, 100+k)
+        elapsed.append((time.perf_counter()-started)*1000)
+    # 只防明显退化：平均不超过性能目标（30 ms）的 3 倍
+    assert sum(elapsed)/len(elapsed) <= 90
 
 
-def test_only_yellow_dot_never_claims_identity_or_position(tmp_path):
-    watch = tracker(tmp_path)
-    for index in range(6):
-        observation = feed(watch, ts=1. + index * .2, nameplate=False, own_medal=False)
-    assert observation.identity == 'unknown'
-    assert observation.position == 'unusable' and not observation.seen
+def test_idle_context_uses_stationary_limits(tmp_path):
+    """没有运行会话时（只看画面、不控制）按定点规则：遮挡估计不因巡逻时限丢失身份。"""
+    me = Actor(ME)
+    run = Run(tmp_path, Scene(actors=[me]), mode='idle')
+    lock(run)
+    me.occlude_name, me.medal = True, False
+    out = run.steps(60)                       # 6 秒，超过巡逻的 2 s / 3 s 时限
+    assert all(o.identity == 'locked' and o.position == 'estimated' for o in out)
 
 
-def test_two_far_strong_clusters_do_not_advance_acquisition(tmp_path):
-    watch = tracker(tmp_path)
-    for index in range(5):
-        image = background()
-        draw_player(image, FEET)
-        draw_player(image, (FEET[0] + 120., FEET[1]))
-        observation = watch.update(image, pose((0., 0.), 1. + index * .2),
-                                   TrackingContext('patrol', 1), 1. + index * .2, index)
-    assert observation.identity != 'locked'
-    assert observation.reason in ('acquire_multiple_strong', 'acquiring')
+def test_anchor_taken_while_walking_does_not_freeze_the_kalman_lag(tmp_path):
+    """实测 200010111：移动中建立的锚点把 Kalman 滞后固化成 12~16 px 偏差。镜头模型改用原始读数。"""
+    me = Actor(ME)
+    run = Run(tmp_path, Scene(actors=[me]))
+    lock(run)
+    run.step(lag=14.)                       # 走动中看见名字：Kalman x 落后原始读数 14
+    me.occlude_name, me.medal = True, False
+    o = run.step()                          # 停下，Kalman 收敛
+    assert o.position == 'estimated' and abs(o.feet_screen[0]-run.truth()[0]) <= 1
 
 
-# ---- 跟踪与遮挡估计 ----
-
-def test_stationary_occlusion_keeps_identity_and_estimates_position(tmp_path):
-    watch = tracker(tmp_path)
-    lock(watch)
-    seen_ts = watch.identity.last_strong_ts
-    observation = None
-    for index in range(600):
-        observation = feed(watch, ts=2. + index, nameplate=False, own_medal=False,
-                           mode='stationary')
-        if observation.position == 'unusable':
-            break
-    assert observation.identity == 'locked'
-    assert observation.position == 'estimated' and not observation.seen
-    assert observation.feet_screen == pytest.approx(FEET, abs=2.)
-    assert observation.error_screen[0] <= watch.params.max_error_px
-    assert watch.identity.last_strong_ts == seen_ts      # 估计位置不刷新强证据时间
-    assert observation.reason == 'occluded_estimated'
+def test_airborne_visual_does_not_rebuild_the_anchor(tmp_path):
+    """空中/绳上脚底 y 是黄点加固定偏移；在那里建立的锚点会让落地后的估计偏几个像素。"""
+    me = Actor(ME)
+    run = Run(tmp_path, Scene(actors=[me]))
+    lock(run)
+    jumped = (ME[0], ME[1]-30.)
+    run.scene.actors[0] = Actor(jumped)
+    seen = run.step(world=(ME[0], ME[1]-24.), airborne=True)    # 空中：读数 y 比画面差 6
+    assert seen.position == 'visual' and seen.diag.get('anchor') == 'skipped_airborne'
+    assert seen.error_screen[0] > 0
+    run.scene.actors[0] = Actor(ME, occlude_name=True, medal=False)
+    landed = run.step()
+    assert landed.position == 'estimated' and abs(landed.feet_screen[1]-run.truth()[1]) <= 1
 
 
-def test_patrol_estimate_expires_then_identity_is_lost(tmp_path):
-    watch = tracker(tmp_path)
-    lock(watch)
-    ts = 2.
-    observation = feed(watch, ts=ts, nameplate=False, own_medal=False)
-    assert observation.position == 'estimated'
-    ts += watch.params.patrol_estimate_max_s + .2
-    observation = feed(watch, ts=ts, nameplate=False, own_medal=False)
-    assert observation.position == 'unusable' and observation.reason == 'patrol_timeout'
-    ts += watch.params.identity_hold_patrol_s
-    observation = feed(watch, ts=ts, nameplate=False, own_medal=False)
-    assert observation.identity == 'lost' and observation.position == 'unusable'
-
-
-def test_camera_shift_moves_estimated_feet_with_background(tmp_path):
-    watch = tracker(tmp_path)
-    lock(watch)
-    shift = 12
-    observation = feed(watch, ts=2., feet=(FEET[0] + shift, FEET[1]),
-                       bg_shift=(shift, 0), nameplate=False, own_medal=False)
-    assert observation.position == 'estimated'
-    assert observation.feet_screen[0] == pytest.approx(FEET[0] + shift, abs=1.5)
-    assert observation.feet_screen[1] == pytest.approx(FEET[1], abs=1.5)
-
-
-def test_unmeasurable_background_is_not_treated_as_zero_shift(tmp_path):
-    watch = tracker(tmp_path)
-    lock(watch)
-    for index in range(3):
-        flat = np.full((HEIGHT, WIDTH, 3), 70, np.uint8)
-        observation = watch.update(flat, pose((0., 0.), 2. + index),
-                                   TrackingContext('patrol', 1), 2. + index, 20 + index)
-    assert observation.position == 'unusable'
-    assert observation.reason == 'scene_unmeasured'
-
-
-def test_untrusted_dot_disables_estimation_but_not_visual_evidence(tmp_path):
-    watch = tracker(tmp_path)
-    lock(watch)
-    occluded = feed(watch, ts=2., trusted=False, nameplate=False, own_medal=False)
-    assert occluded.position == 'unusable' and occluded.reason == 'pose_untrusted'
-    visual = feed(watch, ts=2.2, trusted=False)
-    assert visual.position == 'visual' and visual.seen
-
-
-def test_world_jump_makes_estimate_unusable(tmp_path):
-    watch = tracker(tmp_path)
-    lock(watch)
-    jump = watch.params.max_world_jump_px + 10.
-    observation = feed(watch, ts=2., world=(jump, 0.), nameplate=False, own_medal=False)
-    assert observation.position == 'unusable' and observation.reason == 'world_jump'
-
-
-# ---- 挑战者 / 他人区域 / 歧义 ----
-
-def test_challenger_requires_all_conditions_before_switching(tmp_path):
-    watch = tracker(tmp_path, challenger_scan_s=.2)
-    lock(watch)
-    # 自己在门控外右侧出现"同名同底板"的强簇：1~2 帧不换人
-    target = (FEET[0] + 110., FEET[1])
-    first = feed(watch, ts=2., nameplate=False, own_medal=False, challenger=target)
-    second = feed(watch, ts=2.2, nameplate=False, own_medal=False, challenger=target)
-    assert first.reason != 'identity_switched' and second.reason != 'identity_switched'
-    assert second.identity == 'locked'
-    switched = None
-    for index in range(3, 10):
-        observation = feed(watch, ts=2. + index * .2, nameplate=False, own_medal=False,
-                           challenger=target)
-        if observation.identity == 'locked' and observation.seen and \
-                observation.feet_screen[0] > FEET[0] + 100:
-            switched = observation
-            break
-    assert switched is not None, '满足条件后必须切换到挑战者'
-    assert switched.evidence == 'strong' and switched.reason == 'identity_switched'
-
-
-def test_challenger_inside_trusted_other_region_is_rejected(tmp_path):
-    from src.player.contract import OtherRegion
-    watch = tracker(tmp_path, challenger_scan_s=.2)
-    lock(watch)
-    other = OtherRegion(FEET[0] + 160., FEET[1], 30., 'other', True)
-    for index in range(6):
-        observation = feed(watch, ts=2. + index * .2, feet=(FEET[0] + 110., FEET[1]),
-                           nameplate=False, own_medal=False, others=(other,))
-    assert not observation.seen                     # 挑战者被排除，自己仍不可见
-    assert observation.identity == 'locked'
-
-
-def test_ambiguous_when_other_region_overlaps_gate_and_no_learning(tmp_path):
-    from src.player.contract import OtherRegion
-    watch = tracker(tmp_path)
-    lock(watch)
-    other = other_dot(FEET)
-    observation = feed(watch, ts=2., others=(other,), nameplate=False, own_medal=False)
-    assert observation.identity == 'ambiguous'
-    assert observation.reason in ('ambiguous_overlap', 'occluded_estimated')
-    assert not watch.appearance.learned
-
-
-# ---- 重置 / 暂停 / 会话 ----
-
-def test_session_change_resets_identity(tmp_path):
-    watch = tracker(tmp_path)
-    lock(watch)
-    observation = feed(watch, ts=2., session=2)
-    # 新会话重新开始：同一帧里看到强证据只会进入 acquiring，不会沿用旧身份
-    assert observation.identity in ('unknown', 'acquiring')
-    assert observation.position == 'unusable'
-
-
-def test_paused_mode_freezes_identity_without_output(tmp_path):
-    watch = tracker(tmp_path)
-    lock(watch)
-    observation = feed(watch, ts=2., mode='paused')
-    assert observation.position == 'unusable' and observation.reason == 'paused'
-    resumed = feed(watch, ts=3.)
-    assert resumed.identity == 'locked' and resumed.seen
-
-
-def test_reset_reason_is_reported_once(tmp_path):
-    watch = tracker(tmp_path)
-    watch.reset('map_changed')
-    observation = feed(watch, ts=1.)
-    assert observation.reason == 'map_changed'
-    assert feed(watch, ts=1.2).reason != 'map_changed'
-
-
-def test_diag_contains_state_and_frame_count(tmp_path):
-    watch = tracker(tmp_path)
-    observation = lock(watch)
-    assert observation.diag['state'] == 'locked'
-    assert observation.diag['frames'] >= 3
-    json.dumps(observation.brief(), ensure_ascii=False)
+def test_airborne_lock_without_anchor_gives_no_estimate_until_grounded(tmp_path):
+    me = Actor(ME)
+    run = Run(tmp_path, Scene(actors=[me]))
+    out = [run.step(airborne=True) for _ in range(4)]
+    assert out[-1].identity == 'locked' and out[-1].position == 'visual'
+    assert out[-1].error_screen == (3., 3.)
+    me.occlude_name, me.medal = True, False
+    assert run.step(airborne=True).position == 'unusable'

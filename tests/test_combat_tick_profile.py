@@ -80,7 +80,9 @@ def test_slow_ground_or_event_call_is_identified(profiled_loop, monkeypatch, tar
     assert status['max_tick_ms'] == pytest.approx(340.)
     profile = status['max_tick_profile']
     assert profile['thread_cpu_ms'] == 5.
-    assert profile['sections']['ground_and_kills.'+target] == {
+    # 落地状态每拍只在导航视图里更新一次（06B §9.9），所以定位/落地耗时记在感知阶段
+    phase = 'perception_and_health.' if target.startswith('ground_') else 'ground_and_kills.'
+    assert profile['sections'][phase+target] == {
         'wall_ms': 340., 'cpu_ms': 5., 'calls': 1}
     overrun = next(e for e in core.events if e.get('kind') == 'tick_overrun')
     assert overrun['profile'] == profile
@@ -128,5 +130,5 @@ def test_worker_ground_read_does_not_pollute_decision_profile(profiled_loop, mon
     monkeypatch.setattr(loop, '_sweep_tick', dispatch)
     loop.tick(clock[0])
     sections = loop.status()['last_tick_profile']['sections']
-    assert sections['ground_and_kills.ground_pose']['calls'] == 1
+    assert sections['perception_and_health.ground_pose']['calls'] == 1
     assert 'sweep_dispatch_and_events.ground_pose' not in sections

@@ -1,11 +1,10 @@
-"""人物识别包入口。
+"""人物识别包（06A）。
 
-``SelfTracker`` 与 ``OtherDotDetector`` 依赖 OpenCV，用惰性导入：这样
-``from src.player.contract import TrackingContext`` 只加载标准库部分，小地图与感知快照可以
-安全地共享契约而不互相牵连。
+契约只用标准库；依赖 OpenCV 的 ``SelfTracker`` / ``OtherDotDetector`` 按需导入，
+这样 ``from src.player.contract import TrackingContext`` 不会连带加载跟踪器。
 """
 
-from src.player.contract import OtherDot, OtherRegion, SelfObservation, TrackingContext
+from src.player.contract import OtherDot, SelfObservation, TrackingContext
 
 __all__ = ['SelfTracker', 'SelfObservation', 'TrackingContext', 'OtherDot', 'OtherDotDetector']
 
@@ -17,4 +16,4 @@ def __getattr__(name):
     if name == 'OtherDotDetector':
         from src.player.others import OtherDotDetector
         return OtherDotDetector
-    raise AttributeError(f'人物识别包没有 {name!r}；可用：{sorted(__all__)}')
+    raise AttributeError(name)

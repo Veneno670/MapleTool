@@ -41,8 +41,10 @@ def scene(tmp_path, mobs=()):
                             [dict(type='m', x=x, cy=200, fh=2, rx0=0, rx1=1000) for x in (100, 900)]}
     core.snapshot = perception(mobs, 1, 100, time.perf_counter())
     core.snapshot['pose']['grounded'] = True
-    core.motion.get_pose = lambda: SimpleNamespace(ok=True, t=time.perf_counter(), x=100., raw_y=100.,
-                                                   feet_y=100., platform_id=1, rope_id=None)
+    # 可信小地图定位（M3）：脱困的 nav_pose 只看它（06B §4）
+    minimap = SimpleNamespace(ok=True, ambiguous=False, offset_from_hold=False, confidence=1.)
+    core.motion.get_pose = lambda: SimpleNamespace(ok=True, t=time.perf_counter(), x=100., raw_x=100., raw_y=100.,
+                                                   feet_y=100., platform_id=1, rope_id=None, minimap=minimap)
     l = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
     l._grounded = lambda: core.snapshot['pose'].get('grounded') is True
     l.caster.ground_guard = l._grounded

@@ -293,61 +293,85 @@ perception:
     - [1330, 0, 36, 36]       # 右上图标
   # ---- 人物识别（06A）。阈值全部是待实机标定的初值；改这里不用改代码。----
   self_tracking:
-    min_dot_confidence: 0.7    # 小地图黄点置信度低于此值时只允许强证据给位置（06A §7.4）
-    glyph_s_max: 60            # 名牌字形掩码：低饱和（白字）像素入选
-    glyph_v_min: 170           # 名牌字形掩码：亮度下限
-    plate_color_min: 0.6       # 底板颜色一致率下限；别人的名牌在这里被排除
-    name_strong_score: 0.9     # 整牌强证据分数下限（§5.2）
-    name_strong_margin: 0.08    # 同一位置两个峰的分数差下限（区分度要求）
-    name_part_score: 0.8       # 分段名字（弱）分数下限
-    medal_score: 0.8           # 勋章（弱）分数下限
-    hat_score: 0.88            # 帽子（弱）分数下限
-    body_score: 0.62           # 整身（弱）分数下限
-    cluster_px: 6              # 同一脚底聚类的最大间距
-    acquire_peaks: 8           # 整帧最多取几个整牌峰（§5.4）
-    acquire_hits: 3            # 建立身份需要的连续强命中次数（§6.2）
-    acquire_window_s: 1.0      # 这些命中必须落在这个窗口内
-    acquire_residual_px: 12    # 建立身份时脚底残差上限
-    gate_min_px: 24            # 跟踪门控最小半径
-    gate_error_mult: 2.0       # 门控半径 = 估计误差 × 此倍数
-    gate_speed_patrol_px_s: 220  # 巡逻时门控随时间扩张的速度
-    gate_speed_stationary_px_s: 60  # 定点时的扩张速度
-    gate_max_px: 160           # 门控半径上限
-    weak_consistency_px: 6     # 弱簇与估计位置的一致容差（§6.3）
-    challenger_hits: 3         # 挑战者需要的命中次数（§6.5）
-    challenger_window_s: 1.0   # 挑战者命中窗口
-    challenger_quiet_s: 1.0    # 挑战者出现前自己必须安静这么久
-    challenger_scan_s: 1.0     # 整帧扫描挑战者的间隔；出现后改逐帧局部复核
-    ambiguous_clear_s: 0.5     # 连续无歧义这么久才退出歧义（§6.6）
-    identity_hold_patrol_s: 3.0    # 巡逻时完全看不到自己多久判丢失
-    identity_hold_stationary_s: 10.0  # 定点时的丢失时限（遮挡估计不计时限）
-    patrol_estimate_max_s: 2.0     # 巡逻时估计位置最多用多久（§7.4）
-    resume_gate_px: 40         # 测谎恢复后只在暂停前位置这么多像素内接受证据（§6.7）
-    resume_timeout_s: 5.0      # 恢复后这么久没接受证据就判丢失
-    max_error_px: 20.0         # 位置误差上限，超过即不可用
-    max_world_jump_px: 48.0    # 世界坐标单帧跳变上限
-    anchor_error_strong_px: 3.0   # 强证据锚点误差
-    anchor_error_weak_px: 6.0     # 弱证据锚点误差
-    scale_error_ratio: 0.02    # 镜头比例误差：每移动 1px 世界距离增加的比例误差
-    conflict_frames: 2         # 视觉与估计矛盾连续多少帧后作废估计（§7.5）
-    scene_min_features: 12     # 背景位移估计的最少特征点
-    scene_inlier_ratio: 0.6    # 内点比例下限
-    scene_spread_x: 0.3        # 特征点在 x 方向的分布下限
-    scene_spread_y: 0.2        # 特征点在 y 方向的分布下限
-    scene_max_shift_px: 120    # 单帧位移幅度上限，超过判为不可信
-    scene_rebase_px: 30        # 相对参考画面位移超过此值即换参考（不超过光流可靠覆盖的约 40 px）
-    scene_rebase_inlier_margin: 0.05  # 内点比例离下限这么近时也提前换参考，避免特征点移出画面
-    scene_residual_floor_px: 0.05  # 每次换参考至少记这么多残差
-    scene_self_mask: [200, 175]    # 测背景位移时排除自己脚底附近的区域（宽, 高）
-    others_margin_px: 14       # 他人点位排除半径的额外余量
-    wide_budget_ms: 40         # 整帧扫描单帧最多花多少毫秒（§5.4）
-    learn_enabled: true        # 是否允许在线学习整身模板（§9）
-    learn_interval_s: 0.5      # 两次学习的最小间隔
-    learn_max_templates: 6     # 在线模板上限
-    learn_ttl_s: 120           # 在线模板存活时间
-    learn_similar: 0.93        # 与已有模板这么像就只刷新时间
-    learn_isolation_px: 80     # 这个范围内有他人点位就不学
-    label_tolerance_px: 25     # 回放脚本判定误认的容差
+    # 黄点
+    min_dot_confidence: 0.7      # 小地图黄点置信度下限；低于此值不给遮挡估计位置（§7.4）
+    # 名牌证据（§5.2）
+    glyph_s_max: 60              # 名牌字形像素：饱和度上限（白字）
+    glyph_v_min: 170             # 名牌字形像素：亮度下限
+    plate_color_min: 0.6         # 文字框内底板颜色一致率下限；别人的名牌底板不同，在这里被排除
+    plate_color_tol: 40          # 底板像素与模板的最大通道差（0~255）
+    name_strong_score: 0.9       # 整牌强证据：文字区灰度归一化相关下限；同底板换字实测约 0.55
+    name_strong_margin: 0.08     # 强证据必须比别处任何名字峰高出这么多
+    name_part_score: 0.8         # 分段名字（弱）下限；未达强门槛的整牌峰也按分段名字算
+    medal_score: 0.8             # 勋章整块/两端 10% 边缘块（弱）下限
+    hat_score: 0.88              # 帽子多边形（弱）下限
+    body_score: 0.62             # 整身（弱）下限
+    body_block_score: 0.5        # 整身分块核对：单块下限
+    body_blocks_min: 3           # 整身分块核对：四块中至少几块达标
+    cluster_px: 6                # 证据按脚底聚类的半径（屏幕 px）
+    region_peaks: 4              # 门控区域内每种模板最多取几个峰
+    # 建立身份（§6.2）
+    acquire_peaks: 8             # 整帧粗扫保留的峰数
+    acquire_hits: 3              # 建立身份所需的一致强命中次数
+    acquire_window_s: 1.0        # 这些命中必须落在这个窗口内（秒）
+    acquire_residual_px: 12      # 两次命中的运动一致性残差上限（屏幕 px）
+    # 跟踪门控（§6.3）
+    gate_min_px: 24              # 门控最小半径
+    gate_error_mult: 2.0         # 有镜头估计时：门控半径 = 误差 × 此倍数
+    gate_speed_patrol_px_s: 220  # 无镜头估计时门控随时间扩张的速度（巡逻）
+    gate_speed_stationary_px_s: 60  # 同上（定点）
+    gate_max_px: 160             # 门控半径上限
+    weak_consistency_px: 6       # 弱簇与估计位置的一致余量；他人区域与“自己可行区域”相交判定也加这个余量
+    # 挑战者（§6.5）
+    challenger_hits: 3           # 切换身份所需的强命中次数
+    challenger_window_s: 1.0     # 命中窗口（秒）
+    challenger_quiet_s: 1.0      # 当前跟踪这么久没有强证据才允许切换
+    challenger_scan_s: 1.0       # 锁定期间整帧扫描挑战者的间隔（秒）
+    challenger_local_px: 24      # 挑战者出现后逐帧局部复核的半径
+    # 歧义、丢失、恢复（§6.4、§6.6、§6.7）
+    ambiguous_clear_s: 0.5       # 连续这么久不满足歧义条件才退出歧义
+    identity_hold_patrol_s: 3.0  # 巡逻/脱困：这么久没接受证据就判丢失
+    identity_hold_stationary_s: 10.0  # 定点：镜头估计不可用且这么久没证据才判丢失
+    patrol_estimate_max_s: 2.0   # 巡逻/脱困：遮挡估计最多用多久
+    resume_gate_px: 40           # 暂停恢复后只在暂停前位置这么大半径内接受证据
+    resume_timeout_s: 5.0        # 恢复后这么久没接受证据就判丢失
+    # 位置估计（§7）
+    max_error_px: 20.0           # 估计误差（每轴）上限，超过即不可用
+    max_world_jump_px: 48.0      # 世界坐标单帧跳变上限（世界 px）
+    anchor_error_strong_px: 3.0  # 强证据锚点误差（屏幕 px）
+    anchor_error_weak_px: 6.0    # 弱证据锚点误差
+    scale_error_ratio: 0.02      # 比例标定误差：每 1 世界 px 位移计入的误差比例
+    conflict_frames: 2           # 视觉与估计连续矛盾多少帧后作废估计（§7.5）
+    # 背景位移（§7.2）
+    scene_min_features: 12       # 有效特征点下限
+    scene_max_features: 200      # 参考画面最多取几个特征点
+    scene_fb_px: 1.0             # 光流前后向一致性误差上限
+    scene_inlier_px: 1.0         # 偏离中位位移不超过此值算内点
+    scene_inlier_ratio: 0.6      # 内点比例下限（视差层、大面积运动物体在这里被拒）
+    scene_spread_x: 0.3          # 内点横向覆盖画面宽度比例下限
+    scene_spread_y: 0.2          # 内点纵向覆盖画面高度比例下限
+    scene_max_shift_px: 120      # 相对参考的位移上限
+    scene_rebase_px: 30          # 相对参考位移超过此值就换参考（光流可靠范围约 40 px）
+    scene_rebase_inlier_margin: 0.05  # 内点存活率离下限这么近时提前换参考
+    scene_residual_floor_px: 0.05     # 每次换参考至少累计这么多误差
+    scene_self_mask: [200, 175]  # 测背景时排除自己脚底附近的区域（宽, 高）
+    # 他人点位（§8.2）
+    others_margin_px: 14         # 他人排除半径 = 自己误差 + 此余量 + 点位量化误差
+    # 整帧扫描（§5.4）
+    wide_budget_ms: 40           # 单帧最多花多少毫秒，超出就把剩余横带留到下一帧
+    wide_bands: 4                # 整帧分几条横带
+    coarse_scale: 0.5            # 半分辨率粗扫倍率（1.0 = 关闭粗扫）
+    coarse_score: 0.6            # 粗扫取峰下限；只是提名，原尺度复核才定强弱
+    # 外观学习（§9）
+    learn_enabled: true          # 是否在线学习整身模板
+    learn_interval_s: 2.0        # 两次学习的最小间隔（秒）；前景分割一次约 40 ms，实测 0.5 s 太频繁
+    learn_max_templates: 6       # 在线模板上限
+    learn_ttl_s: 120             # 在线模板存活时间（秒）
+    learn_similar: 0.93          # 与已有模板这么像就只刷新时间
+    learn_isolation_px: 80       # 这个范围内有任何他人点位就不学
+    learn_body_size: [64, 90]    # 没有整身模板时学习框尺寸（宽, 高），脚底在框底边中点
+    # 回放评估（§11）
+    label_tolerance_px: 25       # 与标注距离超过此值计为误认
   mobs:
     scale: 1.0               # Bundle原尺寸实景匹配；五种怪都有真实回放支持
     coarse_scale: 0.5        # 搜索画面金字塔比例

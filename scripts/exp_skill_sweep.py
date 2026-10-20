@@ -141,16 +141,15 @@ def collect(stations, count, out=None, navigate=True, target_x=None, interval_s=
                     png, before = coherent_frame()
                     import cv2
                     import numpy as np
-                    from src.player.contract import TrackingContext
                     from src.player.tracker import SelfTracker
                     image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
                     pcfg = cfg['perception']
                     player = SelfTracker(ROOT/cfg['character']['template_dir'], pcfg['self_tracking'],
                                          float(pcfg.get('screen_to_world', 1.)), pcfg.get('exclude', []))
-                    state = player.update(image, None, TrackingContext('patrol', 0), before['timestamp'], 0)
-                    if state.position not in ('visual', 'estimated') or state.feet_screen is None:
+                    found = player.locate_once(image)
+                    if found is None:
                         raise RuntimeError('施法前同帧脚底未检出，停止以便核对')
-                    roi = roi_at(state.feet_screen, sweep['roi_size'], (image.shape[1], image.shape[0]))
+                    roi = roi_at(found[0], sweep['roi_size'], (image.shape[1], image.shape[0]))
                     cast_id = f's{station_no:02d}-c{ordinal:03d}-r{retry}'
                     result = request('POST', '/experiment', {
                         'steps': [{'tap': 'attack', 'ms': sweep['attack_ms']}],

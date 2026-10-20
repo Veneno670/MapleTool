@@ -562,22 +562,24 @@ def test_stop_while_paused_clears_pause(tmp_path):
 
 
 def test_tick_grounds_with_fresh_localization_not_navigation_view(tmp_path, monkeypatch):
-    """落地判定必须用本拍 _grounded() 的结果，不能是导航视图里的那份。
+    """落地状态每拍只由 _grounded() 这一条路径更新（06B §9.9）：导航视图与施法门控用同一份结果。
 
-    断言落到 caster.maintain 真正收到的 perception：导航视图这一拍说“已落地”，
-    而本拍 M3 定位判定“未落地”，最终交给施法门控的必须是 False。
+    旧问题：导航视图在小地图不可信时自己清零落地计时，紧接着 _grounded() 用同一帧重新起算，
+    指定路线模式会永远“未落地”。这里断言导航视图只读 _grounded() 的结果，施法门控也拿到同一个值。
     """
     loop, core = scene(tmp_path)
-    seen = []
-    monkeypatch.setattr(loop, '_grounded', lambda: False)
+    seen, calls = [], []
+    monkeypatch.setattr(loop, '_grounded', lambda: calls.append(1) or False)
     monkeypatch.setattr(loop.caster, 'maintain',
                         lambda perception, allowed=True: seen.append(perception))
     try:
         t = time.perf_counter()
-        frame(core, t)      # 导航视图的 ground.update 由 scene 的桩返回 True
-        assert loop._patrol_navigation_view(t)['pose']['grounded'] is True
+        frame(core, t)
+        assert loop._patrol_navigation_view(t)['pose']['grounded'] is False
+        calls.clear()
         loop.tick(t)
         assert seen, '本拍必须走到施法门控'
         assert seen[-1]['pose']['grounded'] is False
+        assert len(calls) == 1          # 一拍只更新一次落地状态
     finally:
         loop.stop_session()

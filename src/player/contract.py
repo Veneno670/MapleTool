@@ -1,8 +1,7 @@
-"""人物识别模块的数据契约。
+"""人物识别的数据契约（06A §3）。
 
-只使用标准库：``src.perception.observation`` 与 ``src.world.localizer`` 都要导入本文件，
-不能让它连带导入 OpenCV 或项目内其他模块。所有数据类不可变，构造时校验不变量，非法值一律抛出
-``ValueError``（失败关闭，不把缺失当成 0 或默认通过）。
+只依赖标准库：``src/perception/observation.py`` 与 ``src/world/localizer.py`` 都要导入本文件，
+这里一旦导入项目模块就会形成循环导入。所有数据类不可变，构造时校验不变量，违反即抛 ``ValueError``。
 """
 
 from __future__ import annotations
@@ -10,125 +9,156 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-# 跟踪上下文：idle 会话未运行；paused 测谎/失焦；stationary 定点守点；patrol 其余运行状态；
-# recovering 统一脱困接管中（此时人物识别按“人物在移动”处理）。
-MODES = ('idle', 'paused', 'stationary', 'patrol', 'recovering')
-DOT_KINDS = ('other', 'party')
+CONTEXT_MODES = ('idle', 'paused', 'stationary', 'patrol', 'recovering')
 IDENTITIES = ('unknown', 'acquiring', 'locked', 'ambiguous', 'lost')
 EVIDENCE_LEVELS = ('strong', 'weak', 'none')
 POSITIONS = ('visual', 'estimated', 'unusable')
+DOT_KINDS = ('other', 'party')
 
 
-def _pair(value, label: str, *, positive: bool = False) -> tuple[float, float]:
-    """把二元坐标转成浮点元组；非实数、非有限数、要求正数时为非正都抛 ValueError。"""
-    try:
-        x, y = (float(v) for v in value)
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError(f'{label}必须是两个实数') from None
-    if not (math.isfinite(x) and math.isfinite(y)):
-        raise ValueError(f'{label}必须是有限数')
-    if positive and not (x > 0 and y > 0):
-        raise ValueError(f'{label}必须为正数')
-    return (x, y)
+def finite(*values) -> bool:
+    """全部是有限实数（bool 不算数）。"""
+    return all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+               for v in values)
 
 
-def _optional_pair(value, label: str):
-    return None if value is None else _pair(value, label)
+def _pair(value, name: str, *, nonnegative=False) -> tuple[float, float]:
+    if not isinstance(value, (tuple, list)) or len(value) != 2 or not finite(*value):
+        raise ValueError(f'{name} 必须是两个有限实数')
+    if nonnegative and min(value) < 0:
+        raise ValueError(f'{name} 不能为负')
+    return float(value[0]), float(value[1])
 
 
-def _optional_box(value, label: str):
-    """(x, y, w, h) 框：只在存在时校验，宽高必须为正。"""
+def _box(value, name: str):
     if value is None:
         return None
-    try:
-        x, y, w, h = value
-        box = tuple(float(v) for v in (x, y, w, h))
-    except (TypeError, ValueError):
-        raise ValueError(f'{label}必须是四个实数') from None
-    if not all(math.isfinite(v) for v in box):
-        raise ValueError(f'{label}必须是有限数')
-    if box[2] <= 0 or box[3] <= 0:
-        raise ValueError(f'{label}的宽高必须为正')
-    return box
+    if not isinstance(value, (tuple, list)) or len(value) != 4 or not finite(*value):
+        raise ValueError(f'{name} 必须是 (x, y, w, h) 四个有限实数')
+    if value[2] < 0 or value[3] < 0:
+        raise ValueError(f'{name} 的宽高不能为负')
+    return tuple(float(v) for v in value)
+
+
+def _rounded(value, digits=2):
+    if value is None:
+        return None
+    if isinstance(value, (tuple, list)):
+        return [_rounded(v, digits) for v in value]
+    return round(float(value), digits)
+
+
+class ConfigReader:
+    """按段读取并校验配置：缺键、非数、NaN、越界都抛带键名的中文 ``ValueError``。
+
+    人物识别（``perception.self_tracking``）与红橙点（``minimap.others``）共用；只用标准库，
+    所以能放在契约文件里。
+    """
+
+    def __init__(self, section, prefix: str):
+        if not isinstance(section, dict):
+            raise ValueError(f'缺少配置段 {prefix}')
+        self.section, self.prefix = section, prefix
+
+    def _raw(self, key):
+        if key not in self.section:
+            raise ValueError(f'缺少配置项 {self.prefix}.{key}')
+        return self.section[key]
+
+    def number(self, key, *, lo=None, hi=None, positive=False) -> float:
+        raw = self._raw(key)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise ValueError(f'配置项 {self.prefix}.{key} 必须是实数')
+        value = float(raw)
+        if not math.isfinite(value):
+            raise ValueError(f'配置项 {self.prefix}.{key} 必须是有限数')
+        if positive and value <= 0:
+            raise ValueError(f'配置项 {self.prefix}.{key} 必须大于 0')
+        if lo is not None and value < lo:
+            raise ValueError(f'配置项 {self.prefix}.{key} 不能小于 {lo}')
+        if hi is not None and value > hi:
+            raise ValueError(f'配置项 {self.prefix}.{key} 不能大于 {hi}')
+        return value
+
+    def integer(self, key, *, lo=None, hi=None) -> int:
+        value = self.number(key, lo=lo, hi=hi)
+        if value != int(value):
+            raise ValueError(f'配置项 {self.prefix}.{key} 必须是整数')
+        return int(value)
+
+    def flag(self, key) -> bool:
+        raw = self._raw(key)
+        if not isinstance(raw, bool):
+            raise ValueError(f'配置项 {self.prefix}.{key} 必须是 true/false')
+        return raw
+
+    def pair(self, key, *, positive=False) -> tuple[float, float]:
+        raw = self._raw(key)
+        if (not isinstance(raw, (list, tuple)) or len(raw) != 2
+                or any(isinstance(v, bool) for v in raw) or not finite(*raw)):
+            raise ValueError(f'配置项 {self.prefix}.{key} 必须是两个有限实数')
+        if positive and min(raw) <= 0:
+            raise ValueError(f'配置项 {self.prefix}.{key} 必须大于 0')
+        return float(raw[0]), float(raw[1])
+
+    def raw(self, key):
+        return self._raw(key)
 
 
 @dataclass(frozen=True)
 class TrackingContext:
-    """本帧所处的跟踪上下文；由 ``CombatLoop.tracking_context()`` 产生。"""
-
+    """本帧跟踪上下文，由 ``CombatLoop.tracking_context()`` 产生（总纲 §5.1）。"""
     mode: str
-    session: int          # 会话代号；变化即视为新会话，识别状态必须清空
-    anchor: tuple | None = None   # (platform_id, x, tolerance_px)，仅 mode=='stationary' 时非空
+    session: int
+    anchor: tuple | None = None       # (platform_id, x, tolerance_px)，仅 stationary
 
     def __post_init__(self):
-        if self.mode not in MODES:
-            raise ValueError(f'未知的跟踪上下文模式: {self.mode!r}，必须是 {MODES} 之一')
-        if not isinstance(self.session, int) or isinstance(self.session, bool):
-            raise ValueError('跟踪上下文会话代号必须是整数')
-        if self.session < 0:
-            raise ValueError('跟踪上下文会话代号不能为负')
-        if self.mode == 'stationary':
-            if self.anchor is None:
-                raise ValueError('定点上下文必须给出定点锚点 (platform_id, x, tolerance_px)')
-            try:
-                platform_id, x, tolerance = self.anchor
-            except (TypeError, ValueError):
-                raise ValueError('定点锚点必须是 (platform_id, x, tolerance_px)') from None
-            if not isinstance(platform_id, int) or isinstance(platform_id, bool):
-                raise ValueError('定点锚点里的平台编号必须是整数')
-            if not math.isfinite(float(x)):
-                raise ValueError('定点锚点里的 x 必须是有限数')
-            if not math.isfinite(float(tolerance)) or float(tolerance) < 0:
-                raise ValueError('定点锚点里的容差必须是非负有限数')
-        elif self.anchor is not None:
-            raise ValueError('只有定点上下文可以携带定点锚点')
+        if self.mode not in CONTEXT_MODES:
+            raise ValueError(f'未知跟踪模式：{self.mode!r}')
+        if isinstance(self.session, bool) or not isinstance(self.session, int):
+            raise ValueError('会话代号必须是整数')
+        if self.anchor is not None:
+            if self.mode != 'stationary':
+                raise ValueError('只有定点模式才带定点锚点')
+            if (not isinstance(self.anchor, tuple) or len(self.anchor) != 3
+                    or not finite(*self.anchor[1:]) or self.anchor[2] < 0):
+                raise ValueError('定点锚点必须是 (平台, x, 容差)')
 
     def brief(self) -> dict:
-        return {'mode': self.mode, 'session': int(self.session),
-                'anchor': None if self.anchor is None else [int(self.anchor[0]),
-                                                            round(float(self.anchor[1]), 2),
-                                                            round(float(self.anchor[2]), 2)]}
+        return {'mode': self.mode, 'session': self.session,
+                'anchor': None if self.anchor is None else list(self.anchor)}
 
 
 @dataclass(frozen=True)
 class OtherDot:
-    """小地图红/橙点位解算结果；由 ``OtherDotDetector`` 产出，挂在 ``Pose.others``。"""
-
-    kind: str                       # 'other' 其他玩家（红）| 'party' 队友（橙）
-    canvas: tuple                   # 完整小地图 canvas 坐标
-    world_feet: tuple               # 世界坐标（已加 dot_feet_offset，脚底语义）
-    confidence: float = 0.0         # 0~1
-    confirmed: bool = False         # 连续帧确认
-    ambiguous: bool = False         # 粘连、与黄点或另一点重叠、形状异常
+    """小地图上其他玩家（红）或队友（橙）的点位，挂在 ``Pose.others``（06A §3.2）。"""
+    kind: str
+    canvas: tuple[float, float]
+    world_feet: tuple[float, float]
+    confidence: float
+    confirmed: bool
+    ambiguous: bool
 
     def __post_init__(self):
         if self.kind not in DOT_KINDS:
-            raise ValueError(f'未知的小地图点位类型: {self.kind!r}，必须是 {DOT_KINDS} 之一')
+            raise ValueError(f'未知点位类型：{self.kind!r}')
         object.__setattr__(self, 'canvas', _pair(self.canvas, '点位 canvas 坐标'))
         object.__setattr__(self, 'world_feet', _pair(self.world_feet, '点位世界坐标'))
-        try:
-            confidence = float(self.confidence)
-        except (TypeError, ValueError, OverflowError):
-            raise ValueError('点位置信度必须是实数') from None
-        if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
-            raise ValueError('点位置信度必须在 0~1 之间')
-        object.__setattr__(self, 'confidence', confidence)
-        for name in ('confirmed', 'ambiguous'):
-            if not isinstance(getattr(self, name), bool):
-                raise ValueError(f'点位 {name} 必须是布尔值')
+        if not finite(self.confidence) or not 0 <= self.confidence <= 1:
+            raise ValueError('点位置信度必须在 0~1')
+        if not isinstance(self.confirmed, bool) or not isinstance(self.ambiguous, bool):
+            raise ValueError('confirmed / ambiguous 必须是布尔值')
 
     def brief(self) -> dict:
-        return {'kind': self.kind,
-                'canvas': [round(self.canvas[0], 2), round(self.canvas[1], 2)],
-                'world_feet': [round(self.world_feet[0], 2), round(self.world_feet[1], 2)],
+        return {'kind': self.kind, 'canvas': _rounded(self.canvas),
+                'world_feet': _rounded(self.world_feet, 1),
                 'confidence': round(self.confidence, 3),
                 'confirmed': self.confirmed, 'ambiguous': self.ambiguous}
 
 
 @dataclass(frozen=True)
 class OtherRegion:
-    """他人屏幕排除区域（脚底屏幕坐标）；仅本模块内部与叠加画面使用。"""
-
+    """他人点位在主画面上的脚底排除区域（06A §3.3、§8.2）。"""
     x: float
     y: float
     r: float
@@ -136,20 +166,15 @@ class OtherRegion:
     trusted: bool
 
     def __post_init__(self):
+        if not finite(self.x, self.y, self.r) or self.r <= 0:
+            raise ValueError('他人区域必须是有限坐标与正半径')
         if self.kind not in DOT_KINDS:
-            raise ValueError(f'未知的他人区域类型: {self.kind!r}，必须是 {DOT_KINDS} 之一')
-        for name in ('x', 'y', 'r'):
-            try:
-                value = float(getattr(self, name))
-            except (TypeError, ValueError, OverflowError):
-                raise ValueError(f'他人区域 {name} 必须是实数') from None
-            if not math.isfinite(value):
-                raise ValueError(f'他人区域 {name} 必须是有限数')
-            object.__setattr__(self, name, value)
-        if self.r <= 0:
-            raise ValueError('他人区域半径必须为正')
+            raise ValueError(f'未知点位类型：{self.kind!r}')
         if not isinstance(self.trusted, bool):
-            raise ValueError('他人区域 trusted 必须是布尔值')
+            raise ValueError('trusted 必须是布尔值')
+
+    def contains(self, point) -> bool:
+        return math.dist((self.x, self.y), point) < self.r
 
     def brief(self) -> dict:
         return {'x': round(self.x, 2), 'y': round(self.y, 2), 'r': round(self.r, 2),
@@ -158,107 +183,89 @@ class OtherRegion:
 
 @dataclass(frozen=True)
 class SelfObservation:
-    """本模块唯一对外输出：这一帧“是否看见自己 / 位置能否使用”的完整结论。
+    """人物识别模块唯一的对外输出（06A §3.4）。
 
-    ``identity`` 与 ``position`` 分开表达：身份是跟踪状态，位置是否可用只看当前位置依据是否成立。
-    攻击许可不在本模块，下游只按 ``position in ('visual', 'estimated')`` 与 ``seen`` 判断。
+    三件事分开表达：``seen``（本帧是否直接看见自己）、``position``（位置能否用于投影）、
+    ``identity``（身份状态）。是否攻击不在这里决定。
     """
-
     ts: float
     frame_id: int
     identity: str
     seen: bool
     evidence: str
     position: str
-    feet_screen: tuple | None = None
-    feet_world: tuple | None = None
-    error_screen: tuple | None = None     # 屏幕误差半宽 (ex, ey)
-    nametag_box: tuple | None = None      # 仅 seen 时存在
-    body_box: tuple | None = None         # 仅 seen 时存在
-    others: tuple = ()                    # OtherRegion，供叠加画面
+    feet_screen: tuple[float, float] | None = None
+    feet_world: tuple[float, float] | None = None
+    error_screen: tuple[float, float] | None = None
+    nametag_box: tuple | None = None
+    body_box: tuple | None = None
+    others: tuple = ()
     last_seen_ts: float | None = None
     last_strong_ts: float | None = None
     reason: str = ''
     diag: dict = field(default_factory=dict)
 
     def __post_init__(self):
-        object.__setattr__(self, 'ts', _finite(self.ts, '时间戳'))
-        if not isinstance(self.frame_id, int) or isinstance(self.frame_id, bool):
-            raise ValueError('帧号必须是整数')
+        if not finite(self.ts):
+            raise ValueError('观测时间必须是有限数')
+        if isinstance(self.frame_id, bool) or not isinstance(self.frame_id, int):
+            raise ValueError('frame_id 必须是整数')
         if self.identity not in IDENTITIES:
-            raise ValueError(f'未知的身份状态: {self.identity!r}，必须是 {IDENTITIES} 之一')
+            raise ValueError(f'未知身份状态：{self.identity!r}')
         if self.evidence not in EVIDENCE_LEVELS:
-            raise ValueError(f'未知的证据等级: {self.evidence!r}，必须是 {EVIDENCE_LEVELS} 之一')
+            raise ValueError(f'未知证据等级：{self.evidence!r}')
         if self.position not in POSITIONS:
-            raise ValueError(f'未知的位置状态: {self.position!r}，必须是 {POSITIONS} 之一')
+            raise ValueError(f'未知位置来源：{self.position!r}')
         if not isinstance(self.seen, bool):
             raise ValueError('seen 必须是布尔值')
-        coordinates = (self.feet_screen, self.feet_world, self.error_screen)
+        coords = (self.feet_screen, self.feet_world, self.error_screen)
+        # 不变量 1/2：不可用 ⇔ 三者全空；可用时都必须有限、误差非负
         if self.position == 'unusable':
-            if any(value is not None for value in coordinates):
-                raise ValueError('位置不可用时脚底坐标与误差必须全部为 None')
+            if any(v is not None for v in coords):
+                raise ValueError('位置不可用时坐标与误差必须为空')
         else:
-            if any(value is None for value in coordinates):
-                raise ValueError('位置可用时必须同时给出脚底屏幕坐标、世界坐标与误差')
-            feet_screen = _pair(self.feet_screen, '脚底屏幕坐标')
-            feet_world = _pair(self.feet_world, '脚底世界坐标')
-            error = _pair(self.error_screen, '屏幕误差')
-            if error[0] < 0 or error[1] < 0:
-                raise ValueError('屏幕误差必须非负')
-            object.__setattr__(self, 'feet_screen', feet_screen)
-            object.__setattr__(self, 'feet_world', feet_world)
-            object.__setattr__(self, 'error_screen', error)
+            object.__setattr__(self, 'feet_screen', _pair(self.feet_screen, '屏幕脚底'))
+            object.__setattr__(self, 'feet_world', _pair(self.feet_world, '世界脚底'))
+            object.__setattr__(self, 'error_screen',
+                               _pair(self.error_screen, '屏幕误差', nonnegative=True))
+        # 不变量 3：直接视觉位置必须本帧看见
         if self.position == 'visual' and not self.seen:
-            raise ValueError('position=visual 必须同时 seen=True')
+            raise ValueError('visual 位置要求本帧看见自己')
+        # 不变量 4：seen 与证据等级、身份状态一致
         if self.seen:
             if self.identity not in ('locked', 'ambiguous'):
-                raise ValueError('接受视觉证据时身份必须是 locked 或 ambiguous')
-            if self.evidence not in ('strong', 'weak'):
-                raise ValueError('接受视觉证据时证据等级必须是 strong 或 weak')
-        else:
-            if self.evidence != 'none':
-                raise ValueError('seen=False 时证据等级必须是 none')
+                raise ValueError('只有锁定/歧义身份才能看见自己')
+            if self.evidence == 'none':
+                raise ValueError('看见自己时必须有证据等级')
+        elif self.evidence != 'none':
+            raise ValueError('没看见自己时证据等级必须为 none')
+        # 不变量 5：身份未建立时没有位置
         if self.identity in ('unknown', 'acquiring', 'lost') and self.position != 'unusable':
-            raise ValueError('身份未建立或已失效时不得输出可用位置')
-        for name in ('nametag_box', 'body_box'):
-            value = _optional_box(getattr(self, name), name)
-            if value is not None and not self.seen:
-                raise ValueError(f'{name} 只在看见自己时才能给出')
-            object.__setattr__(self, name, value)
-        if not isinstance(self.others, tuple):
-            raise ValueError('他人区域必须是元组')
-        if any(not isinstance(region, OtherRegion) for region in self.others):
-            raise ValueError('他人区域元组只能包含 OtherRegion')
+            raise ValueError('身份未建立时位置必须不可用')
+        # 不变量 6：框只在看见时存在
+        if not self.seen and (self.nametag_box is not None or self.body_box is not None):
+            raise ValueError('没看见自己时不能输出名牌/身体框')
+        object.__setattr__(self, 'nametag_box', _box(self.nametag_box, '名牌框'))
+        object.__setattr__(self, 'body_box', _box(self.body_box, '身体框'))
+        if not isinstance(self.others, tuple) or not all(isinstance(r, OtherRegion) for r in self.others):
+            raise ValueError('others 必须是 OtherRegion 元组')
         for name in ('last_seen_ts', 'last_strong_ts'):
             value = getattr(self, name)
-            object.__setattr__(self, name, None if value is None else _finite(value, name))
-        if not isinstance(self.reason, str):
-            raise ValueError('reason 必须是字符串')
-        if not isinstance(self.diag, dict):
-            raise ValueError('diag 必须是字典')
+            if value is not None and not finite(value):
+                raise ValueError(f'{name} 必须是有限数')
+        if not isinstance(self.reason, str) or not isinstance(self.diag, dict):
+            raise ValueError('reason 必须是字符串，diag 必须是字典')
+
+    @property
+    def usable(self) -> bool:
+        return self.position != 'unusable'
 
     def brief(self) -> dict:
-        return {
-            'ts': round(self.ts, 2), 'frame_id': int(self.frame_id),
-            'identity': self.identity, 'seen': self.seen, 'evidence': self.evidence,
-            'position': self.position,
-            'feet_screen': None if self.feet_screen is None else [round(v, 2) for v in self.feet_screen],
-            'feet_world': None if self.feet_world is None else [round(v, 2) for v in self.feet_world],
-            'error_screen': None if self.error_screen is None else [round(v, 2) for v in self.error_screen],
-            'nametag_box': None if self.nametag_box is None else [round(v, 2) for v in self.nametag_box],
-            'body_box': None if self.body_box is None else [round(v, 2) for v in self.body_box],
-            'others': [region.brief() for region in self.others],
-            'last_seen_ts': None if self.last_seen_ts is None else round(self.last_seen_ts, 2),
-            'last_strong_ts': None if self.last_strong_ts is None else round(self.last_strong_ts, 2),
-            'reason': self.reason, 'diag': dict(self.diag),
-        }
-
-
-def _finite(value, label: str) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError(f'{label}必须是实数') from None
-    if not math.isfinite(number):
-        raise ValueError(f'{label}必须是有限数')
-    return number
+        return {'ts': self.ts, 'frame_id': self.frame_id, 'identity': self.identity,
+                'seen': self.seen, 'evidence': self.evidence, 'position': self.position,
+                'feet_screen': _rounded(self.feet_screen), 'feet_world': _rounded(self.feet_world),
+                'error_screen': _rounded(self.error_screen),
+                'nametag_box': _rounded(self.nametag_box), 'body_box': _rounded(self.body_box),
+                'others': [r.brief() for r in self.others],
+                'last_seen_ts': self.last_seen_ts, 'last_strong_ts': self.last_strong_ts,
+                'reason': self.reason, 'diag': self.diag}

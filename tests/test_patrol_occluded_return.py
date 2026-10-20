@@ -202,10 +202,13 @@ def test_pause_freezes_recovery_and_keeps_session_alive(tmp_path):
         t = time.perf_counter()
         fall(loop, core, t)
         assert loop.pause('lie_detector_pause')
-        assert loop.recovery.status().state == 'idle'      # 冻结期间不出指令
+        before = loop.recovery.status()
         for i in range(14, 40):
             tick(loop, core, t+i*.1, pid=1, x=50., found=False)
+            assert loop.recovery.next_command(t+i*.1) is None      # 冻结期间不出指令
         assert loop.running and loop.paused == 'lie_detector_pause'
+        # 测谎时间不计入脱困预算
+        assert loop.recovery.status().elapsed_s == before.elapsed_s
         assert loop.resume(t+21.3)
         for i in range(214, 270):
             tick(loop, core, t+i*.1, pid=1, x=50., found=False)

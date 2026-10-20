@@ -28,7 +28,6 @@ import numpy as np
 from scripts.exp_skill_sweep import recording_quality
 from scripts.skill_sweep_model import acceptance, censor_cap, fit_samples, review_metrics
 from src.perception.mobs import MobDetector, iou
-from src.player.contract import TrackingContext
 from src.player.tracker import SelfTracker
 
 
@@ -329,9 +328,12 @@ def detect_cast(directory, meta, cfg, detector):
         # ROI嵌回Client Area，A5搜索区域/固定UI屏蔽/脚底搜索不改变。
         image = np.zeros((fh, fw, 3), np.uint8)
         image[y:y+h, x:x+w] = crop
-        state = player.update(image, None, TrackingContext('patrol', 0), frame['t'], 0)
+        # 逐帧独立定位（离线分析，不需要跨帧身份）：唯一强整牌名字的脚底
+        found = player.locate_once(image)
         detections = detector.detect(image, frame['t'])
-        rows.append({'file': frame['file'], 't': frame['t'], 'self': state.brief(),
+        rows.append({'file': frame['file'], 't': frame['t'],
+                     'self': {'feet_screen': list(found[0]) if found else None,
+                              'nametag_box': list(found[1]) if found else None},
                      'detections': [{'mob_id': d.mob_id, 'bbox': list(d.bbox), 'score': d.score,
                                      'action': d.action} for d in detections]})
     return rows
