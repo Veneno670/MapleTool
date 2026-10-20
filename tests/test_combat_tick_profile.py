@@ -16,6 +16,7 @@ def profiled_loop(tmp_path, monkeypatch):
     monkeypatch.setattr('src.combat.loop.time.thread_time', lambda: clock[1])
     loop, core = scene(tmp_path)
     loop.cfg['combat']['profile_tick_details'] = True
+    loop.cfg['combat']['heartbeat_s'] = 0  # 只核对被测事件，心跳另测
     loop._grounded = CombatLoop._grounded.__get__(loop)
     monkeypatch.setattr(loop, '_sweep_tick', lambda *args: None)
     frame(core, clock[0], [mob(12, action='die1')])

@@ -13,6 +13,7 @@ import time
 
 from src.bridge.actions import ExecutorBusy
 from src.motion.controller import MotionAborted
+from src.input.input_driver import InputBlocked
 from src.combat.cast import CastController
 from src.combat.approach import cast_reposition_x, rope_safe_positions
 from src.combat.models import CombatAction
@@ -157,6 +158,11 @@ class CombatLoop(threading.Thread):
         self.max_tick_profile = {}
         self._motion_goal = self._motion_best = self._motion_pose_t = None
         self.last_motion_progress = None
+        # 移动无进展起点：同一目标失败后立刻重试时继承，不随重新派发清零；攻击按住不算移动进展。
+        self._move_progress = 0.
+        self._stall_carry = None          # (goal, move_progress, failed_at)
+        self._sweep_attack_at = None      # 最近一次按住/按下攻击键的时刻，解卡判定用
+        self._heartbeat_at = None
 
     def _grounded(self):
         with self._measure_tick('ground_pose'):
@@ -585,6 +591,8 @@ class CombatLoop(threading.Thread):
         if self._custom_route and isinstance(platform, int) and x is not None:
             on_route = self._patrol_on_route(platform, x)
         progress_ts = max(self._progress, self._action_started) if self.worker else self._progress
+        if moving and self.worker is not None and self._move_progress > 0:
+            progress_ts = self._move_progress
         goal = ((self._action_platform, float(self._action_x))
                 if self.worker is not None and isinstance(self._action_platform, int)
                 and isinstance(self._action_x, (int, float)) else None)
@@ -728,6 +736,11 @@ class CombatLoop(threading.Thread):
         self._action_platform = action.platform_id
         self._action_x = action.x
         self._action_started, self._action_timeout = now, action.timeout_s
+        carry, goal = self._stall_carry, (owner, action.platform_id, action.x)
+        retry_s = float(self.cfg['recovery'].get('retry_carry_s', 3.0))
+        self._move_progress = (carry[1] if carry and carry[0] == goal and now-carry[2] <= retry_s
+                               else now)
+        self._stall_carry = None
         if owner == 'sweep':
             self._sweep_start_pose = dict(self.core.perception_status().get('pose', {}))
         self._action_cancel.clear()
@@ -821,7 +834,11 @@ class CombatLoop(threading.Thread):
                             ok = False
                         result = {'ok': bool(ok), 'reason': reason or ('' if ok else 'motion_failed')}
             except Exception as exc:
-                log.exception('战斗动作失败')
+                if isinstance(exc, (MotionAborted, InputBlocked)) or self._action_cancel.is_set():
+                    # 施法停步、改道、测谎、失焦等预期取消，不是程序错误
+                    log.info('战斗动作取消: %s', exc)
+                else:
+                    log.exception('战斗动作失败')
                 result = {'ok': False, 'reason': str(exc)}
             finally:
                 if result.get('ok') and self.caster.holding and not self._motion_cancel.is_set():
@@ -894,6 +911,9 @@ class CombatLoop(threading.Thread):
             self.patrol.complete_action(result, now)
         if result.get('ok'):
             self._progress = now
+        elif (not reason or reason == 'action_timeout') and owner != 'cast' and self._action_kind != 'cast':
+            # 真实移动失败/超时：保留无进展起点，紧接着重派同一目标时继承
+            self._stall_carry = ((owner, self._action_platform, self._action_x), self._move_progress, now)
 
         if self.mode == 'dynamic' and self._driveby and owner == 'combat':
             # 顺路施法完成或目标已离开都恢复原腿，真实冷却继续约束下一次攻击。
@@ -902,6 +922,27 @@ class CombatLoop(threading.Thread):
                 self._record({'timestamp': now, 'kind': 'driveby_cast', 'site_id': self._site_id,
                               'cast_time': result['cast_time'], 'track_ids': result.get('track_ids', [])})
             self.travel.resume(self.core.perception_status().get('pose', {}), now)
+
+    def _heartbeat(self, perception, navigation, now):
+        """每秒一条轻量心跳：长空档、连续失败事后可还原当时状态，不必保存画面。"""
+        interval = float(self.cfg['combat'].get('heartbeat_s', 1.0))
+        if interval <= 0 or (self._heartbeat_at is not None and now-self._heartbeat_at < interval):
+            return
+        self._heartbeat_at = now
+        mobs = live_mobs(perception)
+        me = perception.get('self') if isinstance(perception.get('self'), dict) else {}
+        nav = (navigation or {}).get('pose') or {}
+        self._record({'timestamp': now, 'kind': 'heartbeat',
+            'anchor': self._anchor.state if self._anchor is not None else None,
+            'platform': nav.get('platform'), 'x': nav.get('x'),
+            'self': {k: me.get(k) for k in ('identity', 'position', 'reason')},
+            'grounded': perception.get('pose', {}).get('grounded'),
+            'mobs': len(mobs), 'in_range': sum(1 for m in mobs if m.get('in_range')),
+            'holding': self.caster.holding, 'keys': sorted(self.core.driver.active),
+            'owner': self._owner if self.worker else None,
+            'action': self._action_kind if self.worker else None,
+            'move_stall_s': round(now-self._move_progress, 2) if self.worker else None,
+            'recovery': getattr(self.recovery, 'state', None)})
 
     def _stuck_elapsed(self, now):
         # 等待刷怪/感知恢复的时间不能算作刚派发动作的无进展时间。
@@ -931,6 +972,7 @@ class CombatLoop(threading.Thread):
             self._motion_goal,self._motion_best = goal,remaining
         elif self._motion_best-remaining >= self.cfg['combat']['motion_progress_px']:
             self._motion_best,self._progress = remaining,now
+            self._move_progress = now
             self.last_motion_progress = {'timestamp':now,'pose_timestamp':pose.t,'x':pose.x,
                 'feet_y':pose.feet_y,'remaining_px':remaining,'owner':self._owner,
                 'goal_platform':self._action_platform,'goal_x':self._action_x}
@@ -1713,7 +1755,7 @@ class CombatLoop(threading.Thread):
         self._sweep_boundary(now)
 
     def _sweep_result(self, result, now):
-        """只有导航失败计数；停下施法、行走超时只是从实际位置继续扫荡。"""
+        """导航/行走的真实失败连续计数；停下施法、改道、测谎等主动取消不计。"""
         if self.costs:
             from src.combat.sweep_learning import record_sweep_result
             record_sweep_result(self.costs, result, kind=self._action_kind,
@@ -1727,7 +1769,7 @@ class CombatLoop(threading.Thread):
             else:
                 self.sweep.advance()
             self._sweep_arrived(now, 'm3_walk')
-        if self._sweep_kind == 'navigate':
+        if self._sweep_kind in ('navigate', 'walk'):
             if result.get('ok'):
                 self._sweep_failures = 0
             elif result.get('reason') not in ('sweep_stop_cast', 'patrol_off_route', 'lie_detector_pause',
@@ -1772,6 +1814,14 @@ class CombatLoop(threading.Thread):
         if (not walking or not held or {'jump', 'up', 'down'} & self.core.driver.active
                 or pose is None or not pose.ok or pose.rope_id is not None):
             self._sweep_still = None
+            return
+        # 攻击硬直期间角色本来不动，不能当成被台阶挡住
+        if self.caster.holding:
+            self._sweep_attack_at = now
+        attack_at = max([t for t in (self._sweep_attack_at, self.caster.last_cast_time) if t is not None],
+                        default=None)
+        if attack_at is not None and now-attack_at < cfg.get('unstick_cast_grace_s', .8):
+            self._sweep_still = (now, pose.x)
             return
         if self._sweep_still is None or abs(pose.x-self._sweep_still[1]) > cfg['unstick_px']:
             self._sweep_still = (now, pose.x)
@@ -1982,6 +2032,7 @@ class CombatLoop(threading.Thread):
                 # 先用本拍新鲜定位登记移动进展，再判无进展：否则刚走出去的一步会被当成卡住
                 self._note_motion_progress(now)
                 self.recovery.observe(self._recovery_inputs(perception, frame_fresh, navigation, now))
+                self._heartbeat(perception, navigation, now)
                 while self.recovery.events:
                     event = self.recovery.events.popleft()
                     self._record(event)

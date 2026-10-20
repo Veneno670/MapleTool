@@ -392,3 +392,45 @@ def test_moving_walk_or_released_keys_never_jump(tmp_path):
         assert 'jump' not in c.driver.downs
     finally:
         l.stop_session()
+
+
+def test_blocked_walk_does_not_jump_during_attack_recovery(tmp_path):
+    # 按住攻击/刚出手时角色本来不动，不能当成被台阶挡住而解卡跳跃。
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        c.driver.active.add('left')
+        for i in range(11):
+            l.caster.last_cast_time = t+0.2*i
+            frame(c, t+0.2*i); l.tick(t+0.2*i)
+        assert 'jump' not in c.driver.downs
+        for i in range(11, 24):   # 停止出手后过了宽限仍不动，照常解卡
+            frame(c, t+0.2*i); l.tick(t+0.2*i)
+        assert c.driver.downs.count('jump') == 1
+    finally:
+        l.stop_session()
+
+
+def test_short_walk_retries_keep_no_progress_clock(tmp_path):
+    # 同一目标失败后立刻重派：无进展计时继承，短重试不能把脱困一直拖住。
+    from src.combat.models import CombatAction
+    from src.combat.loop import CombatLoop
+    l, c = scene(tmp_path)
+    try:
+        l._submit = CombatLoop._submit.__get__(l)
+        c.motion.walk_to_x = lambda *a, **k: False
+        action = CombatAction(kind='walk', platform_id=1, x=160.)
+        t = 100.
+        l._submit(action, 'sweep', t)
+        first = l._move_progress
+        l.worker.join(2); l._poll_worker(t+5)
+        assert l._stall_carry is not None
+        l._submit(action, 'sweep', t+5.2)
+        assert l._move_progress == first
+        l.worker.join(2); l._poll_worker(t+10)
+        l._submit(action, 'sweep', t+20)   # 间隔超过继承窗口：视为新动作
+        assert l._move_progress == t+20
+        l.worker.join(2); l._poll_worker(t+21)
+    finally:
+        l.stop_session()

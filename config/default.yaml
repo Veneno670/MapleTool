@@ -69,6 +69,7 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   selection_retry_s: 2.0      # 没有目标时重试间隔（秒）
   attack_ms: 50               # 攻击逻辑键按住时长（毫秒）
   facing_tap_ms: 30           # needs_facing=true 时方向键点按时长（毫秒）
+  heartbeat_s: 1.0           # 战斗日志每隔此秒数写一条状态心跳；0关闭
   event_buffer: 1000          # 内存保留最近事件数；完整事件写运行目录
   profile_tick_details: false # 诊断开关：定位/落地/事件输出分别记录墙钟和本线程CPU耗时
   narrow_jump_runup: true     # 用户授权的M3窄窗口助跑起跳；false保留停稳对位对照
@@ -186,6 +187,7 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   unstick_after_s: 1.5        # 扫荡walk按住方向键而M3定位不动超过此时长，补一次跳跃越过未建模的小台阶墙
   unstick_px: 4               # 定位变化小于此值视为未移动（M3量化约16px，点按阶段不按住方向键不计）
   unstick_cooldown_s: 2.0     # 两次跳跃最小间隔，失败后仍由30秒无进展保护停止
+  unstick_cast_grace_s: 0.8   # 按住攻击或出手后此时长内不判卡住：攻击硬直本来不移动
   unstick_jump_ms: 80         # 跳跃键按住时长
   tower_max_s_per_spawn: 15.0 # 塔楼中单位出生点额外路程超过此值的平台剔除（如P4需爬绳且只有1个出生点）
   edge_overhead_s: {jump: 3.0, climb_up: 3.0, climb_down: 3.0, down_jump: 1.0, walk_off: 1.0, default: 2.0} # 第十一轮42段拟合的执行开销
@@ -602,6 +604,7 @@ recovery:
   pose_lost_s: 8.0          # 定位丢失多久触发脱困
   unexpected_rope_s: 3.0    # 非预期上绳持续多久触发
   no_progress_s: 15.0       # 多久没有进展触发
+  retry_carry_s: 3.0        # 移动失败后此时长内重派同一目标，继承无进展计时（短重试不能绕过脱困）
   verify_settle_s: 0.3      # 动作后等待稳定
   verify_hold_s: 2.0        # 验证期内要维持多久
   verify_timeout_s: 5.0     # 验证超时
