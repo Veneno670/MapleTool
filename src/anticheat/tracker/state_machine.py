@@ -49,6 +49,7 @@ class StateMachineResult:
     dialog_detected: bool = False
     dialog_bbox: tuple[int, int, int, int] | None = None
     dialog_center: tuple[int, int] | None = None
+    startup_info: dict | None = None
 
 
 class LieDetectorStateMachine:
@@ -63,14 +64,8 @@ class LieDetectorStateMachine:
         on_state_change: Callable[[DetectorState, DetectorState], None] | None = None,
         enable_dialog_sentinel: bool = False,
         tracker_factory=None,
-        dialog_poll_every: int = 8,
-        countdown_poll_every: int = 4,
     ) -> None:
-        # MapleTool 已按时间节流；可将轮询间隔设为 1，避免低频调用下再次放大间隔。
-        self.dialog_poll_every = max(1, int(dialog_poll_every))
-        self.countdown_poll_every = max(1, int(countdown_poll_every))
         self.config = config or TrackerConfig()
-        self.tracker_factory = tracker_factory or CausalShapeTracker
         self.max_lost_frames = max_lost_frames
         self.min_session_frames = min_session_frames
         self.cooldown_duration_sec = cooldown_duration_sec
@@ -78,7 +73,9 @@ class LieDetectorStateMachine:
         self.enable_dialog_sentinel = enable_dialog_sentinel
 
         self.state = DetectorState.IDLE
-        self.tracker: CausalShapeTracker = self.tracker_factory(self.config)
+        self._tracker_factory = tracker_factory or CausalShapeTracker
+        self.tracker: CausalShapeTracker = self._tracker_factory(self.config)
+        self._last_acquisition_attempt = -float("inf")
         self.dialog_detector: DialogDetector | None = (
             DialogDetector(downscale_factor=4) if enable_dialog_sentinel else None
         )
@@ -194,25 +191,38 @@ class LieDetectorStateMachine:
                         return True
         return False
 
-    @staticmethod
-    def _check_dialog_chrome(frame: np.ndarray, dialog_roi: tuple[int, int, int, int] | None,
-                             min_ratio: float = 0.5) -> bool:
-        """Require the near-white title strip above the arena while it is open.
+    def _scan_notice(self, frame, now):
+        if not self.enable_dialog_sentinel:
+            return DialogDetectionResult()
+        probe = getattr(self.tracker, 'startup_probe', None)
+        if probe is not None:
+            observed = probe(frame, now)
+            if observed.phase == 'announcement':
+                return DialogDetectionResult(detected=True, bbox=observed.bbox,
+                    center=(observed.bbox[0]+observed.bbox[2]//2, observed.bbox[1]+observed.bbox[3]//2))
+            return DialogDetectionResult()
+        return self.dialog_detector.detect(frame) if self.dialog_detector else DialogDetectionResult()
 
-        The rock-texture check alone can match a similarly colored map background after
-        the game closes.  This second signal is deliberately cheap and only samples the
-        narrow title strip around the already-known arena ROI.
-        """
-        if dialog_roi is None:
-            return False
-        x, y, w, h = dialog_roi
-        band = frame[max(0, y - 24):max(0, y - 8), x + w // 8:x + w * 7 // 8]
-        if band.size == 0:
-            return False
-        hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
-        return float(np.mean((hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 220))) >= min_ratio
+    def _attempt_acquisition(self, frame, now):
+        if now-self._last_acquisition_attempt < .2-1e-9:
+            return TrackResult(0., 0., 0., False)
+        self._last_acquisition_attempt = now
+        res = self.tracker.update(frame, timestamp=now)
+        if res.initialized and not self._check_dialog_rock_alive(frame, res.dialog_roi):
+            self.tracker.reset()
+            return TrackResult(0., 0., 0., False)
+        if res.initialized and hasattr(self.tracker, 'startup_info'):
+            self.tracker.startup_info = dict(self.tracker.startup_info,
+                admission='independently_verified', independent_rock_check=True,
+                activation_path='announcement' if self.state == DetectorState.COUNTDOWN else 'direct')
+        return res
 
     def update(self, frame: np.ndarray, timestamp: float | None = None) -> StateMachineResult:
+        result = self._update_impl(frame, timestamp)
+        result.startup_info = dict(getattr(self.tracker, 'startup_info', {}) or {})
+        return result
+
+    def _update_impl(self, frame: np.ndarray, timestamp: float | None = None) -> StateMachineResult:
         """Processes one causally arriving frame through the state machine."""
         now = float(timestamp) if timestamp is not None else time.perf_counter()
         dt = max(now - self._last_time, 1e-6)
@@ -248,7 +258,7 @@ class LieDetectorStateMachine:
         elif self.state == DetectorState.COUNTDOWN:
             # 1. Check if the stone disk game has spawned (transition to ACTIVE)
             if self._check_white_candidate(frame):
-                res = self.tracker.update(frame, timestamp=now)
+                res = self._attempt_acquisition(frame, now)
                 if res.initialized:
                     self._set_state(DetectorState.ACTIVE)
                     just_entered = True
@@ -273,9 +283,9 @@ class LieDetectorStateMachine:
                         dialog_detected=False,
                     )
 
-            # 2. Check if dialog is still open (poll every 4 frames)
-            if self.dialog_detector is not None and self.total_frames % self.countdown_poll_every == 0:
-                d_res = self.dialog_detector.detect(frame)
+            # 2. Check if dialog is still open (cached at 5 Hz)
+            if self.enable_dialog_sentinel:
+                d_res = self._scan_notice(frame, now)
                 if d_res.detected:
                     self.dialog_last_seen_time = now
                     self.last_dialog_bbox = d_res.bbox
@@ -316,31 +326,30 @@ class LieDetectorStateMachine:
 
         # ---------------- STATE: IDLE ----------------
         if self.state == DetectorState.IDLE:
-            # 1. Pre-announcement dialog sentinel (only if enabled, polled every 8 frames for ~0.04ms amortized CPU)
+            # 1. Pre-announcement dialog sentinel (only if enabled, cached at 5 Hz)
             if self.enable_dialog_sentinel and self.dialog_detector is not None:
-                if self.total_frames % self.dialog_poll_every == 0:
-                    d_res = self.dialog_detector.detect(frame)
-                    if d_res.detected:
-                        self._set_state(DetectorState.COUNTDOWN)
-                        self.countdown_start_time = now
-                        self.dialog_last_seen_time = now
-                        self.last_dialog_bbox = d_res.bbox
-                        self.last_dialog_center = d_res.center
-                        return StateMachineResult(
-                            state=self.state,
-                            frame_idx=self.total_frames,
-                            fps=self.current_fps,
-                            track_result=None,
-                            target_shape="None",
-                            session_frames=0,
-                            session_duration=0.0,
-                            just_entered_active=False,
-                            just_exited_active=False,
-                            message="Lie Detector dialog detected! 3s countdown...",
-                            dialog_detected=True,
-                            dialog_bbox=d_res.bbox,
-                            dialog_center=d_res.center,
-                        )
+                d_res = self._scan_notice(frame, now)
+                if d_res.detected:
+                    self._set_state(DetectorState.COUNTDOWN)
+                    self.countdown_start_time = now
+                    self.dialog_last_seen_time = now
+                    self.last_dialog_bbox = d_res.bbox
+                    self.last_dialog_center = d_res.center
+                    return StateMachineResult(
+                        state=self.state,
+                        frame_idx=self.total_frames,
+                        fps=self.current_fps,
+                        track_result=None,
+                        target_shape="None",
+                        session_frames=0,
+                        session_duration=0.0,
+                        just_entered_active=False,
+                        just_exited_active=False,
+                        message="Lie Detector dialog detected! 3s countdown...",
+                        dialog_detected=True,
+                        dialog_bbox=d_res.bbox,
+                        dialog_center=d_res.center,
+                    )
 
             # 2. Ultra-fast candidate pre-filter (FAIL-SAFE: triggers immediately even if no dialog appears)
             has_white_candidate = self._check_white_candidate(frame)
@@ -360,7 +369,7 @@ class LieDetectorStateMachine:
                 )
 
             # Candidate present: run strict Stage 1 acquisition (rock arena + circularity + saturation check)
-            res = self.tracker.update(frame, timestamp=now)
+            res = self._attempt_acquisition(frame, now)
 
             if res.initialized:
                 # Target confirmed! Transition to ACTIVE (Fail-safe sudden spawn or legacy trigger)
@@ -388,8 +397,8 @@ class LieDetectorStateMachine:
                 self.last_dialog_roi = res.dialog_roi
 
             # Check if the rock dialog has closed on screen
-            dialog_alive = (self._check_dialog_rock_alive(frame, self.last_dialog_roi)
-                            and self._check_dialog_chrome(frame, self.last_dialog_roi))
+            dialog_alive = (getattr(self.tracker, 'detects_dialog_close', False)
+                            or self._check_dialog_rock_alive(frame, self.last_dialog_roi))
 
             if res.initialized and dialog_alive:
                 self.consecutive_lost = 0
@@ -420,7 +429,7 @@ class LieDetectorStateMachine:
                 self.cooldown_until = now + self.cooldown_duration_sec
 
                 # Reset to clean tracker instance and clear dialog ROI
-                self.tracker = self.tracker_factory(self.config)
+                self.tracker = self._tracker_factory(self.config)
                 self.consecutive_lost = 0
                 self.last_dialog_roi = None
                 track_res = None  # Immediately revoke blue box and red crosshair!
@@ -443,7 +452,8 @@ class LieDetectorStateMachine:
     def reset(self) -> None:
         """Manually resets state machine back to clean IDLE state."""
         self.state = DetectorState.IDLE
-        self.tracker = self.tracker_factory(self.config)
+        self._last_acquisition_attempt = -float("inf")
+        self.tracker = self._tracker_factory(self.config)
         self.session_frames = 0
         self.consecutive_lost = 0
         self.last_dialog_roi = None

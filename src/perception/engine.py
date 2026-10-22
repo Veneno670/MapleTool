@@ -19,6 +19,7 @@ from src.perception.projection import WorldProjection
 from src.perception.tracker import MobTracker, TrackedMob
 from src.player.contract import SelfObservation
 from src.player.tracker import SelfTracker
+from src.perception import client_mobs
 
 log = logging.getLogger(__name__)
 
@@ -224,6 +225,8 @@ class PerceptionEngine:
             mobs = self.tracker.predict(pkt.timestamp, projection)
         self._last_mobs = mobs
         delays = self.cfg.get('spawn_wait_ms', {}).get(str(self.runtime_cfg.get('bot', {}).get('map_id', '')), {})
+        if self.cfg.get('spawn_wait_client'):   # 手写的 spawn_wait_ms 优先，其余取客户端 regen 动画时长
+            delays = {m.mob_id: delays.get(m.mob_id) or client_mobs.regen_ms(m.mob_id) for m in mobs}
         mobs = tuple(replace(m, attack_ready=(m.first_seen is not None and
                      pkt.timestamp >= m.first_seen + float(delays.get(m.mob_id, 0)) / 1000))
                      if delays.get(m.mob_id, 0) else m for m in mobs)

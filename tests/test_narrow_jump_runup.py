@@ -18,7 +18,9 @@ def scene(direction='right', x=671., enabled=True):
     cfg = load_config()
     graph = deepcopy(load_or_build(Path('data/maps/106000130'), Physics.from_cfg(cfg['physics']),
                                   BuildParams.from_cfg(cfg['topology'])))
-    edge = next(e for e in graph.edges if e.id == 83)
+    # Rebuilding with corrected integration changes edge IDs and sample windows.
+    edge = next(e for e in graph.edges if e.source == 6 and e.target == 5
+                and e.action == 'jump' and e.direction == 'right')
     if direction == 'left':
         for platform in graph.platforms.values():
             platform.segments = [replace(s, x1=-s.x2, y1=s.y2, x2=-s.x1, y2=s.y1)
@@ -26,12 +28,13 @@ def scene(direction='right', x=671., enabled=True):
         edge = replace(edge, direction='left', takeoff=(-edge.takeoff[1], -edge.takeoff[0]),
                        landing=(-edge.landing[1], -edge.landing[0]))
         x = -x
-    world = World(graph, x, graph.platforms[6].surface_y_at(x))
+    params = MotionParams.from_cfg(cfg['motion'])
+    world = World(graph, x, graph.platforms[6].surface_y_at(x), params.input_latency_ms / 1000)
     driver = InputDriver(KEYS, world, gate=lambda: True)
     cancel = threading.Event()
-    motion = MotionController(driver, world.pose, graph, cfg['physics']['walk_speed'],
-                              MotionParams.from_cfg(cfg['motion']), cancel,
-                              clock=lambda: world.t, sleep=world.sleep)
+    motion = MotionController(driver, world.pose, graph, cfg['physics']['walk_speed'], params,
+                              cancel, clock=lambda: world.t, sleep=world.sleep,
+                              physics=Physics.from_cfg(cfg['physics']))
     motion.narrow_jump_runup = enabled
     events = []
     driver.add_listener(lambda key, down, ts: events.append(

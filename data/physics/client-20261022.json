@@ -1,0 +1,29 @@
+{
+  "path": "E:\\冒险岛online\\mxdclassic\\Maplestory_Classic_Data\\StreamingAssets\\aa\\w\\json_573635e18aaf09bb1af0a8f165b71c75.bundle",
+  "bytes": 57932717,
+  "sha256": "7c70da9ef9503d02fb3b549874f491fd31f92a2f04ccfdb4b7196d376829270c",
+  "asset": "Assets/WzAssets/Json/Map/Physics.wzjson",
+  "path_id": 6747090379994319858,
+  "object_sha256": "650e647854d0cff7c2fe160a212c74c1cb46aed8d5bb65afd432140574a5445b",
+  "values": {
+    "walkForce": 140000.0,
+    "walkSpeed": 125.0,
+    "walkDrag": 80000.0,
+    "slipForce": 60000.0,
+    "slipSpeed": 120.0,
+    "floatDrag1": 100000.0,
+    "floatDrag2": 10000.0,
+    "floatCoefficient": 0.01,
+    "swimForce": 120000.0,
+    "swimSpeed": 140.0,
+    "flyForce": 120000.0,
+    "flySpeed": 200.0,
+    "gravityAcc": 2000.0,
+    "fallSpeed": 670.0,
+    "jumpSpeed": 555.0,
+    "maxFriction": 2.0,
+    "minFriction": 0.05,
+    "swimSpeedDec": 0.9,
+    "flyJumpDec": 0.3499999940395355
+  }
+}

@@ -59,6 +59,8 @@ def wz_runtime_skill(row):
                     ('configured' if row.get('cast_interval_ms') is not None else 'fallback'),
                 cooldown_ms=row.get('cooldown_ms'), cooldown_source=row.get('cooldown_source'),
                 effect_duration_ms=row.get('effect_duration_ms'), effect_source=row.get('effect_source'),
+                action=row.get('action'), action_duration_ms=row.get('action_duration_ms'),
+                action_source=row.get('action_source'),
                 calibrated=False, runtime_supported=True, source_node=row['source_node'])
 
 

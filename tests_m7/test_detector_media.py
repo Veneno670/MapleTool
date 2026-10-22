@@ -142,7 +142,7 @@ def test_media_settings_persist_in_selected_character_without_mutating_runtime(t
     from src.common.config import load_config
     config=tmp_path/'config';config.mkdir()
     (config/'default.yaml').write_text('character: {name: test}\nanticheat: {record_video: true}\n'
-                                       'physics: {base_walk_speed: 100, base_jump_vy0: -100}\n',encoding='utf-8')
+                                       'physics: {speed_percent: 100, jump_percent: 100}\n',encoding='utf-8')
     profiles=CharacterProfiles(tmp_path)
     profiles.capture('test', np.zeros((40,80,3),np.uint8),(2,2,20,8),(2,20,24,8),feet=(12,0))
     running=load_config(config)

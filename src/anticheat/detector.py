@@ -46,8 +46,7 @@ class LieDetectorMonitor:
         self._last_check = -1e9
         self.sm = LieDetectorStateMachine(
             on_state_change=self._on_state_change,
-            enable_dialog_sentinel=enable_dialog_sentinel,
-            dialog_poll_every=1, countdown_poll_every=1)
+            enable_dialog_sentinel=enable_dialog_sentinel)
         self.last_result = None
         self.last_event: DetectionEvent | None = None
         self.session_count = 0

@@ -18,9 +18,13 @@ class KalmanParams:
     stationary_s: float
 
     @classmethod
-    def from_cfg(cls, c: dict, walk_speed: float) -> KalmanParams:
-        return cls(v_max=float(c.get("v_max") or walk_speed),
-                   **{k: float(c[k]) for k in cls.__dataclass_fields__ if k != "v_max"})
+    def from_cfg(cls, c: dict, phys: dict, map_doc: dict | None = None) -> KalmanParams:
+        """v_max / push_accel / drag_accel 为 0 时取客户端走速、walkForce/mass、walkDrag/mass。"""
+        from src.topology.builder import Physics
+        p = Physics.from_cfg(phys, map_doc)
+        derived = {"v_max": p.walk_speed, "push_accel": p.walk_accel, "drag_accel": p.walk_decel}
+        return cls(**{k: float(c.get(k) or derived[k]) if k in derived else float(c[k])
+                      for k in cls.__dataclass_fields__})
 
 
 class InputAwareHorizontalKalman:

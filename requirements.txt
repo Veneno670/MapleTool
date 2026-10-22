@@ -7,3 +7,9 @@ PyYAML==6.0.3
 UnityPy==1.25.3
 Pillow==12.3.0
 pytest
+# M6 测谎 YOLO 跟踪（Intel Arc 用 XPU 版 torch：pip install torch torchvision --index-url https://download.pytorch.org/whl/xpu）
+torch
+torchvision
+ultralytics>=8.3.0
+scipy>=1.10
+psutil

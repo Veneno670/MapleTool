@@ -6,12 +6,14 @@
     墙 W:   x=1000, y∈[300,500]  —— 地面右端接向上的墙，不能走出
 """
 
+from src.common.config import derive_physics
 from src.topology.builder import BuildParams, Physics, build_graph
 from src.topology.cache import from_dict, to_dict
 from src.topology.planner import find_path, landing_x
 
-PHYS = Physics(walk_speed=125, jump_vy0=-555, gravity=2000, terminal_fall=670,
-               air_speed_factor=1.0, walk_off_speed_factor=1.0, climb_speed=100, rope_reach=30)
+# 客户端快照 + 100% 移动/跳跃：walk_speed=125、jump_vy0=-555、g=2000、下落上限 670
+PHYS = Physics.from_cfg(derive_physics(dict(speed_percent=100, jump_percent=100,
+                                            climb_speed=100, rope_reach=30)))
 PARAMS = BuildParams(sample_step=8, edge_margin=10, min_drop=10, min_trigger_width=10,
                      land_margin=12, edge_land_penalty=3.0,
                      max_down_jump_drop=600,

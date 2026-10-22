@@ -41,7 +41,24 @@ def effect_duration_ms(effect):
     return total if total > 0 else None
 
 
-def skill_rows(job_id,node,strings):
+def skill_action(skill):
+    """技能 action 字段（{'0': 'swingO1'} 或字符串）→ 角色动作名；没有时返回 None。"""
+    action = skill.get('action')
+    if isinstance(action, dict):
+        action = action.get('0')
+    return action if isinstance(action, str) and action else None
+
+
+def action_duration_ms(body, action):
+    """角色身体动作（Character/00002000）各帧 delay 之和，即客户端播放该动作的时长。
+
+    负 delay、缺帧或链接帧时长语义未确认，按未知处理而不是部分求和。
+    """
+    frames = body.get(action) if isinstance(body, dict) and action else None
+    return effect_duration_ms(frames) if isinstance(frames, dict) else None
+
+
+def skill_rows(job_id,node,strings,body=None):
     rows=[]
     for identity,skill in node.get('skill',{}).items():
         if not str(identity).isdigit() or not isinstance(skill,dict):continue
@@ -58,10 +75,14 @@ def skill_rows(job_id,node,strings):
         cooldown_ms = (cooldown*1000 if type(cooldown) in (int, float)
                        and math.isfinite(cooldown) and cooldown >= 0 else None)
         effect_ms = effect_duration_ms(skill.get('effect'))
-        base_ms = max(cooldown_ms or 0, effect_ms or 0)
+        action = skill_action(skill)
+        action_ms = action_duration_ms(body, action)
+        # 客户端出手节奏由角色动作决定；技能未指定动作（或动作时长未知）时才退回技能特效时长。
+        timing_ms, timing_source = (action_ms, 'wz_action_1.1') if action_ms else (effect_ms, 'wz_effect_1.1')
+        base_ms = max(cooldown_ms or 0, timing_ms or 0)
         interval_ms = math.ceil(base_ms * 11 / 10) if base_ms else None
-        interval_source = (('wz_cooltime_1.1' if (cooldown_ms or 0) >= (effect_ms or 0)
-                            else 'wz_effect_1.1') if base_ms else None)
+        interval_source = (('wz_cooltime_1.1' if (cooldown_ms or 0) >= (timing_ms or 0)
+                            else timing_source) if base_ms else None)
         rows.append({'skill_id':int(identity),'key':'thunderbolt' if int(identity)==2201005 else 'wz_'+str(identity),
                      'job_id':int(job_id),'job':JOB_NAMES.get(int(job_id),f'职业 {job_id}'),
                      'name':strings_item.get('Name',str(identity)), 'level':level,'range':box,
@@ -70,6 +91,8 @@ def skill_rows(job_id,node,strings):
                      'cooldown_source':f'Skill/{job_id}/skill/{identity}/level/{level}/cooltime' if cooldown_ms is not None else None,
                      'effect_duration_ms':effect_ms,
                      'effect_source':f'Skill/{job_id}/skill/{identity}/effect' if effect_ms is not None else None,
+                     'action':action,'action_duration_ms':action_ms,
+                     'action_source':f'Character/00002000/{action}' if action_ms is not None else None,
                      'cast_interval_ms':interval_ms,'cast_interval_source':interval_source,
                      'description':strings_item.get('Desc',''),'runtime_supported':box is not None,
                      'source_node':f'Skill/{job_id}/skill/{identity}/level/{level}'})
@@ -86,8 +109,9 @@ def extract(source,output):
     for env in assets.bundle_envs.values():
         for path in env.container:assets.json_envs.setdefault(path,env)
     groups=sorted({match.group(1) for path in paths if (match:=re.fullmatch(r'Assets/WzAssets/Json/Skill/(\d+)\.wzjson',path))},key=int)
+    body=assets.node_root('Character/00002000')
     rows=[]
-    for group in groups:rows.extend(skill_rows(group,assets.node_root(f'Skill/{group}'),strings))
+    for group in groups:rows.extend(skill_rows(group,assets.node_root(f'Skill/{group}'),strings,body))
     result={'version':1,'extracted_at':datetime.now(timezone.utc).isoformat(),'source':str(Path(source).resolve()),
             'bundles':assets.bundle_info,'nodes':assets.node_sources,'skills':rows}
     atomic_write(Path(output),json.dumps(result,ensure_ascii=False,indent=2).encode('utf-8'))

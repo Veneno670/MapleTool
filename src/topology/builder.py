@@ -1,7 +1,7 @@
 """由 Bundle 导出的 map.json 构建平台拓扑与动作边。
 
 平台：首尾相连（prev/next 且端点重合）的地板段（x1 < x2）组成一条链；墙段（x1 == x2）断开平台。
-动作边全部由运动学模拟得到，参数来自 config 的 physics（初值，M3 实测标定后替换）：
+动作边由运动学模拟得到，基础常量来自客户端 Physics.wzjson；适用范围见 docs/CLIENT_PHYSICS.md：
   walk_off   走出平台端点自然下落
   down_jump  下跳：同 X 垂直落到下方第一个平台
   jump       助跑跳（左/右），只在下降段判定着陆（平台可从下方穿过）
@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from src.topology.model import Edge, Foothold, LadderRope, Platform, TopologyGraph
@@ -19,22 +19,119 @@ from src.topology.model import Edge, Foothold, LadderRope, Platform, TopologyGra
 
 @dataclass(frozen=True)
 class Physics:
-    walk_speed: float
-    jump_vy0: float
-    gravity: float
-    terminal_fall: float
-    air_speed_factor: float
-    walk_off_speed_factor: float
+    """运动常量来自客户端 Physics.wzjson（config.derive_physics 填入）；Y 轴向下。
+
+    climb_speed / rope_reach 不在客户端快照中，仍为实测与几何判定值。
+    """
+    walk_speed: float            # walkSpeed × 移动速度%
+    jump_vy0: float              # -jumpSpeed × 跳跃力%
+    gravity: float               # gravityAcc
+    terminal_fall: float         # fallSpeed
+    base_walk_speed: float       # walkSpeed
+    walk_force: float            # walkForce
+    walk_drag: float             # walkDrag
+    float_drag: float            # floatDrag2
+    float_coefficient: float     # floatCoefficient
     climb_speed: float
     rope_reach: float
+    mass: float = 100.0          # 客户端运动 profile 的默认质量
+    map_fs: float = 1.0
 
     @classmethod
-    def from_cfg(cls, p: dict) -> Physics:
-        return cls(**{k: float(p[k]) for k in cls.__dataclass_fields__})
+    def from_cfg(cls, p: dict, map_doc: dict | None = None) -> Physics:
+        """map_doc 给出时取其 info.fs（客户端 MapInfo 缺省 1）；构图、滤波、控制器必须用同一 fs。"""
+        values = {k: float(p[k]) for k in cls.__dataclass_fields__ if k in p}
+        if map_doc is not None:
+            values["map_fs"] = float(map_doc.get("info", {}).get("fs", values.get("map_fs", 1.0)))
+        return cls(**values)
 
+    # ---- 地面 ----
+    @property
+    def walk_accel(self) -> float:
+        """按住方向时的地面加速度 px/s²。"""
+        return self.walk_force * self.map_fs / self.mass
+
+    @property
+    def walk_decel(self) -> float:
+        """松开方向后的地面减速度 px/s²。"""
+        return self.walk_drag * self.map_fs / self.mass
+
+    def ground_step(self, vx: float, direction: int, dt: float) -> tuple[float, float]:
+        """平地一步，返回 (位移, 新速度)；按住方向向 ±walk_speed 加速，否则按 walkDrag 减速。"""
+        target = direction * self.walk_speed
+        rate = self.walk_accel if direction and vx * direction < self.walk_speed else self.walk_decel
+        nvx = min(vx + rate * dt, target) if vx < target else max(vx - rate * dt, target)
+        return (vx + nvx) * 0.5 * dt, nvx
+
+    def walk_distance(self, t: float) -> float:
+        """从静止按住方向 t 秒（自游戏开始响应起算）走过的距离。"""
+        t_full = self.walk_speed / self.walk_accel
+        if t <= t_full:
+            return 0.5 * self.walk_accel * max(t, 0.0) ** 2
+        return 0.5 * self.walk_speed * t_full + self.walk_speed * (t - t_full)
+
+    def stop_distance(self, vx: float) -> float:
+        """以 vx 松开方向后的滑行距离。"""
+        return vx * vx / (2 * self.walk_decel)
+
+    def release_overshoot(self, latency_s: float, vx: float | None = None) -> float:
+        """决定松键时的读数到最终停点的距离：延迟期间仍以 vx 前进，再按 walkDrag 滑行。"""
+        v = self.walk_speed if vx is None else vx
+        return v * latency_s + self.stop_distance(v)
+
+    # ---- 跳跃 ----
     @property
     def jump_height(self) -> float:
         return self.jump_vy0 ** 2 / (2 * self.gravity)
+
+    @property
+    def jump_apex_time(self) -> float:
+        return -self.jump_vy0 / self.gravity
+
+    def trajectory(self, x: float, y: float, vx: float, vy: float, direction: int,
+                   dt: float, max_t: float):
+        """逐步产生 (t, x0, y0, x1, y1, vx, vy)：普通空中分支下的轨迹（无碰撞）。"""
+        t = 0.0
+        while t < max_t:
+            nx, ny, vx, vy = self.air_step(x, y, vx, vy, direction, dt)
+            yield t + dt, x, y, nx, ny, vx, vy
+            x, y, t = nx, ny, t + dt
+
+    def jump_arc(self, x: float, y: float, direction: int, dt: float = 1 / 120,
+                 drop: float = 0.0) -> list[tuple[float, float, float]]:
+        """助跑跳抛物线 [(t, x, y)]：起跳水平速度 = direction × walk_speed，按住方向；
+        到下降段越过 y + drop 为止（drop>0 表示落到更低处）。"""
+        points = [(0.0, x, y)]
+        for t, _, _, nx, ny, _, vy in self.trajectory(x, y, direction * self.walk_speed,
+                                                      self.jump_vy0, direction, dt, 10.0):
+            points.append((t, nx, ny))
+            if vy > 0 and ny >= y + drop:
+                break
+        return points
+
+    def air_step(self, x: float, y: float, vx: float, vy: float,
+                 direction: int, dt: float) -> tuple[float, float, float, float]:
+        """普通空中分支（Y 向下）；不适用于游泳、飞行、技能位移或碰撞。
+
+        客户端 VA 0x181BC3AB0；字段、默认 profile 和限制见 CLIENT_PHYSICS.md。
+        """
+        drag = self.float_drag * self.map_fs
+        accel = drag / self.mass
+        if vy > self.terminal_fall:
+            nvy = max(self.terminal_fall, vy - accel * dt)
+        else:
+            nvy = min(vy + self.gravity * dt, self.terminal_fall)
+        nvx = vx
+        if direction:
+            sign = 1 if direction > 0 else -1
+            cap = self.base_walk_speed / self.walk_force * drag
+            if sign * vx < cap:
+                nvx = sign * min(sign * vx + 2 * accel * dt, cap)
+        else:
+            coefficient = 1.0 if nvy >= self.terminal_fall else self.float_coefficient
+            delta = accel * coefficient * dt
+            nvx = max(vx - delta, 0.0) if vx > 0 else min(vx + delta, 0.0)
+        return (x + (vx + nvx) * 0.5 * dt, y + (vy + nvy) * 0.5 * dt, nvx, nvy)
 
 
 @dataclass(frozen=True)
@@ -127,14 +224,14 @@ class _Builder:
 
     def simulate(self, x: float, y: float, vx: float, vy: float):
         """返回 (着陆平台, 着陆 x, 空中时间) 或 None。只在下降段判定着陆。"""
-        dt, g, vt = self.p.sim_dt, self.phys.gravity, self.phys.terminal_fall
+        dt = self.p.sim_dt
+        direction = (vx > 0) - (vx < 0)
         x_far = x + vx * self.p.max_air_time
         cands = [pl for pl in self.g.platforms.values()
                  if pl.x_max >= min(x, x_far) - 1 and pl.x_min <= max(x, x_far) + 1]
         t = 0.0
         while t < self.p.max_air_time and y <= self.max_y + 50:
-            vy = min(vy + g * dt, vt)
-            nx, ny = x + vx * dt, y + vy * dt
+            nx, ny, vx, vy = self.phys.air_step(x, y, vx, vy, direction, dt)
             if vx and self._wall_blocks(x, nx, y, ny):
                 vx, nx = 0.0, x          # 撞墙：水平速度归零，沿墙下落
             if vy > 0:
@@ -206,8 +303,7 @@ class _Builder:
                 if wall is not None and min(wall.y1, wall.y2) < ey - 1:
                     continue      # 端点接向上的墙：走不出去
                 sign = -1 if direction == "left" else 1
-                vx = sign * self.phys.walk_speed * self.phys.walk_off_speed_factor
-                hit = self.simulate(ex + sign * 1.0, ey, vx, 0.0)
+                hit = self.simulate(ex + sign * 1.0, ey, sign * self.phys.walk_speed, 0.0)
                 if hit is None or hit[0].id == pl.id:
                     continue
                 target, lx, t = hit
@@ -225,7 +321,7 @@ class _Builder:
         vy0 = self.phys.jump_vy0
         for pl in self.g.platforms.values():
             for direction, sign in (("left", -1), ("right", 1)):
-                vx = sign * self.phys.walk_speed * self.phys.air_speed_factor
+                vx = sign * self.phys.walk_speed    # 与 Physics.jump_arc 相同的起跳速度
                 samples = []
                 for x in self._samples(pl, 0.0):
                     hit = self.simulate(x, pl.surface_y_at(x), vx, vy0)
@@ -281,6 +377,8 @@ class _Builder:
 
 
 def build_graph(doc: dict, phys: Physics, params: BuildParams) -> TopologyGraph:
+    # MapInfo ctor defaults fs to 1; environment constructor copies it to +0x18.
+    phys = replace(phys, map_fs=float(doc.get("info", {}).get("fs", phys.map_fs)))
     footholds = _footholds(doc)
     graph = TopologyGraph(
         map_id=doc["map_id"],

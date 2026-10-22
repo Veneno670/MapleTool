@@ -169,7 +169,7 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   continuous_descents: true  # 明确walk_off到低平台时连续走出；false保留边缘停稳对照
   replan_with_penalties: true  # 失败改道后，预走与超时预算沿用执行器选路惩罚；false保留旧对照
   flow_walk: true             # 扫荡行走连续按住、按滑行提前松键，不刹车点按、不回头；false用M3 walk_to_x对照
-  flow_coast_px: 30           # 满速松键后滑行距离初值（F30实测≈30px），预走停稳时在线修正
+  flow_coast_px: 0            # 满速松键到停点的距离初值；0=走速×(定位滞后+输入延迟)+客户端walkDrag滑行（≈30px），预走停稳时在线修正
   flow_route: true            # 到点余量/重叠地面/途经点/M3动作预置走位；false保留旧逐点到达对照
   arrive_slack_px: 40         # 同一地面上距路线点不超过此值即算到达，不为几十px回头（技能半宽169）
   surface_match_px: 10        # 两平台在同一x处表面高差不超过此值视为同一地面（重叠foothold）
@@ -286,6 +286,7 @@ perception:
   opencv_threads: 1           # 避免 OpenCV 线程池拖慢小地图定位
   parallel_detection: true   # 同帧玩家/怪物检测并行；单个后台工作线程，合并后再跟踪
   stale_s: 0.5                # 超时帧不输出有效攻击范围
+  spawn_wait_client: false    # true=新出现的怪物按客户端 regen 出生动画时长（data/mobs/client-timing.json）延迟 attack_ready；spawn_wait_ms 手写值优先
   screen_to_world: 1.0        # 同帧相对比例；两组平台高差180/180、60/60实测
   exclude:                    # Client Area 固定 UI，XYWH，与之重叠的怪物框全部丢弃
     - [0, 0, 222, 215]        # 小地图
@@ -468,25 +469,20 @@ anticheat:                     # M6 测谎小游戏检测（baseline-v2.6，用�
   auto_resume: true            # 小游戏结束回到待机后，按被打断时的strategy自动重启战斗
   resume_delay_s: 2.0          # 回到待机后至少等待该时长再恢复（并且通过弹窗已确认关闭）
   resume_timeout_s: 30.0       # 未就绪（失焦/动作未退出）时每秒重试，超时放弃并报告
-  auto_confirm: true           # 小游戏结束后自动点击「成功通过测谎仪的测试」弹窗的确认（1366×768 实测 (800,441)）
+  auto_confirm: true           # 小游戏结束后自动点击「成功通过测谎仪的测试」弹窗的确认（按钮位置取客户端 UIAntiMacroNotice prefab，1366×768 时 (800,442)）
   confirm_clicks: 3            # 弹窗仍在时最多点击次数（防止没点到）
   confirm_interval_s: 0.35     # 两次点击间隔
   confirm_watch_s: 8.0         # 小游戏结束后最多等弹窗出现的时间
   confirm_score: 0.75          # 弹窗模板匹配分数（弹窗帧 ≥0.8，其余帧最高 0.37）
   confirm_resume_delay_s: 0.5  # 弹窗关闭后再等此时长才继续巡逻
 
-physics:                       # 原版基础值 × 角色面板百分比（M3 实测吻合，F16/F17）
+physics:                       # 运动常量全部取自客户端快照，见 docs/CLIENT_PHYSICS.md
+  client_snapshot: data/physics/client-20261022.json   # Physics.wzjson 导出；走速/跳速/重力/下落上限/地面与空中阻力
   speed_percent: 108           # 角色能力 → 移动速度（换装备/技能后改这里）
   jump_percent: 100            # 角色能力 → 跳跃力
-  base_walk_speed: 125         # px/s，100% 移动速度
-  base_jump_vy0: -555          # px/s，100% 跳跃力
-  # walk_speed / jump_vy0 由上面两组值自动计算，不要手写
-  gravity: 2000                # px/s²
-  terminal_fall: 670           # px/s
-  air_speed_factor: 1.0        # 助跑跳空中水平速度 / 走速
-  walk_off_speed_factor: 1.0   # 走出平台时保持的水平速度比例
-  climb_speed: 100             # px/s 梯绳攀爬速度（M3 实测 100.7，F24）
-  rope_reach: 30               # 站立按↑能抓到绳底的最大间隙
+  # walk_speed / jump_vy0 / gravity 等由快照与上面两项自动计算，不要手写
+  climb_speed: 100             # 客户端快照不含爬绳速度，暂用实测（F24）
+  rope_reach: 30               # 站立按↑能抓到绳底的最大间隙（几何判定，非客户端常量）
 
 topology:
   sample_step: 8               # 起跳点采样间隔（世界 px）
@@ -539,7 +535,7 @@ minimap:
   identify_period_s: 1.0       # 定位失败时识别当前地图的间隔（秒）
 
 localization:
-  dot_feet_offset: 40          # 黄点像素中心到脚底（854 个平地样本中位数 48，减去半像素修正 8，F13/F21）
+  dot_feet_offset: 0           # 黄点像素中心到脚底（世界 px）；0=客户端规则：小地图图标 pivot 在底边中点 → 黄点高/2 × 小地图每格世界 px（mag 4 时 48）
   platform_tolerance: 20       # 平台吸附容差（小地图纵向量化 ≈16）
   sticky_tolerance: 32         # 已在某平台上时，保持该平台的容差
   end_slack: 10                # 横向读数越过平台端点仍算站在该平台的距离（量化 ±8，F37）
@@ -547,8 +543,8 @@ localization:
 
 kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
   v_max: 0                     # 0 = 使用 physics.walk_speed
-  push_accel: 1500
-  drag_accel: 900
+  push_accel: 0                # 0 = 客户端 walkForce/mass
+  drag_accel: 0                # 0 = 客户端 walkDrag/mass
   process_accel_noise: 520
   measurement_noise_floor: 4
   max_dt: 0.25
@@ -556,7 +552,7 @@ kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
   reanchor_steps: 2.25
   stationary_s: 0.15
 
-motion:                        # MotionController（M3 实测：滑行 ≈16px，起步 ≈100ms）
+motion:                        # MotionController；起步/滑行由客户端 walkForce/walkDrag 决定（满速 ≈0.09s，滑行 ≈11px），以下为控制参数
   loop_hz: 60
   walk_tolerance: 10           # 走位到达容差（世界 px）
   min_tolerance: 8             # 任何走位容差的下限（点按步长 ≈10~16，F26）
@@ -582,11 +578,11 @@ motion:                        # MotionController（M3 实测：滑行 ≈16px�
   rope_walk_probe_ms: 200      # 绳顶确认最大短走时长；90ms会受约100ms起步延迟和16px定位量化漏判
   rope_clear_px: 30           # 下跳点距绳顶的最小水平距离（绳顶↓会抓绳，F27）
   land_confirm_ms: 300         # 落地确认：同平台、纵向读数不变持续此时长（跳跃顶点会短暂读成上方平台，F28）
-  pre_run_shift_px: 0          # 从静止按方向键 pre_run_ms 内的实际位移（起步 ≈100ms，30ms 内不动，F23/F29/F32）
   takeoff_edge_px: 12          # 起跳点距源平台（起跳方向一侧）端点的最小距离（F30）
   still_ms: 200                # 停稳判定：x 变化 < 2px 持续此时长（松键滑行 ≈0.3s，F30）
   release_margin: 16           # 空中松键点距目标平台端点的最小距离（F35）
-  release_lead_ms: 100         # 松键提前量：定位滞后 ≈100ms（F31/F35）
+  release_lead_ms: 100         # 定位滞后 ≈100ms（F31/F35）
+  input_latency_ms: 50         # 发键到游戏内生效 ≈50ms（F3）；与定位滞后叠加做松键/起跳前瞻
   leave_ms: 150                # 起跳后至少过这么久才允许松键（起跳时目标可能与源平台 x 重叠，F35）
   land_timeout: 2.5
   pose_timeout: 0.5            # 超过该时间无有效定位即中止

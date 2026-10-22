@@ -37,6 +37,11 @@ class MapGeometry:
     def step(self) -> tuple[float, float]:
         return (self.width / self.canvas_w, self.height / self.canvas_h)
 
+    def dot_feet_offset(self, icon_height_px: int) -> float:
+        """客户端 UIMiniMap.prefab 的 Pool/Icon/IconImage pivot=(0.5, 0)：图标底边对准角色脚底。
+        图标占像素行 [b-h, b)，下标均值经 canvas_to_world 的半像素修正后为 b-h/2，故脚底比黄点低 h/2 格。"""
+        return icon_height_px / 2 * self.step[1]
+
     def canvas_to_world(self, cx: float, cy: float) -> tuple[float, float]:
         """cx/cy 是像素下标的均值；像素 i 覆盖 [i, i+1)，中心在 i+0.5（F21：否则 x 系统性偏小 ≈8）。"""
         sx, sy = self.step
@@ -84,7 +89,9 @@ class Localizer:
         lcfg = cfg["localization"]
         self.tracker = MinimapTracker(Path(map_dir) / "minimap.png",
                                       MinimapParams.from_cfg(cfg["minimap"]))
-        self.dot_feet_offset = float(lcfg["dot_feet_offset"])
+        # 0 = 客户端规则；非 0 为显式覆盖
+        self.dot_feet_offset = (float(lcfg.get("dot_feet_offset") or 0.)
+                                or self.geo.dot_feet_offset(MinimapTracker.DOT_SHAPE.shape[0]))
         self.platform_tolerance = float(lcfg["platform_tolerance"])
         self.rope_tolerance = float(lcfg["rope_tolerance"])
         self.sticky_tolerance = float(lcfg["sticky_tolerance"])
@@ -96,7 +103,7 @@ class Localizer:
                                        overlay_diff=float(cfg["minimap"]["overlay_diff"]))
         self._last_platform = None
         self.kalman = InputAwareHorizontalKalman(
-            KalmanParams.from_cfg(cfg["kalman"], float(cfg["physics"]["walk_speed"])),
+            KalmanParams.from_cfg(cfg["kalman"], cfg["physics"], doc),
             self.geo.step[0])
         self._lock = threading.Lock()
         self.latest: Pose | None = None

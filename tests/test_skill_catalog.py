@@ -36,6 +36,29 @@ def test_thunderbolt_seven_effect_frames_give_578ms():
     assert row['cast_interval_source'] == 'wz_effect_1.1'
 
 
+def test_body_action_duration_replaces_effect_when_skill_names_an_action():
+    body = {'swingO1': {'0': {'delay': 300}, '1': {'delay': 150}, '2': {'delay': 350}},
+            'magic1': {'0': {'delay': -900}, '1': {'delay': 200}}}
+    node = {'skill': {
+        '2001002': {'level': {'1': {}}, 'action': {'0': 'swingO1'},
+                    'effect': {'0': {'delay': 100}}},
+        '2001003': {'level': {'1': {}}, 'action': {'0': 'magic1'},
+                    'effect': {'0': {'delay': 100}}},
+        '2201005': {'level': {'1': {}}, 'effect': {str(i): {'delay': 75} for i in range(7)}},
+    }}
+    rows = {r['skill_id']: r for r in skill_rows(200, node, {}, body)}
+    swing = rows[2001002]
+    assert (swing['action'], swing['action_duration_ms'], swing['cast_interval_ms']) == ('swingO1', 800, 880)
+    assert swing['cast_interval_source'] == 'wz_action_1.1'
+    assert swing['action_source'] == 'Character/00002000/swingO1'
+    # 负 delay 语义未确认：动作时长未知，退回技能特效
+    magic = rows[2001003]
+    assert magic['action_duration_ms'] is None and magic['cast_interval_ms'] == 110
+    assert magic['cast_interval_source'] == 'wz_effect_1.1'
+    # 未指定动作的技能（雷电术）保持特效时长
+    assert rows[2201005]['action'] is None and rows[2201005]['cast_interval_ms'] == 578
+
+
 def test_linked_effect_frames_count_each_display_and_cooltime_does_not_shorten_effect():
     skill = {'level': {'1': {'cooltime': .1}}, 'effect': {
         '0': {'delay': 75}, '1': {'$type': 'uol', 'value': '0'},

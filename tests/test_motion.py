@@ -1,4 +1,7 @@
-"""MotionController / Navigator 在简化物理模拟里的闭环测试（参数取自 M3 实测）。"""
+"""MotionController / Navigator 的闭环测试；普通空中分支采用客户端模型。
+
+这不是客户端逐帧重放器；地面、爬绳和输入响应仍为简化模型。
+"""
 
 import threading
 from dataclasses import replace
@@ -19,15 +22,16 @@ MP = MotionParams(loop_hz=60, walk_tolerance=10, min_tolerance=8, brake_distance
                   rope_align_tolerance=6, climb_timeout=8, land_timeout=2.5, pose_timeout=0.5,
                   rope_approach=85, rope_min_approach=70, rope_run_ms=250, rope_cross_ms=500, climb_attempts=3,
                   rope_exit_ms=500, walk_probe_px=6, rope_clear_px=30, land_confirm_ms=300,
-                  pre_run_shift_px=4, takeoff_edge_px=12, still_ms=200,
-                  release_margin=16, release_lead_ms=100, leave_ms=150)
+                  takeoff_edge_px=12, still_ms=200,
+                  release_margin=16, release_lead_ms=100, leave_ms=150, input_latency_ms=50)
 
 
 class World:
-    """1 个角色的简化冒险岛物理：走速 135、滑行减速、跳跃、下跳、梯绳。"""
+    """1 个角色的简化冒险岛物理：地面/空中按客户端常量，跳跃、下跳、梯绳为简化模型。"""
 
-    def __init__(self, graph, x, y):
+    def __init__(self, graph, x, y, input_latency=0.0):
         self.g, self.t = graph, 0.0
+        self.input_latency, self.pending = input_latency, []
         self.x, self.y, self.vx, self.vy = x, y, 0.0, 0.0
         self.platform = graph.locate(x, y)
         self.rope = None
@@ -35,9 +39,16 @@ class World:
         self.keys: set[str] = set()
         self.prev_keys: set[str] = set()
 
-    def send(self, physical, down):  # InputDriver 后端
+    def send(self, physical, down):  # InputDriver 后端；按键 input_latency 秒后才在游戏内生效
         name = {v: k for k, v in KEYS.items()}[physical]
-        (self.keys.add if down else self.keys.discard)(name)
+        self.pending.append((self.t + self.input_latency, name, down))
+        self._apply_inputs(self.t)
+
+    def _apply_inputs(self, now):
+        due = [e for e in self.pending if e[0] <= now + 1e-9]
+        self.pending = [e for e in self.pending if e[0] > now + 1e-9]
+        for _, name, down in due:
+            (self.keys.add if down else self.keys.discard)(name)
 
     def step(self, dt):
         k, pressed = self.keys, self.keys - self.prev_keys
@@ -67,14 +78,11 @@ class World:
                 if "down" in k:
                     self.drop_through, self.platform, self.vy = self.platform.id, None, -100
                 else:
-                    self.platform, self.vy = None, -555
-                    self.vx = d * 135
+                    self.platform, self.vy = None, PHYS.jump_vy0
+                    self.vx = d * PHYS.walk_speed
                 return
-            if d:
-                self.vx = d * 135
-            else:
-                self.vx -= min(abs(self.vx), 900 * dt) * (1 if self.vx > 0 else -1)
-            nx = self.x + self.vx * dt
+            dx, self.vx = PHYS.ground_step(self.vx, d, dt)
+            nx = self.x + dx
             sy = self.platform.surface_y_at(nx)
             if sy is None:                          # 走出端点
                 self.platform, self.vy = None, 0.0
@@ -88,9 +96,7 @@ class World:
                 if abs(r.x - self.x) <= 6 and r.y1 <= self.y <= r.y2 + 5:
                     self.rope, self.x, self.vx, self.vy = r, r.x, 0.0, 0.0
                     return
-        self.vx = d * 135                           # 实机 F34：空中松开方向键水平速度立即归零
-        self.vy = min(self.vy + 2000 * dt, 670)
-        nx, ny = self.x + self.vx * dt, self.y + self.vy * dt
+        nx, ny, self.vx, self.vy = PHYS.air_step(self.x, self.y, self.vx, self.vy, d, dt)
         if self.vy > 0:
             for p in self.g.platforms.values():
                 if p.id == self.drop_through:
@@ -104,9 +110,11 @@ class World:
 
     def sleep(self, dt):
         n = max(1, int(dt / 0.005))
-        for _ in range(n):
+        for i in range(n):
+            self._apply_inputs(self.t + dt * i / n)
             self.step(dt / n)
         self.t += dt
+        self._apply_inputs(self.t)
 
     def pose(self):
         return Pose(True, "", self.t, self.x, self.y - 48, self.x, self.y,
@@ -116,10 +124,11 @@ class World:
 
 def setup(x, y):
     g = build_graph(DOC, PHYS, PARAMS)
-    w = World(g, x, y)
+    w = World(g, x, y, MP.input_latency_ms / 1000)
     drv = InputDriver(KEYS, w, gate=lambda: True)
     cancel = threading.Event()
-    mc = MotionController(drv, w.pose, g, 135, MP, cancel, clock=lambda: w.t, sleep=w.sleep)
+    mc = MotionController(drv, w.pose, g, PHYS.walk_speed, MP, cancel, clock=lambda: w.t,
+                          sleep=w.sleep, physics=PHYS)
     return g, w, mc, cancel
 
 

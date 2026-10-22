@@ -135,8 +135,8 @@ class CombatLoop(threading.Thread):
         self._recovery_taken = False
         self._tick_grounded = self._ground_pose = self._tick_thread = None
         from src.combat.sweep_motion import CoastModel
-        # 滑行模型跨会话保留：同一角色移速下的实测值，不随路线重置。
-        self._sweep_coast = CoastModel(float(self.cfg['sweep'].get('flow_coast_px', 30.)))
+        # 滑行模型跨会话保留：初值由客户端地面阻力与延迟推导，停稳复核只在线修正延迟部分的偏差。
+        self._sweep_coast = CoastModel(self._initial_coast_px())
         self._status_now = None
         self.running = False
         self.paused = None                # 暂停原因：会话保留、不派发动作、不按键
@@ -163,6 +163,16 @@ class CombatLoop(threading.Thread):
         self._stall_carry = None          # (goal, move_progress, failed_at)
         self._sweep_attack_at = None      # 最近一次按住/按下攻击键的时刻，解卡判定用
         self._heartbeat_at = None
+
+    def _initial_coast_px(self):
+        """flow_coast_px>0 为显式覆盖；0 时 = 走速×(定位滞后+输入延迟) + 客户端 walkDrag 滑行距离。"""
+        explicit = float(self.cfg['sweep'].get('flow_coast_px') or 0.)
+        if explicit > 0:
+            return explicit
+        from src.topology.builder import Physics
+        motion = self.cfg['motion']
+        latency = (float(motion['release_lead_ms'])+float(motion.get('input_latency_ms', 0.)))/1000
+        return Physics.from_cfg(self.cfg['physics'], self.map_doc).release_overshoot(latency)
 
     def _grounded(self):
         with self._measure_tick('ground_pose'):

@@ -49,3 +49,18 @@ def test_other_monsters_remain_ready_on_trial_map(tmp_path):
     e.runtime_cfg['bot'] = {'map_id': '200060000'}
     e.cfg['spawn_wait_ms'] = {'200060000': {'4130104': 300}}
     assert e.process(observation()).mobs[0].attack_ready
+
+
+def test_client_regen_wait_is_opt_in_and_explicit_values_win(tmp_path):
+    e = engine(tmp_path)
+    e.runtime_cfg['bot'] = {'map_id': '200060000'}
+    e.mobs.detect = lambda f, t: [MobDetection('4130102', (110, 30, 20, 30), .9, 'stand', t)]
+    assert e.process(observation(1)).mobs[0].attack_ready          # 默认不等待
+    e2 = engine(tmp_path)
+    e2.runtime_cfg['bot'] = {'map_id': '200060000'}
+    e2.cfg['spawn_wait_client'] = True
+    e2.mobs.detect = lambda f, t: [MobDetection('4130102', (110, 30, 20, 30), .9, 'stand', t)]
+    assert not e2.process(observation(1)).mobs[0].attack_ready     # 食人花 regen 850ms
+    assert not e2.process(observation(1.4)).mobs[0].attack_ready
+    assert not e2.process(observation(1.8)).mobs[0].attack_ready
+    assert e2.process(observation(1.9)).mobs[0].attack_ready

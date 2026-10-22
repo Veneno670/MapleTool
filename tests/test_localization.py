@@ -57,7 +57,7 @@ def test_jump_pose_is_airborne(localizer):
 
 def kalman():
     cfg = load_config()
-    return InputAwareHorizontalKalman(KalmanParams.from_cfg(cfg["kalman"], 125), 16.0)
+    return InputAwareHorizontalKalman(KalmanParams.from_cfg(cfg["kalman"], cfg["physics"]), 16.0)
 
 
 def test_kalman_moves_continuously_with_input():

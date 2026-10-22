@@ -19,6 +19,12 @@
 
 这是按键调度参数，不能当作游戏已执行技能、命中或服务器允许连续施法的证明。
 
+2026-10-22 起：技能节点有 `action` 字段时，上式中的 effect 帧总 delay 改为角色动作
+`Character/00002000/<action>` 的帧总 delay（客户端出手节奏由角色动作决定），来源记为
+`wz_action_1.1`。无 `action`（雷电术即如此，仍为 578ms）或动作帧含负 delay 时继续用 effect。
+本机目录已重新提取，旧目录备份在 `.runtime/attack-cadence/catalog-before-action-timing.json`；
+645 个技能中 140 个改用动作时长、129 个间隔数值变化。
+
 ## 本机原始数据
 
 - `Skill/220/skill/2201005`（雷电术）没有 `cooltime` 和显式 `action`；30级节点没有施法时长。

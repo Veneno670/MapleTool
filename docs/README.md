@@ -14,6 +14,8 @@
 | 人物识别、停止与脱困需求 | [识别需求](PLAYER_RECOGNITION_REQUIREMENTS.md)、[停止分类](STOP_REASONS.md)、[脱困需求](RECOVERY_REQUIREMENTS.md) | 专项设计的需求来源 |
 | 指定平台巡逻与定点模式 | [固定巡逻规格](M5_FIXED_PATROL_SPEC.md)、[定点巡逻规格](M8_ANCHOR_PATROL_SPEC.md) | 各自的路线与模式要求；人物识别、统一脱困接入同时遵守 06 专项依据 |
 | 测谎接口 | [M6_INTERFACE](M6_INTERFACE.md) | 检测、暂停与恢复接口；实现和验收状态按对应记录判断 |
+| 客户端数据审计 | [CLIENT_DATA_AUDIT](CLIENT_DATA_AUDIT.md) | 实测参数逐项对照客户端来源：已接入、可接入、需代码分析、只能实测 |
+| 客户端物理常量 | [CLIENT_PHYSICS](CLIENT_PHYSICS.md) | 客户端快照常量、地面/空中模型、跳跃抛物线、延迟补偿与实机测试要点；未经实机验收 |
 | 独立预览、编辑与回放 | [独立预览](INDEPENDENT_PREVIEW.md)、[渲染编辑器](M7_RENDER_EDITOR.md)、[离线工具](M7_OFFLINE.md) | 保留的独立入口；模拟/回放与真实宿主有不同的隔离边界 |
 
 ## 如何处理新旧规范

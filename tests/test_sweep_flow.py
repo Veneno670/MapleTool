@@ -201,7 +201,8 @@ def test_descent_chain_is_faster_than_step_by_step():
     chained, _ = execute_descent_chain(motion, graph.edges)
     graph, world, motion, events = stairs()
     separate = sum(execute_descent(motion, edge).elapsed for edge in graph.edges)
-    assert chained.elapsed < separate-.6
+    # 惯性模型下末台释放时机改变；串联仍至少省掉一次300ms落地确认。
+    assert chained.elapsed < separate-.3
 
 
 def test_descent_chain_continues_to_then_x_on_last_platform():

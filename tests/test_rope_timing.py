@@ -215,8 +215,8 @@ def test_p11_geometry_with_simulated_movement():
     assert not world.keys and not driver.active
 
 
-def test_failed_narrow_jumps_land_near_rope_despite_position_bias():
-    """故意使绳底不可达并给定位加16px偏差，仍须留在原窄台完成两档斜跳。"""
+def test_failed_narrow_grab_aborts_if_inertia_carries_actor_off_source():
+    """松键不能保证回到窄台；不可达绳底和定位偏差造成跌落后必须退出重试。"""
     lower = Platform(1, [Foothold(1, 0, 0, 0, 500, 116, 500, 0, 0)])
     upper = Platform(2, [Foothold(2, 0, 1, 12, 300, 92, 300, 0, 0)])
     rope = LadderRope(1, 52, 300, 400, False, True)
@@ -232,9 +232,9 @@ def test_failed_narrow_jumps_land_near_rope_despite_position_bias():
     motion = MotionController(driver, biased_pose, graph, 135, MP, threading.Event(),
                               clock=lambda: world.t, sleep=world.sleep)
     result = motion.execute(edge)
-    assert not result.ok and result.landed == 1
-    assert len(jumps) == 6
-    assert world.platform.id == 1 and not world.keys and not driver.active
+    assert not result.ok and result.landed is None
+    assert len(jumps) == 1  # 离开源平台后不能继续执行剩余五次盲跳。
+    assert world.platform is None and not world.keys and not driver.active
 
 
 def test_releasing_horizontal_keeps_full_up_window(monkeypatch):

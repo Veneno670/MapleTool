@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from src.input.input_driver import InputBlocked, InputDriver
+from src.topology.builder import Physics
 from src.topology.model import Edge, TopologyGraph
 
 
@@ -42,7 +43,6 @@ class MotionParams:
     walk_probe_px: float
     rope_clear_px: float
     land_confirm_ms: float
-    pre_run_shift_px: float
     takeoff_edge_px: float
     still_ms: float
     release_margin: float
@@ -53,6 +53,7 @@ class MotionParams:
     rope_extreme_retry_run_ms: float = 100
     rope_short_run_ms: float = 150
     rope_walk_probe_ms: float = 200
+    input_latency_ms: float = 0  # 发键到游戏内生效的延迟；与定位滞后 release_lead_ms 叠加做前瞻
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
@@ -76,8 +77,10 @@ class MotionController:
                  climb_speed: float = 100.0,
                  clock: Callable[[], float] = time.perf_counter,
                  sleep: Callable[[float], None] = time.sleep,
-                 narrow_jump_runup: bool = True):
+                 narrow_jump_runup: bool = True,
+                 physics: Physics | None = None):
         self.driver = driver
+        self.phys = physics
         self.get_pose = get_pose
         self.graph = graph
         self.walk_speed = walk_speed
@@ -101,6 +104,10 @@ class MotionController:
         return None if completed is None else max(0, self._narrow_retry_limits[edge.id] - completed)
 
     # ---- 基础 ----
+    def _lead(self) -> float:
+        """松键前瞻距离：定位滞后 + 发键生效延迟期间以走速移动的距离。"""
+        return self.walk_speed * (self.p.release_lead_ms + self.p.input_latency_ms) / 1000
+
     def _tick(self) -> None:
         if self.cancel.is_set():
             raise MotionAborted("急停")
@@ -235,8 +242,9 @@ class MotionController:
     def _jump(self, edge: Edge):
         key = edge.direction
         lo, hi = edge.takeoff
-        # 起跳前按方向键 pre_run_ms：从静止起步 ≈100ms 才动（F23），实际位移只有 pre_run_shift_px（F29）
-        shift = -self.p.pre_run_shift_px if key == "right" else self.p.pre_run_shift_px
+        # 起跳前按方向键 pre_run_ms：方向与跳跃键经过同样的输入延迟，助跑位移按客户端地面加速度计算
+        run_px = self.phys.walk_distance(self.p.pre_run_ms / 1000) if self.phys else 0.0
+        shift = -run_px if key == "right" else run_px
         a, b = lo + shift, hi + shift
         # F29：满速走位 + 识别延迟 + 滑行会冲过头几十 px；停稳后必须确认仍在起跳区间内
         # 区间可能只有 8px 宽（< 点按步长）：两侧各放宽 4px，落点余量 land_margin 足以吸收
@@ -295,8 +303,9 @@ class MotionController:
         pose = self._pose()
         if pose.platform_id != edge.source or pose.rope_id is not None:
             return '起跳源平台已改变'
-        # 控制循环的下一步距离作前瞻，避免两个相邻观测跳过整个亚像素窗口。
-        trigger = entry-sign*self.walk_speed/self.p.loop_hz
+        # 控制循环的下一步距离作前瞻，避免两个相邻观测跳过整个亚像素窗口；
+        # 跳跃键生效前仍以走速前进 input_latency_ms。
+        trigger = entry-sign*self.walk_speed*(1/self.p.loop_hz+self.p.input_latency_ms/1000)
         limit = abs(entry-pose.x)/self.walk_speed*1.6+2.
         start = self.clock()
         self.driver.key_down(edge.direction)
@@ -316,23 +325,34 @@ class MotionController:
         return '窄窗口助跑受阻'
 
     def _hold_until_over(self, key: str, edge: Edge, timeout: float, after: float) -> None:
-        """按住方向直到（预测的）x 越过目标平台上的松键点，然后在空中松键竖直落下。
-        F34/F35：空中松开方向键水平速度立即归零。等着地再松键的问题：下落途中会读到经过的平台、
-        斜坡上纵向读数一直变化永远等不到「着地」、窄平台上着地后滑行又走出去。
-        改为利用「空中松键=竖直下落」：松键点 = 模拟落点钳到目标平台安全区内，按定位滞后提前。"""
+        """沿规划方向飞行，在下降接近目标表面时释放方向输入。
+
+        客户端空中松键仍保留惯性：不能仅凭横坐标就假定会竖直落下。
+        此处只结束方向输入，不保证刹停；实际着陆仍由 wait_landing 验证。
+        """
         tgt = self.graph.platforms[edge.target]
         m = min(self.p.release_margin, (tgt.x_max - tgt.x_min) / 2)
         land = (edge.landing[0] + edge.landing[1]) / 2
         release_x = min(max(land, tgt.x_min + m), tgt.x_max - m)
         sign = 1 if key == "right" else -1
-        lead = self.walk_speed * self.p.release_lead_ms / 1000   # 定位滞后期间走过的距离
+        lead = self._lead()
         t0 = self.clock()
+        last_y = None
         try:
             while self.clock() - t0 < timeout:
                 pose = self._pose()
+                sy = tgt.surface_y_at(pose.x)
+                descending = last_y is not None and pose.raw_y >= last_y
+                vertical_margin = pose.step[1] / 2 if pose.step else 0.0
+                near_surface = (sy is not None and pose.feet_y >= sy - vertical_margin
+                                and descending)
+                # 已越过目标也应结束输入；松键不会消除惯性，后续报告真实落点。
+                passed_target = pose.x > tgt.x_max if sign > 0 else pose.x < tgt.x_min
                 if (self.clock() - t0 >= after and pose.platform_id != edge.source
+                        and (near_surface or passed_target)
                         and sign * (pose.x + sign * lead - release_x) >= 0):
                     return
+                last_y = pose.raw_y
                 self._tick()
         finally:
             self._release(key)
@@ -417,6 +437,7 @@ class MotionController:
         if lo >= hi:
             return False
         x0 = initial.x
+        # 从静止起步：输入延迟期间不移动，只补偿定位滞后
         lead = self.walk_speed * self.p.release_lead_ms / 1000
         directions = sorted((("right", 1, hi-x0), ("left", -1, x0-lo)),
                             key=lambda item: item[2], reverse=True)
@@ -552,14 +573,14 @@ class MotionController:
                 # 沿用定位滞后提前量，在安全区边缘前松方向，保持↑尝试抓绳。
                 t0 = self.clock()
                 sign = -side
-                lead = self.walk_speed * self.p.release_lead_ms / 1000
+                lead = self._lead()
                 while self.clock() - t0 < self.p.rope_cross_ms / 1000:
                     pose = self._pose()
                     predicted_x = pose.x + sign * lead
                     if (predicted_x <= cross_bounds[0] or predicted_x >= cross_bounds[1]
                             or pose.rope_id == rope.id):
                         self._release(key)
-                    # 松方向只结束横移；仍按住↑等待完整抓绳窗口，不能立即判失败并松↑。
+                    # 松方向只结束输入，空中仍会横移；继续按↑等待完整抓绳窗口。
                     self._tick()
             self._release(key)
             # 短梯顶端可能先吸附到目标平台，导致连续抓绳检查失败。

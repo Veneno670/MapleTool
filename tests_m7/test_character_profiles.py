@@ -16,7 +16,7 @@ def _self_perception():
 def base_root(tmp_path):
     root=tmp_path
     (root/'config').mkdir()
-    (root/'config/default.yaml').write_text('character: {name: 林皇}\nphysics: {base_walk_speed: 100, base_jump_vy0: -100}\n',encoding='utf-8')
+    (root/'config/default.yaml').write_text('character: {name: 林皇}\nphysics: {speed_percent: 100, jump_percent: 100}\n',encoding='utf-8')
     return root
 
 
@@ -38,7 +38,7 @@ def test_named_capture_profile_and_restart_are_isolated(tmp_path):
     assert store.read('另一个角色')['character']['template_dir']==profile['character']['template_dir']
     (root/'config/local.yaml').write_text('character: {name: 另一个角色}\nunrelated: kept\n',encoding='utf-8')
     cfg=load_config(root/'config')
-    assert cfg['physics']['walk_speed']==120 and cfg['unrelated']=='kept'
+    assert cfg['physics']['walk_speed']==150 and cfg['unrelated']=='kept'
     assert cfg['character']['template_dir']!= 'data/templates/player'
     cfg['physics']['speed_percent']=999
     assert load_config(root/'config')['physics']['speed_percent']==120

@@ -146,13 +146,15 @@ class ConsoleCore:
                 self.driver, lambda: self.localizer.latest if self.localizer else None, loaded["graph"],
                 float(cfg["physics"]["walk_speed"]), MotionParams.from_cfg(cfg["motion"]),
                 self.executor.cancel, climb_speed=float(cfg["physics"]["climb_speed"]),
-                narrow_jump_runup=cfg.get('combat', {}).get('narrow_jump_runup', True))
+                narrow_jump_runup=cfg.get('combat', {}).get('narrow_jump_runup', True),
+                physics=Physics.from_cfg(cfg["physics"], loaded["doc"]))
             self.navigator = Navigator(self.motion)
             combat = getattr(self, "combat", None)
             if combat is not None:
                 combat.attach_motion(self.motion)
         else:
             self.motion.graph = loaded["graph"]
+            self.motion.phys = Physics.from_cfg(cfg["physics"], loaded["doc"])
             self.motion.reset_narrow_retries()
             self.navigator.penalty.clear()
         self.map_error = ""

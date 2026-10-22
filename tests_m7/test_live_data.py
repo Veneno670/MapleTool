@@ -98,7 +98,7 @@ def test_formal_config_preserves_other_fields_conflicts_and_startup(tmp_path):
     from src.common.config import load_config
     import numpy as np
     root=tmp_path; (root/'config').mkdir()
-    default={'character':{'name':'林皇'},'physics':{'base_walk_speed':100,'base_jump_vy0':-100,'speed_percent':100,'jump_percent':100},'input':{'keys':{'left':'LEFT','right':'RIGHT','up':'UP','down':'DOWN','attack':'A','jump':'ALT'}}}
+    default={'character':{'name':'林皇'},'physics':{'speed_percent':100,'jump_percent':100},'input':{'keys':{'left':'LEFT','right':'RIGHT','up':'UP','down':'DOWN','attack':'A','jump':'ALT'}}}
     (root/'config/default.yaml').write_text(yaml.safe_dump(default,allow_unicode=True),encoding='utf-8')
     local=root/'config/local.yaml';local.write_text('unrelated: {keep: 42}\n',encoding='utf-8')
     profiles=CharacterProfiles(root)
@@ -108,8 +108,8 @@ def test_formal_config_preserves_other_fields_conflicts_and_startup(tmp_path):
     old={'character':'林皇','job':'法师（冰，雷）','skill':'thunderbolt','attack':'A','jump':'ALT','speed':100,'power':100,'enabled':True,'solve':True,'resume':True,'delay':2.}
     new=dict(old,speed=120)
     store.save(new,old)
-    assert running['physics']['walk_speed']==100
-    assert load_config(root/'config')['physics']['walk_speed']==120
+    assert running['physics']['walk_speed']==125
+    assert load_config(root/'config')['physics']['walk_speed']==150
     assert yaml.safe_load(local.read_text(encoding='utf-8'))['unrelated']['keep']==42
     local.write_text('unrelated: external\n',encoding='utf-8')
     with pytest.raises(ValueError,match='外部修改'):store.save(dict(new,speed=130),new)

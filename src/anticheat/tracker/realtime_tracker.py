@@ -1,7 +1,5 @@
-"""Validated guarded real-time tracker entry; original implementation is baseline_tracker.
+"""YOLO identity selection with baseline-v2.7 startup admission."""
+from .baseline_tracker import TrackerConfig, TrackResult
+from .yolo_motion_tracker import YoloMotionTracker as CausalShapeTracker
 
-Promoted with single-frame disturbance protection, checkpoint rollback, and flash quarantine.
-"""
-from .guarded_tracker import CausalShapeTracker, TrackerConfig, TrackResult
-
-__all__ = ['CausalShapeTracker', 'TrackerConfig', 'TrackResult']
+__all__ = ["CausalShapeTracker", "TrackerConfig", "TrackResult"]

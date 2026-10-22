@@ -1,10 +1,11 @@
 """M6 测谎通过弹窗：小游戏结束后弹出「成功通过测谎仪的测试」，不点「确认」角色无法移动且挡住人物。
 
-1366×768 客户区实测（49 段用户录像中 41 段出现，位置完全一致）：
-- 弹窗 (542, 311)–(824, 456)，模板 data/templates/anticheat/pass_dialog.png；
-- 「确认」按钮中心 (800, 441)，即模板内偏移 (258, 130)；
-- 弹窗比状态机判定小游戏结束早约 0.1 秒出现，所以从 ACTIVE 结束起开始观察。
-模板相关分数：弹窗帧 ≥0.8，其余 2983 帧最高 0.37。
+弹窗几何取自客户端 prefab `Assets/Prefabs/UI/UIAntiMacroNotice.prefab`：根节点 289×152、
+锚点与 pivot 居中；`LayerButton/UIButtonConfirm` 左上 (242, -125)、39×18。所以按钮中心相对弹窗中心
+为 (+117, +58)，1366×768 客户区居中时在 (800, 442)。
+模板 data/templates/anticheat/pass_dialog.png（283×146，实测裁剪，中心与弹窗中心重合）只用于判断弹窗是否出现
+及其位置：49 段用户录像中 41 段出现，弹窗帧分数 ≥0.8，其余 2983 帧最高 0.37。
+弹窗比状态机判定小游戏结束早约 0.1 秒出现，所以从 ACTIVE 结束起开始观察。
 
 点击后若弹窗仍在，间隔 interval_s 再点，最多 clicks 次（防止没点到）；弹窗消失即完成。
 """
@@ -19,7 +20,11 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-BUTTON_OFFSET = (258, 130)   # 模板左上角 → 「确认」按钮中心
+DIALOG_SIZE = (289, 152)            # UIAntiMacroNotice 根节点
+CONFIRM_RECT = (242, 125, 39, 18)   # UIButtonConfirm：距弹窗左上 (x, y) 与宽高
+# 弹窗中心 → 「确认」按钮中心
+BUTTON_FROM_CENTER = (CONFIRM_RECT[0] + CONFIRM_RECT[2] / 2 - DIALOG_SIZE[0] / 2,
+                      CONFIRM_RECT[1] + CONFIRM_RECT[3] / 2 - DIALOG_SIZE[1] / 2)
 
 
 class PassDialogConfirm:
@@ -65,7 +70,8 @@ class PassDialogConfirm:
         self.last_score = float(score)
         if score < self.threshold:
             return None
-        return x0 + lx + BUTTON_OFFSET[0], y0 + ly + BUTTON_OFFSET[1]
+        cx, cy = x0 + lx + tw / 2, y0 + ly + th / 2
+        return int(cx + BUTTON_FROM_CENTER[0]), int(cy + BUTTON_FROM_CENTER[1])
 
     def tick(self, frame: np.ndarray | None, now: float) -> str | None:
         """观察中每帧调用。返回 None 表示继续观察，否则为结束原因：

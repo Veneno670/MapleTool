@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -23,12 +24,22 @@ def deep_merge(base: dict, override: dict) -> dict:
     return result
 
 
+DEFAULT_PHYSICS_SNAPSHOT = "data/physics/client-20261022.json"
+# 客户端 Physics.wzjson 字段 → physics 配置键；这些键总是由快照覆盖，配置里手写无效。
+CLIENT_PHYSICS_KEYS = {"walkSpeed": "base_walk_speed", "jumpSpeed": "jump_speed",
+                       "gravityAcc": "gravity", "fallSpeed": "terminal_fall",
+                       "walkForce": "walk_force", "walkDrag": "walk_drag",
+                       "floatDrag2": "float_drag", "floatCoefficient": "float_coefficient"}
+
+
 def derive_physics(phys: dict) -> dict:
-    """walk_speed = 基础走速 × 移动速度%；jump_vy0 = 基础起跳速度 × 跳跃力%。"""
-    if "speed_percent" in phys:
-        phys["walk_speed"] = phys["base_walk_speed"] * phys["speed_percent"] / 100.0
-    if "jump_percent" in phys:
-        phys["jump_vy0"] = phys["base_jump_vy0"] * phys["jump_percent"] / 100.0
+    """从客户端快照填入运动常量；walk_speed = walkSpeed × 移动速度%，jump_vy0 = -jumpSpeed × 跳跃力%。"""
+    snapshot = Path(phys.get("client_snapshot") or DEFAULT_PHYSICS_SNAPSHOT)
+    values = json.loads((snapshot if snapshot.is_absolute() else ROOT / snapshot)
+                        .read_text(encoding="utf-8-sig"))["values"]
+    phys.update({key: float(values[field]) for field, key in CLIENT_PHYSICS_KEYS.items()})
+    phys["walk_speed"] = phys["base_walk_speed"] * float(phys.get("speed_percent", 100)) / 100.0
+    phys["jump_vy0"] = -phys["jump_speed"] * float(phys.get("jump_percent", 100)) / 100.0
     return phys
 
 

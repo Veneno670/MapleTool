@@ -1,15 +1,19 @@
 # M6 测谎小游戏检测
 
-`tracker/` 已接入用户手动更新的 `C:\Users\49703\Desktop\liedetect_1013_2`（baseline-v2.6）。
-主程序只接入核心识别模块，不启动原包的 Web GUI、独立截屏器或输入控制器：
+`tracker/` 已接入用户的 `liedetect_yolo`（yolo-identity-v2-cpu3，启动准入 baseline-v2.7），
+替换原 OpenCV 版（guarded/scale/identity_v6 已删除）。只接入核心识别模块，不启动原包的 Web GUI、
+独立截屏器（mss）或输入控制器（`tools/`）：
 
-- `baseline_tracker.py`：baseline-v2.6 因果单帧追踪与旋转引导全局复锁。
-- `guarded_tracker.py` / `realtime_tracker.py`：单帧闪光隔离、检查点回放和创新跳变保护。
-- `state_machine.py`：改为包内相对导入；保留 MapleTool 的 `dialog_poll_every` /
-  `countdown_poll_every` 参数（主程序按时间节流时设为 1），并保留弹窗标题栏二次校验。
-- `optical_flow_worker.py`：随核心包接入，供后续实验使用；当前主流程不直接启用。
-- 未复制 `window_capture.py`（依赖 mss，MapleTool 使用自己的 WGC 捕获）和 `tools/`
-  （网页端/离线端/独立输入控制）。
+- `realtime_tracker.py` → `yolo_motion_tracker.YoloMotionTracker`：YOLO 候选框 + 相位配准背景残差
+  + 运动排序（`models/identity_motion_v1.json`，纯 NumPy）选出真目标。
+- `yolo_tracker.py`：YOLO 推理（`models/lie_yolo11s.pt`），设备自动选 CUDA → Intel XPU → CPU；
+  环境变量 `LIE_YOLO_DEVICE` / `LIE_YOLO_WEIGHTS` / `LIE_YOLO_IMGSZ` 可覆盖。
+- `startup_*.py` / `yolo_startup_tracker.py`：预告窗与石盘的启动准入；对话框关闭由跟踪器判断。
+- `baseline_tracker.py` / `dialog_detector.py`：与原包一致，供启动捕获使用。
+- `state_machine.py`：原包版本，仅改为包内相对导入（预告扫描自身按 5Hz 缓存，旧的
+  `dialog_poll_every` / `countdown_poll_every` 参数已移除）。
+
+依赖：`torch`、`torchvision`、`ultralytics`、`scipy`（见 requirements.txt）。
 
 接线：`AntiCheatLoop` 独立线程从 `CaptureManager` 取最新帧（待机 5Hz、预告/小游戏最高 60Hz），
 预告或小游戏出现即 `combat.stop_session`；回到待机 `resume_delay_s` 秒后按被打断时的 strategy

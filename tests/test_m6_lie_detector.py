@@ -408,17 +408,14 @@ def test_core_routes_minigame_events_to_mouse():
 
 
 def test_real_frames_minigame_flash_is_transient_and_full_game_is_not():
-    """真实帧：小游戏画面只闪 3 帧 → transient；持续显示到最短帧数后关闭 → 非 transient。"""
+    """真实帧：小游戏画面只闪 3 帧 → YOLO 版启动准入 0.2s 节流，不触发；持续显示后关闭 → 非 transient。"""
     seen = []
     m = LieDetectorMonitor(on_event=seen.append, idle_fps=30, active_fps=30)
     _feed(m, _frame("normal.jpg"), 0.0, 0.5)
     _feed(m, _frame("minigame.jpg"), 0.5, 3 / 30)
     _feed(m, _frame("normal.jpg"), 0.6, 2.0)
-    flash = [e for e in seen if e.old_state == DetectorState.ACTIVE]
-    assert seen[0].state == DetectorState.ACTIVE and seen[0].old_state == DetectorState.IDLE
-    assert len(flash) == 1 and flash[0].transient
+    assert seen == []
 
-    seen.clear()
     _feed(m, _frame("minigame.jpg"), 3.0, 2.0)
     _feed(m, _frame("normal.jpg"), 5.0, 2.0)
     ended = [e for e in seen if e.old_state == DetectorState.ACTIVE]
@@ -445,7 +442,7 @@ def test_pass_dialog_button_located_on_real_frame():
     confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True)
     frame = cv2.imread(str(PASS_FRAME))
     assert frame.shape[:2] == (768, 1366)
-    assert confirm.find(frame) == (800, 441) and confirm.last_score > .95
+    assert confirm.find(frame) == (800, 442) and confirm.last_score > .95
     normal = cv2.imread(str(_ROOT / "tests/fixtures/m6/normal.jpg"))
     assert confirm.find(normal) is None
 
@@ -458,7 +455,7 @@ def test_pass_dialog_clicks_until_gone_at_most_three_times():
                                 {"confirm_interval_s": .3})
     confirm.start(0.)
     assert confirm.tick(blank, 0.05) is None and clicks == []      # 弹窗尚未出现
-    assert confirm.tick(frame, 0.1) is None and clicks == [(800, 441)]
+    assert confirm.tick(frame, 0.1) is None and clicks == [(800, 442)]
     assert confirm.tick(frame, 0.2) is None and len(clicks) == 1   # 间隔未到不连点
     assert confirm.tick(frame, 0.45) is None and len(clicks) == 2  # 没点到：再点
     assert confirm.tick(blank, 0.6) == "confirmed" and not confirm.watching
@@ -503,7 +500,7 @@ def test_minigame_pauses_releases_keys_confirms_dialog_then_continues_same_sessi
     core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
     assert core.resume_status()["pending"]
     core._anticheat_tick(); core._anticheat_tick()        # 弹窗还在：点击，且不恢复
-    assert clicks == [(800, 441), (800, 441)] and combat.resumes == 0
+    assert clicks == [(800, 442), (800, 442)] and combat.resumes == 0
     core._anticheat_tick()                                # 弹窗消失：确认完成，等 0.5s
     assert {"type": "lie_detector_confirm", "result": "confirmed", "clicks": 2} in core.emitted
     assert combat.resumes == 0
