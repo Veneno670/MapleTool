@@ -20,18 +20,19 @@ class StopSnapshot:
         self._lock = threading.Lock()
         self._last = None
 
-    def save(self, reason, *, followup=False):
+    def save(self, reason, *, followup=False, packet=None):
         now = time.perf_counter()
         with self._lock:
             # A session stop is followed by the emergency-stop/close notification.
             if followup and self._last is not None and now-self._last < 2:
                 return None
             self._last = now
-            packet = getattr(self.capture, 'latest', None)
+            source = 'observed_game_frame' if packet is not None else 'latest_game_frame'
+            packet = packet if packet is not None else getattr(self.capture, 'latest', None)
             stamp = datetime.now().isoformat(timespec='milliseconds')
             name = datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'-'+uuid.uuid4().hex[:8]
             data = dict(reason=str(reason), stopped_at=stamp, stop_timestamp=now,
-                        source='latest_game_frame', image_path=None)
+                        source=source, image_path=None)
             try:
                 self.directory.mkdir(parents=True, exist_ok=True)
                 if packet is None:

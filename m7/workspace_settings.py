@@ -66,7 +66,7 @@ class WorkspaceSettings(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12,0,4,0); outer.setSpacing(10)
         title_label=label('配置','title'); title_label.setFixedHeight(28); outer.addWidget(title_label)
-        subtitle_label=label('个性化设置保存后重启生效 · 当前运行配置不会改变','muted'); subtitle_label.setFixedHeight(20); outer.addWidget(subtitle_label)
+        subtitle_label=label('角色与测谎设置保存后重启生效 · 手机通知单独保存后立即生效','muted'); subtitle_label.setFixedHeight(20); outer.addWidget(subtitle_label)
         scroll=QScrollArea(); scroll.setWidgetResizable(True)
         content=QWidget(); body=QHBoxLayout(content); body.setContentsMargins(0,0,0,0); body.setSpacing(14)
         self.fields={}
@@ -99,12 +99,22 @@ class WorkspaceSettings(QWidget):
                 if key in ('speed','power'):col.addWidget(label('相对于游戏默认'+('移动速度' if key=='speed' else '跳跃力')+'的百分比','muted'))
             ll.addLayout(row)
             if items[0][1]=='attack':ll.addSpacing(8)
+        ll.addSpacing(14); ll.addWidget(divider())
+        from m7.bark_settings import BarkSettings
+        self.bark = BarkSettings((store.root/'config/bark.local.json') if store else
+                                 paths.config_dir/'bark.local.json', preview=store is None)
+        ll.addWidget(self.bark)
         ll.addStretch()
         self.enabled=Switch('启用测谎'); self.solve=Switch('自动处理'); self.resume=Switch('结束后恢复巡逻')
         header_block=QWidget(); header_block.setFixedHeight(48); row=QHBoxLayout(header_block); row.setContentsMargins(0,0,0,0)
         col=QVBoxLayout(); col.setSpacing(6); col.addWidget(label('测谎设置','section')); col.addWidget(label('配置 M6 测谎相关行为','muted')); row.addLayout(col,1)
         enabled_label=label('启用测谎'); enabled_label.setStyleSheet('font-size:14px;'); enabled_label.setWordWrap(False); row.addWidget(enabled_label); row.addWidget(self.enabled); rl.addWidget(header_block); rl.addWidget(divider())
         self.fields['enabled']=self.enabled
+        self.focus_auto_return=Switch('失焦后自动切回游戏')
+        row=QHBoxLayout(); col=QVBoxLayout()
+        col.addWidget(label('失焦后自动切回游戏')); col.addWidget(label('失焦倒计时结束后自动切回并继续巡逻（默认 30 秒）','muted'))
+        row.addLayout(col,1); row.addWidget(self.focus_auto_return); rl.addLayout(row); rl.addWidget(divider())
+        self.fields['focus_auto_return']=self.focus_auto_return
         for key,widget,title,hint in [('solve',self.solve,'自动处理','检测到异常后自动进行处理'),('resume',self.resume,'结束后恢复巡逻','测谎处理完成后自动恢复巡逻')]:
             row=QHBoxLayout(); col=QVBoxLayout(); col.setSpacing(6); col.addWidget(label(title)); col.addWidget(label(hint,'muted'))
             row.addLayout(col,1); row.addWidget(widget); rl.addLayout(row); rl.addWidget(divider()); self.fields[key]=widget
@@ -289,6 +299,7 @@ class WorkspaceSettings(QWidget):
         return dict(character=c.get('character', {}).get('name', '林皇'), job=c.get('character',{}).get('job','法师（冰，雷）'), skill=c.get('combat',{}).get('skill','thunderbolt'),
             attack=c.get('input', {}).get('keys', {}).get('attack', 'A'), jump=c.get('input', {}).get('keys', {}).get('jump', 'ALT'),
             speed=c.get('physics', {}).get('speed_percent', 108), power=c.get('physics', {}).get('jump_percent', 100),
+            focus_auto_return=c.get('combat', {}).get('focus_auto_return', False),
             enabled=c.get('anticheat', {}).get('enabled', True), solve=c.get('anticheat', {}).get('auto_solve', True),
             resume=c.get('anticheat', {}).get('auto_resume', True), delay=c.get('anticheat', {}).get('resume_delay_s', 2),
             record_video=c.get('anticheat',{}).get('record_video',True),
@@ -299,6 +310,7 @@ class WorkspaceSettings(QWidget):
     def values(self):
         return dict(character=self.character.currentText().strip(), job=self.job.currentText(), skill=self.skill.currentData(),
             attack=self.attack.text().strip().upper(), jump=self.jump.text().strip().upper(), speed=self.speed.value(),
+            focus_auto_return=self.focus_auto_return.isChecked(),
             power=self.power.value(), enabled=self.enabled.isChecked(), solve=self.solve.isChecked(),
             resume=self.resume.isChecked(), delay=self.delay.value(), record_video=self.record_video.isChecked(),
             alert_sound=self.alert_sound.isChecked(), sound_path=self.sound_path.text(),
@@ -327,7 +339,7 @@ class WorkspaceSettings(QWidget):
             if raw:
                 data = json.loads(raw)
                 if not isinstance(data,dict):raise ValueError('草稿必须是对象')
-                for key in ('record_video','alert_sound','sound_path','sound_device'):
+                for key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return'):
                     data.setdefault(key,self.defaults()[key])
                 self.validate(data)
                 self.saved.update(data)
@@ -366,7 +378,7 @@ class WorkspaceSettings(QWidget):
         if any(k not in KEYS for k in selected) or len(set(selected)) != len(selected): raise ValueError('按键无效或重复')
         for k in ('speed', 'power'):
             if type(values[k]) is not int or not 1 <= values[k] <= 300: raise ValueError('移动参数超出范围')
-        for k in ('enabled', 'solve', 'resume', 'record_video', 'alert_sound'):
+        for k in ('enabled', 'solve', 'resume', 'record_video', 'alert_sound', 'focus_auto_return'):
             if type(values[k]) is not bool: raise ValueError('开关值无效')
         if not isinstance(values['sound_path'],str):raise ValueError('提示音路径须为文本')
         if not isinstance(values['sound_device'],str):raise ValueError('提示音播放通道无效')

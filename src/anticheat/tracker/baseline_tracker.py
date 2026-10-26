@@ -13,6 +13,9 @@ import math
 import cv2
 import numpy as np
 
+# Spiky burst targets measure 0.220-0.282 while static; digits are rejected by the saturation rule below.
+MIN_INIT_CIRCULARITY = 0.21
+
 
 @dataclass(frozen=True)
 class TrackerConfig:
@@ -553,9 +556,9 @@ class CausalShapeTracker:
                                         hull_circ = (4.0 * np.pi * h_area) / (h_p * h_p)
                                     if h_area > 0:
                                         solidity = area / float(h_area)
-                                # Real game targets have circularity >= 0.28 (digits have holes/concavities < 0.25)
+                                # Real game targets have circularity >= MIN_INIT_CIRCULARITY (digits have holes/concavities < 0.25)
                                 # Also game targets are pure white (mean HSV saturation <= 18.0, whereas cyan countdown digits have sat >= 20.0)
-                                if circularity >= 0.28:
+                                if circularity >= MIN_INIT_CIRCULARITY:
                                     mean_s = np.mean(hsv_full[:, :, 1][comp_mask > 0])
                                     if mean_s <= 18.0:
                                         score = area * aspect - d_center * 5

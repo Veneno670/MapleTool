@@ -124,8 +124,8 @@ class WorkspaceLive(QObject):
             from m7.event_mapping import stop_reason
             c=snapshot.combat
             if c.get('running') and c.get('paused')=='focus_lost':
-                limit=float(self.w.settings.startup.get('combat',{}).get('focus_resume_s',30))
-                w.notice.setText(f'游戏失焦，巡逻已暂停 · {limit:g} 秒内切回游戏窗口自动继续')
+                from m7.event_mapping import focus_pause_notice
+                w.notice.setText(focus_pause_notice(c))
             else:
                 anchor=(c.get('sweep',{}).get('patrol_route') or {}).get('anchor')
                 if c.get('running') and isinstance(anchor,dict):
@@ -308,7 +308,7 @@ class WorkspaceLive(QObject):
             self.frame_poller.pause()
         self.w.connection_message.setText('连接或采样失败：'+message)
         self.controller.latest=None
-        try:self.controller.emergency_stop()
+        try:self.controller.emergency_stop('status_sampling_failed')
         except Exception:pass
         self.w.notice.setText('采样失效，已请求急停：'+message)
         self.controls()

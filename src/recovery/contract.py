@@ -156,6 +156,7 @@ class RecoveryParams:
     step_back_ms: float
     hop_ms: float
     action_timeout_s: float
+    clear_mobs_s: float
 
     @classmethod
     def from_cfg(cls, cfg: dict) -> 'RecoveryParams':

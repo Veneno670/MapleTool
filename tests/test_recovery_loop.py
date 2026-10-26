@@ -200,7 +200,7 @@ def test_old_stop_reasons_are_gone_from_the_loop():
         assert old not in source, old
     calls = re.findall(r"stop_session\(([^)]*)\)", source)
     allowed = ("'start_cancelled'", "'auto_resume_cancelled'", "'external_stop_or_focus_lost'",
-               "'hp_below_threshold', emergency=True", "self.patrol.stop_reason", "decision.reason",
+               "self.patrol.stop_reason", "decision.reason",
                "f'combat_error: {exc}'", "'core_shutdown'", "'recovery_failed'", "self, reason='user_stop', emergency=False")
     assert all(c in allowed for c in calls), calls
 

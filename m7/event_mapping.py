@@ -58,7 +58,16 @@ class CombatEvents:
 
 
 REASONS = {"user_stop":"已停止", "external_stop_or_focus_lost":"游戏失焦超时或急停", "hp_below_threshold":"血量过低", "lie_detector_countdown":"测谎预告，已暂停", "lie_detector_active":"测谎中，已暂停", "core_shutdown":"程序退出", "recovery_failed":"脱困失败，已停止"}
+REASONS['game_disconnected'] = '游戏与服务器连接发生错误，已停止'
 
 
 def stop_reason(reason):
     return REASONS.get(reason,reason or "模拟数据正常 · 未连接游戏")
+def focus_pause_notice(combat):
+    remaining = combat.get('focus_remaining_s')
+    if remaining is None:
+        return '游戏失焦，巡逻已暂停 · 等待游戏窗口恢复前台'
+    seconds = math.ceil(max(0., remaining))
+    if combat.get('focus_auto_return'):
+        return f'游戏失焦，巡逻已暂停 · {seconds} 秒后自动切回游戏并继续'
+    return f'游戏失焦，巡逻已暂停 · 剩余 {seconds} 秒，切回游戏可继续，超时停止'

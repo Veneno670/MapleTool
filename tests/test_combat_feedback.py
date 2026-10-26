@@ -148,11 +148,12 @@ def test_loop_overrun_reports_slow_phase_without_misreporting_pass(tmp_path, mon
     clock = [0.]
     monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: clock[0])
     core = TestCore(tmp_path); core.snapshot = perception([], ts=0.)
-    def slow_health():
+    def slow_perception():
         clock[0] += .35
-        return (1344, 1344)
-    loop = CombatLoop(core, core.map_doc, hp_reader=slow_health)
+        return core.snapshot
+    loop = CombatLoop(core, core.map_doc)
     loop.start_session(True)
+    core.perception_status = slow_perception
     try:
         loop.tick(0.)
         event = next(e for e in core.events if e.get('kind') == 'tick_overrun')

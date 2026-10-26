@@ -23,6 +23,9 @@ user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.IsWindow.argtypes = [wintypes.HWND]
 user32.IsIconic.argtypes = [wintypes.HWND]
 user32.GetForegroundWindow.restype = wintypes.HWND
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.SetForegroundWindow.restype = wintypes.BOOL
+user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.GetDpiForWindow.argtypes = [wintypes.HWND]
 user32.GetDpiForWindow.restype = wintypes.UINT
 dwmapi.DwmGetWindowAttribute.argtypes = [
@@ -103,6 +106,13 @@ def frame_bounds(hwnd: int) -> Rect:
 
 def foreground_window() -> int:
     return user32.GetForegroundWindow() or 0
+
+
+def activate_window(hwnd: int) -> None:
+    if is_window(hwnd):
+        if is_minimized(hwnd):
+            user32.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
 
 
 def is_window(hwnd: int) -> bool:

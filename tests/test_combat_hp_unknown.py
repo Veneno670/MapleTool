@@ -20,7 +20,7 @@ def test_hp_unknown_does_not_stop_fresh_patrol(tmp_path, strategy, elapsed):
         frame(core, now)
         combat.tick(now)
         status = combat.status()
-        assert status['running'] and status['hp_state'] == 'unknown'
+        assert status['running'] and 'hp_state' not in status
         assert status['stop_reason'] == ''
     finally:
         combat.stop_session()
@@ -40,7 +40,7 @@ def test_hp_unknown_does_not_block_sweep_attack_while_walking(tmp_path):
         frame(core, later, mobs=[mob()])
         combat.tick(later)
         status = combat.status()
-        assert status['running'] and status['hp_state'] == 'unknown'
+        assert status['running'] and 'hp_state' not in status
         assert status['sweep']['walking_casts'] == 1
         assert status['attack_key_held'] and 'attack' in core.driver.active
         assert not combat._action_cancel.is_set()

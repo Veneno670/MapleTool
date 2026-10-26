@@ -18,7 +18,6 @@ from src.combat.cast import CastController
 from src.combat.approach import cast_reposition_x, rope_safe_positions
 from src.combat.models import CombatAction
 from src.combat.fsm import CombatFSM, CombatState
-from src.combat.health import HealthReader
 from src.combat.grounding import GroundMonitor
 from src.combat.patrol import build_route, choose_entry_index, PlatformPatrolFSM, PatrolState, PatrolPoint, patrol_mode
 from src.combat.sites import load_spawns, build_sites
@@ -85,8 +84,7 @@ class CombatLoop(threading.Thread):
         self.caster = CastController(core.driver, self.cfg, wait=self._action_cancel.wait,
                                      ground_guard=self._grounded if self._get_pose else None,
                                      on_cast=lambda: self._wake.set())
-        self.health = HealthReader(self.cfg)
-        self.hp_reader = hp_reader or self._read_hp
+        # hp_reader is retained only for compatibility with older callers; never invoked.
         self.fsm = self.patrol = None
         self.mode = patrol_mode(self.cfg)
         self.strategy = 'dynamic'
@@ -142,8 +140,6 @@ class CombatLoop(threading.Thread):
         self.paused = None                # 暂停原因：会话保留、不派发动作、不按键
         self._paused_at = None
         self.state, self.stop_reason = 'stopped', ''
-        self.hp = None
-        self.hp_warning = False
         self.worker = None
         self._result = self._owner = None
         self._owns_control = False
@@ -210,12 +206,6 @@ class CombatLoop(threading.Thread):
                 return
             self._action_cancel.wait(min(remaining, 1/self.cfg['motion']['loop_hz']))
 
-    def _read_hp(self):
-        snapshot = self.core.perception.latest
-        if snapshot is None or snapshot.brief().get('stale'):
-            return None
-        return self.health.read(snapshot.observation.packet.image)
-
     def _record(self, event):
         if self.strategy == 'sweep' and self.sweep_hazards and event.get('kind') in (
                 'sweep_unstick_jump', 'sweep_perception_failure'):
@@ -247,7 +237,12 @@ class CombatLoop(threading.Thread):
         with self._lock:
             self._cancelled_through = max(self._cancelled_through, request_id)
             if self._latest_start_request <= request_id:
-                self.stop_session('start_cancelled')
+                if self.running or not self.stop_reason:
+                    self.stop_session('start_cancelled')
+                else:
+                    # Invalidate in-flight preparation without overwriting the
+                    # reason/state of an explicit stop that already completed.
+                    self._start_generation += 1
 
     def start_resume_session(self, *, strategy, route, cancel_event):
         return self.start_session(True,strategy=strategy,route=route,cancel_event=cancel_event)
@@ -367,7 +362,7 @@ class CombatLoop(threading.Thread):
                 if self.caster.last_cast_time is not None and not self.caster.ready():
                     self.fsm.state = CombatState.COOLDOWN
                 self.fsm.stats.session_start = time.time()
-                self._session_started = self._hp_valid = self._progress = time.perf_counter()
+                self._session_started = self._progress = time.perf_counter()
                 self._status_now = self._session_started
                 if self.strategy == 'sweep':
                     # B11按本次会话计量，旧会话的启动峰值不能污染新一轮实测。
@@ -420,7 +415,7 @@ class CombatLoop(threading.Thread):
                         self.patrol = PlatformPatrolFSM(route, route_cfg, self.core.motion.graph)
                         self.scheduler = ThreeAnchorScheduler(self.sites, self.cfg, triangle)
                         # 固定主环规划在会话计时外完成，不混入供给/击杀率或感知超时。
-                        self._session_started = self._hp_valid = self._progress = time.perf_counter()
+                        self._session_started = self._progress = time.perf_counter()
                         self._status_now = self._session_started
                         self.fsm.stats.session_start = time.time()
                     self.memory = MobMemory(self.spawns, self.sites, self.core.motion.graph, self.cfg, self._session_started)
@@ -440,7 +435,6 @@ class CombatLoop(threading.Thread):
                 self._motion_goal = self._motion_best = self._motion_pose_t = None
                 self.last_motion_progress = None
                 self.events.clear()
-                self.hp_warning, self.hp = False, None
                 self.stop_reason, self.state, self.running = '', 'running', True
                 self._auto_resume_cancel_event=cancel_event
                 self.paused = self._paused_at = None
@@ -528,7 +522,7 @@ class CombatLoop(threading.Thread):
                 self._anchor.shift(now-self._paused_at)   # 暂停期间定时巡逻计时冻结
             self.paused = self._paused_at = None
             self.state = 'running'
-            self._hp_valid = self._progress = now
+            self._progress = now
             self._patrol_off_since = None
             self.recovery.thaw(now)
             return True
@@ -543,6 +537,14 @@ class CombatLoop(threading.Thread):
             if self.paused is None:
                 self.pause('focus_lost')
             elif self.paused == 'focus_lost' and now-self._paused_at >= float(self.cfg['combat'].get('focus_resume_s', 30.)):
+                if self.cfg['combat'].get('focus_auto_return', False):
+                    try:
+                        core.focus_game_window()
+                        if core._gate():
+                            self.resume(now)
+                            return
+                    except Exception:
+                        log.exception('失焦后自动切回游戏失败')
                 self.stop_session('external_stop_or_focus_lost')
         elif self.paused == 'focus_lost':
             self.resume(now)
@@ -685,12 +687,15 @@ class CombatLoop(threading.Thread):
                     'attack_mode': 'hold' if self.caster.hold_mode else 'tap',
                     'attack_key_held': self.caster.holding,
                     'paused': self.paused,
+                    'focus_remaining_s': (max(0., float(self.cfg['combat'].get('focus_resume_s', 30.))
+                                              - (time.perf_counter()-self._paused_at))
+                                          if self.paused == 'focus_lost' and self._paused_at is not None else None),
+                    'focus_auto_return': bool(self.cfg['combat'].get('focus_auto_return', False)),
                     'combat_state': self.fsm.state.value if self.fsm else 'idle',
                     'patrol_state': self.patrol.state.value if self.patrol else 'combat',
                     'current_target': asdict(self.fsm.target) if self.fsm and self.fsm.target else None,
                     'current_platform': self.patrol.current.platform_id if self.patrol and self.patrol.current else None,
-                    'stats': stats, 'hp': self.hp, 'hp_warning': self.hp_warning,
-                    'hp_state': 'known' if self.hp is not None else 'unknown',
+                    'stats': stats,
                     'action_running': bool(self.worker and self.worker.is_alive()),
                     'route': [asdict(p) for p in self.patrol.route] if self.patrol else [],
                     'visited': sorted(self.patrol.visited) if self.patrol else [],
@@ -762,13 +767,24 @@ class CombatLoop(threading.Thread):
             flow_options = dict(coast=self._sweep_coast, settle=self._sweep_kind == 'prewalk',
                                 match_px=self.sweep._match_px())
 
-        def execute():
+        # 回调仅在本次恢复动作的线程作用域内生效，覆盖导航中间平台及抓绳内部重试。
+        from src.combat.recovery_clear import RecoveryClear
+        from src.motion.preflight import ground_preflight
+        clear = (RecoveryClear(self.core, self._motion_wait, self._motion_cancel.is_set)
+                 if owner == 'unstuck' else None)
+        if clear is not None:
+            clear.caster.last_cast_time = self.caster.last_cast_time
+
+        def execute_action():
             result = {'ok': False, 'reason': 'cancelled'}
             started = time.perf_counter()
             stages['worker_start'] = started
             motion_steps = []
             try:
                 if not self._motion_cancel.is_set() and self.core._gate():
+                    if clear is not None and action.kind != 'navigate':
+                        pose = self.core.motion.get_pose()
+                        clear(getattr(pose, 'platform_id', None))
                     if action.kind == 'cast':
                         result = self.caster.cast(self.core.perception_status())
                     elif action.kind == 'unstuck':
@@ -859,10 +875,20 @@ class CombatLoop(threading.Thread):
                 else:
                     self.core.driver.release_all()
                 stages['worker_end'] = time.perf_counter()
+                if clear is not None:
+                    result['recovery_clear_events'] = list(clear.events)
+                    if clear.caster.last_cast_time is not None:
+                        with self.caster._lock:
+                            self.caster.last_cast_time = max(
+                                self.caster.last_cast_time or float('-inf'), clear.caster.last_cast_time)
                 if action.kind != 'cast':
                     result.update(timing=dict(stages),motion_steps=motion_steps)
                 with self._lock:
                     self._result = result
+
+        def execute():
+            with ground_preflight(clear):
+                execute_action()
 
         self.worker = threading.Thread(target=execute, name='CombatAction', daemon=True)
         self.worker.start()
@@ -877,6 +903,8 @@ class CombatLoop(threading.Thread):
             self._release_control()
             return
         result = result or {'ok': False, 'reason': 'worker_no_result'}
+        for event in result.pop('recovery_clear_events', []):
+            self._record(event)
         if 'timing' in result:
             # 一次回收记录所有阶段，动作线程内不写日志，避免埋点阻塞移动。
             self._record({'timestamp':now,'kind':'action_timing','owner':owner,
@@ -2030,13 +2058,6 @@ class CombatLoop(threading.Thread):
                         'keys': sorted(self.core.driver.active),
                         'action': self._action_kind if self.worker else None,
                         'owner': self._owner if self.worker else None}
-                self.hp = self.hp_reader() if valid else None
-                if self.hp is not None:
-                    self._hp_valid = now
-                    current, maximum = self.hp
-                    self.hp_warning = current/maximum < self.cfg['combat']['hp_stop_ratio']
-                    if self.hp_warning:
-                        self.stop_session('hp_below_threshold', emergency=True); return
                 checkpoint('perception_and_health')
                 # 统一脱困：旧的 A/B 类停止入口已换成线索，这里统一观察；接管时独占本拍（06B §9.3）
                 # 先用本拍新鲜定位登记移动进展，再判无进展：否则刚走出去的一步会被当成卡住
@@ -2058,7 +2079,7 @@ class CombatLoop(threading.Thread):
                     self._recovery_tick(now)
                     return
                 self._recovery_taken = False
-                # 用户由宠物自动补给；HP失读仅报告unknown，不中断巡逻或攻击。
+                # 血量由游戏宠物补给，战斗循环不读取或判断 HP。
                 if self.strategy == 'sweep' and self._custom_route:
                     if navigation is not None:
                         self._patrol_watch(navigation, now)

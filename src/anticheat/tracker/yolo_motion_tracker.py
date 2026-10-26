@@ -4,7 +4,6 @@ from .yolo_startup_tracker import YoloStartupTracker
 from .motion_features import MotionEncoder
 from .motion_ranker import MotionRanker
 from .motion_decoder import MotionDecoder
-from .initial_target_coverage import InitialTargetCoverage
 
 
 class YoloMotionTracker(YoloStartupTracker):
@@ -19,12 +18,10 @@ class YoloMotionTracker(YoloStartupTracker):
         self.identity_diagnostics={};self._white_finished=False;self._transparent_since=None
         self._pending_duplicate=False;self._held_seconds=0.;self._frame_motion_support=[]
         self._source_height=768
-        self.initial_target_coverage=InitialTargetCoverage()
 
     def _start(self,frame,res,t):
         super()._start(frame,res,t)
         self._source_height=frame.shape[0]
-        self.initial_target_coverage.start(t,self.position,self.target_radius)
 
     def startup_probe(self,frame,timestamp):
         observation=super().startup_probe(frame,timestamp)
@@ -33,14 +30,10 @@ class YoloMotionTracker(YoloStartupTracker):
 
     def update(self,frame,timestamp=None):
         result=super().update(frame,timestamp)
-        self.startup_info=dict(self.startup_info,algorithm_version=self.algorithm_version,startup_version=self.startup_version,
-                               initial_target_coverage=self.initial_target_coverage.snapshot())
+        self.startup_info=dict(self.startup_info,algorithm_version=self.algorithm_version,startup_version=self.startup_version)
         return result
 
     def _track(self,frame,t):
-        if self.initial_target_coverage.status=='unmatched':
-            fallback=self._baseline_v27_opencv_unmatched_target(frame,t)
-            if fallback is not None:return fallback
         self._pending_duplicate=False
         # The base tracker computes gray and duplicate status once. Sharing that
         # result avoids a second full-arena conversion, allocation and reduction.
@@ -48,15 +41,6 @@ class YoloMotionTracker(YoloStartupTracker):
         for j,candidate in enumerate(self.candidates):
             if j<len(self._frame_motion_support):candidate['motion_support']=self._frame_motion_support[j]
         return result
-
-    def _baseline_v27_opencv_unmatched_target(self,frame,t):
-        """Reserved fallback for a continuously unmatched opening white target.
-
-        Deliberately not implemented: do not create an OpenCV tracker, suppress
-        YOLO, or invent a successful fallback. A future implementation may return
-        a TrackResult here. None keeps today's YOLO path and mouse behavior.
-        """
-        return None
 
     def _smooth(self,raw,frame_shape):
         # MotionDecoder already filters measurements and hypotheses. A second
@@ -98,7 +82,6 @@ class YoloMotionTracker(YoloStartupTracker):
         self._selected=None
 
     def _associate(self,dets,ratios,residual,solid,dt,t):
-        self.initial_target_coverage.observe(solid,self._scale,dets,t)
         motion_dt=dt+self._held_seconds;self._held_seconds=0.
         if self.decoder is None:
             # Scale the motion bound by source height, independently of one-pixel

@@ -53,6 +53,7 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   attack_mode: hold           # 有可攻击活怪时持续按键；tap才按cast_interval_ms定时点按
   skill: thunderbolt          # 所有战斗策略与识别统一使用的主攻技能名
   fps: 5                      # 基础决策/安全检查频率；技能间隔到期提前唤醒，导航独立执行
+  focus_auto_return: false    # 失焦超时后尝试切回游戏并继续；失败仍停止
   focus_resume_s: 30.0        # 游戏失焦只暂停会话（松开按键、保留路线进度）；超过此时长仍未回到游戏才停止
   approach_timeout_s: 15.0    # 单目标/巡逻点导航总时限（秒）
   approach_offset_px: 80      # 目标附近候选站位偏移；选最多覆盖六只的站位
@@ -75,7 +76,6 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   narrow_jump_runup: true     # 用户授权的M3窄窗口助跑起跳；false保留停稳对位对照
   stuck_timeout_s: 30.0       # 连续无状态变化且无施法/移动进展则停止（秒）
   motion_progress_px: 20     # 新鲜M3定位朝动作目标累计至少20px净接近才算移动进展，忽略抖动
-  hp_stop_ratio: 0.30         # HP 低于 30% 停止并报警；不自动吃药
   hp_crop: [487, 734, 62, 7]  # 1366×768 HUD HP 数字；复用已保存数字字形
   hp_glyphs: config/a7_mp_glyphs.json # HP/MP 共用 HUD 字体；HP失读只显示unknown，MP供施法核对
 
@@ -297,7 +297,7 @@ perception:
   # ---- 人物识别（06A）。阈值全部是待实机标定的初值；改这里不用改代码。----
   self_tracking:
     # 黄点
-    min_dot_confidence: 0.7      # 小地图黄点置信度下限；低于此值不给遮挡估计位置（§7.4）
+    min_dot_confidence: 0.6      # 容忍轻微黄点变形；歧义、过期定位及视觉冲突保护仍保留
     # 名牌证据（§5.2）
     glyph_s_max: 60              # 名牌字形像素：饱和度上限（白字）
     glyph_v_min: 170             # 名牌字形像素：亮度下限
@@ -453,6 +453,13 @@ runtime:
   dir: .runtime
   storage_limit_gb: 5          # 截图/实验/日志总上限，超出按时间删除最旧文件
 
+connection_monitor:           # 真实掉线弹窗：与服务器连接发生错误。请稍等后再试。
+  enabled: true               # 巡逻（含暂停）期间识别，确认后停止并关闭允许控制
+  interval_s: 1.0
+  confirm_frames: 3           # 必须是不同的新帧；黑屏/旧帧不算掉线
+  confirm_s: 2.0
+  max_frame_age_s: 2.0
+
 anticheat:                     # M6 测谎小游戏检测（baseline-v2.6，用户 liedetect_1013_2）
   record_video: true          # 预告/小游戏出现即录游戏窗口，到IDLE保存；单段最多10分钟/512MiB
   alert_sound_enabled: false  # 启用后每轮播放本地提示音10秒；长文件截前10秒，短文件循环
@@ -589,6 +596,7 @@ motion:                        # MotionController；起步/滑行由客户端 wa
 
 # ---- 统一脱困（06B）。所有阈值在这里；每一轮都必须经预算检查。----
 recovery:
+  clear_mobs_s: 2.0         # 恢复途中落地后原地清怪上限；技能收招后重新定位，再继续移动
   episode_budget_s: 300.0   # 一次脱困的总预算（秒）
   wait_cap_s: 180.0         # 连等待类动作也算进等待预算，避免无限等
   level_attempts: 3         # 同一级动作最多尝试次数

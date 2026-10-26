@@ -6,10 +6,12 @@
 
 - `realtime_tracker.py` → `yolo_motion_tracker.YoloMotionTracker`：YOLO 候选框 + 相位配准背景残差
   + 运动排序（`models/identity_motion_v1.json`，纯 NumPy）选出真目标。
+  YOLO 未匹配目标时继续使用现有轨迹预测，不切换到 OpenCV 跟踪；已移除回退接口及其专用诊断。
+  启动目标捕获、弹窗识别和背景配准仍使用 OpenCV 图像处理。
 - `yolo_tracker.py`：YOLO 推理（`models/lie_yolo11s.pt`），设备自动选 CUDA → Intel XPU → CPU；
   环境变量 `LIE_YOLO_DEVICE` / `LIE_YOLO_WEIGHTS` / `LIE_YOLO_IMGSZ` 可覆盖。
 - `startup_*.py` / `yolo_startup_tracker.py`：预告窗与石盘的启动准入；对话框关闭由跟踪器判断。
-- `baseline_tracker.py` / `dialog_detector.py`：与原包一致，供启动捕获使用。
+- `baseline_tracker.py` / `dialog_detector.py`：供启动捕获使用；初始目标圆度门槛已调整以兼容尖刺形目标。
 - `state_machine.py`：原包版本，仅改为包内相对导入（预告扫描自身按 5Hz 缓存，旧的
   `dialog_poll_every` / `countdown_poll_every` 参数已移除）。
 

@@ -33,7 +33,6 @@
 | 战斗策略：dynamic / three_anchor / sweep | ✅ | §6.1 | 策略下拉框 |
 | 巡逻模式：全图 | ✅（= sweep） | §7 | 巡逻模式单选 |
 | 巡逻模式：固定平台 / 多平台 + 掉落回归 | 🟡 | §7 | 巡逻模式单选 + 地图点选平台 |
-| HP 读取与低血量急停 | ✅ | §6.3 `hp*` 字段 | 总览 HP 条 |
 | M6 测谎：检测、暂停战斗 | ✅ | §8 | 总览警告条 + M6 页 |
 | M6 测谎：鼠标自动通关 | ✅（实机未验证） | §8 | M6 页状态 + "中断本轮"说明 |
 | M6 测谎：结束后自动恢复战斗 | ✅（实机未验证） | §8 | M6 页 + 总览提示"X 秒后恢复" |
@@ -192,7 +191,6 @@
 | `current_platform` | 当前巡逻点所在平台 |
 | `action_running` | 动作线程是否仍在执行；**为 true 时不能重新启动**，UI 应显示"正在停止…" |
 | `stats` | 施法次数、估算击杀（`total_kills`，按死亡轨迹估算，**不等于确认击杀**）、`avg_kills_per_minute`、`platforms_visited` 等 |
-| `hp`、`hp_warning`、`hp_state` | HP 数值（读不出时为 null，`hp_state=unknown`，此时继续运行） |
 | `route`、`route_index`、`visited`、`skipped`… | dynamic/three_anchor 的巡逻点信息 |
 | `sweep` | 仅 sweep 策略：`points`（主环点）、`tower`（补环点）、`phase`（main/tower）、`index`、`tower_index`、`laps`、`arrivals`、`tower_runs`、`skipped`、`walking_casts`/`stationary_casts`/`stop_casts`、`holding`、覆盖率与规划指标等 |
 | `events` | 最近 20 条战斗事件（施法、到达、失败…），完整日志在 `event_log` 路径 |
@@ -200,7 +198,7 @@
 
 ### 6.3 HP
 
-`hp`（整数）、`hp_warning`（低于 30% 时为 true 并急停，停止原因 `hp_below_threshold`）。按用户决定，HP 读不出不会停止。不做自动吃药（宠物负责）。
+血量由游戏宠物自动恢复。战斗循环不读取 HP，不返回 `hp`、`hp_warning`、`hp_state`，总览不显示血量或低血量提示，也不因低血量停止。旧日志中的低血量停止原因保留历史翻译。
 
 ### 6.4 停止原因 `stop_reason`
 
@@ -209,7 +207,6 @@
 | `user_stop` | 手动停止 | 已停止 |
 | `external_stop_or_focus_lost` | 急停、关闭允许控制或游戏失焦 | 游戏失焦或急停 |
 | `perception_timeout` | 连续 5 秒没有有效画面/定位 | 画面或定位丢失 |
-| `hp_below_threshold` | HP 低于 30%（state=emergency） | 血量过低 |
 | `possible_stuck` | 30 秒无进展 | 可能卡住 |
 | `sweep_navigation_failed`、`sweep_no_path` | 扫荡路线导航连续失败 / 无路径 | 路线走不通 |
 | `rope_recovery_*` | 挂绳恢复失败 | 挂绳脱困失败 |
@@ -343,7 +340,7 @@ UI 诊断页建议：显示 `.runtime` 占用、最近会话列表（可打开 J
 
 | 内容 | 分支 | 文档 |
 |---|---|---|
-| M0–M5 已实现功能 | `m5-combat`（`m6` 包含其全部提交） | `docs/M5_REPORT.md`、`docs/M5_IMPLEMENTATION.md` |
+| M0–M5 已实现功能 | `m5-combat`（`m6` 包含其全部提交） | `docs/archive/2026-10-stages/M5_REPORT.md`、`docs/archive/2026-10-stages/M5_IMPLEMENTATION.md` |
 | 巡逻模式开发文档 | `m5-combat` | `docs/M5_FIXED_PATROL_SPEC.md` |
 | M6 测谎 | `m6` | `docs/M6_INTERFACE.md`、`src/anticheat/README.md` |
 | M7 独立控制台（历史阶段） | `codex/m7-console` | [独立版设计](M7_SPEC.md)、[历史接入清单](archive/2026-10-pre-06/docs/M7_INTEGRATION.md)、[UI 契约](../m7/contracts.py) |

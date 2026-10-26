@@ -26,7 +26,7 @@
 | `docs/M6_INTERFACE.md` | M6 测谎的状态、事件、暂停与自动恢复（包括 2026-10-14 新增的瞬时误触发暂停） |
 | `docs/INTERFACES.md` | 主程序公开接口 |
 | `docs/M5_FIXED_PATROL_REPORT.md` 最后几节 | L1–L6 实机过程，以及编辑器 → 桥接 → 控制台这条现有路径 |
-| `docs/M5_EDGE_MARGIN_PLAN.md` | 防击落端点内缩（路线状态里会带 `edge_guard`） |
+| `docs/M5_EDGE_MARGIN.md` | 防击落端点内缩（路线状态里会带 `edge_guard`） |
 | `m7/contracts.py` | M7 的 `Backend` 协议、`UiSnapshot`、`FrameView`、`UiEvent` |
 
 ## 2. 接入前的现状（历史基线）

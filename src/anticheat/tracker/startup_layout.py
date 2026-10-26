@@ -52,6 +52,16 @@ class BlueWindowDetector:
                         if coverage>=.65 and density>=.03:
                             arenas.append(WindowObservation('blue_v1','arena',box_source((x,top,bw,ay+ah-top)),box_source((x,ay,bw,ah))))
             if .45<=bh/bw<=.9:
+                # A notice is a rectangular blue panel, not an irregular sky
+                # component enclosing three coincidentally aligned map rocks.
+                # Check inner side/bottom bands; leave the title and central
+                # text/illustrations unconstrained. Ratios survive resizing.
+                panel=blue[y:y+bh,x:x+bw]
+                band=max(2,round(bw*.03));inset=max(1,round(bh*.05))
+                if min(float(panel[inset:-inset,:band].mean()),
+                       float(panel[inset:-inset,-band:].mean()),
+                       float(panel[-band:,:].mean()))<.70:
+                    continue
                 local=cv2.morphologyEx(rock[y:y+bh,x:x+bw],cv2.MORPH_CLOSE,np.ones((3,3),np.uint8))
                 count,_,boxes,_=cv2.connectedComponentsWithStats(local);thumbs=[]
                 for j in range(1,count):

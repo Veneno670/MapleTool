@@ -111,6 +111,30 @@ def test_ui_switches_character_settings_and_discard_restores_selected_profile(ap
     settings.close()
 
 
+def test_focus_return_setting_saved_for_restart(app, paths, tmp_path):
+    from m7.character_profiles import CharacterProfiles
+    from m7.live_config import LiveConfigStore
+    from m7.workspace_settings import WorkspaceSettings
+    root = base_root(tmp_path)
+    profiles = CharacterProfiles(root)
+    profiles.capture('林皇', np.full((40,80,3),20,np.uint8),
+                     (2,2,20,8),(2,20,24,8),feet=(12,0))
+    startup = load_config(root/'config')
+    settings = WorkspaceSettings(paths, startup, store=LiveConfigStore(root,startup=startup))
+    assert not settings.focus_auto_return.isChecked()
+    settings.enabled.setChecked(False)
+    assert settings.focus_auto_return.isEnabled()
+    settings.focus_auto_return.setChecked(True)
+    settings.save()
+    assert not settings.dirty and settings.restart_pending
+    assert not startup.get('combat', {}).get('focus_auto_return', False)
+    assert load_config(root/'config')['combat']['focus_auto_return'] is True
+    settings.focus_auto_return.setChecked(False)
+    settings.save()
+    assert load_config(root/'config')['combat']['focus_auto_return'] is False
+    settings.close()
+
+
 def test_capture_saves_full_body_template_and_offset(tmp_path):
     import cv2, json
     from m7.character_profiles import CharacterProfiles

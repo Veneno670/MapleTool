@@ -48,6 +48,8 @@ class ConsoleCore:
         self.capture = CaptureManager(cfg, self.windows)
         from src.common.stop_snapshot import StopSnapshot
         self.stop_snapshots = StopSnapshot(self.runtime/'shots'/'stops', self.capture)
+        from src.common.bark import BarkNotifier
+        self.bark_notifier = BarkNotifier(ROOT/'config/bark.local.json')
         self._allow = threading.Event()   # 「允许控制」：每次启动默认关闭
         self.driver = InputDriver(cfg["input"]["keys"], input_backend or SendInputBackend(),
                                   gate=self._gate)
@@ -116,6 +118,11 @@ class ConsoleCore:
                 log.error("测谎通过弹窗自动确认不可用：%s", exc)
         self.anticheat = AntiCheatLoop(self.capture, self.lie_detector, on_tick=self._anticheat_tick,
                                       on_frame=self.detector_media.offer_frame)
+        from src.common.connection_monitor import ConnectionMonitor
+        self.connection_snapshots = StopSnapshot(self.runtime/'shots'/'connection', self.capture)
+        self.connection_monitor = ConnectionMonitor(
+            self.capture, self.windows, self._connection_session, self._on_game_disconnected,
+            ROOT/'data/templates/connection/server_connection_error.png', cfg.get('connection_monitor'))
         from src.input.hotkey import HotkeyWatcher
         self.emergency_key = str(cfg["input"].get("emergency_key", "F12"))
         self.hotkey = HotkeyWatcher(self.emergency_key, self._emergency_hotkey)
@@ -218,6 +225,14 @@ class ConsoleCore:
     def _game_foreground(self) -> bool:
         hwnd = self.windows.find()
         return bool(hwnd) and win32.foreground_window() == hwnd
+
+    def focus_game_window(self):
+        """仅请求激活游戏窗口；调用方仍须确认输入门控才可恢复。"""
+        if not self.allowed or self.executor.cancel.is_set():
+            return
+        hwnd = self.windows.find()
+        if hwnd:
+            win32.activate_window(hwnd)
 
     def _gate(self) -> bool:
         executor = getattr(self, 'executor', None)
@@ -432,6 +447,25 @@ class ConsoleCore:
         self.emit({"type": "stop", "reason": reason})
         log.warning("emergency stop: %s", reason)
 
+    def _connection_session(self):
+        with self.combat._lock:
+            return self.combat._start_generation if self.allowed and self.combat.running else None
+
+    def _on_game_disconnected(self, session, match, packet) -> bool:
+        # Same lock order as the auto-resume path; reject results from earlier sessions.
+        with self._resume_lock, self.combat._lock:
+            if not self.allowed or not self.combat.running or self.combat._start_generation != session:
+                return False
+            self._allow.clear()
+            self.emergency_stop('game_disconnected')
+            self.emit({'type': 'allow', 'value': False, 'reason': 'game_disconnected'})
+        # Persist the frame that actually matched, even if capture has since advanced.
+        evidence = self.connection_snapshots.save('game_disconnected', packet=packet)
+        self.emit({'type': 'game_disconnected', **match, 'evidence': evidence,
+                   'message': '检测到游戏掉线弹窗，已停止巡逻并关闭允许控制'})
+        log.warning('游戏掉线已确认：%s', json.dumps(dict(match, evidence=evidence), ensure_ascii=False))
+        return True
+
     def _emergency_hotkey(self) -> None:
         """全局急停：立即松键、停止巡逻并关闭「允许控制」，需重新勾选才能再启动。"""
         reason = f"{self.emergency_key} 急停"
@@ -453,6 +487,8 @@ class ConsoleCore:
             },
             "capture": {"backend": self.capture.backend_name, "fps": round(self.capture.fps, 1),
                         "last_error": self.capture.last_error},
+            "connection_monitor": {"enabled": self.cfg.get('connection_monitor', {}).get('enabled', True),
+                                   "error": self.connection_monitor.last_error},
             "input": {"active": sorted(self.driver.active), "facing": self.driver.facing,
                       "keys": self.driver.keymap},
             "storage_mb": round(storage_bytes / 2**20, 1) if storage_bytes is not None else None,
@@ -517,6 +553,13 @@ class ConsoleCore:
         self._sinks.append(sink)
 
     def emit(self, event: dict) -> None:
+        notifier = getattr(self, 'bark_notifier', None)
+        if notifier is not None:
+            try:
+                notifier.submit(event, character=self.cfg.get('character', {}).get('name', ''),
+                                map_id=self.cfg.get('bot', {}).get('map_id', ''))
+            except Exception:
+                log.warning('无法排队发送 Bark 通知')
         snapshots = getattr(self, 'stop_snapshots', None)
         if snapshots is not None and (event.get('kind') == 'session_stop' or event.get('type') == 'stop'):
             evidence = snapshots.save(event.get('reason', 'unknown'), followup=event.get('type') == 'stop')
@@ -579,10 +622,13 @@ class ConsoleCore:
         return result
 
     def start(self) -> None:
+        self.bark_notifier.start()
         self.guard.start()
         self.vision.start()
         self.perception.start()
         self.combat.start()
+        if self.cfg.get('connection_monitor', {}).get('enabled', True):
+            self.connection_monitor.start()
         if self.cfg.get('anticheat',{}).get('enabled',True): self.anticheat.start()
         self.hotkey.start()
         self.windows.find()
@@ -592,6 +638,9 @@ class ConsoleCore:
         self._allow.clear()
         self.executor.cancel.set()
         self.driver.release_all()
+        monitor = getattr(self, 'connection_monitor', None)
+        if monitor is not None:
+            monitor.stop()
         for operation in (self.hotkey.stop,self.combat.shutdown,self.guard.stop,self.vision.stop,self.perception.stop,
                           self.anticheat.stop,self.capture.stop):
             try:operation()
@@ -603,6 +652,9 @@ class ConsoleCore:
         media = getattr(self, 'detector_media', None)
         if media is not None:
             media.close()
+        notifier = getattr(self, 'bark_notifier', None)
+        if notifier is not None:
+            notifier.close()
         time.sleep(0.05)
 
 

@@ -5,7 +5,7 @@
 # M8 单平台定点模式（anchor）开发文档
 
 > 状态：**已实现，离线测试通过，待实机验收（§5.3）**。§6 的问题已于 2026-10-15 由用户确认。
-> 依赖：M5 指定平台巡逻（`docs/M5_FIXED_PATROL_SPEC.md`）、防击落内缩（`docs/M5_EDGE_MARGIN_PLAN.md`）、M7 路线编辑器。
+> 依赖：M5 指定平台巡逻（`docs/M5_FIXED_PATROL_SPEC.md`）、防击落内缩（`docs/M5_EDGE_MARGIN.md`）、M7 路线编辑器。
 
 ## 1. 需求整理
 

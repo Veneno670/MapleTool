@@ -79,12 +79,21 @@ def test_loop_reserves_shared_control_lock(tmp_path):
     c.executor._busy.release()
 
 
-def test_loop_emergency_hp_stops_and_releases_keys(tmp_path):
-    l, c = loop(tmp_path); l.hp_reader = lambda: (10, 100)
-    l.start_session(True); c.driver.active.add('right'); l.tick(time.perf_counter())
-    s = l.status()
-    assert not s['running'] and s['state'] == 'emergency' and s['hp_warning']
-    assert not c.driver.active and c.executor.cancel.is_set()
+def test_loop_does_not_read_hp_or_stop_for_low_hp(tmp_path):
+    l, c = loop(tmp_path)
+    def unexpected_read():
+        pytest.fail("HP must not be read")
+    l.hp_reader = unexpected_read
+    l.start_session(True)
+    try:
+        l.tick(time.perf_counter())
+        s = l.status()
+        assert s['running']
+        assert not {'hp', 'hp_warning', 'hp_state'} & s.keys()
+        assert not c.executor.cancel.is_set()
+        assert not any(e.get('kind') == 'session_stop' for e in c.events)
+    finally:
+        l.stop_session('test')
 
 
 def test_loop_stale_perception_reports_clue_instead_of_stopping(tmp_path):
@@ -125,6 +134,21 @@ def test_loop_focus_loss_pauses_then_resumes_same_session(tmp_path):
     l.stop_session()
 
 
+def test_focus_countdown_status_tracks_elapsed_time(tmp_path, monkeypatch):
+    l, c = loop(tmp_path)
+    l.start_session(True)
+    c.foreground = False
+    l.tick()
+    started = l._paused_at
+    for elapsed, expected in [(0, 30), (1, 29), (12.5, 17.5), (35, 0)]:
+        monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: started + elapsed)
+        assert l.status()['focus_remaining_s'] == expected
+    c.foreground = True
+    l.resume()
+    assert l.status()['focus_remaining_s'] is None
+    l.stop_session()
+
+
 def test_loop_focus_loss_stops_after_resume_window(tmp_path):
     l, c = loop(tmp_path); l.start_session(True); c.foreground = False
     t = time.perf_counter()
@@ -140,6 +164,32 @@ def test_loop_disallowed_control_still_stops_immediately(tmp_path):
     l, c = loop(tmp_path); l.start_session(True); c.allowed = False
     l.tick(time.perf_counter())
     assert not l.status()['running'] and l.status()['stop_reason'] == 'external_stop_or_focus_lost'
+
+
+@pytest.mark.parametrize('outcome', ['success', 'failure', 'exception', 'disallowed'])
+def test_focus_auto_return_at_timeout(tmp_path, outcome):
+    l, c = loop(tmp_path)
+    c.cfg['combat']['focus_auto_return'] = True
+    calls = []
+    def activate():
+        calls.append(True)
+        if outcome == 'exception':
+            raise OSError('activation failed')
+        c.foreground = outcome == 'success'
+    c.focus_game_window = activate
+    l.start_session(True)
+    c.foreground = False
+    l.tick()
+    paused_at = l._paused_at
+    l.tick(paused_at + 29)
+    assert not calls and l.paused == 'focus_lost'
+    if outcome == 'disallowed':
+        c.allowed = False
+    l.tick(paused_at + 30)
+    assert len(calls) == (0 if outcome == 'disallowed' else 1)
+    assert l.running == (outcome == 'success')
+    assert l.paused is None
+    l.stop_session()
 
 
 def test_loop_watchdog_allows_intentional_empty_wait(tmp_path):

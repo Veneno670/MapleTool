@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from src.input.input_driver import InputBlocked, InputDriver
 from src.topology.builder import Physics
 from src.topology.model import Edge, TopologyGraph
+from src.motion.preflight import before_ground_move
 
 
 class MotionAborted(RuntimeError):
@@ -203,10 +204,19 @@ class MotionController:
                 self._release("left", "right")
 
     # ---- 动作边 ----
+    def _ground_preflight(self, source):
+        if before_ground_move(source):
+            pose = self._pose()
+            if pose.platform_id != source or pose.rope_id is not None:
+                raise MotionAborted('清怪后源平台已改变')
+            return True
+        return False
+
     def execute(self, edge: Edge) -> EdgeResult:
         self.samples = []
         t0 = self.clock()
         try:
+            self._ground_preflight(edge.source)
             handler = {"walk_off": self._walk_off, "down_jump": self._down_jump,
                        "jump": self._jump, "climb_up": self._climb,
                        "climb_down": self._climb}[edge.action]
@@ -268,6 +278,8 @@ class MotionController:
             for _ in range(3):
                 # F30：松键后滑行 ≈30px 持续 ≈0.3s；未停稳时读到的 x 会继续变，助跑位移也是满速 16px
                 x = self._wait_still()
+                if self._ground_preflight(edge.source):
+                    x = self._wait_still()
                 if a <= x <= b:
                     break
                 # F32：walk_to_x 容差下限 8，窗口窄时「距中点 ≤8」仍可能在窗口外 → 永远判为已到位。
@@ -300,6 +312,7 @@ class MotionController:
                               bounds=self._src_bounds(edge)):
             return '走不到窄窗口助跑起点'
         self._wait_still()
+        self._ground_preflight(edge.source)
         pose = self._pose()
         if pose.platform_id != edge.source or pose.rope_id is not None:
             return '起跳源平台已改变'
@@ -362,6 +375,9 @@ class MotionController:
         exit_x = edge.takeoff[1] if key == "right" else edge.takeoff[0]
         if not self.walk_to_x(exit_x - (15 if key == "right" else -15), tolerance=10):
             return None, "走不到平台端点"
+        if self._ground_preflight(edge.source):
+            if not self.walk_to_x(exit_x - (15 if key == 'right' else -15), tolerance=10):
+                return None, '清怪后走不到平台端点'
         self.driver.key_down(key)
         t0 = self.clock()
         while self._pose().platform_id == edge.source:          # 走出端点
@@ -390,6 +406,9 @@ class MotionController:
         target = self._clear_of_ropes(min(max(x, lo + 5), hi - 5), lo + 5, hi - 5, edge.source)
         if not self.walk_to_x(target, tolerance=8):
             return None, "走不到下跳区间"
+        if self._ground_preflight(edge.source):
+            if not self.walk_to_x(target, tolerance=8):
+                return None, '清怪后走不到下跳区间'
         self.driver.key_down("down")
         self.sleep(0.06)
         self._tap("jump", 0.1)
@@ -554,6 +573,11 @@ class MotionController:
             if not self.walk_to_x(start, tolerance=12, bounds=self._src_bounds(edge)):
                 continue
             x = self._wait_still()
+            if self._ground_preflight(edge.source):
+                # 清怪期间可能被碰撞；重新对齐本次抓绳起点，下一次重试会再次检查怪物。
+                if not self.walk_to_x(start, tolerance=12, bounds=self._src_bounds(edge)):
+                    continue
+                x = self._wait_still()
             pose = self._pose()
             if pose.platform_id != edge.source or pose.rope_id is not None:
                 return pose.platform_id, "走到抓绳起点时离开了源平台"
@@ -605,6 +629,10 @@ class MotionController:
             return None, "无法对准绳梯"
         pos = 0
         for target in (0, 1, -1, 2, -2):        # 以「点按步」为单位的试抓位置
+            if self._ground_preflight(edge.source):
+                if not self.walk_to_x(rope.x, tolerance=self.p.rope_align_tolerance):
+                    return None, '清怪后无法对准绳梯'
+                pos = 0
             while pos != target:
                 step = 1 if target > pos else -1
                 self._tap("right" if step > 0 else "left", self.p.pulse_on_ms / 1000)

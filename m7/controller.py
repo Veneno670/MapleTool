@@ -122,16 +122,18 @@ class SessionController(QObject):
     def stop(self):
         if self.state == "closed":
             return
-        self.cancel_pending()
         self.backend.stop_combat()
+        self.cancel_pending()
         self.message = "巡逻已停止" if self.live else "模拟已停止"
         self.changed.emit()
 
-    def emergency_stop(self):
+    def emergency_stop(self, reason=None):
         if self.state == "closed":
             return
+        # Record the actual stop before cancelling the start request. Cancelling
+        # a request can also stop its running session with start_cancelled.
+        self.backend.emergency_stop(reason or ("主界面急停" if self.live else "控制台模拟急停"))
         self.cancel_pending()
-        self.backend.emergency_stop("主界面急停" if self.live else "控制台模拟急停")
         if self.live: self.backend.set_allowed(False)
         self.message = "已急停 · 控制已关闭" if self.live else "已急停 · 模拟控制已关闭"
         self.changed.emit()
@@ -141,7 +143,7 @@ class SessionController(QObject):
             return
         self.state = "closed"
         import logging
-        for operation in (self.cancel_pending,lambda:self.backend.emergency_stop("关闭 MAPLETOOL" if self.live else "关闭 M7 预览")):
+        for operation in (lambda:self.backend.emergency_stop("关闭 MAPLETOOL" if self.live else "关闭 M7 预览"),self.cancel_pending):
             try:operation()
             except Exception:logging.exception('关闭时取消或急停失败，宿主将继续回收核心')
         self._pool.shutdown(wait=not self.live, cancel_futures=True)

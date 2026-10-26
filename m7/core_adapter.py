@@ -33,7 +33,7 @@ class CoreBackend:
     a shared core. Reads have a bounded wait and at most one outstanding worker.
     Python cannot interrupt a blocked core call: its daemon is discarded on exit.
     """
-    def __init__(self, core, *, commands_enabled=False, timeout_s=1., event_capacity=2000,
+    def __init__(self, core, *, commands_enabled=False, timeout_s=3., event_capacity=2000,
                  clock=time.perf_counter, wall_clock=time.time, focus=None, capture_logs=False):
         if type(commands_enabled) is not bool:
             raise ValueError("命令启用标志必须为布尔值")

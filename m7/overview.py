@@ -148,7 +148,7 @@ class OverviewPanel(QWidget):
         self.events.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.events.resized.connect(self._render_events)
         recent_layout.addWidget(self.events, 1)
-        self.system_info = label("HP：未知", "muted")
+        self.system_info = label("等待状态更新", "muted")
         recent_layout.addWidget(self.system_info)
         self.detail_label = label("模拟状态待机 · 未连接游戏", "muted")
         recent_layout.addWidget(self.detail_label)
@@ -225,8 +225,7 @@ class OverviewPanel(QWidget):
         self.readiness.setText("全部就绪，可开始模拟" if ready else "检查下方未就绪条件")
         from m7.event_mapping import stop_reason
         self.detail_label.setText("正在停止… 等待动作线程退出" if c.get("action_running") else stop_reason(c.get("stop_reason")))
-        hp = "未知（不会仅因此停止）" if c.get("hp") is None else str(c["hp"])
         admin = "管理员权限就绪" if s.get("admin") is True else "管理员权限未就绪"
         size = "客户区尺寸不符" if s.get("client_size_ok") is False else ""
-        self.system_info.setText(f"HP：{hp}  ·  {admin}\n{size}")
-        self.system_info.setStyleSheet("color: #ff8d9c" if s.get("admin") is not True or c.get("hp_warning") else "")
+        self.system_info.setText(f"{admin}\n{size}")
+        self.system_info.setStyleSheet("color: #ff8d9c" if s.get("admin") is not True else "")

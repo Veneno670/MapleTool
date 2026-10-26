@@ -9,6 +9,7 @@ from PySide6.QtCore import QLockFile
 from m7.character_profiles import CharacterProfiles, character_name, atomic_write, merge
 
 FIELD_PATHS = {
+    'focus_auto_return': ('combat','focus_auto_return'),
     'character': ('character','name'), 'job': ('character','job'),
     'skill': ('combat','skill'), 'attack': ('input','keys','attack'),
     'jump': ('input','keys','jump'), 'speed': ('physics','speed_percent'),
@@ -66,7 +67,7 @@ class LiveConfigStore:
                 raise ValueError('角色配置已被外部修改，请重新选择角色')
             profile=self.profiles.read(name)
             for key,path in FIELD_PATHS.items():
-                if key not in values and key in ('record_video','alert_sound','sound_path','sound_device'):
+                if key not in values and key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return'):
                     continue  # Older callers preserve saved media settings.
                 node=profile
                 for part in path[:-1]:

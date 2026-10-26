@@ -6,11 +6,19 @@ __pycache__/
 # pytest 临时目录：TEMP 不可写时会落在仓库根目录，别让它进库
 pytest-of-*/
 mapletool-test-config-*/
+# Local installer / compiler temporary directories (never project source).
+/pip-build-tracker-*/
+/pip-ephem-wheel-cache-*/
+/pip-install-*/
+/torchinductor_*/
 
 # Per-character configuration and captured identity templates stay local.
 config/characters/
 config/local.yaml.bak
 config/local.yaml.lock
+config/bark.local.json
+config/bark-outbox/
+config/.bark-*.tmp
 data/templates/players/
 tools/output/
 reference/
