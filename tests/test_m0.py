@@ -154,7 +154,7 @@ def bridge(tmp_path):
 
 
 def test_core_snapshot_survives_blocked_disk_usage_scan(bridge, monkeypatch):
-    from m7.core_adapter import CoreBackend
+    from src.ui.core_adapter import CoreBackend
     core, _ = bridge
     entered, release = threading.Event(), threading.Event()
 

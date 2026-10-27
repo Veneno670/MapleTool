@@ -4,8 +4,8 @@
 
 ## 最短操作顺序
 
-1. 双击根目录的 `run_m7_offline_check.cmd`。它生成包含28个时间点、80条事件的样例包，运行M7专项测试，输出 `.runtime/m7/offline-report.json`。
-2. 验收成功后，双击 `run_m7_replay.cmd`。它读取最近报告中的样例，打开只读回放；也可把任意M7的 `session.json` 拖到这个脚本上。
+1. 打开 `scripts/launchers/`，双击 `run_m7_offline_check.cmd`。它生成包含28个时间点、80条事件的样例包，运行M7专项测试，输出 `.runtime/m7/offline-report.json`。
+2. 验收成功后，双击 `scripts/launchers/run_m7_replay.cmd`。它读取最近报告中的样例，打开只读回放；也可把任意M7的 `session.json` 拖到这个脚本上。
 3. 使用左侧播放/暂停、进度条、0.5/1/2/4倍速查看历史状态，切换七页。回放不会发送控制操作，历史配置只读且不写入本地配置。
 4. 普通模拟界面的“诊断→导出离线回放包”可导出当前快照、同帧图像和当前历史事件，用于复现显示问题。此按钮导出一个时间点，不声称连续录屏；多时间点由验收生成器或 `save_case` 创建。
 5. 关闭窗口会取消自己的模拟任务、停止采样/录制并回收线程。
@@ -16,22 +16,22 @@
 
 | 流程 | 离线实现 | 主要证据 |
 |---|---|---|
-| 数据接入边界 | m7/offline.py，M7版本化快照/图像/事件包 | 版本、类型、有限数值、时序、路径与图像预算校验；未知字段兼容 |
-| 后端替换 | m7/replay.py，只读Backend | 播放、暂停、定位、倍速、到尾暂停/重新开始、事件重建 |
-| 取消与异常 | m7/faults.py、controller.py、polling.py | 有界延迟、拒绝启动、准备超时取消、采样超时失效、关闭唤醒 |
-| 地图和资源 | m7/resources.py、fixtures/resources-v1.json | 平台/斜坡/绳梯、路线引用、技能逻辑按键验证 |
+| 数据接入边界 | src/ui/offline.py，M7版本化快照/图像/事件包 | 版本、类型、有限数值、时序、路径与图像预算校验；未知字段兼容 |
+| 后端替换 | src/ui/replay.py，只读Backend | 播放、暂停、定位、倍速、到尾暂停/重新开始、事件重建 |
+| 取消与异常 | src/ui/faults.py、controller.py、polling.py | 有界延迟、拒绝启动、准备超时取消、采样超时失效、关闭唤醒 |
+| 地图和资源 | src/ui/resources.py、fixtures/resources-v1.json | 平台/斜坡/绳梯、路线引用、技能逻辑按键验证 |
 | 配置存储 | config_store.py | 资源包专属目录、协作写锁、摘要冲突、备份与原子替换；回放配置只读 |
 | M6显示与准入 | DemoBackend的模拟事件状态 | countdown/active/disconnected阻止重新启动；旧版仅发送 idle 不会恢复；自动恢复模拟按新的接口对齐计划补齐 |
 | 图像与诊断 | 同帧PNG包、原录制/日志机制 | 相同frame_id新图像可刷新；空图不假称窗口缺失；损坏拓扑明确报错 |
-| 一键验收 | m7/offline_check.py与新CMD | 生成包→重新解析→独立测试→JSON报告 |
-| 桌面呈现 | m7/offline_qa.py | 100%/125%/150%原生Qt离线渲染；操作条可见、图标完整、长事件列表不卡住 |
+| 一键验收 | src/ui/offline_check.py与新CMD | 生成包→重新解析→独立测试→JSON报告 |
+| 桌面呈现 | src/ui/offline_qa.py | 100%/125%/150%原生Qt离线渲染；操作条可见、图标完整、长事件列表不卡住 |
 
 ## 离线资源与配置
 
 先使用提供的资源样例验证：
 
 ```powershell
-.\.venv\Scripts\python.exe -m m7.app --resources m7/fixtures/resources-v1.json
+.\.venv\Scripts\python.exe -m src.ui.app --resources src/ui/fixtures/resources-v1.json
 ```
 
 资源目录为JSON对象，`schema=mapletool-m7-resources`、`version=1`，包含：
@@ -56,11 +56,11 @@
 前一版专项测试 **79 passed**，无跳过；compileall通过。一键报告记录实际命令输出和成功/失败，不把生成包成功当成测试成功。
 
 ```powershell
-.\.venv\Scripts\python.exe -m m7.offline_check
-.\.venv\Scripts\python.exe -m m7.app --validate-case <session.json完整路径>
-.\.venv\Scripts\python.exe -m m7.offline_qa --scale 1
-.\.venv\Scripts\python.exe -m m7.offline_qa --scale 1.25
-.\.venv\Scripts\python.exe -m m7.offline_qa --scale 1.5
+.\.venv\Scripts\python.exe -m src.ui.offline_check
+.\.venv\Scripts\python.exe -m src.ui.app --validate-case <session.json完整路径>
+.\.venv\Scripts\python.exe -m src.ui.offline_qa --scale 1
+.\.venv\Scripts\python.exe -m src.ui.offline_qa --scale 1.25
+.\.venv\Scripts\python.exe -m src.ui.offline_qa --scale 1.5
 ```
 
 新增回归覆盖损坏包、读写隔离、资源引用、回放时间与事件、只读控件、M6未解除不能启动、超时撤销、慢采样唤醒，以及长事件列表布局在独立进程内有界完成。修复了事件滚动条反复改变viewport宽度造成的布局循环，并修复高DPI图标绘制边界。
@@ -80,7 +80,7 @@
 
 当前验收：**110 passed**，compileall 通过；一键包包含 28 个快照、80 条事件。100%、125%、150% Qt 离屏截图检查通过，真实显示器/UAC/游戏尚未实测。
 
-- 启动：双击本工作区 `run_m7_preview.cmd`。Windows 请求管理员权限；拒绝授权则不打开 UI。`run_m7_replay.cmd` 同样经管理员入口。`run_m7_offline_check.cmd` 和 `--validate-case` 不要求提权。未修改生产 `run_console.cmd`。
+- 启动：双击本工作区 `scripts/launchers/run_m7_preview.cmd`。Windows 请求管理员权限；拒绝授权则不打开 UI。`scripts/launchers/run_m7_replay.cmd` 同样经管理员入口。`scripts/launchers/run_m7_offline_check.cmd` 和 `--validate-case` 不要求提权。未修改生产 `scripts/launchers/run_console.cmd`。
 - M6：先选“正在巡逻”，在 M6 页面依次发送 ACTIVE、COOLDOWN、IDLE；可看到“测谎结束，X 秒后恢复战斗”。“本次不要自动恢复”只取消本轮。UI 不自行触发恢复；模拟后端持有调度。真实取消/倒计时能力未提供时禁用或显示未接入。
 - 只有被测谎打断的运行会话会恢复。手动启动在进入 3 秒倒计时前取消待恢复，停止/急停/关闭控制也取消。F7 是真实 M6 的鼠标中断键说明，本离线版不安装全局热键。
 - 模拟恢复与 m6:src/core.py 保持一致：IDLE 后 2 秒首次尝试，失败每秒重试；首次恢复时刻加 30 秒后若尝试仍失败则放弃。若采样延迟而条件已经就绪，该实现会先尝试成功；这不是 UI 的严格截止承诺。

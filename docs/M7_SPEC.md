@@ -1,21 +1,23 @@
 # M7：完整控制台与系统集成设计
 
+> **2026-10-27 目录迁移：** 现用主界面已从根目录 `m7/` 迁入 `src/ui/`，测试从 `tests_m7/` 迁入 `tests/ui/`；旧控制台及 `run_console.cmd` 已移除。下文旧控制台保留约定属于历史阶段。现行入口为根目录 `启动主UI.bat`，调试入口位于 `scripts/launchers/`。已有 `.runtime/m7/` 数据及文件格式标识保持兼容。
+
 日期：2026-10-12。
 历史状态（2026-10-12）：详细设计已由用户确认；当时要求“独立开发，暂不接入主程序”，独立版已实施并通过离线验收，真实接入延期。
 
-> **适用范围更新（2026-10-20）：** 本文保留独立开发阶段的设计基线。“暂不接入”“未来接入”等表述属于当时状态；当前真实接入已实现，默认入口为 `run_mapletool.cmd → m7.host → WorkspaceWindow`，见 [M7_LIVE](M7_LIVE.md) 和[接入规格的实施更新](M7_LIVE_INTEGRATION_SPEC.md)。`m7/`、`tests_m7/` 分区及独立预览的模拟后端、输出目录、导入隔离约定继续适用，不扩展为禁止真实宿主连接核心。规范关系见[文档索引](README.md)。
+> **适用范围更新（2026-10-20）：** 本文保留独立开发阶段的设计基线。“暂不接入”“未来接入”等表述属于当时状态；当前真实接入已实现，默认入口为 `scripts/launchers/run_mapletool.cmd → src.ui.host → WorkspaceWindow`，见 [M7_LIVE](M7_LIVE.md) 和[接入规格的实施更新](M7_LIVE_INTEGRATION_SPEC.md)。`src/ui/`、`tests/ui/` 分区及独立预览的模拟后端、输出目录、导入隔离约定继续适用，不扩展为禁止真实宿主连接核心。规范关系见[文档索引](README.md)。
 
 历史增量范围：当时要求先做完后续离线版，跳过 M5/M6 接口与线上实测。已增加离线数据/资源格式、回放模式、故障注入和验收入口，详见 [M7_OFFLINE](M7_OFFLINE.md)；独立预览的隔离边界继续适用。
 
 ## 0. 独立开发阶段的隔离要求（2026-10-12 基线）
 
-当时用户要求 M5 继续通过 `run_console.cmd` 运行，M7 暂不接入主要程序。以下“当前阶段”“未来接入”均指该历史阶段，当前真实模式按页首链接执行。
+当时用户要求 M5 继续通过 `scripts/launchers/run_console.cmd` 运行，M7 暂不接入主要程序。以下“当前阶段”“未来接入”均指该历史阶段，当前真实模式按页首链接执行。
 
-- M7 新代码全部放在根目录 `m7/`，独立测试放在 `tests_m7/`。
-- 2026-10-12 用户授权高清 Render 标准路线预览复用现有拓扑/寻路接口：允许只读导入纯 `src.topology` 模型、内存构图、序列化与规划函数，以及配置物理派生函数；不调用写缓存函数或真实执行器、不改 `src/`。新增管理员入口 `run_m7_patrol_editor.cmd`，说明见 [M7_RENDER_EDITOR.md](M7_RENDER_EDITOR.md)。
-- 独立入口为 `run_m7_preview.cmd`，执行 `python -m m7.launcher --demo`；按用户最新要求请求 Windows 管理员权限（UAC），拒绝授权则不启动 UI。仅增加启动提权，不连接桥接、不捕获游戏、不发送输入；离线测试和包校验不提权。
+- M7 新代码全部放在根目录 `src/ui/`，独立测试放在 `tests/ui/`。
+- 2026-10-12 用户授权高清 Render 标准路线预览复用现有拓扑/寻路接口：允许只读导入纯 `src.topology` 模型、内存构图、序列化与规划函数，以及配置物理派生函数；不调用写缓存函数或真实执行器、不改 `src/`。新增管理员入口 `scripts/launchers/run_m7_patrol_editor.cmd`，说明见 [M7_RENDER_EDITOR.md](M7_RENDER_EDITOR.md)。
+- 独立入口为 `scripts/launchers/run_m7_preview.cmd`，执行 `python -m src.ui.launcher --demo`；按用户最新要求请求 Windows 管理员权限（UAC），拒绝授权则不启动 UI。仅增加启动提权，不连接桥接、不捕获游戏、不发送输入；离线测试和包校验不提权。
 - 窗口常驻显示“独立预览 · 模拟数据 · 未连接游戏”，启动/停止/急停仅操作模拟后端。
-- 不修改 `run_console.cmd`、`src/app.py`、`src/ui/` 或任何现有主程序源码，也不修改共享依赖、pytest 配置和正式配置。
+- 不修改 `scripts/launchers/run_console.cmd`、`src/app.py`、`src/ui/` 或任何现有主程序源码，也不修改共享依赖、pytest 配置和正式配置。
 - 演示配置、截图、录制、日志只写 `.runtime/m7/`；测试只写 pytest 临时目录；不读写 `.runtime/bridge.json`，不清理其他运行目录。
 - 当前阶段只定义可替换的数据/操作接口并实现 DemoBackend；真实 ConsoleCore/桥接适配器和 M6 接线均延期。
 - 下文的 ConsoleCore 调用、正式配置保存、真实截图与 M6 事件，描述未来接入目标；当前通过同契约模拟数据验证界面行为。
@@ -44,7 +46,7 @@
 ## 3. 实现方案选择
 
 采用独立 PySide6 多页控制台，通过可替换 Backend 契约消费数据与请求操作；当前仅提供模拟后端。
-`run_console.cmd` 和主程序保持原样，M7 使用独立请求管理员权限的 UI 入口；离线校验普通权限运行，未来接入时再实现 ConsoleCore 适配器。
+`scripts/launchers/run_console.cmd` 和主程序保持原样，M7 使用独立请求管理员权限的 UI 入口；离线校验普通权限运行，未来接入时再实现 ConsoleCore 适配器。
 
 不采用独立 Web 控制台：需要增加服务和权限边界，重复已有本地界面能力。
 不把全部功能堆入原单个主窗口：分离后台采样、配置持久化和绘图，便于隔离测试及并行开发。
@@ -123,10 +125,10 @@
 - 工作线程通过 Qt 信号交付 UI 数据；核心事件回调只入有界队列，不逐条同步刷新控件。
 - 关闭窗口先取消倒计时和待启动请求、停止录制、调用急停，再结束后台任务。
 - 使用请求代次和关闭标志丢弃迟到结果；不得在窗口关闭后启动会话或访问已释放控件。
-- 独立 `m7.app` 的 finally 关闭模拟后端与工作线程；当前不构建 ConsoleCore、不启动桥接。
+- 独立 `src.ui.app` 的 finally 关闭模拟后端与工作线程；当前不构建 ConsoleCore、不启动桥接。
 
-预计新增：`m7/` 内的控制适配、配置页面、预览、路线绘图、诊断/录制模块，以及对应 `tests_m7/test_*.py`。
-独立入口：`run_m7_preview.cmd`；不修改原主窗口与主程序入口。
+预计新增：`src/ui/` 内的控制适配、配置页面、预览、路线绘图、诊断/录制模块，以及对应 `tests/ui/test_*.py`。
+独立入口：`scripts/launchers/run_m7_preview.cmd`；不修改原主窗口与主程序入口。
 配置保存辅助模块独立新增，不修改现有配置加载语义。
 
 保护路径：`src/combat/`、`src/motion/`、`src/perception/`、`src/topology/`、`src/anticheat/`、`src/core.py`、`config/default.yaml` 及 M5/M6 文档。

@@ -1,5 +1,11 @@
 # MapleTool 默认配置。本机覆盖写在 config/local.yaml（同结构，只写要改的键）。
 
+diagnostics:
+  enabled: true               # 每次运行保存识别逐帧结果/巡逻事件
+  storage_limit_gb: 12         # run_logs/logs/combat 日志总预算，超限清理最旧记录
+  min_free_disk_gb: 5          # 至少预留磁盘空间；不足时提前清理旧日志
+  cleanup_interval_s: 30       # 后台定期清理，活动分段与当前日志受保护
+
 character:
   name: 林皇                   # config/characters/<角色名>.yaml；模板按角色隔离
   job: 法师（冰，雷）
@@ -283,7 +289,7 @@ preview:
 perception:
   fps: 12                     # 独立感知循环，目标 10~15 次/秒
   tracking_fps: 30            # 30 FPS 同帧预览；两次模板扫描之间按当前帧投影外推轨迹
-  opencv_threads: 1           # 避免 OpenCV 线程池拖慢小地图定位
+  opencv_threads: 2           # OpenCV 全局线程数，兼顾测谎处理与小地图定位
   parallel_detection: true   # 同帧玩家/怪物检测并行；单个后台工作线程，合并后再跟踪
   stale_s: 0.5                # 超时帧不输出有效攻击范围
   spawn_wait_client: false    # true=新出现的怪物按客户端 regen 出生动画时长（data/mobs/client-timing.json）延迟 attack_ready；spawn_wait_ms 手写值优先
@@ -451,7 +457,7 @@ bridge:
 
 runtime:
   dir: .runtime
-  storage_limit_gb: 5          # 截图/实验/日志总上限，超出按时间删除最旧文件
+  storage_limit_gb: 5          # 截图/实验/兼容日志预算；实测日志另受 diagnostics 总预算管理
 
 connection_monitor:           # 真实掉线弹窗：与服务器连接发生错误。请稍等后再试。
   enabled: true               # 巡逻（含暂停）期间识别，确认后停止并关闭允许控制
@@ -542,6 +548,7 @@ minimap:
   identify_period_s: 1.0       # 定位失败时识别当前地图的间隔（秒）
 
 localization:
+  backend: legacy             # legacy=原人物/小地图；standalone=导入的新版人物/小地图；保存后重启生效
   dot_feet_offset: 0           # 黄点像素中心到脚底（世界 px）；0=客户端规则：小地图图标 pivot 在底边中点 → 黄点高/2 × 小地图每格世界 px（mag 4 时 48）
   platform_tolerance: 20       # 平台吸附容差（小地图纵向量化 ≈16）
   sticky_tolerance: 32         # 已在某平台上时，保持该平台的容差

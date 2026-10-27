@@ -474,6 +474,7 @@ class ConsoleCore:
         self.emit({"type": "allow", "value": False, "reason": reason})
 
     def status(self) -> dict:
+        from src.common.logging_setup import retention_status
         info = self.capture.window_info(force=True)
         storage_bytes = self.storage.cached_usage_bytes()
         return {
@@ -502,6 +503,9 @@ class ConsoleCore:
             "emergency_key": self.emergency_key,
             "character": self.cfg.get('character',{}),
             "character_ready":self.character_ready,
+            "localization_backend": self.cfg.get('localization', {}).get('backend', 'legacy'),
+            "diagnostics": self.run_diagnostics.status() if getattr(self, 'run_diagnostics', None) else None,
+            "log_storage": retention_status(),
         }
 
     def perception_status(self) -> dict:
@@ -567,6 +571,9 @@ class ConsoleCore:
                 event = dict(event, stop_snapshot=evidence)
         event = {"ts": datetime.now().strftime("%H:%M:%S.%f")[:-3],
                  "wall_time": time.time(), **event}
+        diagnostics = getattr(self, 'run_diagnostics', None)
+        if diagnostics is not None:
+            diagnostics.offer('event', event)
         for sink in self._sinks:
             try:
                 sink(event)
@@ -622,6 +629,13 @@ class ConsoleCore:
         return result
 
     def start(self) -> None:
+        if self.cfg.get('diagnostics', {}).get('enabled', True):
+            from src.common.logging_setup import current_run_directory, retention_status
+            from src.common.run_diagnostics import RunDiagnostics, run_metadata
+            self.run_diagnostics = RunDiagnostics(current_run_directory(self.runtime), run_metadata(self),
+                                                  heartbeat=self._diagnostic_health,
+                                                  storage_status=retention_status)
+            self.perception.diagnostics = self.run_diagnostics
         self.bark_notifier.start()
         self.guard.start()
         self.vision.start()
@@ -633,6 +647,41 @@ class ConsoleCore:
         self.hotkey.start()
         self.windows.find()
         log.info("core started, admin=%s", win32.is_admin())
+        log.info("[识别器] %s", self.localization_summary())
+
+    def _diagnostic_health(self):
+        """Read existing state only; do not capture frames or run recognizers."""
+        import shutil
+        from src.common.logging_setup import retention_status
+        import psutil
+        process = getattr(self, '_diagnostic_process', None)
+        if process is None:
+            self._diagnostic_process = process = psutil.Process()
+        return {'backend': self.cfg.get('localization', {}).get('backend', 'legacy'),
+                'map_id': self.cfg.get('bot', {}).get('map_id'),
+                'recognizers': self.localization_summary(),
+                'allowed': self.allowed, 'keys': sorted(self.driver.active),
+                'capture': {'fps': self.capture.fps, 'backend': self.capture.backend_name,
+                            'error': self.capture.last_error},
+                'vision_fps': self.vision.fps,
+                'perception': {'fps': self.perception.fps, 'tracking_fps': self.perception.tracking_fps,
+                               'error': self.perception.last_error},
+                'timings': self.timings.summary(),
+                'log_storage': retention_status(),
+                'process': {'cpu_percent': process.cpu_percent(),
+                            'rss_bytes': process.memory_info().rss,
+                            'threads': process.num_threads(), 'handles': process.num_handles()},
+                'combat': self.combat.status(),
+                'disk_free_bytes': shutil.disk_usage(self.runtime).free}
+
+    def localization_summary(self) -> str:
+        """Report the recognizers actually constructed, not just the configured choice."""
+        from src.player.backend import BACKENDS
+        backend = self.cfg.get('localization', {}).get('backend', 'legacy')
+        minimap = type(self.localizer.tracker).__name__ if self.localizer else '地图未加载'
+        player = type(self.perception.engine.self_tracker).__name__
+        return (f"人物与小地图识别={backend}（{BACKENDS.get(backend, '未知识别模块')}），"
+                f"小地图={minimap}，人物={player}，角色模板就绪={self.character_ready}")
 
     def shutdown(self) -> None:
         self._allow.clear()
@@ -655,6 +704,9 @@ class ConsoleCore:
         notifier = getattr(self, 'bark_notifier', None)
         if notifier is not None:
             notifier.close()
+        diagnostics = getattr(self, 'run_diagnostics', None)
+        if diagnostics is not None:
+            diagnostics.close()
         time.sleep(0.05)
 
 
@@ -665,14 +717,14 @@ class VisionLoop(threading.Thread):
         super().__init__(daemon=True, name="VisionLoop")
         self.core = core
         self.period = 1.0 / fps
-        self._stop = threading.Event()
+        self._halt = threading.Event()
         self.fps = 0.0
         self.identify_period = float(core.cfg.get("minimap", {}).get("identify_period_s", 1.0))
 
     def run(self) -> None:
         last_id, count, t0 = None, 0, time.perf_counter()
         identify_at = 0.0
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             t_next = time.perf_counter() + self.period
             loc = self.core.localizer
             pkt = self.core.capture.get_frame()
@@ -683,8 +735,20 @@ class VisionLoop(threading.Thread):
                     try:
                         locate_started=time.perf_counter()
                         pose = loc.update(pkt.image, pkt.timestamp)
-                        self.core.timings.add('localization',(time.perf_counter()-locate_started)*1000)
+                        localization_ms = (time.perf_counter()-locate_started)*1000
+                        self.core.timings.add('localization', localization_ms)
                         combat = self.core.combat
+                        diagnostics = getattr(self.core, 'run_diagnostics', None)
+                        if diagnostics is not None:
+                            diagnostics.offer('localization', {
+                                'frame_id': pkt.frame_id, 'timestamp': pkt.timestamp,
+                                'capture_backend': pkt.backend, 'shape': list(pkt.image.shape),
+                                'backend': self.core.cfg.get('localization', {}).get('backend', 'legacy'),
+                                'map_id': self.core.cfg.get('bot', {}).get('map_id'),
+                                'processing_ms': localization_ms,
+                                'age_s': max(0., time.perf_counter()-pkt.timestamp),
+                                'pose': pose.brief(), 'keys': sorted(self.core.driver.active),
+                                'context': combat.tracking_context().brief()})
                         self.core.observations.publish(
                             pkt, pose, self.core.driver.active, self.core.driver.facing,
                             combat.tracking_context())
@@ -702,7 +766,9 @@ class VisionLoop(threading.Thread):
             now = time.perf_counter()
             if now - t0 >= 1.0:
                 self.fps, count, t0 = count / (now - t0), 0, now
-            self._stop.wait(max(0.0, t_next - time.perf_counter()))
+            self._halt.wait(max(0.0, t_next - time.perf_counter()))
 
     def stop(self) -> None:
-        self._stop.set()
+        self._halt.set()
+        if self.is_alive() and self is not threading.current_thread():
+            self.join(timeout=2.)

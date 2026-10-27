@@ -101,7 +101,7 @@ def skill_rows(job_id,node,strings,body=None):
 
 def extract(source,output):
     from tools.bundle_parser.map_assets import MapAssets
-    from m7.character_profiles import atomic_write
+    from src.ui.character_profiles import atomic_write
     assets=MapAssets(Path(source)); strings=assets.node_root('String/CN/Skill')
     # Loading any skill resource exposes the owning bundle's complete catalog.
     assets.node_root('Skill/220')

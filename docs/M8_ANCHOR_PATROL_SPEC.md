@@ -147,12 +147,12 @@ patrol_route:
 | `src/combat/anchor_patrol.py`（新） | 纯逻辑状态机 `AnchorPatrol`，不依赖按键和画面 |
 | `src/combat/loop.py` | 路线准备时生成定点；`_anchor_tick` 每 tick 推进状态机并切换路线点；`anchor_chase` 动作；暂停顺延计时；防击落加收同步到巡逻端点；状态输出 `patrol_route.anchor` |
 | `config/default.yaml` | `patrol_route.anchor` 配置 |
-| `m7/anchor_settings.py`（新） | 编辑器「定点参数」面板：间隔方式（倍数 / 固定秒数）、倍数、秒数、圈数、容差（0 = 自动）、小步追开关 |
-| `m7/render_editor.py`、`m7/workspace_routes.py` | 第三个模式按钮「单平台定点」；参数面板；画布画定点和容差带；保存/载入 `anchor` |
-| `m7/render_routes.py` | `generate(..., mode="anchor", anchor=...)` 调用生产代码 `anchor_plan` 预览 |
-| `m7/patrol_store.py` | 校验 `anchor` 字段（不导入生产模块，保持 M7 隔离） |
-| `m7/render_panel.py`、`m7/render_library.py` | 路线列表 / 摘要显示定点信息 |
-| `m7/map_panel.py`、`m7/live_workspace.py` | 运行时显示「定点：状态 · N 秒后巡逻 · 已巡逻 N 次」 |
+| `src/ui/anchor_settings.py`（新） | 编辑器「定点参数」面板：间隔方式（倍数 / 固定秒数）、倍数、秒数、圈数、容差（0 = 自动）、小步追开关 |
+| `src/ui/render_editor.py`、`src/ui/workspace_routes.py` | 第三个模式按钮「单平台定点」；参数面板；画布画定点和容差带；保存/载入 `anchor` |
+| `src/ui/render_routes.py` | `generate(..., mode="anchor", anchor=...)` 调用生产代码 `anchor_plan` 预览 |
+| `src/ui/patrol_store.py` | 校验 `anchor` 字段（不导入生产模块，保持 M7 隔离） |
+| `src/ui/render_panel.py`、`src/ui/render_library.py` | 路线列表 / 摘要显示定点信息 |
+| `src/ui/map_panel.py`、`src/ui/live_workspace.py` | 运行时显示「定点：状态 · N 秒后巡逻 · 已巡逻 N 次」 |
 | `src/bridge/server.py` | 不用改（`route` 原样透传） |
 
 ### 4.2 状态与事件
@@ -180,7 +180,7 @@ patrol_route:
 ### 5.1 离线单元测试（已通过）
 
 - `tests/test_anchor_patrol.py`（27 项）：路线读写与校验、中点与绳顶避让、自适应容差、固定秒数 / 倍数 / 下限、短平台不巡逻、状态机（容差内不微调、打怪时不回中点、推迟与强制开始、N 圈完成、取消行走、暂停冻结、小步追开关与边界），以及战斗循环接入（守点、定时巡逻往返后回定点、跌落回归后回定点、暂停顺延）。
-- `tests_m7/test_anchor_patrol_ui.py`（6 项）：预览、真实地图 107000400 / P34、存储校验、编辑器参数面板保存与载入、工作区编辑器、运行状态文字。
+- `tests/ui/test_anchor_patrol_ui.py`（6 项）：预览、真实地图 107000400 / P34、存储校验、编辑器参数面板保存与载入、工作区编辑器、运行状态文字。
 - 原有 single / multi / 全图测试全部通过（回归）。
 
 ### 5.2 M7 离线检查

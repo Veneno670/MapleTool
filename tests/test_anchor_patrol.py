@@ -394,7 +394,7 @@ def test_anchor_spawn_midpoint_ignores_rope_and_guard():
 
 def test_anchor_real_map_preview_matches_runtime():
     from pathlib import Path
-    from m7.render_routes import load_bundle, generate
+    from src.ui.render_routes import load_bundle, generate
     from src.combat.patrol_route import resolve_route
     root = Path(__file__).resolve().parents[1]
     b = load_bundle(root/'data/maps/200060000/map.json')

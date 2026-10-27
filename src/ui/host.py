@@ -1,0 +1,102 @@
+"""Single process live host. Production imports are confined to main()."""
+import json
+import logging
+from pathlib import Path
+import sys
+from urllib.parse import urlparse
+from src.ui.bridge_client import BridgeInfo, call, BridgeError
+
+
+def existing_console(info_path):
+    path=Path(info_path)
+    if not path.exists(): return False
+    try:
+        data=json.loads(path.read_text(encoding='utf-8'))
+        url=data['url']; parsed=urlparse(url)
+        if parsed.scheme!='http' or parsed.hostname not in ('127.0.0.1','localhost','::1'):
+            raise ValueError('桥接地址必须是本机 HTTP 地址')
+        status,_=call(BridgeInfo(url,data['token']),'GET','/status',timeout=1.)
+        return status==200
+    except (OSError,ValueError,KeyError,TypeError,BridgeError):
+        return False
+
+
+class CoreProxy:
+    """Reserve the exclusive bridge port before constructing devices."""
+    core=None
+    def __getattr__(self,name):
+        if self.core is None: raise RuntimeError('核心正在启动')
+        return getattr(self.core,name)
+
+
+def serve(cfg, runtime, app, root, *, core_factory, bridge_factory, window_factory,
+          backend_factory, paths_factory):
+    proxy=CoreProxy(); core=backend=window=bridge=None
+    bridge_started=False
+    try:
+        b=cfg['bridge']
+        bridge=bridge_factory(proxy,b['host'],int(b['port']),runtime/'bridge.json')
+        core=core_factory(cfg); proxy.core=core
+        backend=backend_factory(core,commands_enabled=True,capture_logs=True)
+        core.start()
+        bridge.start(); bridge_started=True
+        window=window_factory(paths_factory(runtime/'m7'),root=root,data_root=root/'data/maps',
+                              backend=backend,startup=cfg,log_directory=runtime/'logs')
+        window.show()
+        return app.exec()
+    finally:
+        # Each cleanup runs even when the preceding device cleanup fails.
+        actions=[]
+        if window is not None: actions.append(window.close_live)
+        if backend is not None: actions.append(backend.close)
+        if bridge is not None:
+            actions.append(bridge.stop if bridge_started else bridge.httpd.server_close)
+        if core is not None: actions.append(core.shutdown)
+        for action in actions:
+            try: action()
+            except Exception: logging.exception('主界面退出回收失败')
+
+
+def main(argv=None):
+    import argparse
+    parser=argparse.ArgumentParser(description='MAPLETOOL 真实后端主界面')
+    parser.add_argument('--preview',action='store_true',help='仅打开离线前端预览')
+    args=parser.parse_args(argv)
+    if args.preview:
+        from src.ui.app import main as preview
+        return preview([])
+    from src.ui.launcher import admin, elevate
+    if not admin():
+        return 0 if elevate(list(argv or []),module='src.ui.host') else 1
+    from src.window import win32
+    win32.enable_dpi_awareness()
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtCore import QLockFile
+    from src.common.config import ROOT, load_config, runtime_dir
+    from src.common.logging_setup import setup_logging
+    from src.core import ConsoleCore
+    from src.bridge.server import BridgeServer
+    from src.ui.core_adapter import CoreBackend
+    from src.ui.workspace import WorkspaceWindow
+    from src.ui.paths import PreviewPaths
+    from src.ui.icons import load_fonts
+    app=QApplication.instance() or QApplication(sys.argv[:1]); load_fonts()
+    lock=None
+    try:
+        from src.ui.character_profiles import CharacterProfiles
+        CharacterProfiles(ROOT).migrate_legacy()
+        cfg=load_config(); runtime=runtime_dir(cfg); setup_logging(runtime, config=cfg)
+        lock=QLockFile(str(runtime/'mapletool-host.lock'))
+        if not lock.tryLock(0) or existing_console(runtime/'bridge.json'):
+            raise RuntimeError('MapleTool 主界面已在运行，请先关闭已有实例')
+        return serve(cfg,runtime,app,ROOT,core_factory=ConsoleCore,bridge_factory=BridgeServer,
+                     window_factory=WorkspaceWindow,backend_factory=CoreBackend,paths_factory=PreviewPaths)
+    except Exception as exc:
+        logging.exception('MAPLETOOL 启动失败')
+        QMessageBox.critical(None,'MAPLETOOL 启动失败',str(exc))
+        return 1
+    finally:
+        if lock is not None: lock.unlock()
+
+
+if __name__=='__main__': raise SystemExit(main(sys.argv[1:]))

@@ -242,6 +242,25 @@ def test_missing_map_keeps_console_diagnostic_bridge_available(tmp_path):
         core.shutdown()
 
 
+@pytest.mark.parametrize('backend,minimap,player', [
+    ('legacy', 'MinimapTracker', 'SelfTracker'),
+    ('standalone', 'StandaloneMinimap', 'StandaloneSelfTracker')])
+def test_startup_log_names_constructed_recognizers(tmp_path, backend, minimap, player):
+    from src.core import ConsoleCore
+    cfg = load_config()
+    cfg["runtime"]["dir"] = str(tmp_path)
+    cfg["bot"]["map_id"] = "103010000"
+    cfg["window"]["title"] = "__not_a_game__"
+    cfg["localization"]["backend"] = backend
+    core = ConsoleCore(cfg, input_backend=SimpleNamespace(send=lambda key, down: None))
+    try:
+        summary = core.localization_summary()
+        assert f'人物与小地图识别={backend}' in summary
+        assert f'小地图={minimap}，' in summary and f'人物={player}，' in summary
+    finally:
+        core.shutdown()
+
+
 def test_api_reselects_nearest_outside_after_previous_nearest_expires(tmp_path):
     snapshot = engine(tmp_path).process(observation())
     tracks = (

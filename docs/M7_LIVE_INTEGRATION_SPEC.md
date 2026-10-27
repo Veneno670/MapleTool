@@ -1,16 +1,18 @@
 # M7 主界面接入真实后端：开发说明
 
+> **2026-10-27 目录迁移：** 现用主界面已从根目录 `m7/` 迁入 `src/ui/`，测试从 `tests_m7/` 迁入 `tests/ui/`；旧控制台及 `run_console.cmd` 已移除。下文旧控制台保留约定属于历史阶段。现行入口为根目录 `启动主UI.bat`，调试入口位于 `scripts/launchers/`。已有 `.runtime/m7/` 数据及文件格式标识保持兼容。
+
 设计基线：2026-10-14，`main` 的 `d5628e3`。写给接手的开发 Agent；后续实施状态以页首更新为准。
 
-> **接入实施更新：** 用户已要求继续真实接入，当前 `run_mapletool.cmd` 默认运行 `m7.host`，使用选定的五页 `WorkspaceWindow`。本轮实现说明和操作范围见 [M7_LIVE.md](M7_LIVE.md)。角色配置、模板和本地 WZ 职业技能目录按用户追加要求独立存储。以下未接入描述为原基线，不代表当前代码；V1–V10 实机验收仍未执行。
+> **接入实施更新：** 用户已要求继续真实接入，当前 `scripts/launchers/run_mapletool.cmd` 默认运行 `src.ui.host`，使用选定的五页 `WorkspaceWindow`。本轮实现说明和操作范围见 [M7_LIVE.md](M7_LIVE.md)。角色配置、模板和本地 WZ 职业技能目录按用户追加要求独立存储。以下未接入描述为原基线，不代表当前代码；V1–V10 实机验收仍未执行。
 
-> **UI 定稿与当前入口（2026-10-20 文档同步）：** 先读 [M7_UI_APPROVED.md](M7_UI_APPROVED.md)。五页导航、总览手动连接与同帧识别叠加、嵌入路线编辑器、可编辑且重启生效的正式配置、分段性能统计及北京时间测谎记录工具，覆盖本文旧的七页结构、配置只读、独立 M6 页和另开编辑器描述。当前默认入口已经是 `m7.host`，真实模式保存正式配置；独立预览保留自己的模拟后端和输出边界。下文原“现状”、实施步骤及验收表保留接入前的基线含义，不表示这些步骤仍全部待做。当前功能入口和规范关系见[文档索引](README.md)。
+> **UI 定稿与当前入口（2026-10-20 文档同步）：** 先读 [M7_UI_APPROVED.md](M7_UI_APPROVED.md)。五页导航、总览手动连接与同帧识别叠加、嵌入路线编辑器、可编辑且重启生效的正式配置、分段性能统计及北京时间测谎记录工具，覆盖本文旧的七页结构、配置只读、独立 M6 页和另开编辑器描述。当前默认入口已经是 `src.ui.host`，真实模式保存正式配置；独立预览保留自己的模拟后端和输出边界。下文原“现状”、实施步骤及验收表保留接入前的基线含义，不表示这些步骤仍全部待做。当前功能入口和规范关系见[文档索引](README.md)。
 
 ## 0. 目标与范围
 
 **目标：** V1 的最小闭环只用一个程序：M7 主窗口。管理员启动 M7 主窗口后，它在**同一个进程**里运行真实的 `ConsoleCore`，主窗口显示的就是真实状态、画面和事件。用户在主窗口勾选允许控制，选路线（全图巡逻，或高清编辑器保存的单/多平台路线），点开始、停止或急停，真实控制游戏。M6 测谎检测、暂停和自动恢复照常工作。
 
-**做完的判断标准：** 用户不再需要同时打开 `run_console.cmd` 和 `run_m7_patrol_editor.cmd`，双击一个入口就能完成 L1–L6 同样的操作。
+**做完的判断标准：** 用户不再需要同时打开 `scripts/launchers/run_console.cmd` 和 `scripts/launchers/run_m7_patrol_editor.cmd`，双击一个入口就能完成 L1–L6 同样的操作。
 
 **不在本次范围：**
 - 新的巡逻、战斗或测谎算法。`src/combat`、`src/anticheat`、`src/topology`、`src/perception` 的算法不改，只允许加本文列出的公开接口。
@@ -27,24 +29,24 @@
 | `docs/INTERFACES.md` | 主程序公开接口 |
 | `docs/M5_FIXED_PATROL_REPORT.md` 最后几节 | L1–L6 实机过程，以及编辑器 → 桥接 → 控制台这条现有路径 |
 | `docs/M5_EDGE_MARGIN.md` | 防击落端点内缩（路线状态里会带 `edge_guard`） |
-| `m7/contracts.py` | M7 的 `Backend` 协议、`UiSnapshot`、`FrameView`、`UiEvent` |
+| `src/ui/contracts.py` | M7 的 `Backend` 协议、`UiSnapshot`、`FrameView`、`UiEvent` |
 
 ## 2. 接入前的现状（历史基线）
 
 ### 2.1 两个进程（今天用户实际的用法）
 
 ```
-run_console.cmd  ──►  src.app.main
+scripts/launchers/run_console.cmd  ──►  src.app.main
                        ├─ ConsoleCore(cfg).start()      真实捕获/定位/感知/输入/战斗/M6
                        ├─ BridgeServer(127.0.0.1:47815)   写 .runtime/bridge.json（url+token）
                        └─ src.ui.MainWindow              旧的简易控制台窗口
 
-run_m7_patrol_editor.cmd ──► m7.app --patrol-editor ──► RenderEditor
+scripts/launchers/run_m7_patrol_editor.cmd ──► src.ui.app --patrol-editor ──► RenderEditor
                        保存：data/maps/<map>/patrol_routes/<名称>.json
-                       启动：m7/bridge_client.start_patrol() → POST /combat/start（启动前先把游戏切到前台）
+                       启动：src/ui/bridge_client.start_patrol() → POST /combat/start（启动前先把游戏切到前台）
 ```
 
-### 2.2 M7 主窗口（`m7.app` 不带 `--patrol-editor`）
+### 2.2 M7 主窗口（`src.ui.app` 不带 `--patrol-editor`）
 
 - `M7Window(backend, paths, ...)`。`backend` 为 `None` 时用 `DemoBackend`（纯模拟），`--replay` 时用 `ReplayBackend`（只读回放）。**目前没有任何入口会创建真实后端。**
 - 界面组件：
@@ -54,7 +56,7 @@ run_m7_patrol_editor.cmd ──► m7.app --patrol-editor ──► RenderEditor
 - 模拟专用的控件：左侧「演示场景」下拉框（`set_scenario`）、M6 页的「模拟测谎」按钮（`simulate_m6`）、诊断页的 M6 模拟按钮。按钮文字是「开始模拟」「急停模拟」「允许模拟控制」，窗口标题和角标是「独立预览 · 模拟数据 · 未连接游戏」。
 - 「03 地图路线 → 高清离线路线」页的「用此路线启动巡逻」走 `bridge_client`（第 2.1 节的桥接）；主窗口底部「开始」按钮在高清页时被禁用，显示「高清巡逻 · 未接入」。
 
-### 2.3 `CoreBackend`（`m7/core_adapter.py`，已写好但没人用）
+### 2.3 `CoreBackend`（`src/ui/core_adapter.py`，已写好但没人用）
 
 | 方法 | 状态 |
 |---|---|
@@ -70,15 +72,15 @@ run_m7_patrol_editor.cmd ──► m7.app --patrol-editor ──► RenderEditor
 
 ### 2.4 隔离约束（测试在守）
 
-- `tests_m7/test_isolation.py::test_import_does_not_load_production`：`import m7.app` 不能加载任何 `src.*` 模块。**真实宿主必须做成另一个入口或延迟导入**，不要在 `m7/app.py` 顶层导入 `src`。
-- `test_entry_rejects_live`：`m7.app --live` 必须报参数错误。可以保留，新入口用别的名字（见第 4 节）；如果要改这个测试，先和用户确认。
-- `m7/render_routes.py` 等编辑器模块已经按需导入 `src.combat.patrol_route` / `src.topology`（只读规划）。这是允许的例外，不要扩大到导入 `src.core`。
+- `tests/ui/test_isolation.py::test_import_does_not_load_production`：`import src.ui.app` 不能加载任何 `src.*` 模块。**真实宿主必须做成另一个入口或延迟导入**，不要在 `src/ui/app.py` 顶层导入 `src`。
+- `test_entry_rejects_live`：`src.ui.app --live` 必须报参数错误。可以保留，新入口用别的名字（见第 4 节）；如果要改这个测试，先和用户确认。
+- `src/ui/render_routes.py` 等编辑器模块已经按需导入 `src.combat.patrol_route` / `src.topology`（只读规划）。这是允许的例外，不要扩大到导入 `src.core`。
 
 ## 3. 选定的架构：M7 主窗口作为宿主进程
 
 ```
-run_mapletool.cmd（新） ──► 管理员 ──► python -m m7.host
-    m7/host.py（新）
+scripts/launchers/run_mapletool.cmd（新） ──► 管理员 ──► python -m src.ui.host
+    src/ui/host.py（新）
       ├─ cfg = src.common.config.load_config()
       ├─ setup_logging(runtime_dir(cfg))
       ├─ core = ConsoleCore(cfg); core.start()
@@ -88,16 +90,16 @@ run_mapletool.cmd（新） ──► 管理员 ──► python -m m7.host
       └─ 退出：window.close() → backend.close() → bridge.stop() → core.shutdown()
 ```
 
-为什么选这个，而不是让 M7 通过桥接远程控制 `run_console.cmd`：
+为什么选这个，而不是让 M7 通过桥接远程控制 `scripts/launchers/run_console.cmd`：
 - 只需要启动一个程序，符合 V1 的目标。
 - `CoreBackend` 本来就是按「宿主把已经创建好的核心对象传进来」设计的，画面帧直接用内存里的同一帧，不用走 HTTP 传 PNG。
 - 桥接继续在同一个进程里运行，所以 `scripts/bridge.py` 和 Claude 的实机调试方式都不变。
 
-**回退路径：** `run_console.cmd` 和 `src/ui/main_window.py` **保留不删**，第 8 节的实机回归通过之前，它们仍是主要入口。两个入口不能同时运行：都会打开同一个游戏窗口的捕获和按键输入，桥接端口也一样。见第 5.6 节的单实例检查。
+**回退路径：** `scripts/launchers/run_console.cmd` 和 `src/ui/main_window.py` **保留不删**，第 8 节的实机回归通过之前，它们仍是主要入口。两个入口不能同时运行：都会打开同一个游戏窗口的捕获和按键输入，桥接端口也一样。见第 5.6 节的单实例检查。
 
 ## 4. 开发步骤
 
-按顺序做，每一步都要有测试，并且保证 `pytest tests tests_m7` 全部通过之后才进入下一步。
+按顺序做，每一步都要有测试，并且保证 `pytest tests tests/ui` 全部通过之后才进入下一步。
 
 ### 步骤 1：核心加可撤销启动（`src/core.py`、`src/combat/loop.py`）
 
@@ -125,24 +127,24 @@ def cancel_auto_resume(self) -> dict    # {"cancelled": bool, "pending_was": boo
 3. 迟到的旧编号不会覆盖新会话。
 4. 停止、急停让启动作废。
 
-### 步骤 2：`CoreBackend` 补全（`m7/core_adapter.py`）
+### 步骤 2：`CoreBackend` 补全（`src/ui/core_adapter.py`）
 
-- `start_combat(strategy, request_id, route=None)`：调用 `core.start_combat_request`。`route` 是路线名（字符串），`None` 表示全图巡逻。核心抛出的 `RouteError`、`RuntimeError`、`ExecutorBusy` 原样转成异常消息，`SessionController` 会显示出来。**启动前先把游戏窗口切到前台**：在同一进程里可以复用 `m7/bridge_client.focus_game` 的做法（`SetForegroundWindow` 加等待 `status().window.foreground`），把它抽成不依赖 HTTP 的函数。点按钮时前台一定是 M7 窗口，不切的话核心的前台检查必定拒绝（F219，L3 首次启动就是这样失败的）。
+- `start_combat(strategy, request_id, route=None)`：调用 `core.start_combat_request`。`route` 是路线名（字符串），`None` 表示全图巡逻。核心抛出的 `RouteError`、`RuntimeError`、`ExecutorBusy` 原样转成异常消息，`SessionController` 会显示出来。**启动前先把游戏窗口切到前台**：在同一进程里可以复用 `src/ui/bridge_client.focus_game` 的做法（`SetForegroundWindow` 加等待 `status().window.foreground`），把它抽成不依赖 HTTP 的函数。点按钮时前台一定是 M7 窗口，不切的话核心的前台检查必定拒绝（F219，L3 首次启动就是这样失败的）。
 - `cancel_start(request_id)`：调用 `core.cancel_start`。
 - `cancel_auto_resume()`：调用 `core.cancel_auto_resume`。
 - `list_patrol_routes()`：返回 `core.patrol_routes()["routes"]`。条目里已有 `valid`、`executable`、`loop_seconds`、`legs`、`edge_guard`、`warnings`、`error`。
 - `save_patrol_route(route)`：**不实现**。保存只走高清编辑器 `RenderEditor` → `PatrolStore(paths, data_root)` 这一条路径，它已经写入正式目录，并用 `check_name` 校验。主窗口只负责列出、选择、启动。`capabilities()["patrol_routes"] = "available"`。
 - `capabilities()` / `readiness()`：上面这些接好后，`start_combat`、`cancel_start`、`cancel_auto_resume`、`resume_status` 改为 `available`，`ui_ready=True`，`blockers` 清空。
-- 更新 `tests_m7/test_core_adapter.py`（现有用例断言「启动不可用」，要改成断言「转发到新接口」），加上「已取消的编号不转发」「前台切换失败时仍然发请求，由核心给出拒绝原因」。
+- 更新 `tests/ui/test_core_adapter.py`（现有用例断言「启动不可用」，要改成断言「转发到新接口」），加上「已取消的编号不转发」「前台切换失败时仍然发请求，由核心给出拒绝原因」。
 
-### 步骤 3：宿主入口（新 `m7/host.py`、`run_mapletool.cmd`）
+### 步骤 3：宿主入口（新 `src/ui/host.py`、`scripts/launchers/run_mapletool.cmd`）
 
-- `m7/host.py`：按第 3 节的顺序创建对象，`main()` 里管理员检查复用 `m7.launcher.admin/elevate`。**只在这个文件里导入 `src.*`**，`m7/app.py` 不变，隔离测试继续成立。
-- 单实例检查：启动时如果 `.runtime/bridge.json` 存在，而且其中的 url 能连通（`GET /status` 带 token，返回 200），就提示「控制台已在运行（run_console.cmd 或另一个 M7），请先关闭」并退出。不要抢占捕获和输入。
-- `run_mapletool.cmd`：照抄 `run_console.cmd` 的提权写法，改成运行 `python -m m7.host`。
+- `src/ui/host.py`：按第 3 节的顺序创建对象，`main()` 里管理员检查复用 `src.ui.launcher.admin/elevate`。**只在这个文件里导入 `src.*`**，`src/ui/app.py` 不变，隔离测试继续成立。
+- 单实例检查：启动时如果 `.runtime/bridge.json` 存在，而且其中的 url 能连通（`GET /status` 带 token，返回 200），就提示「控制台已在运行（scripts/launchers/run_console.cmd 或另一个 M7），请先关闭」并退出。不要抢占捕获和输入。
+- `scripts/launchers/run_mapletool.cmd`：照抄 `scripts/launchers/run_console.cmd` 的提权写法，改成运行 `python -m src.ui.host`。
 - 关闭顺序：先 `controller.close()`（取消待启动并急停），再 `backend.close()`、`bridge.stop()`、`core.shutdown()`。`M7Window.closeEvent` 里已经调用了 `backend.close()`，**不要让窗口去关闭核心**，核心由 `host.main` 在 `finally` 里关闭。
 
-### 步骤 4：主窗口区分真实模式和模拟模式（`m7/window.py` 等）
+### 步骤 4：主窗口区分真实模式和模拟模式（`src/ui/window.py` 等）
 
 给 `M7Window` 加一个 `live: bool` 参数（默认 `False`，现有测试不受影响）。`live=True` 时：
 
@@ -157,7 +159,7 @@ def cancel_auto_resume(self) -> dict    # {"cancelled": bool, "pending_was": boo
 | 底部「开始」在高清路线页 | 禁用，「高清巡逻 · 未接入」 | **启用**，用当前选中的正式路线启动（见步骤 5） |
 | 侧栏说明「操作仅影响模拟会话」 | — | 「操作会真实控制游戏角色」 |
 
-`grep -n "模拟" m7/*.py` 能找到全部需要改的文案；`DemoBackend` 自己的事件文案不用改。
+`grep -n "模拟" src/ui/*.py` 能找到全部需要改的文案；`DemoBackend` 自己的事件文案不用改。
 
 注意 `SessionController` 的就绪检查：`allowed`、`window`、`foreground`、`navigation_ready`。真实模式下，点按钮时 `foreground` 一定是 False（前台是 M7 自己），所以：
 - 倒计时开始前和倒计时结束时的检查，**不检查 `foreground`**，改为在 `CoreBackend.start_combat` 里切前台（步骤 2）。
@@ -199,26 +201,26 @@ def cancel_auto_resume(self) -> dict    # {"cancelled": bool, "pending_was": boo
 
 ## 6. 测试要求
 
-- 自动测试：`pytest tests tests_m7` 全部通过（当前 1222 个）。
-- `test_import_does_not_load_production` 继续通过：`m7.app` 不导入 `src`，`m7.host` 可以导入。
+- 自动测试：`pytest tests tests/ui` 全部通过（当前 1222 个）。
+- `test_import_does_not_load_production` 继续通过：`src.ui.app` 不导入 `src`，`src.ui.host` 可以导入。
 - 新增用例至少覆盖：
   - 步骤 1 的可撤销启动（四种情况）。
   - `CoreBackend` 转发与取消。
   - `M7Window(live=True)` 隐藏模拟控件、文案正确、开始按钮启用条件（不检查前台）。
   - 真实模式路线列表来自 `list_patrol_routes`。
   - 单实例检查。
-- 可以用 `tests/test_combat_integration.TestCore` 和 `tests_m7` 里的假核心组装出 `CoreBackend`，做不连游戏的端到端测试：窗口 → 控制器 → 适配器 → 假核心。
+- 可以用 `tests/test_combat_integration.TestCore` 和 `tests/ui` 里的假核心组装出 `CoreBackend`，做不连游戏的端到端测试：窗口 → 控制器 → 适配器 → 假核心。
 
 ## 7. 文档
 
 - 接入阶段原计划要求在清单中标注完成情况和提交号；该清单现已[归档](archive/2026-10-pre-06/docs/M7_INTEGRATION.md)，供历史追溯，后续当前使用说明维护在 [M7_LIVE](M7_LIVE.md)。
 - 更新 `docs/M7_CORE_ADAPTER.md`：启动、取消、路线、恢复状态的新映射。
-- 新增 `docs/M7_LIVE.md`：用户启动说明，即 `run_mapletool.cmd`、和 `run_console.cmd` 的关系、单实例提示、回退方法。
+- 新增 `docs/M7_LIVE.md`：用户启动说明，即 `scripts/launchers/run_mapletool.cmd`、和 `scripts/launchers/run_console.cmd` 的关系、单实例提示、回退方法。
 - `docs/FINDINGS.md` 按现有格式记录实机发现。
 
 ## 8. 实机验收（需要用户配合，代码完成后进行）
 
-前置：关掉 `run_console.cmd`。游戏以管理员运行，角色在 103010000。双击 `run_mapletool.cmd`，勾选允许控制。
+前置：关掉 `scripts/launchers/run_console.cmd`。游戏以管理员运行，角色在 103010000。双击 `scripts/launchers/run_mapletool.cmd`，勾选允许控制。
 
 | 编号 | 操作 | 通过标准 |
 |---|---|---|
@@ -230,15 +232,15 @@ def cancel_auto_resume(self) -> dict    # {"cancelled": bool, "pending_was": boo
 | V6 | 遇到测谎（或等瞬时误触发） | 瞬时误触发：日志显示「原巡逻继续」，会话不中断；真实测谎：结束后按原路线自动恢复，M6 页显示倒计时，可以取消 |
 | V7 | 选全图巡逻，跑 2 分钟 | 正常运行 |
 | V8 | 运行中关闭主窗口 | 先急停再退出，进程退出后没有按住的键，`.runtime/bridge.json` 不再能连通 |
-| V9 | `run_console.cmd` 已在运行时启动 `run_mapletool.cmd` | 提示已有控制台在运行，然后退出 |
+| V9 | `scripts/launchers/run_console.cmd` 已在运行时启动 `scripts/launchers/run_mapletool.cmd` | 提示已有控制台在运行，然后退出 |
 | V10 | 从主窗口打开高清编辑器，新建路线并保存，回主窗口启动 | 新路线出现在列表里，并能直接启动 |
 
-验收通过后，再和用户商量：`run_console.cmd` 是否改为调用新入口，旧窗口是否保留为备用。**这一步不要自己做。**
+验收通过后，再和用户商量：`scripts/launchers/run_console.cmd` 是否改为调用新入口，旧窗口是否保留为备用。**这一步不要自己做。**
 
 ## 9. 和用户改 UI 的配合
 
 用户可能会自己改主界面布局，所以：
-- 接入逻辑（后端、控制器、模式标志、路线来源）放在非界面模块里：`m7/host.py`、`m7/core_adapter.py`、`m7/controller.py`，再加一个新的小模块 `m7/live_mode.py`，集中放真实/模拟两套文案、哪些控件要隐藏、开始按钮的启用条件。`window.py` 只负责调用它们。
+- 接入逻辑（后端、控制器、模式标志、路线来源）放在非界面模块里：`src/ui/host.py`、`src/ui/core_adapter.py`、`src/ui/controller.py`，再加一个新的小模块 `src/ui/live_mode.py`，集中放真实/模拟两套文案、哪些控件要隐藏、开始按钮的启用条件。`window.py` 只负责调用它们。
 - 不要大规模重排 `window.py` 的布局代码，只改控件的显示/隐藏、文案和信号连接，方便和用户的 UI 改动合并。
 - 如果用户先改完 UI，就以用户的布局为准，把第 4 节步骤 4 的表格逐项对应到新控件上。
 

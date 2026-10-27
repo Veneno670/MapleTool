@@ -423,8 +423,9 @@ def test_real_frames_minigame_flash_is_transient_and_full_game_is_not():
 
 
 def test_console_log_line_for_transient_pulse():
-    from src.ui.main_window import _fmt_event
-    line = _fmt_event({"ts": "00:43:29.830", "type": "lie_detector_resume", "ok": True, "transient": True})
+    from src.ui.event_mapping import normalize_event
+    event = normalize_event({"ts": "00:43:29.830", "type": "lie_detector_resume", "ok": True, "transient": True}, 0.)
+    line = event.payload['message']
     assert "瞬时误触发" in line and "strategy" not in line
 
 

@@ -178,6 +178,39 @@ def test_real_fall_alerts_while_recovering_before_failure(tmp_path, monkeypatch,
     assert '已开始自动恢复' in sent[0][2] and '北京时间' in sent[0][2]
 
 
+def test_fall_during_existing_recovery_still_alerts(tmp_path, monkeypatch):
+    from src.core import ConsoleCore
+    from src.recovery.contract import Clue
+    from tests.test_patrol_occluded_return import setup_return, tick
+    combat, core = setup_return(tmp_path)
+    path = tmp_path/'bark.local.json'
+    bark.save_settings(path, dict(enabled=True, url=URL, manual_stop=False))
+    sent, accepted = [], threading.Event()
+    def send(*args):
+        sent.append(args)
+        accepted.set()
+    monkeypatch.setattr(bark, 'send_push', send)
+    notifier = core.bark_notifier = bark.BarkNotifier(path)
+    core._sinks = [core.events.append]
+    core.emit = lambda event: ConsoleCore.emit(core, event)
+    try:
+        t = time.perf_counter()
+        tick(combat, core, t)
+        combat.recovery.report(Clue('navigation_failed', t, {'platform_id': 2, 'x': 500.}))
+        tick(combat, core, t+.1)
+        episode = combat.recovery.status().episode
+        assert combat.recovery.state == 'active'
+        for i in range(2, 20):
+            tick(combat, core, t+i*.1, pid=1, x=50., found=False)
+        assert accepted.wait(2)
+        assert combat.recovery.status().episode == episode
+        assert 'off_route' in combat.recovery.status().clues
+        assert len(sent) == 1
+    finally:
+        combat.stop_session()
+        notifier.close()
+
+
 def test_fall_episode_dedup_merge_resume_and_new_session(tmp_path, monkeypatch):
     path = tmp_path/'bark.local.json'
     configure(path)

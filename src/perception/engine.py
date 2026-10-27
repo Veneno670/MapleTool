@@ -137,16 +137,23 @@ class PerceptionEngine:
         name=character.get('name')
         directory=Path(template_root)/'player'
         if name:
-            from m7.character_profiles import character_name
+            from src.ui.character_profiles import character_name
             root=Path(template_root).resolve().parents[1]
             expected=(Path(template_root)/'players'/character_name(name)).resolve()
             relative=character.get('template_dir')
             directory=(root/relative).resolve() if relative else expected
             if not directory.is_relative_to(expected):raise ValueError('角色模板路径越界')
         # 人物识别的门面（06A §10.1）；self.tracker 是怪物跟踪器，名字不能复用。
-        self.self_tracker = SelfTracker(directory, self.cfg.get("self_tracking", {}),
-                                        float(self.cfg.get("screen_to_world", 1.)),
-                                        self.cfg.get("exclude", []))
+        from src.player.backend import localization_backend
+        self.localization_backend = localization_backend(cfg)
+        tracker_type, options = SelfTracker, {}
+        if self.localization_backend == 'standalone':
+            from src.player.standalone.tracker import StandaloneSelfTracker
+            tracker_type = StandaloneSelfTracker
+            options['map_id'] = cfg.get('bot', {}).get('map_id', '')
+        self.self_tracker = tracker_type(directory, self.cfg.get("self_tracking", {}),
+                                         float(self.cfg.get("screen_to_world", 1.)),
+                                         self.cfg.get("exclude", []), **options)
         self.mobs = MobDetector(Path(template_root) / "mobs", mob_ids,
                                 {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])})
         self.tracker = MobTracker(self.cfg.get("tracker", {}))
@@ -162,6 +169,9 @@ class PerceptionEngine:
             if self._detector_pool is not None:
                 self._detector_pool.shutdown(wait=True, cancel_futures=True)
                 self._detector_pool = None
+            close = getattr(self.self_tracker, 'close', None)
+            if close is not None:
+                close()
 
     def replace_mobs(self, detector):
         # 地图切换必须等待当前同帧计算完成，避免旧检测结果污染新地图跟踪器。
@@ -169,6 +179,8 @@ class PerceptionEngine:
             self.mobs = detector
             self.tracker.reset()
             self._last_mobs = ()
+            if self.localization_backend == 'standalone':
+                self.self_tracker.map_id = str(self.runtime_cfg.get('bot', {}).get('map_id', ''))
             self.self_tracker.reset('map_changed')
 
     def _detect_mobs(self, packet):
@@ -294,6 +306,18 @@ class PerceptionLoop(threading.Thread):
         with self._lock:
             self._latest = snapshot
         self.last_error = snapshot.error
+        diagnostics = getattr(self, 'diagnostics', None)
+        if diagnostics is not None:
+            diagnostics.offer('perception', {
+                'frame_id': observation.packet.frame_id, 'timestamp': packet_ts,
+                'capture_backend': observation.packet.backend,
+                'backend': self.engine.localization_backend,
+                'context': observation.context.brief(), 'keys': sorted(observation.keys),
+                'facing': observation.facing, 'pose': observation.pose.brief(),
+                'self': snapshot.self_obs.brief(), 'processing_ms': snapshot.processing_ms,
+                'age_s': max(0., time.perf_counter()-packet_ts),
+                'detect_mobs': detect_mobs, 'projection_source': snapshot.projection_source,
+                'error': snapshot.error, 'warnings': list(snapshot.warnings)})
         self._tracking_count += 1
         self._detection_count += int(detect_mobs)
 

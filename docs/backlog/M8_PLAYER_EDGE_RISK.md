@@ -122,7 +122,7 @@
 
 ### 6.1 当前缺口与结果语义
 
-当前 `PlayerDetector.last_identity` 仅保存在检测器实例，未进入 `PlayerView.brief()` / `PerceptionSnapshot.brief()`；主 UI 使用 `m7/workspace_records.py` 的 `WorkspaceDiagnostics`。只修改旧版 `m7/diagnostics.py` 不会完成当前主 UI 的接入。
+当前 `PlayerDetector.last_identity` 仅保存在检测器实例，未进入 `PlayerView.brief()` / `PerceptionSnapshot.brief()`；主 UI 使用 `src/ui/workspace_records.py` 的 `WorkspaceDiagnostics`。只修改旧版 `src/ui/diagnostics.py` 不会完成当前主 UI 的接入。
 
 不能直接把 `last_identity` 显示成最终结论：
 
@@ -170,7 +170,7 @@
 - 战斗循环对实际消费的新感知帧采样，必须在因感知无效而提前返回前记录相应状态。按“会话 + 地图 + 帧号/采集时间”去重，重复 tick 不重复记录；若需逐帧复现，使用离线录制而不是依赖战斗采样日志。
 - 首次结果、结果/原因改变、实际目标切换时优先记录；稳定状态每 5 秒最多记录一条摘要。频繁抖动时建议该类事件总上限 2 条/秒，汇总窗口中的转变次数、被拒候选数和被合并条数，保留首末状态；节流不得影响原有停止、急停等事件。
 - 战斗日志保留同帧采集单调时间和写入时的 `wall_time`，后者用于北京时间展示。现有 `_record` 写盘的是原事件，不能假设 `core.emit` 添加的墙钟时间会自动回写到 JSONL；不得把 `perf_counter` 当 Unix 时间转换。
-- `m7/event_mapping.py` 需要核对 `type`/`kind` 的区别：从 sink 收到的事件为 `type=combat`、`kind=player_identity`，滚动战斗事件可能只有 `kind`。两条入口应归一化为相同中文消息，并测试已有去重逻辑，不能在 UI 重复显示同一事件。
+- `src/ui/event_mapping.py` 需要核对 `type`/`kind` 的区别：从 sink 收到的事件为 `type=combat`、`kind=player_identity`，滚动战斗事件可能只有 `kind`。两条入口应归一化为相同中文消息，并测试已有去重逻辑，不能在 UI 重复显示同一事件。
 - 未启动巡逻时只更新诊断快照，不伪造战斗会话。会话结束清理去重/节流状态；暂停期间按实际消费到的帧展示，不把旧数据伪装为实时核验。
 
 ### 6.5 后续实施验收

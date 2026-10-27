@@ -1,0 +1,76 @@
+{
+  "archive": "player_localization_standalone_withguide.zip",
+  "sha256": "59ab87a6c8431029275318787634ff7ba74eca3509e1030fccdfbd51e8f6ff8a",
+  "changes": [
+    "Package imports made relative; atomic_json provided locally.",
+    "Outlined yellow detection accepts a compact dark-ring core without an outer bright rim only with current aligned-map foreground evidence."
+  ],
+  "files": [
+    {
+      "file": "player_localizer.py",
+      "source": "player_localization_standalone_withguide/src/vision/player_localizer.py",
+      "original_sha256": "8161d47c2ed727cbfbc3ab185c6724417ea8b79b75d61508c75845459509cea8",
+      "adapted_sha256": "3a5721d6384961b103cbe8c9c28eee79f1f4415e69d8c7351df52a4a7ece7cc6"
+    },
+    {
+      "file": "player_name_identity.py",
+      "source": "player_localization_standalone_withguide/src/vision/player_name_identity.py",
+      "original_sha256": "690c136376f5a36fc3ecac4c7b296e6b545ef82163b69ffbd0d6bc264524aaf8",
+      "adapted_sha256": "690c136376f5a36fc3ecac4c7b296e6b545ef82163b69ffbd0d6bc264524aaf8"
+    },
+    {
+      "file": "player_name_diagnostics.py",
+      "source": "player_localization_standalone_withguide/src/vision/player_name_diagnostics.py",
+      "original_sha256": "bdba5755551c07c4f75ca7a59bc2ba4336968d2c08c79a6f048f65a6b27fdb37",
+      "adapted_sha256": "bdba5755551c07c4f75ca7a59bc2ba4336968d2c08c79a6f048f65a6b27fdb37"
+    },
+    {
+      "file": "player_camera_prior.py",
+      "source": "player_localization_standalone_withguide/src/vision/player_camera_prior.py",
+      "original_sha256": "b7ff931042a4e4f41284762c5c2bcc0f9c2921b89e36ca8421d30a7176bac22d",
+      "adapted_sha256": "b7ff931042a4e4f41284762c5c2bcc0f9c2921b89e36ca8421d30a7176bac22d"
+    },
+    {
+      "file": "player_localization_core.py",
+      "source": "player_localization_standalone_withguide/src/vision/player_localization_core.py",
+      "original_sha256": "962642e20951502122119391cd9edfee2bd4fc15a6c96c0800a94b06ebfb1826",
+      "adapted_sha256": "f769012964836eaa42e550317294b26e809456e220361cbd2b5d43e0f845be0d"
+    },
+    {
+      "file": "feature_identity.py",
+      "source": "player_localization_standalone_withguide/src/vision/feature_identity.py",
+      "original_sha256": "59f31aa662077480fc9de06de8fb9bf133ac8483b882c96e95f7d8aff862ceeb",
+      "adapted_sha256": "59f31aa662077480fc9de06de8fb9bf133ac8483b882c96e95f7d8aff862ceeb"
+    },
+    {
+      "file": "player_location_guard.py",
+      "source": "player_localization_standalone_withguide/src/vision/player_location_guard.py",
+      "original_sha256": "f5071c1bb26740fa332a20dcd94fd2291bc83e00eaef00095214edfe1117b091",
+      "adapted_sha256": "f5071c1bb26740fa332a20dcd94fd2291bc83e00eaef00095214edfe1117b091"
+    },
+    {
+      "file": "template_resolution.py",
+      "source": "player_localization_standalone_withguide/src/vision/template_resolution.py",
+      "original_sha256": "f759e3cf67930102ead64edb78d9cc01fc86d1b9c4eb8cbcc375b4e4a6b2d353",
+      "adapted_sha256": "02e2b0401923a2b1da3d17a7287de844a75ddb404144f16d82b92d02f1702945"
+    },
+    {
+      "file": "party_reader.py",
+      "source": "player_localization_standalone_withguide/src/vision/party_reader.py",
+      "original_sha256": "54d4ad4a1735f9a018440b9b2d269d9256ae6438d088942e2ecd3e33f6b04403",
+      "adapted_sha256": "54d4ad4a1735f9a018440b9b2d269d9256ae6438d088942e2ecd3e33f6b04403"
+    },
+    {
+      "file": "tracker.py",
+      "source": "player_localization_standalone_withguide/src/vision/tracker.py",
+      "original_sha256": "bbcdf98306dab73f2b85b0f1a5194be5ffa4d31a7ba0857e693e7f178282bf4a",
+      "adapted_sha256": "4111e2f7a219a518ab64006ce24ca276f12998ffe5af49e76bd8ff5cb45383a4"
+    },
+    {
+      "file": "minimap_canvas.py",
+      "source": "player_localization_standalone_withguide/src/vision/minimap_canvas.py",
+      "original_sha256": "a63a72d9b9e099f172000f5a0607e210fa44d4eb2d878e85f84d41648004095f",
+      "adapted_sha256": "a63a72d9b9e099f172000f5a0607e210fa44d4eb2d878e85f84d41648004095f"
+    }
+  ]
+}

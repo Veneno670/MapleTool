@@ -30,7 +30,7 @@ def test_default_thunderbolt_wz_box_is_centered_on_feet():
 
 
 def test_save_reload_wz_skill_and_expanded_geometry(tmp_path):
-    from m7.live_config import LiveConfigStore
+    from src.ui.live_config import LiveConfigStore
     root = tmp_path
     (root / 'config').mkdir()
     defaults = load_config()

@@ -54,7 +54,7 @@ def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
     revisions={'local':hashlib.sha256(local_raw).hexdigest()}
     selected=cfg.get('character',{}).get('name')
     if selected:
-        from m7.character_profiles import CharacterProfiles
+        from src.ui.character_profiles import CharacterProfiles
         profile_path=CharacterProfiles(config_dir.parent).path(selected)
         profile_raw=profile_path.read_bytes() if profile_path.exists() else b''
         profile=yaml.safe_load(profile_raw.decode('utf-8')) or {}
@@ -62,6 +62,8 @@ def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
         revisions['profile']=hashlib.sha256(profile_raw).hexdigest()
         cfg=deep_merge(cfg,profile)
         cfg.setdefault('character',{})['name']=selected
+    from src.player.backend import localization_backend
+    localization_backend(cfg)
     from src.common.skills import migrate_wz_skill, selected_skill, valid_range
     for skill in cfg.get('skills', {}).values():
         migrate_wz_skill(skill)

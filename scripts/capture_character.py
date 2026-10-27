@@ -12,9 +12,9 @@ def main():
     import numpy as np
     from PySide6.QtWidgets import QApplication
     from scripts.bridge import call
-    from m7.character_profiles import CharacterProfiles
-    from m7.template_capture import TemplateCapture
-    from m7.icons import load_fonts
+    from src.ui.character_profiles import CharacterProfiles
+    from src.ui.template_capture import TemplateCapture
+    from src.ui.icons import load_fonts
     from src.common.config import load_config
     code,raw,_=call('GET','/combat/status',timeout=5)
     state=json.loads(raw)

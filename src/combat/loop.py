@@ -17,6 +17,7 @@ from src.input.input_driver import InputBlocked
 from src.combat.cast import CastController
 from src.combat.approach import cast_reposition_x, rope_safe_positions
 from src.combat.models import CombatAction
+from src.combat.action_result import action_cancelled
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.grounding import GroundMonitor
 from src.combat.patrol import build_route, choose_entry_index, PlatformPatrolFSM, PatrolState, PatrolPoint, patrol_mode
@@ -217,6 +218,11 @@ class CombatLoop(threading.Thread):
             self.core.emit({'type': 'combat', **event})
         if self._log_path:
             try:
+                if self._log_path.exists() and self._log_path.stat().st_size >= 64 * 2**20:
+                    base = getattr(self, '_log_base', self._log_path)
+                    self._log_base = base
+                    self._log_part = getattr(self, '_log_part', 0) + 1
+                    self._log_path = base.with_name(f'{base.stem}-part{self._log_part:06d}{base.suffix}')
                 with self._measure_tick('event_log_open'):
                     stream = self._log_path.open('a', encoding='utf-8')
                 try:
@@ -442,6 +448,7 @@ class CombatLoop(threading.Thread):
                 self._action_cancel.clear()
                 self.core.executor.cancel.clear()
                 self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
+                self._log_base, self._log_part = self._log_path, 0
                 self.recovery.reset('session_start')
                 self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
                 if self.strategy == 'sweep':
@@ -753,8 +760,11 @@ class CombatLoop(threading.Thread):
         self._action_started, self._action_timeout = now, action.timeout_s
         carry, goal = self._stall_carry, (owner, action.platform_id, action.x)
         retry_s = float(self.cfg['recovery'].get('retry_carry_s', 3.0))
-        self._move_progress = (carry[1] if carry and carry[0] == goal and now-carry[2] <= retry_s
-                               else now)
+        retry = bool(carry and carry[0] == goal and 0 <= now-carry[2] <= retry_s)
+        self._move_progress = carry[1] if retry else now
+        if not retry:
+            # 成功后的再次回点是独立动作，不能沿用上次已接近零的最佳距离。
+            self._motion_goal = self._motion_best = self._motion_pose_t = None
         self._stall_carry = None
         if owner == 'sweep':
             self._sweep_start_pose = dict(self.core.perception_status().get('pose', {}))
@@ -865,7 +875,7 @@ class CombatLoop(threading.Thread):
                     log.info('战斗动作取消: %s', exc)
                 else:
                     log.exception('战斗动作失败')
-                result = {'ok': False, 'reason': str(exc)}
+                result = {'ok': False, 'reason': str(exc), 'cancelled': isinstance(exc, InputBlocked)}
             finally:
                 if result.get('ok') and self.caster.holding and not self._motion_cancel.is_set():
                     # A successful walk/cast boundary must not pulse the held attack key.
@@ -911,7 +921,7 @@ class CombatLoop(threading.Thread):
                           'action':self._action_kind,'platform_id':self._action_platform,
                           'x':self._action_x,'stages':dict(result['timing'],poll=now)})
         if reason:
-            result = dict(result,ok=False,reason=reason)
+            result = dict(result,ok=False,reason=reason,cancelled=reason != 'action_timeout')
         if owner == 'sweep':
             # 历史E系列缺少实际起终点；后续成本回放必须保留派发时的位置。
             result = dict(result, action=self._action_kind, start_pose=dict(self._sweep_start_pose),
@@ -949,7 +959,7 @@ class CombatLoop(threading.Thread):
             self.patrol.complete_action(result, now)
         if result.get('ok'):
             self._progress = now
-        elif (not reason or reason == 'action_timeout') and owner != 'cast' and self._action_kind != 'cast':
+        elif not action_cancelled(result) and owner != 'cast' and self._action_kind != 'cast':
             # 真实移动失败/超时：保留无进展起点，紧接着重派同一目标时继承
             self._stall_carry = ((owner, self._action_platform, self._action_x), self._move_progress, now)
 
@@ -1794,6 +1804,8 @@ class CombatLoop(threading.Thread):
 
     def _sweep_result(self, result, now):
         """导航/行走的真实失败连续计数；停下施法、改道、测谎等主动取消不计。"""
+        if action_cancelled(result):
+            return True
         if self.costs:
             from src.combat.sweep_learning import record_sweep_result
             record_sweep_result(self.costs, result, kind=self._action_kind,
@@ -1810,9 +1822,7 @@ class CombatLoop(threading.Thread):
         if self._sweep_kind in ('navigate', 'walk'):
             if result.get('ok'):
                 self._sweep_failures = 0
-            elif result.get('reason') not in ('sweep_stop_cast', 'patrol_off_route', 'lie_detector_pause',
-                                              'anchor_sweep'):
-                # 停步施法、掉落后主动改道、测谎暂停都不是导航失败。
+            else:
                 self._sweep_failures += 1
                 if (self._sweep_failures >= self.cfg['sweep']['max_nav_failures']
                         and not self._sweep_skip_tower(now, result.get('reason', ''))):
@@ -2062,6 +2072,15 @@ class CombatLoop(threading.Thread):
                 # 统一脱困：旧的 A/B 类停止入口已换成线索，这里统一观察；接管时独占本拍（06B §9.3）
                 # 先用本拍新鲜定位登记移动进展，再判无进展：否则刚走出去的一步会被当成卡住
                 self._note_motion_progress(now)
+                # An earlier pose/rope/navigation problem must not hide a later
+                # fall. Active recovery returns below before the ordinary patrol
+                # watcher; merge off_route into that same episode once grounded.
+                if (self.recovery.state == 'active' and self.strategy == 'sweep'
+                        and self._custom_route and 'off_route' not in self.recovery.status().clues):
+                    if navigation is not None:
+                        self._patrol_watch(navigation, now)
+                    else:
+                        self._patrol_off_since = None
                 self.recovery.observe(self._recovery_inputs(perception, frame_fresh, navigation, now))
                 self._heartbeat(perception, navigation, now)
                 while self.recovery.events:

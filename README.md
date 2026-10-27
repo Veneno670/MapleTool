@@ -2,9 +2,9 @@
 
 MapleTool 是面向 Windows 冒险岛怀旧服客户端的本地视觉定位、地图路线编辑与巡逻控制工具。项目使用 PySide6 提供主界面，通过游戏窗口截图识别人名牌、怪物和小地图位置，结合平台拓扑执行行走、跳跃、爬绳与巡逻。
 
-当前主入口为 `run_mapletool.cmd`。主 UI 固定为 **1280×800**；游戏窗口的默认客户区尺寸为 **1366×768**，两者是不同的尺寸要求。角色模板截取弹窗按截图原始尺寸显示，可大于主 UI。
+当前日常入口为根目录的 `启动主UI.bat`。主 UI 固定为 **1280×800**；游戏窗口的默认客户区尺寸为 **1366×768**，两者是不同的尺寸要求。角色模板截取弹窗按截图原始尺寸显示，可大于主 UI。
 
-项目同时保留旧控制台、独立地图编辑器、模拟预览、离线回放及资源提取工具。本文描述当前主界面的使用流程；`docs/` 中较早的阶段报告可能记录当时尚未接入的功能，以当前代码和本说明为准。
+项目同时保留独立地图编辑器、模拟预览、离线回放及资源提取工具。本文描述当前主界面的使用流程；`docs/` 中较早的阶段报告可能记录当时尚未接入的功能，以当前代码和本说明为准。
 
 ## 功能
 
@@ -30,7 +30,7 @@ MapleTool 是面向 Windows 冒险岛怀旧服客户端的本地视觉定位、�
 - 游戏客户区与 `config/default.yaml` 中的 `window.client_size` 一致；当前默认 `[1366, 768]`。
 - 导入新地图、渲染场景或提取技能时，需要本机已安装客户端的 Bundle 资源目录。
 
-真实宿主会请求管理员权限，以保持与游戏进程的输入权限一致。同一时间只运行一个真实宿主，不要同时启动主 UI 和旧控制台。
+真实宿主会请求管理员权限，以保持与游戏进程的输入权限一致。同一时间只运行一个真实宿主。
 
 ### 建立 Python 环境
 
@@ -50,27 +50,29 @@ py -3.12 -m venv .venv
 
 ```powershell
 $env:MAPLETOOL_PYTHON = 'C:\Path\To\python.exe'
-.\run_mapletool.cmd
+.\启动主UI.bat
 ```
 
 该环境同样需要安装项目依赖。启动脚本不会自动安装依赖。
 
 ## 启动入口
 
+日常双击根目录的 `启动主UI.bat` 即可。界面源码统一位于 `src/ui/`，旧版控制台已移除；`python -m src.app` 同样启动正式主界面。它调用 `scripts/launchers/启动主UI.vbs` 隐藏控制台窗口；辅助文件请保留在该目录。调试、预览、回放等入口集中在 `scripts/launchers/`。
+
 | 入口 | 用途 |
 | --- | --- |
-| `run_mapletool.cmd` | 当前五页主 UI，连接真实核心 |
-| `run_mapletool.cmd --preview` | 五页界面预览，不启动真实核心 |
-| `run_console.cmd` | 旧控制台，保留调试与兼容入口 |
-| `run_m7_patrol_editor.cmd` | 独立高清巡逻编辑器 |
-| `run_m7_preview.cmd` | 独立模拟界面，使用演示后端 |
-| `run_m7_replay.cmd` | 离线回放入口 |
-| `run_m7_offline_check.cmd` | 生成离线验证包并执行专项检查 |
+| `启动主UI.bat` | 日常启动五页主 UI，不显示控制台窗口 |
+| `scripts/launchers/run_mapletool.cmd` | 同一主 UI 的调试入口，保留控制台输出 |
+| `scripts/launchers/run_mapletool.cmd --preview` | 五页界面预览，不启动真实核心 |
+| `scripts/launchers/run_m7_patrol_editor.cmd` | 独立高清巡逻编辑器 |
+| `scripts/launchers/run_m7_preview.cmd` | 独立模拟界面，使用演示后端 |
+| `scripts/launchers/run_m7_replay.cmd` | 离线回放入口 |
+| `scripts/launchers/run_m7_offline_check.cmd` | 生成离线验证包并执行专项检查 |
 
 也可以直接启动主宿主：
 
 ```powershell
-.\.venv\Scripts\python.exe -m m7.host
+.\.venv\Scripts\python.exe -m src.ui.host
 ```
 
 关闭并重新启动宿主后，代码更新、配置修改及新角色模板才会进入当前运行实例。
@@ -78,7 +80,7 @@ $env:MAPLETOOL_PYTHON = 'C:\Path\To\python.exe'
 ## 首次使用
 
 1. 打开游戏，确认窗口客户区尺寸符合配置，进入已导入的地图。
-2. 关闭其他真实控制台，启动 `run_mapletool.cmd`。
+2. 关闭其他真实控制台，双击根目录的 `启动主UI.bat`。
 3. 在“总览”点击“连接游戏窗口”，等待新鲜画面和当前地图状态。
 4. 在“配置”选择角色，确认已有正确的名牌、称号、人物和帽子模板；新角色按下文流程截取。
 5. 在“地图路线”载入已有路线，或点选平台、生成路线并保存。
@@ -184,6 +186,17 @@ data/maps/<地图ID>/patrol_routes/.trash/<归档文件>.json
 完整地图渲染与资源验证说明见 [Bundle 工具 README](tools/bundle_parser/README.md)。`scene.png` 和拓扑缓存/可视化图片由本机生成，不随 Git 提交。
 
 ## 角色模板与技能
+
+### 切换人物与小地图识别
+
+在“配置 → 人物与小地图识别”选择“旧版人物识别＋小地图”或“新版人物识别＋小地图”，
+点击“保存配置”后关闭并重新启动 MapleTool。选择按角色保存，默认使用旧版；概览显示当前运行版本。
+新版接入 `player_localization_standalone_withguide` 的人物、外观、镜头及 outlined 黄点识别。
+两项识别一起切换，导航世界坐标、平台/绳梯判断及控制接口沿用主程序。
+
+旧版代码和原角色模板保留，可按相同步骤切回。新版启动时在临时目录转换已有标定，
+不会覆盖原图；需要能提取名字字形的名牌截图（宽至少 48px，名字较短时名牌框左右多框一些底色），缺失时保存会提示重新截取。
+模板就绪仅表示可加载，不代表实机识别已验证。接入细节见 [新版识别适配说明](src/player/standalone/README.md)。
 
 ### 截取角色模板
 
@@ -303,7 +316,7 @@ data/maps/<地图ID>/patrol_routes/.trash/<归档文件>.json
 
 ### 修改配置后没有立即生效
 
-配置和模板在宿主启动时读取。保存后关闭主 UI，再重新运行 `run_mapletool.cmd`。
+配置和模板在宿主启动时读取。保存后关闭主 UI，再重新运行 `启动主UI.bat`。
 
 ### 地图编辑器没有高清场景或路线变为不可执行
 
@@ -311,22 +324,22 @@ data/maps/<地图ID>/patrol_routes/.trash/<归档文件>.json
 
 ### 提示控制台已在运行
 
-关闭其他 `run_mapletool.cmd` 或 `run_console.cmd` 实例再启动。主宿主使用锁文件和本机桥接检查防止重复实例。
+关闭已有主界面实例再启动。主宿主使用锁文件和本机桥接检查防止重复实例。
 
 ## 开发与验证
 
 完整自动化测试：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests tests_m7 -q
+.\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
-`pyproject.toml` 的默认 `testpaths` 只包含 `tests`，因此仅运行 `pytest` 不会覆盖全部 `tests_m7`。
+`pyproject.toml` 的默认 `testpaths` 为 `tests`，会递归覆盖 `tests/ui`；仅运行 `pytest` 即包含界面测试。只检查界面时可指定 `tests/ui`。
 
 针对主界面或本轮修复的检查：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/test_storage_status.py tests/test_m0.py tests_m7/test_workspace.py tests_m7/test_preview_fixes.py tests_m7/test_live_host.py tests_m7/test_character_profiles.py -q
+.\.venv\Scripts\python.exe -m pytest tests/test_storage_status.py tests/test_m0.py tests/ui/test_workspace.py tests/ui/test_preview_fixes.py tests/ui/test_live_host.py tests/ui/test_character_profiles.py -q
 .\.venv\Scripts\python.exe -m compileall -q src m7 scripts tools
 git diff --check
 ```
@@ -334,7 +347,7 @@ git diff --check
 离线验收：
 
 ```powershell
-.\.venv\Scripts\python.exe -m m7.offline_check
+.\.venv\Scripts\python.exe -m src.ui.offline_check
 ```
 
 测试使用假核心、内存输入、临时目录及离屏 Qt 验证可取消启动、布局、记录、配置冲突和状态采样等行为。自动化通过不等于所有地图、所有职业和真实客户端场景已完成实机验收。
@@ -345,7 +358,6 @@ git diff --check
 
 ```text
 MapleTool/
-├── m7/                     # PySide6 主 UI、角色配置、路线编辑、适配器与离线工具
 ├── src/
 │   ├── core.py             # 真实控制核心及生命周期
 │   ├── capture/            # 游戏窗口捕获
@@ -361,15 +373,16 @@ MapleTool/
 │   ├── combat/             # 战斗、巡逻与指定平台路线
 │   ├── anticheat/          # 测谎检测、鼠标控制和通过弹窗
 │   ├── bridge/             # 本机 HTTP 查询与控制接口
-│   ├── ui/                 # 保留的旧控制台界面
+│   ├── ui/                 # 正式主 UI、角色配置、路线编辑、适配器与离线工具
 │   └── common/             # 配置、日志、存储和计时
 ├── config/                 # 默认值、当前覆盖与标定配置
 ├── data/maps/              # 地图数据及正式保存路线
 ├── data/templates/         # 识别模板；角色个人模板默认忽略
 ├── scripts/                # 导入、分析、标定与桥接命令
+│   └── launchers/          # 主 UI 辅助启动、调试、预览与回放入口
 ├── tools/                  # Bundle 解析与地图渲染工具
 ├── tests/                  # 核心、定位、导航和资源测试
-├── tests_m7/               # UI、适配器、配置与记录测试
+│   └── ui/                 # UI、适配器、配置与记录测试
 ├── docs/                   # 设计、实现与验证报告
 │   ├── design/             # 专项设计与早期参考设计，适用范围见文档索引
 │   ├── backlog/            # 待评审、待开发方案，不代表已实现
@@ -378,6 +391,8 @@ MapleTool/
 ```
 
 `.venv/`、`.runtime/`、个人角色配置/模板、资源工具输出和本机生成的场景/拓扑文件由 `.gitignore` 排除；保存路线与当前提交的环境覆盖配置属于版本管理内容。
+
+根目录保留启动入口、项目配置与说明文件。可复用的诊断和分析命令放在 `scripts/`（长测汇总入口为 `scripts/summarize_run.py`）；一次性排查脚本、截图及分析中间文件放在 `.runtime/analysis/`，不要放置根目录 `tmp_*` 文件。pytest 缓存统一写入 `.runtime/pytest-cache/`。
 
 现行依据、专项规范及其覆盖关系见[文档索引](docs/README.md)；历史阶段方案与审核记录见[历史文档索引](docs/archive/README.md)。
 

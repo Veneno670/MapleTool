@@ -2,6 +2,7 @@
 import math
 
 from src.topology.planner import landing_x
+from src.combat.action_result import action_cancelled
 
 
 def _finite(value):
@@ -10,12 +11,9 @@ def _finite(value):
 
 def record_sweep_result(costs, result, *, kind, start_x=None, start_pid=None, goal_x=None):
     """只学习已执行的M3步骤；未知起跳位置按零步行估计。返回有效样本数。"""
-    if costs is None:
+    if costs is None or action_cancelled(result):
         return 0
     if kind == 'walk':
-        # 施法中断的步行没有走完全程，不能用目标距离学习。
-        if result.get('reason') in ('priority_attack', 'sweep_attack', 'sweep_stop_cast', 'cancelled', '急停'):
-            return 0
         timing = result.get('timing') or {}
         start, end = timing.get('walk_start'), timing.get('walk_end')
         if not all(_finite(v) for v in (start_x, goal_x, start, end)) or end < start:
