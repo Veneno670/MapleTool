@@ -1,6 +1,4 @@
 """M5 离线合成回放；不会向真实游戏发送按键。"""
-import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -302,19 +300,8 @@ def test_fsm_tracks_platform_change_and_replans():
     assert f.get_action().kind == 'navigate'
 
 
-def test_patrol_density_route_and_cache(tmp_path):
-    from src.combat.patrol.dynamic import build_route
-    doc = dict(life=[dict(type='m', x=200, cy=100, fh=1),
-                     dict(type='m', x=200, cy=200, fh=2),
-                     dict(type='m', x=300, cy=200, fh=2),
-                     dict(type='n', x=300, cy=300, fh=3)])
-    r = build_route(doc, graph(), load_config(), tmp_path/'patrol_routes.json')
-    assert [p.platform_id for p in r] == [2, 1]
-    assert json.loads((tmp_path/'patrol_routes.json').read_text())['map_id'] == 'test'
-
-
 def patrol():
-    from src.combat.patrol.dynamic import PatrolPoint, PlatformPatrolFSM
+    from src.combat.patrol.progress import PatrolPoint, PlatformPatrolFSM
     return PlatformPatrolFSM([PatrolPoint(1, 200, 2), PatrolPoint(2, 200, 1)], load_config())
 
 

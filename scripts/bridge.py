@@ -48,7 +48,7 @@ def main(argv=None) -> int:
     sub.add_parser("perception")
     cs = sub.add_parser('combat-start')
     cs.add_argument('--approved', action='store_true', required=True)
-    cs.add_argument('--strategy', choices=('dynamic', 'three_anchor', 'sweep'))
+    cs.add_argument('--strategy', choices=('sweep',))
     cs.add_argument('--route', help='指定平台巡逻：路线名，或路线JSON文件路径（需 --strategy sweep）')
     sub.add_parser('patrol-routes')
     sub.add_parser('combat-stop')

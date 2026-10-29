@@ -2,7 +2,6 @@
 import json
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -18,8 +17,6 @@ class TestCore:
     __test__ = False
     def __init__(self, tmp_path):
         self.cfg = load_config(); self.runtime = tmp_path
-        self.cfg['patrol'].pop('mode', None)  # 旧夹具用布尔开关选择旧模式，断言不随默认dynamic改变。
-        self.cfg['patrol']['full_spawn_route'] = False  # 既有平台中心模式回归；全出生区试验另有集成回放。
         self.allowed = True; self.foreground = True
         self.executor = SimpleNamespace(_busy=threading.Lock(), cancel=threading.Event())
         self.driver = Driver(); self.map_error = ''
@@ -195,32 +192,11 @@ def test_external_cancel_cannot_be_cleared_by_sweep_loop(tmp_path):
     assert not l.status()['running'] and c.executor.cancel.is_set()
 
 
-def test_attack_in_wait_spawn_resumes_patrol_and_cooldown(tmp_path):
-    from src.combat.patrol.dynamic import PatrolState
-    l, c = loop(tmp_path); l.start_session(True)
-    l.patrol.state = PatrolState.WAIT_SPAWN
-    l.tick(time.perf_counter())
-    assert l.patrol.state == PatrolState.COMBAT
-    if l.worker: l.worker.join(1)
-    t = time.perf_counter(); c.snapshot = perception(ts=t)
-    l.tick(t)
-    c.snapshot = perception(ts=t+1); l.tick(t+1)
-    assert l.fsm.state.value != 'cooldown'
-    l.stop_session()
-
-
 def test_stale_frame_cannot_start_an_attack_even_with_stale_flag_false(tmp_path):
     l, c = sweep_loop(tmp_path); start_sweep(l)
     c.snapshot = perception([mob()], ts=time.perf_counter()-1)
     l.tick(time.perf_counter())
     assert c.driver.downs == [] and l.worker is None
-    l.stop_session()
-
-
-def test_loop_live_mobs_are_observed_by_patrol_during_attack(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True)
-    l.tick(time.perf_counter())
-    assert l.patrol._lap_had_mobs
     l.stop_session()
 
 
@@ -262,25 +238,6 @@ def test_navigation_cancellation_drains_worker_before_restart(tmp_path):
     assert c.executor._busy.acquire(False); c.executor._busy.release()
 
 
-def test_patrol_keeps_climbing_when_mobs_are_in_range_on_rope(tmp_path):
-    from src.combat.models import CombatAction
-    l, c = loop(tmp_path)
-    entered, leave = threading.Event(), threading.Event()
-    def climbing(*args):
-        entered.set(); leave.wait(2)
-        return SimpleNamespace(ok=True, reason='')
-    c.navigator.navigate = climbing
-    l.start_session(True)
-    c.snapshot['pose'].update(platform=None, rope=6)
-    l._submit(CombatAction('navigate', 1, 100), 'patrol', time.perf_counter())
-    try:
-        assert entered.wait(1)
-        l.tick(time.perf_counter())
-        assert not l._action_cancel.is_set() and c.driver.downs == []
-    finally:
-        l.stop_session(); leave.set(); l.worker.join(2); l.tick(time.perf_counter())
-
-
 def test_transient_combat_perception_loss_does_not_abort_valid_m3_navigation(tmp_path):
     from src.combat.models import CombatAction
     l, c = sweep_loop(tmp_path)
@@ -304,18 +261,6 @@ def test_transient_combat_perception_loss_does_not_abort_valid_m3_navigation(tmp
         l.stop_session(); leave.set(); l.worker.join(2); l.tick(time.perf_counter())
 
 
-def test_patrol_route_does_not_chase_outside_mob_on_different_platform(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True)
-    t = time.perf_counter()
-    c.snapshot = perception([mob(x=500, pid=2, in_range=False)], ts=t)
-    l.tick(t)
-    assert l.worker is None and l.fsm.state.value == 'idle'
-    c.snapshot['timestamp'] = t+5.
-    l.tick(t+5.)
-    assert l.patrol.state.value == 'move_next'
-    l.stop_session()
-
-
 def test_m3_injected_wait_is_interruptible_for_attack_priority(tmp_path):
     from src.combat.loop import CombatLoop
     from src.motion.controller import MotionAborted
@@ -335,36 +280,6 @@ def test_m3_injected_wait_is_interruptible_for_attack_priority(tmp_path):
         assert exited.wait(.2)
     finally:
         worker.join(2)
-
-
-@pytest.mark.parametrize('position', ['safe', 'unconfirmed', 'rope_top'])
-def test_rope_reposition_walk_yields_as_soon_as_current_position_is_safe(tmp_path, position):
-    from src.combat.fsm import CombatState
-    from src.combat.models import CombatAction
-    l, c = loop(tmp_path)
-    entered, leave = threading.Event(), threading.Event()
-    def walking(*args, **kwargs):
-        entered.set(); leave.wait(2)
-        return True
-    c.motion.walk_to_x = walking
-    l.start_session(True)
-    l.fsm.update(c.snapshot, time.perf_counter())
-    l.fsm.get_action()  # 改为模拟已经离开绳顶、但M3尚在等待最终站位。
-    l.fsm.in_flight = CombatAction('walk', 1, 130)
-    assert l.fsm.state == CombatState.ATTACK
-    if position == 'unconfirmed':
-        c.snapshot['pose']['grounded'] = False
-    elif position == 'rope_top':
-        c.motion.graph.ropes.append(SimpleNamespace(x=100, y1=100))
-    l._submit(l.fsm.in_flight, 'combat', time.perf_counter())
-    try:
-        assert entered.wait(1)
-        l.tick(time.perf_counter())
-        assert l._action_cancel.is_set() == (position == 'safe')
-        if position == 'safe':
-            assert l._cancel_reason == 'priority_attack'
-    finally:
-        l.stop_session(); leave.set(); l.worker.join(2); l.tick(time.perf_counter())
 
 
 @pytest.fixture

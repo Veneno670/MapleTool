@@ -84,24 +84,15 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   motion_progress_px: 20     # 新鲜M3定位朝动作目标累计至少20px净接近才算移动进展，忽略抖动
   hp_crop: [487, 734, 62, 7]  # 1366×768 HUD HP 数字；复用已保存数字字形
 
-patrol:                       # M5 静态怪物出生点密度路线
-  mode: dynamic              # 动态工作点调度；full_spawn/platform保留旧模式对照
-  full_spawn_route: true      # 用户确认试验：每个平台覆盖全部出生区域，不只访问平台中心
-  waypoint_span_px: 160       # 一组出生点跨度上限；相当于目标左右各80px，按x静态分组
+patrol:                       # 巡逻路线进度（扫荡/指定路线/定点共用）
   max_dwell_s: 20.0           # 每巡逻点战斗停留上限；到时转往下一点，纵向移动先安全回收
-  transit_budget_ratio: 0.7   # 长路中转的行走预算比例，预留导航/落台时间，不延长15秒动作时限
   idle_threshold_s: 5.0       # 当前平台无新鲜活怪五秒后清完
   spawn_wait_s: 10.0          # 空巡一圈后等待刷新时长（秒）
   max_nav_failures: 3         # 巡逻点导航失败三次跳过；全不可达停止
-  route_cache: patrol_routes.json # 缓存存入 .runtime/combat；地图/拓扑变更自动重建
-  scan_min_span_px: 600       # 出生点跨度达到此值才横移扫描视野外区域
-  scan_step_px: 320           # 旧中心路线扫描及全出生区路线中转步长；旧扫描仍限五秒等待预算
 
-sites:                        # 动态工作点参数；旧模式暂不读取
-  leash_px: 400              # 锚点左右追逐半径；工作点按双清集合覆盖生成
+sites:                        # 出生点区域采样与清完判定
   sample_step_px: 10         # 站位级技能可打关系采样步长（世界px）
   clear_s: 2.0               # 窗口可观测且连续无活怪的区域清完门限
-  max_dwell_s: 60.0          # 无击杀进展的异常保护；有击杀且无欠债允许驻守
 view:
   observe_min_fraction: 0.8  # 窗口可见比例达到此值才更新区域观测
   margin_px: 10              # 主视口边缘内缩；T1同帧回放核查跨层临界视野
@@ -109,20 +100,6 @@ view:
 spawn:
   respawn_tau_s: 10.0        # 刷新时间常数先验；必须由Phase 0实测替换
   prior_fill: 0.6            # 从未观测工作点的先验填充率，仅用于调度
-sched:
-  engage_s_per_kill: 2.5     # 单次击杀预计交战秒数，用于收益/耗时评分
-  stay_horizon_s: 6.0        # 留守收益的前瞻时长
-  hysteresis: 0.2            # 换点收益须超过留守收益的20%，避免来回切换
-  min_utility: 0.05          # 候选收益低于该每秒击杀值则留守
-  max_uncleared_s: 150.0     # 出生点清怪债务期限；Phase 0名额试验标定
-  debt_lead_s: 40.0          # 提前启动清债巡回，预留导航时间
-  max_nav_failures: 3        # 同工作点连续失败次数达到此值进入冷却
-  failure_cooldown_s: 90.0   # 失败工作点暂缓重试时长，不整局跳过
-travel:
-  min_hop_timeout_s: 6.0     # 每跳超时下限
-  hop_timeout_k: 2.0         # 校准耗时乘数，预留执行变化余量
-  hop_margin_s: 3.0          # 每跳模型预算额外余量
-  max_driveby_casts: 4       # 每段Leg顺路施法上限，避免被持续刷怪拖住
 costs:
   rebuild_min_samples: 3     # 单边达到此样本数才参与扫荡重建判断
   file: nav_costs.json       # M5耗时缓存，存于.runtime/combat并按拓扑签名作废
@@ -134,16 +111,6 @@ costs:
     walk_off: 1.0            # 走落边预计秒数
     climb_extra: 2.0         # 爬绳边在原edge.cost上增加的执行秒数
     leg: 1.0                 # 用户确认修订：42段回放MAE1.484s、实际/预测中位1.019；非新架构实测
-
-three_anchor:                # combat-start --strategy three_anchor启用；dynamic保留对照
-  min_coverage: 0.75         # 用户确认：固定三锚点，沿途静态出生坐标覆盖至少75%
-  anchor_dwell_s: 8.0        # 三锚点局部服务预算初值，空窗口可提前走，不强制等满
-  supplement_dwell_s: 8.0    # 补巡窗口服务预算；不足清空证据时保留出生债务
-  max_supplement_s: 45.0     # 预计往返+服务预算；动作安全回收后处理实际超时
-  max_supplement_stops: 2    # 单批补巡访问点上限，防止身份不明导致无限补巡
-  probe_retry_s: 60.0        # 未确认出生的探查重试间隔；不是清空/导航失败冷却
-  main_legs_between_supplements: 3 # 健康主环补巡后走完三段；退化恢复见三锚点方案§7
-  leash_px: 120.0            # 锚点局部追逐半径初值，避免沿平台追回远处怪
 
 sweep:                        # combat-start --strategy sweep：长平台蛇形扫荡+边走边打（M5_SWEEP_PROPOSAL）
   backbone: ratio             # ratio=刷新饱和收益与覆盖下限；legacy=旧两平台骨干对照

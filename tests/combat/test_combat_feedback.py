@@ -101,47 +101,6 @@ def test_unknown_window_breaks_consecutive_misses():
     assert feedback.misses[1] == 2
 
 
-def test_patrol_move_next_keeps_recovery_target_after_it_leaves_range(tmp_path, monkeypatch):
-    import threading
-    from src.combat.loop import CombatLoop
-    from src.combat.patrol.dynamic import PatrolPoint, PatrolState
-    from tests.combat.test_combat_integration import TestCore
-    core = TestCore(tmp_path)
-    f = feedback_fsm(); three_casts(f); action = f.get_action()
-    core.motion.graph = f.graph
-    loop = CombatLoop(core, core.map_doc)
-    clock = [3.6]; monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: clock[0])
-    loop.start_session(True); loop.fsm = f
-    loop.patrol.route = [PatrolPoint(2, 500, 1)]; loop.patrol.state = PatrolState.MOVE_NEXT
-    entered = threading.Event()
-    def navigating(*a):
-        entered.set(); loop._action_cancel.wait(1.)
-        from types import SimpleNamespace
-        return SimpleNamespace(ok=False, reason='cancelled')
-    core.navigator.navigate = navigating
-    loop._submit(action, 'combat', 3.6); assert entered.wait(1.)
-    try:
-        for t in (3.8, 5.7):
-            clock[0] = t; core.snapshot = edge_scene(t, inside=False)
-            loop.tick(t)
-        assert f.state.value == 'approach' and not loop._action_cancel.is_set()
-        assert f._last_seen == 5.7
-    finally:
-        loop.stop_session(); loop.worker.join(1.)
-
-
-def test_recovery_walk_does_not_stop_at_the_same_thin_range_edge(tmp_path, monkeypatch):
-    from tests.combat.test_combat_range_stop import approaching
-    loop, core, current = approaching(tmp_path, monkeypatch)
-    loop.fsm.range_recovery = True
-    core.snapshot['mobs'][0].update(world=(100., 32.), world_bbox=(90., 2., 20., 30.))
-    try:
-        loop.tick(10.)
-        assert not loop._action_cancel.is_set() and core.driver.downs == []
-    finally:
-        loop.stop_session(); loop.worker.join(1.)
-
-
 def test_loop_overrun_reports_slow_phase_without_misreporting_pass(tmp_path, monkeypatch):
     from src.combat.loop import CombatLoop
     from tests.combat.test_combat_integration import sweep_loop

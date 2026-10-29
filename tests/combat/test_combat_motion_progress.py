@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.combat.loop import CombatLoop
-from tests.combat.test_combat import graph, perception
+from tests.combat.test_combat import perception
 from tests.combat.test_combat_integration import sweep_loop
 
 
@@ -85,10 +85,3 @@ def test_duplicate_and_oscillating_pose_do_not_repeatedly_refresh_progress(tmp_p
         l.worker=None;l.stop_session()
 
 
-def test_entry_on_non_spawn_platform_uses_nearest_reachable_birth_region():
-    from src.combat.patrol.dynamic import PatrolPoint,choose_entry_index
-    from src.topology.model import Edge
-    from src.common.config import load_config
-    g=graph();g.edges.append(Edge(3,3,2,'down_jump','down',(800,900),(800,900),1))
-    route=[PatrolPoint(1,100,2,(100,)),PatrolPoint(1,900,2,(900,)),PatrolPoint(2,200,1,(200,))]
-    assert choose_entry_index(route,g,load_config(),{'platform':3,'x':900})==2

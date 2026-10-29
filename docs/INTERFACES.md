@@ -30,7 +30,7 @@
 | 导航到平台 / 平台内走位 | ✅ | §5.1 | 地图页"导航到此平台"（调试） |
 | 动作序列 / 录制实验 | ✅ | §5.2 | 诊断页（高级，默认折叠） |
 | 自动战斗 启动 / 停止 / 状态 | ✅ | §6 | 总览页主按钮 + 战斗页 |
-| 战斗策略：dynamic / three_anchor / sweep | ✅ | §6.1 | 策略下拉框 |
+| 战斗策略：sweep（唯一；2026-10-29 退役 dynamic/three_anchor/静态巡逻） | ✅ | §6.1 | 无需选择 |
 | 巡逻模式：全图 | ✅（= sweep） | §7 | 巡逻模式单选 |
 | 巡逻模式：固定平台 / 多平台 + 掉落回归 | 🟡 | §7 | 巡逻模式单选 + 地图点选平台 |
 | M6 测谎：检测、暂停战斗 | ✅ | §8 | 总览警告条 + M6 页 |
@@ -172,7 +172,7 @@
 | 停止 | `core.stop_combat()` | `POST /combat/stop` |
 | 状态 | `core.combat_status()` | `GET /combat/status` |
 
-- `strategy`：`dynamic`（默认，动态工作点）、`three_anchor`（三锚点 + 补巡）、`sweep`（长平台扫荡、边走边打，目前主力）。None 等于 `dynamic`。**运行中不能切换策略**（返回 409）。
+- `strategy`：只支持 `sweep`（不传等于 `sweep`）。四种巡逻都由它执行：不带 `route` 为全地图巡逻；`route` 的 `patrol_mode` 为 `single`/`multi`/`anchor` 分别是单平台、指定多平台、定点巡逻。`dynamic`、`three_anchor` 与静态巡逻已于 2026-10-29 退役（见 `docs/archive/2026-10-legacy-strategies/`）。
 - 启动条件：允许控制、游戏前台、地图/导航加载成功、没有其他动作在执行；否则抛出中文原因（桥接 403/409/400）。
 - 已在运行时再次启动：返回当前状态，不会重启。
 - sweep 首次在新地图启动会规划路线（可能数秒，结果缓存在 `.runtime/combat/sweep_plans/`）。
@@ -185,13 +185,13 @@
 | `running` | 是否在运行 |
 | `state` | `running` / `stopped` / `emergency` |
 | `stop_reason` | 见 §6.4 |
-| `strategy`、`mode` | 当前策略；`mode` 为 `patrol.mode` 配置（dynamic/full_spawn/platform） |
+| `strategy`、`mode` | 固定为 `sweep` |
 | `combat_state`、`patrol_state` | 内部状态机状态，适合调试显示 |
 | `current_target` | 当前目标怪（track_id 等）或 null |
 | `current_platform` | 当前巡逻点所在平台 |
 | `action_running` | 动作线程是否仍在执行；**为 true 时不能重新启动**，UI 应显示"正在停止…" |
 | `stats` | 施法次数、估算击杀（`total_kills`，按死亡轨迹估算，**不等于确认击杀**）、`avg_kills_per_minute`、`platforms_visited` 等 |
-| `route`、`route_index`、`visited`、`skipped`… | dynamic/three_anchor 的巡逻点信息 |
+| `route`、`route_index`、`visited`、`skipped`… | 路线点及访问进度 |
 | `sweep` | 仅 sweep 策略：`points`（主环点）、`tower`（补环点）、`phase`（main/tower）、`index`、`tower_index`、`laps`、`arrivals`、`tower_runs`、`skipped`、`walking_casts`/`stationary_casts`/`stop_casts`、`holding`、覆盖率与规划指标等 |
 | `events` | 最近 20 条战斗事件（施法、到达、失败…），完整日志在 `event_log` 路径 |
 | `last_tick_ms`、`max_tick_ms` 等 | 决策耗时，诊断页显示 |

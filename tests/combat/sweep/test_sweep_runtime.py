@@ -189,7 +189,7 @@ def test_known_hazard_jumps_after_short_stall(tmp_path):
         loop.stop_session()
 
 
-def test_dynamic_start_keeps_selected_skill_after_custom_sweep(tmp_path):
+def test_restart_without_strategy_defaults_to_sweep_and_keeps_selected_skill(tmp_path):
     from tests.combat.sweep.test_sweep_skills import config
     loop, core = scene(tmp_path)
     settings = config()
@@ -200,8 +200,8 @@ def test_dynamic_start_keeps_selected_skill_after_custom_sweep(tmp_path):
     loop._select_sweep_skill()
     loop.stop_session()
     try:
-        loop.start_session(True, strategy='dynamic')
-        assert loop.caster.skill_name == 'front'
+        loop.start_session(True)
+        assert loop.strategy == 'sweep' and loop.caster.skill_name == 'front'
     finally:
         loop.stop_session()
 

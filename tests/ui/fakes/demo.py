@@ -79,7 +79,7 @@ class DemoBackend:
             self.resume.cancel("手动启动")
             if self._closed or request_id <= self._cancelled_through:
                 raise RuntimeError("启动已取消")
-            if strategy not in ("sweep", "dynamic", "three_anchor"):
+            if strategy != "sweep":
                 raise ValueError("未知策略")
             if not self._allowed or self.scenario in ("no_window", "focus_lost", "error", "stale"):
                 raise RuntimeError("模拟窗口、前台、感知或控制条件未就绪")

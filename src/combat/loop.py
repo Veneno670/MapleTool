@@ -1,12 +1,11 @@
 """5Hz 决策与异步 M3 动作；会话独占桥接控制锁，停止后必须等动作退出。"""
 from src.common.async_event_log import AsyncEventLog
-from src.common.skills import selected_skill, cast_interval_s
+from src.common.skills import cast_interval_s
 from collections import deque
 from contextlib import contextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-import json
 import logging
 import math
 import threading
@@ -21,38 +20,18 @@ from src.combat.models import CombatAction
 from src.combat.action_result import action_cancelled
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.grounding import GroundMonitor
-from src.combat.patrol.dynamic import build_route, choose_entry_index, PlatformPatrolFSM, PatrolState, PatrolPoint, patrol_mode
-from src.combat.sites import load_spawns, build_sites
+from src.combat.patrol.progress import PlatformPatrolFSM, PatrolPoint
+from src.combat.sites import load_spawns
 from src.combat.memory import MobMemory
 from src.combat.view import view_rect, visible_fraction
 from src.combat.costs import CostModel
-from src.combat.scheduler import SiteScheduler
-from src.combat.patrol.triangle import build_triangle_route, build_service_sites, ThreeAnchorScheduler
-from src.combat.travel import Travel
-from src.combat.sweep.route import build_sweep_route
 from src.combat.sweep.adaptive import SweepAdaptive, attributed_death
-from src.combat.scanning import PlatformScanner
-from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform, coverage_at
+from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform
 from src.player.contract import TrackingContext
 from src.recovery.contract import Clue, RecoveryInputs
 from src.recovery.supervisor import RecoverySupervisor
 
 log = logging.getLogger(__name__)
-
-
-def combat_view(perception, fsm, graph, cfg, platform_id=None, site=None):
-    """目标过滤共用入口；旧模式保留平台规则，动态模式限定工作窗口。"""
-    from src.combat.sites import leash_filter
-    mobs = perception.get('mobs', [])
-    if site is not None:
-        selected = leash_filter(mobs, site, graph, cfg)
-    else:
-        selected = [m for m in mobs if m.get('in_range') or
-                    mob_platform(m, graph, cfg['combat']['platform_tolerance_px']) == platform_id]
-    if fsm.range_recovery and fsm.target:
-        selected_ids = {id(m) for m in selected}
-        selected = [m for m in mobs if id(m) in selected_ids or m.get('track_id') == fsm.target.track_id]
-    return dict(perception, mobs=selected)
 
 
 class MotionCancellation:
@@ -87,15 +66,9 @@ class CombatLoop(threading.Thread):
                                      ground_guard=self._grounded if self._get_pose else None,
                                      on_cast=lambda: self._wake.set())
         self.fsm = self.patrol = None
-        self.mode = patrol_mode(self.cfg)
-        self.strategy = 'dynamic'
-        self._scheduler_selection_serial = None
-        self.sites = []
-        self.memory = self.scheduler = self.costs = self.travel = None
-        self._site_id = None
-        self.site_state, self.sched_reason = 'camp', 'camp'
-        self._site_started = None
-        self._driveby = False
+        # 只保留全地图/单平台/多平台/定点四种巡逻，都由扫荡策略执行（2026-10 退役 dynamic、三锚点、静态巡逻）。
+        self.mode = self.strategy = 'sweep'
+        self.memory = self.costs = None
         self.sweep = None
         self._start_generation = 0
         self._latest_start_request = -1
@@ -257,8 +230,8 @@ class CombatLoop(threading.Thread):
     def start_session(self, approved=False, strategy=None, route=None, *, request_id=None, cancel_event=None):
         if approved is not True:
             raise ValueError('必须显式 approved=true')
-        if route is not None and strategy != 'sweep':
-            raise ValueError('route 只能与 strategy=sweep 一起使用')
+        if strategy not in (None, 'sweep'):
+            raise ValueError('未知combat strategy：只支持 sweep')
         with self._lock:
             if cancel_event is not None and cancel_event.is_set():
                 return {'running':False,'stop_reason':'start_cancelled'}
@@ -270,15 +243,11 @@ class CombatLoop(threading.Thread):
                 self._latest_start_request = request_id
             generation = self._start_generation
         route_source = route      # 下方 route 变量会被复用为巡逻点；原始来源供测谎后恢复同一路线
-        prepared = None
-        if strategy == 'sweep':
-            with self._lock:
-                if self.running:
-                    if self.strategy != strategy:
-                        raise ExecutorBusy('运行中的会话不能切换strategy')
-                    return self.status()
-            # 首次规划和磁盘缓存不持会话锁；期间tick/status/stop仍可正常响应。
-            prepared = self._prepare_sweep() if route is None else self._prepare_patrol_route(route)
+        with self._lock:
+            if self.running:
+                return self.status()
+        # 首次规划和磁盘缓存不持会话锁；期间tick/status/stop仍可正常响应。
+        prepared = self._prepare_sweep() if route is None else self._prepare_patrol_route(route)
         with self._lock:
             if cancel_event is not None and cancel_event.is_set():
                 return {'running':False,'stop_reason':'start_cancelled'}
@@ -289,13 +258,7 @@ class CombatLoop(threading.Thread):
             if generation != self._start_generation:
                 raise ExecutorBusy('路线准备期间会话已停止或重新启动')
             if self.running:
-                if strategy is not None and strategy != self.strategy:
-                    raise ExecutorBusy('运行中的会话不能切换strategy')
                 return self.status()
-            if strategy not in (None, 'dynamic', 'three_anchor', 'sweep'):
-                raise ValueError('未知combat strategy')
-            if strategy == 'three_anchor' and patrol_mode(self.cfg) != 'dynamic':
-                raise ValueError('three_anchor strategy需要dynamic执行模式')
             if self.worker and self.worker.is_alive():
                 raise ExecutorBusy('停止中的战斗动作尚未退出')
             self._poll_worker(time.perf_counter())
@@ -314,110 +277,63 @@ class CombatLoop(threading.Thread):
             try:
                 directory = self.core.runtime/'combat'
                 directory.mkdir(parents=True, exist_ok=True)
-                self.mode = patrol_mode(self.cfg)
-                self.strategy = strategy or 'dynamic'
                 self.route_source = route_source
-                if self.strategy != 'sweep':
-                    self.caster.skill_name = self.cfg['combat'].get('skill', 'thunderbolt')
-                    self.caster.interval_s = cast_interval_s(self.cfg)
-                route_cfg = dict(self.cfg, patrol=dict(self.cfg['patrol'], full_spawn_route=self.mode == 'full_spawn'))
-                self.sweep = None
                 self._custom_route = None
                 self._anchor = None
-                if self.strategy == 'sweep':
-                    # 扫荡策略独立于patrol.mode；不加载动态工作点/清债调度。
-                    graph = self.core.motion.graph
-                    self.spawns, self.sweep, prepared_costs = prepared
-                    route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.points]
-                elif self.mode == 'dynamic':
-                    graph = self.core.motion.graph
-                    self.spawns = load_spawns(self.map_doc, graph, self.cfg)
-                    self.sites = build_sites(self.spawns, graph, self.cfg, directory/'sites.json')
-                    route = [PatrolPoint(s.platform_id, s.anchor_x, len(s.hittable)) for s in self.sites]
-                else:
-                    route = build_route(self.map_doc, self.core.motion.graph, route_cfg,
-                                        directory/self.cfg['patrol']['route_cache'])
+                self.spawns, self.sweep, prepared_costs = prepared
+                route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.points]
                 if not route:
                     raise RuntimeError('地图没有可用怪物巡逻点')
+                # 战斗状态机只作统计与冷却计时（击杀、施法次数、上次施法时间）。
                 self.fsm = CombatFSM(self.core.motion.graph, self.cfg)
-                entry = 0
                 initial = self.core.perception_status()
-                if (self.mode == 'full_spawn' and not initial.get('stale',True)
-                        and not initial.get('error') and can_attack(initial)):
-                    # 从当前定位最近可达出生区接入预生成的环；随后完全按静态顺序走。
-                    entry = choose_entry_index(route,self.core.motion.graph,self.cfg,initial['pose'])
-                self.patrol = PlatformPatrolFSM(route, route_cfg, self.core.motion.graph, start_index=entry)
-                self.scanner = PlatformScanner(self.map_doc, self.core.motion.graph, self.cfg)
+                # 路线进度沿用巡逻状态机记录（到达点、索引、访问）。
+                self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph)
                 self.fsm.last_cast_time = self.caster.last_cast_time
                 if self.caster.last_cast_time is not None and not self.caster.ready():
                     self.fsm.state = CombatState.COOLDOWN
                 self.fsm.stats.session_start = time.time()
                 self._session_started = self._progress = time.perf_counter()
                 self._status_now = self._session_started
-                if self.strategy == 'sweep':
-                    # B11按本次会话计量，旧会话的启动峰值不能污染新一轮实测。
-                    self.last_tick_ms = self.max_tick_ms = 0.
-                    self.max_tick_phases_ms = {}
-                    self.last_tick_profile = {}
-                    self.max_tick_profile = {}
-                    self.memory = self.scheduler = self.costs = self.travel = None
-                    self.costs = prepared_costs
-                    self._sweep_learning = None
-                    if self.costs:
-                        from src.combat.sweep.learning import SweepLearning
-                        self._sweep_learning = SweepLearning(self.costs, self.cfg)
-                    self._sweep_rebuild = self._sweep_rebuilt = None
-                    self._sweep_adaptive = None
-                    self._sweep_attributed_kills = 0
-                    self._sweep_seen_laps = self._sweep_seen_towers = 0
-                    self._select_sweep_skill()
-                    self.sweep_hazards = getattr(self.sweep, 'hazard_store', None)
-                    self._sweep_occluded_since = None
-                    self._sweep_occlusion_reported = False
-                    self._sweep_holding_since = None
-                    self._sweep_tower_returning = False
-                    # 用户指定路线没有补环，也不能被自动规划结果替换（后台重建在边界处同样跳过）。
-                    self._custom_route = getattr(self.sweep, 'patrol_route', None)
-                    anchor_plan = getattr(self.sweep, 'anchor_plan', None)
-                    if anchor_plan is not None:
-                        from src.combat.patrol.anchor import AnchorPatrol
-                        self._anchor = AnchorPatrol(anchor_plan, self.cfg, self._session_started)
-                        self.sweep.precise_arrival = True
-                    if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive' and not self._custom_route:
-                        self._enable_sweep_adaptive(bool(self.costs and not self.costs.cache_loaded))
-                    if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
-                        self.sweep.start(initial['pose'])
-                    self._patrol_reset(initial.get('pose', {}))
-                    self._sweep_kind = None
-                    self._sweep_hold_until = self._sweep_no_stop_until = None
-                    self._sweep_failures = 0
-                    self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
-                    self._sweep_still = self._sweep_jump_at = None
-                    self._sweep_ungrounded_since = None
-                elif self.mode == 'dynamic':
-                    self.costs = CostModel(self.core.motion.graph, self.cfg, directory/self.cfg['costs']['file'])
-                    self.scheduler = SiteScheduler(self.sites, self.cfg)
-                    if self.strategy == 'three_anchor':
-                        triangle = build_triangle_route(self.spawns, self.sites, self.core.motion.graph,
-                                                        self.cfg, self.costs)
-                        self.sites = build_service_sites(self.spawns, self.sites, self.core.motion.graph, self.cfg)
-                        route = [PatrolPoint(s.platform_id, s.anchor_x, len(s.hittable)) for s in self.sites]
-                        self.patrol = PlatformPatrolFSM(route, route_cfg, self.core.motion.graph)
-                        self.scheduler = ThreeAnchorScheduler(self.sites, self.cfg, triangle)
-                        # 固定主环规划在会话计时外完成，不混入供给/击杀率或感知超时。
-                        self._session_started = self._progress = time.perf_counter()
-                        self._status_now = self._session_started
-                        self.fsm.stats.session_start = time.time()
-                    self.memory = MobMemory(self.spawns, self.sites, self.core.motion.graph, self.cfg, self._session_started)
-                    self.travel = Travel(self.core.motion.graph, self.costs, self.cfg,
-                        navigation_timeout_s=(self.cfg['combat']['stuck_timeout_s']
-                                              if self.strategy == 'three_anchor' else None))
-                    self._site_id = self._site_started = None
-                    self._scheduler_selection_serial = None
-                    self.site_state, self.sched_reason = 'camp', 'camp'
-                    self._driveby = False
-                    self._clear_reported = set()
-                    self._leg_prediction = None
+                # B11按本次会话计量，旧会话的启动峰值不能污染新一轮实测。
+                self.last_tick_ms = self.max_tick_ms = 0.
+                self.max_tick_phases_ms = {}
+                self.last_tick_profile = {}
+                self.max_tick_profile = {}
+                self.memory = None
+                self.costs = prepared_costs
+                self._sweep_learning = None
+                if self.costs:
+                    from src.combat.sweep.learning import SweepLearning
+                    self._sweep_learning = SweepLearning(self.costs, self.cfg)
+                self._sweep_rebuild = self._sweep_rebuilt = None
+                self._sweep_adaptive = None
+                self._sweep_attributed_kills = 0
+                self._sweep_seen_laps = self._sweep_seen_towers = 0
+                self._select_sweep_skill()
+                self.sweep_hazards = getattr(self.sweep, 'hazard_store', None)
+                self._sweep_occluded_since = None
+                self._sweep_occlusion_reported = False
+                self._sweep_holding_since = None
+                self._sweep_tower_returning = False
+                # 用户指定路线没有补环，也不能被自动规划结果替换（后台重建在边界处同样跳过）。
+                self._custom_route = getattr(self.sweep, 'patrol_route', None)
+                anchor_plan = getattr(self.sweep, 'anchor_plan', None)
+                if anchor_plan is not None:
+                    from src.combat.patrol.anchor import AnchorPatrol
+                    self._anchor = AnchorPatrol(anchor_plan, self.cfg, self._session_started)
+                    self.sweep.precise_arrival = True
+                if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive' and not self._custom_route:
+                    self._enable_sweep_adaptive(bool(self.costs and not self.costs.cache_loaded))
+                if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
+                    self.sweep.start(initial['pose'])
+                self._patrol_reset(initial.get('pose', {}))
+                self._sweep_kind = None
+                self._sweep_hold_until = self._sweep_no_stop_until = None
+                self._sweep_failures = 0
+                self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
+                self._sweep_still = self._sweep_jump_at = None
+                self._sweep_ungrounded_since = None
                 self._session_ended = None
                 self._perception_diagnostic = {}
                 self._kills = set()
@@ -434,14 +350,10 @@ class CombatLoop(threading.Thread):
                 self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
                 self.recovery.reset('session_start')
                 self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
-                if self.strategy == 'sweep':
-                    self._record({'timestamp': self._session_started, 'kind': 'sweep_route_selected',
-                                  **self.sweep.status()})
-                    for group in self.sweep.status().get('unreachable_groups', []):
-                        self._record({'timestamp': self._session_started, 'kind': 'sweep_unreachable_group', **group})
-                if self.strategy == 'three_anchor':
-                    self._record({'timestamp': self._session_started, 'kind': 'triangle_route_selected',
-                                  **self.scheduler.status()})
+                self._record({'timestamp': self._session_started, 'kind': 'sweep_route_selected',
+                              **self.sweep.status()})
+                for group in self.sweep.status().get('unreachable_groups', []):
+                    self._record({'timestamp': self._session_started, 'kind': 'sweep_unreachable_group', **group})
                 return self.status()
             except Exception:
                 self._release_control()
@@ -466,8 +378,6 @@ class CombatLoop(threading.Thread):
                         self.sweep_hazards.save()
                     except OSError:
                         log.exception('扫荡地图风险保存失败')
-                if self.mode == 'dynamic' and self.travel:
-                    self.travel.stop(self._session_ended)
                 if self.costs:
                     try:
                         self.costs.save()
@@ -583,8 +493,6 @@ class CombatLoop(threading.Thread):
                       float(self._anchor.plan.tolerance_px))
         moving = bool(self.worker is not None and self._owner != 'unstuck'
                       and self._action_kind in ('walk', 'navigate'))
-        if not moving and self.strategy != 'sweep' and self.fsm is not None:
-            moving = self.fsm.state == CombatState.APPROACH
         climbing = bool(self.worker is not None and self._action_kind == 'navigate') \
             or bool({'up', 'down'} & self.core.driver.active)
         nav = (navigation or {}).get('pose') or {}
@@ -619,12 +527,9 @@ class CombatLoop(threading.Thread):
         motion = getattr(self.core, 'motion', None)
         if motion is None or not pose or not isinstance(pose.get('platform'), int):
             return None
-        if self.strategy == 'sweep' and self.sweep is not None:
-            points = [(p.platform_id, float(p.x)) for p in list(self.sweep.main)+list(self.sweep.tower)]
-        elif self.patrol is not None and self.patrol.route:
-            points = [(p.platform_id, float(p.x)) for p in self.patrol.route]
-        else:
+        if self.sweep is None:
             return None
+        points = [(p.platform_id, float(p.x)) for p in list(self.sweep.main)+list(self.sweep.tower)]
         from src.topology.planner import find_path
         best = None
         for pid, x in points:
@@ -709,7 +614,6 @@ class CombatLoop(threading.Thread):
                     'event_log_errors': self._event_log.errors,
                     'events': list(self.events)[-20:], 'mode': self.mode, 'strategy': self.strategy,
                     'recovery': self.recovery.status().brief(),
-                    **(self._dynamic_status() if self.mode == 'dynamic' and self.memory and self.strategy != 'sweep' else {}),
                     **({'sweep': dict(self.sweep.status(), **self._sweep_counts,
                                       **self._sweep_extra_status(),
                                       holding=self._sweep_hold_until is not None,
@@ -754,8 +658,7 @@ class CombatLoop(threading.Thread):
         if owner == 'sweep':
             self._sweep_start_pose = dict(self.core.perception_status().get('pose', {}))
         self._action_cancel.clear()
-        stages = {'dispatch':time.perf_counter(), 'transition':
-                  getattr(self.patrol,'last_transition',None) if owner=='patrol' else now}
+        stages = {'dispatch': time.perf_counter(), 'transition': now}
         flow_options = {}
         if owner == 'sweep' and self.sweep is not None:
             # 派发时固定参数；预走后接M3动作本来要停稳，借此校准滑行距离。
@@ -780,9 +683,7 @@ class CombatLoop(threading.Thread):
                     if clear is not None and action.kind != 'navigate':
                         pose = self.core.motion.get_pose()
                         clear(getattr(pose, 'platform_id', None))
-                    if action.kind == 'cast':
-                        result = self.caster.cast(self.core.perception_status())
-                    elif action.kind == 'unstuck':
+                    if action.kind == 'unstuck':
                         # 脱困动作在动作线程内执行；成败最终由 supervisor 核验（06B §9.7）
                         from src.recovery.executor import run as run_unstuck
                         result = run_unstuck(self.core, action.params[0], self._motion_wait)
@@ -829,9 +730,8 @@ class CombatLoop(threading.Thread):
                             ok, reason = nav.ok, nav.reason
                         remaining = action.timeout_s-(time.perf_counter()-started)
                         if ok and not self._motion_cancel.is_set() and remaining > 0:
-                            # Travel中间跳仅到平台；预测落点不是必须抵达的工作坐标。
-                            # 交回实际Pose重规划，终点由单独walk完成。离绳/逼近仍需走位。
-                            if action.kind != 'navigate' or owner not in ('travel', 'sweep', 'unstuck'):
+                            # 巡逻/脱困导航只到平台；工作坐标由随后单独的 walk 完成。
+                            if action.kind != 'navigate' or owner not in ('sweep', 'unstuck'):
                                 platform = self.core.motion.graph.platforms[action.platform_id]
                                 stages['walk_start'] = time.perf_counter()
                                 try:
@@ -912,49 +812,18 @@ class CombatLoop(threading.Thread):
             result = dict(result, action=self._action_kind, start_pose=dict(self._sweep_start_pose),
                           goal_pose={'platform': self._action_platform, 'x': self._action_x})
         self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
-        if owner == 'combat':
-            if reason in ('range_wait_ground', 'patrol_departure', 'dynamic_departure', 'lie_detector_pause'):
-                # 入范围停横移/定时交还巡逻均不虚报逼近到达或失败。
-                self.fsm.in_flight = None
-            else:
-                self.fsm.complete_action(result, now)
-        elif owner == 'travel':
-            stages = result.get('timing', {})
-            actual = max(0., stages.get('worker_end', now)-stages.get('worker_start', self._action_started))
-            self.travel.on_hop_result(dict(result, actual_s=actual,
-                reason='priority_attack' if reason == 'dynamic_departure' else result.get('reason', '')), now)
-            # 同tick换点会调用Travel.start清队列，先保留刚回收的成功/失败跳记录。
-            self._dynamic_events()
-        elif owner == 'sweep':
+        if owner == 'sweep':
             if not self._sweep_result(result, now):
                 return
-        elif owner == 'anchor_chase':
-            pass   # 小步追只是同平台走位，不计路线到达或导航失败
         elif owner == 'unstuck':
             # 脱困动作的成败只交给 supervisor 核验，不计入任何原任务的成败统计（06B §9.7）
             self.recovery.on_action_result(result, now)
-        elif owner in ('scan', 'site_return'):
-            # 扫描/遮挡横移不代表跨平台到达，不计巡逻失败或刷新清完计时。
-            pass
-        elif reason == 'priority_attack':
-            self.patrol.in_flight = None
-            self.patrol.last_fresh = now
-            self.patrol._transition(PatrolState.COMBAT, now, reason)
-        else:
-            self.patrol.complete_action(result, now)
+        # anchor_chase：小步追只是同平台走位，不计路线到达或导航失败
         if result.get('ok'):
             self._progress = now
-        elif not action_cancelled(result) and owner != 'cast' and self._action_kind != 'cast':
+        elif not action_cancelled(result):
             # 真实移动失败/超时：保留无进展起点，紧接着重派同一目标时继承
             self._stall_carry = ((owner, self._action_platform, self._action_x), self._move_progress, now)
-
-        if self.mode == 'dynamic' and self._driveby and owner == 'combat':
-            # 顺路施法完成或目标已离开都恢复原腿，真实冷却继续约束下一次攻击。
-            self._driveby = False
-            if result.get('ok') and 'cast_time' in result:
-                self._record({'timestamp': now, 'kind': 'driveby_cast', 'site_id': self._site_id,
-                              'cast_time': result['cast_time'], 'track_ids': result.get('track_ids', [])})
-            self.travel.resume(self.core.perception_status().get('pose', {}), now)
 
     def _heartbeat(self, perception, navigation, now):
         """每秒一条轻量心跳：长空档、连续失败事后可还原当时状态，不必保存画面。"""
@@ -984,7 +853,7 @@ class CombatLoop(threading.Thread):
 
     def _note_motion_progress(self, now):
         # 只读新鲜M3位置；用朝固定动作目标的最好距离识别净进展，摆动不能续命。
-        if not self.worker or self._action_kind == 'cast' or not self._get_pose:
+        if not self.worker or not self._get_pose:
             return
         pose = self._get_pose()
         if (pose is None or not pose.ok or not all(isinstance(v,(int,float)) and math.isfinite(v)
@@ -1009,294 +878,6 @@ class CombatLoop(threading.Thread):
             self.last_motion_progress = {'timestamp':now,'pose_timestamp':pose.t,'x':pose.x,
                 'feet_y':pose.feet_y,'remaining_px':remaining,'owner':self._owner,
                 'goal_platform':self._action_platform,'goal_x':self._action_x}
-
-    def _stop_in_range_walk(self, perception, now):
-        # 斜坡行走不断改变 raw_y；停止行走不必先满足“可以施法”的纵向稳定门控。
-        # 仅处理 M5 同平台逼近，不打断 M3 导航、跳跃/爬绳或绳顶避让。
-        if (not self.worker or self._owner not in ('combat', 'site_return') or self._action_kind != 'walk'
-                or (self._owner == 'combat' and self.fsm.state != CombatState.APPROACH) or not self._get_pose
-                or perception['pose'].get('grounded') is not False
-                or not self.caster.ready(now) or self._action_cancel.is_set()
-                or not self.fsm.allows_range_interrupt(perception)
-                or {'jump', 'up', 'down'} & self.core.driver.active
-                or not any(m.get('in_range') for m in live_mobs(perception))):
-            return
-        pose = self._get_pose()
-        if (pose is None or not pose.ok or pose.rope_id is not None
-                or pose.platform_id != self._action_platform
-                or pose.platform_id != perception['pose'].get('platform')
-                or not 0 <= now-pose.t <= self.ground.stale_s):
-            return
-        platform = self.core.motion.graph.platforms.get(pose.platform_id)
-        if platform is None or not finite_position((pose.x, pose.feet_y)):
-            return
-        margin = self.cfg['motion']['edge_margin']
-        if not platform.x_min+margin <= pose.x <= platform.x_max-margin:
-            return
-        view = dict(perception, pose=dict(perception['pose'], x=pose.x, feet_y=pose.feet_y))
-        if not self._platform_patrol_no_rope() and cast_reposition_x(view, self.core.motion.graph, self.cfg) is not None:
-            return
-        self._record({'timestamp': now, 'kind': 'walk_range_stop', 'platform_id': pose.platform_id})
-        self._cancel_action('range_wait_ground')
-
-    def _dynamic_status(self):
-        now = self._status_now
-        debt = [{'spawn_id': i, 'debt_age': self.memory.debt_age(i, now),
-                 'max_interval_s': max(s.max_interval, self.memory.debt_age(i, now)),
-                 'clear_count': s.clear_count} for i, s in self.memory.spawn_states.items()]
-        site = next((s for s in self.sites if s.id == self._site_id), None)
-        site = self._execution_site(site)
-        return {'site_id': self._site_id, 'site_state': self.site_state,
-                'site_window': site.window if site else None, 'site_anchor_x': site.anchor_x if site else None,
-                'sched_reason': self.sched_reason,
-                'schedule_reason': self.sched_reason,
-                'debt': {str(d['spawn_id']): d for d in debt}, 'debt_tour': list(self.scheduler.tour),
-                'max_debt_age_s': max((d['max_interval_s'] for d in debt), default=0.),
-                'current_max_debt_age_s': max((d['debt_age'] for d in debt), default=0.),
-                'max_clear_interval_s': max((d['max_interval_s'] for d in debt), default=0.),
-                'spawn_cleared_count': sum(s.clear_count > 0 for s in self.memory.spawn_states.values()),
-                'covered_spawn_count': sum(s.clear_count > 0 for s in self.memory.spawn_states.values()),
-                'planned_spawn_count': len(self.spawns), 'expected_top': self.scheduler.expected_top,
-                'planned_spawn_points': len(self.sites), 'visited_spawn_points': len(self.patrol.visited_points),
-                'leg': {'site_id': self.travel.site_id, 'hop': self.travel.hop,
-                        'predicted_s': self._leg_prediction,
-                        'hop_index': self.travel.hop_index, 'budget_s': self.travel.leg_budget_s,
-                        'elapsed_move_s': self.travel.elapsed_move_s(now),
-                        'driveby_casts': self.travel.driveby_casts, 'failure_reason': self.travel.failure_reason},
-                'failure_cooldown_until': dict(self.scheduler.cooldown_until),
-                **({'three_anchor': self.scheduler.status()} if self.strategy == 'three_anchor' else {})}
-
-    def _execution_site(self, site):
-        if self.strategy != 'three_anchor' or site is None:
-            return site
-        radius = self.cfg['three_anchor']['leash_px']
-        return replace(site, window=(max(site.window[0], site.anchor_x-radius),
-                                     min(site.window[1], site.anchor_x+radius)))
-
-    def _select_site(self, site_id, pose, now, reason):
-        site = next(s for s in self.sites if s.id == site_id)
-        self._site_id, self._site_started = site_id, None
-        self._scheduler_selection_serial = getattr(self.scheduler, 'selection_serial', None)
-        self.site_state, self.sched_reason = 'travel', reason
-        self.patrol.index = self.sites.index(site)
-        self.patrol._transition(PatrolState.MOVE_NEXT, now, reason)
-        self.fsm.yield_to_patrol(now)
-        if self.fsm.last_cast_time is not None and now < self.fsm.last_cast_time + self.fsm.interval_s:
-            self.fsm.state = CombatState.COOLDOWN
-        self.travel.start(site, pose, now)
-        self._leg_prediction = self.costs.predict_leg(pose.get('platform'), pose.get('x'),
-                                                     site.platform_id, site.anchor_x)
-
-    def _dynamic_arrived(self, now):
-        self.site_state, self._site_started = 'engage', now
-        self.patrol.visited.add(self.travel.site.platform_id)
-        self.patrol.visited_points.add(self.patrol.index)
-        self.patrol._transition(PatrolState.COMBAT, now, 'site_arrived')
-        self.scheduler.on_arrived(self._site_id, now)
-
-    def _site_action(self, action, perception):
-        if action.kind not in ('walk', 'navigate'):
-            return action
-        site = next((s for s in self.sites if s.id == self._site_id), None)
-        site = self._execution_site(site)
-        pid = site.platform_id if site else perception['pose'].get('platform')
-        if perception['pose'].get('platform') != pid:
-            return None  # 掉层由有总预算的Travel回站，不派发错误平台的横移。
-        if site is None and (action.kind != 'walk' or action.platform_id != pid):
-            return None  # 无工作点留守只允许当前安全平台避绳/攻击纠偏，不跨层追逐。
-        platform = self.core.motion.graph.platforms[pid]
-        lo, hi = site.window if site else (platform.x_min+self.cfg['motion']['edge_margin'],
-                                         platform.x_max-self.cfg['motion']['edge_margin'])
-        goal = max(lo, min(hi, action.x))
-        candidates = [goal, lo, hi]
-        # 跨层目标需要在本站窗口内寻找可打站位，不能导航到怪物所在层。
-        if action.platform_id != pid:
-            step = self.cfg['sites']['sample_step_px']
-            candidates += [lo+i*step for i in range(int((hi-lo)/step)+1)]
-        candidates = [x for x in rope_safe_positions(candidates, platform, self.core.motion.graph, self.cfg)
-                      if lo <= x <= hi]
-        if not candidates:
-            return None
-        mobs = live_mobs(perception)
-        best = min(candidates, key=lambda x: (-coverage_at(mobs, x, platform.surface_y_at(x),
-                       selected_skill(self.cfg), self.cfg['combat']['attack_range_margin_px']),
-                       abs(x-perception['pose']['x']), abs(x-goal)))
-        return CombatAction('walk', pid, best, action.track_id, action.timeout_s)
-
-    def _site_observation_action(self, site, perception):
-        """局部视野不足时先回锚点，再在安全窗口内补看；移动本身不是清空证据。"""
-        if self.strategy == 'three_anchor':
-            return None  # 三点主环不为局部视野不足反复横移，清债不足如实保留。
-        pose = perception['pose']
-        if (pose.get('platform') != site.platform_id or pose.get('grounded') is not True
-                or pose.get('rope') is not None or {'jump', 'up', 'down'} & self.core.driver.active
-                or self.memory.site_states[site.id].visible_fraction >= self.cfg['view']['observe_min_fraction']):
-            return None
-        tolerance = self.cfg['motion']['walk_tolerance']
-        platform = self.core.motion.graph.platforms[site.platform_id]
-        lo, hi = site.window
-        if abs(pose['x']-site.anchor_x) > tolerance:
-            target = site.anchor_x
-        else:
-            candidates = rope_safe_positions([lo, hi], platform, self.core.motion.graph, self.cfg)
-            def fraction(x):
-                # 假设站到 x：视野矩形以人物识别给出的脚底世界坐标为锚点（06A §10.4），
-                # 所以这里必须把 self 的世界坐标一起假设过去，否则算出来的仍是原地视野。
-                y = platform.surface_y_at(x)
-                shifted = dict(perception, pose=dict(pose, x=x, feet_y=y),
-                               self=dict(perception.get('self') or {}, feet_world=(x, y)))
-                return visible_fraction(lo, hi, platform.surface_y_at, view_rect(shifted, self.cfg), self.cfg)
-            candidates = [x for x in candidates if lo <= x <= hi and abs(x-pose['x']) > tolerance]
-            if not candidates:
-                return None
-            target = max(candidates, key=lambda x: (fraction(x), -abs(x-pose['x'])))
-            if fraction(target) <= self.memory.site_states[site.id].visible_fraction:
-                return None
-        if not lo <= target <= hi:
-            return None
-        return CombatAction('walk', site.platform_id, target)
-
-    def _dynamic_events(self):
-        for machine in (self.fsm, self.patrol, self.memory, self.scheduler):
-            while machine.events:
-                event = machine.events.popleft()
-                self._record(event if isinstance(event, dict) else asdict(event))
-        for event in self.travel.events:
-            self._record(event)
-        self.travel.events.clear()
-
-    def _dynamic_tick(self, perception, now):
-        self._status_now = now
-        self.memory.observe(perception, view_rect(perception, self.cfg), now)
-        pose = perception['pose']
-        inside = (can_attack(perception) and self.fsm.allows_range_interrupt(perception)
-                  and any(m.get('in_range') for m in live_mobs(perception)))
-        if (self.worker and self._owner in ('combat', 'site_return') and self._action_kind == 'walk'
-                and pose.get('platform') != self._action_platform):
-            self._cancel_action('site_pose_changed')
-            self._dynamic_events()
-            return
-        if self.site_state != 'travel' and self._site_id is not None:
-            site = next(s for s in self.sites if s.id == self._site_id)
-            if pose.get('platform') != site.platform_id and self.worker is None:
-                self._select_site(self._site_id, pose, now, 'return_to_site')
-        if self.worker and now-self._action_started >= self._action_timeout:
-            self._cancel_action('action_timeout')
-        if self.site_state == 'travel' and self.travel.failure_reason:
-            self.scheduler.on_nav_failure(self._site_id, now)
-            self._site_id = None
-            self.site_state, self._site_started = 'camp', None
-            self.fsm.yield_to_patrol(now)
-        owed = any(self.memory.debt_age(i, now) > self.cfg['sched']['max_uncleared_s']-
-                   self.cfg['sched']['debt_lead_s'] for i in self.memory.spawn_states)
-        cleared = self._site_id is not None and self.memory.site_clear(self._site_id, now)
-        if cleared and self._site_id not in self._clear_reported:
-            self._clear_reported.add(self._site_id)
-            self._record({'timestamp': now, 'kind': 'site_cleared', 'site_id': self._site_id,
-                          'reason': 'local_empty_window'})
-        elif not cleared:
-            self._clear_reported.discard(self._site_id)
-        dwell = self._site_started is not None and now-self._site_started >= self.cfg['sites']['max_dwell_s']
-        triangle = self.strategy == 'three_anchor'
-        if not triangle and dwell and not cleared and self.worker is None and self.site_state != 'travel' and not self._driveby:
-            state = self.memory.site_states[self._site_id]
-            recent = state.last_kill is not None and 0 <= now-state.last_kill <= self.cfg['sched']['stay_horizon_s']
-            if owed or not recent:
-                self.scheduler.on_dwell_timeout(self._site_id, now)
-                # 无其它可去的点时保留债务并开始下一次有界尝试，避免每tick重复超时。
-                self._site_started = now
-        if not self._driveby and ((triangle and self.worker is None and self.site_state != 'travel')
-                                  or (not triangle and (self.site_state != 'travel' or owed))):
-            if triangle or self._site_id is None or self.site_state == 'camp' or cleared or dwell or owed:
-                current = self._site_id if self._site_started is not None else None
-                decision = self.scheduler.select_next(self.memory, self.costs, pose, current, now)
-                phase_changed = (triangle and decision.reason in ('main_ring', 'supplement')
-                                 and decision.reason != self.sched_reason)
-                visit_changed = triangle and getattr(self.scheduler, 'selection_serial', None) != self._scheduler_selection_serial
-                self.sched_reason = decision.reason
-                if decision.reason == 'all_sites_unreachable':
-                    self.stop_session(decision.reason); return
-                if decision.site_id is not None and (decision.site_id != self._site_id or phase_changed or visit_changed):
-                    if self.worker is None:
-                        self._select_site(decision.site_id, pose, now, decision.reason)
-                    elif self._action_kind != 'cast' and self.travel.can_interrupt(pose, self.core.driver.active):
-                        self._cancel_action('dynamic_departure')
-                elif decision.reason == 'camp' and self.site_state != 'travel':
-                    self.site_state = 'camp'
-                    self.patrol._transition(PatrolState.WAIT_SPAWN, now, 'camp')
-                elif cleared and self.site_state != 'travel':
-                    self.site_state = 'clear'
-        if self.site_state == 'travel':
-            cooldown_ready = self.fsm.last_cast_time is None or now >= self.fsm.last_cast_time + self.fsm.interval_s
-            if (not self._driveby and inside and self.caster.ready(now) and cooldown_ready
-                    and self.travel.can_interrupt(pose, self.core.driver.active)):
-                self.travel.suspend(now)
-                self._driveby = True
-                self._record({'timestamp': now, 'kind': 'driveby_requested', 'site_id': self._site_id,
-                              'phase': 'requested', 'hop_index': self.travel.hop_index})
-                if self.worker:
-                    self._cancel_action('priority_attack')
-                else:
-                    self.fsm.yield_to_patrol(now)
-            if self._driveby:
-                if self.worker is None:
-                    filtered = dict(perception, mobs=[m for m in live_mobs(perception) if m.get('in_range')])
-                    self.fsm.update(filtered, now)
-                    action = self.fsm.get_action()
-                    if action and action.kind == 'cast':
-                        self._submit(action, 'combat', now)
-                    else:
-                        self.fsm.yield_to_patrol(now)
-                        self._driveby = False
-                        self.travel.resume(pose, now)
-            elif self.worker is None:
-                # 冷却中可恢复移动；FSM仍持有真实施法时间，攻击不能提前。
-                if self.fsm.state == CombatState.COOLDOWN:
-                    self.fsm.update(dict(perception, mobs=[]), now)
-                action = self.travel.next_action(pose, now)
-                if action:
-                    self._submit(action, 'travel', now)
-                elif self.travel.done:
-                    self._dynamic_arrived(now)
-        else:
-            self._stop_in_range_walk(perception, now)
-            if (self.worker and self._action_kind == 'walk'
-                    and (self._owner == 'site_return' or
-                         (self._owner == 'combat' and self.fsm.state == CombatState.ATTACK))
-                    and inside and self.caster.ready(now) and not {'jump', 'up', 'down'} & self.core.driver.active
-                    and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)):
-                self._cancel_action('priority_attack')
-            site = next((s for s in self.sites if s.id == self._site_id), None)
-            site = self._execution_site(site)
-            filtered = (combat_view(perception, self.fsm, self.core.motion.graph, self.cfg, site=site)
-                        if site else dict(perception, mobs=[m for m in live_mobs(perception) if m.get('in_range')]))
-            # 只给M5站位规划使用本站平台；全图记忆仍保留原帧的真实层归属。
-            # 可从本站打到的邻层怪，不要求存在通往怪物层的M3路径。
-            if site:
-                filtered = dict(filtered, mobs=[dict(m, platform_id=site.platform_id)
-                                                if not m.get('in_range') else m for m in filtered['mobs']])
-            self.fsm.update(filtered, now)
-            if self.fsm._action and self.fsm._action.kind == 'cancel':
-                self.fsm.get_action(); self._cancel_action('combat_interrupt')
-            if self.worker is None and self.fsm._action:
-                requested = self.fsm.get_action()
-                action = self._site_action(requested, perception)
-                if action:
-                    self.fsm.in_flight = action
-                    self._submit(action, 'combat', now)
-                else:
-                    self.fsm.in_flight = None
-            if self.worker is None and site and not inside and self.fsm.state == CombatState.IDLE:
-                action = self._site_observation_action(site, perception)
-                if action:
-                    self._record({'timestamp': now, 'kind': 'site_observation_move', 'site_id': site.id,
-                                  'platform_id': site.platform_id, 'x': action.x})
-                    self._submit(action, 'site_return', now)
-        signature = (self.fsm.state, self.site_state, self.fsm.stats.total_casts, len(self.patrol.visited))
-        if signature != self._last_signature:
-            self._progress, self._last_signature = now, signature
-        self._note_motion_progress(now)
-        self._dynamic_events()
 
     def _prepare_sweep(self):
         from src.combat.sweep.cache import load_or_build_route
@@ -2093,11 +1674,7 @@ class CombatLoop(threading.Thread):
                         return
                 if not valid:
                     self.caster.release()
-                    if self.mode == 'dynamic' and self.memory:
-                        self.memory.observe(perception, None, now)
                     # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
-                    if self.worker and self._action_kind == 'cast':
-                        self._cancel_action('perception_unavailable')
                     if self.worker and now-self._action_started >= self._action_timeout:
                         self._cancel_action('action_timeout')
                     return
@@ -2108,7 +1685,7 @@ class CombatLoop(threading.Thread):
                     perception = dict(perception, pose=dict(perception['pose'], grounded=grounded))
                 self.caster.maintain(perception, allowed=(
                     not bool({'jump', 'up', 'down'} & self.core.driver.active)
-                    and (self.worker is None or self._action_kind in ('walk', 'cast'))
+                    and (self.worker is None or self._action_kind == 'walk')
                     and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)))
                 # 此父区间包含事件输出子区间；诊断时不能把两层耗时直接相加。
                 with self._measure_tick('kill_observation'):
@@ -2123,98 +1700,10 @@ class CombatLoop(threading.Thread):
                                 self._sweep_attributed_kills += 1
                             self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
                 checkpoint('ground_and_kills')
-                if self.strategy == 'sweep':
-                    if profile is not None:
-                        profile['phase'] = 'sweep_dispatch_and_events'
-                    self._sweep_tick(perception, now)
-                    checkpoint('sweep_dispatch_and_events')
-                    return
-                if selected_skill(self.cfg).get('needs_facing'):
-                    from src.combat.sweep.skills import sweep_cast_view
-                    perception = sweep_cast_view(perception, self.cfg)
-                if self.caster.holding:
-                    # The game repeats the skill. Do not queue synthetic cast jobs or count hits.
-                    return
-                if self.mode == 'dynamic':
-                    if profile is not None:
-                        profile['phase'] = 'dynamic_dispatch_and_events'
-                    self._dynamic_tick(perception, now)
-                    checkpoint('dynamic_dispatch_and_events')
-                    return
                 if profile is not None:
-                    profile['phase'] = 'patrol_and_combat'
-                inside = (can_attack(perception) and self.fsm.allows_range_interrupt(perception)
-                          and any(m.get('in_range') for m in live_mobs(perception)))
-                self._stop_in_range_walk(perception, now)
-                repositioning = (self._owner == 'combat' and self.worker and self._action_kind == 'walk'
-                                 and self.fsm.state == CombatState.ATTACK)
-                if (self.worker and (repositioning
-                        or (self._owner == 'patrol' and not self.patrol.full_sweep)) and inside and self.caster.ready(now)
-                        and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)):
-                    # 避绳横移一旦离开遮挡区即可施法，不必等 M3 最终停稳等待。
-                    self._cancel_action('priority_attack')
-                if self.worker and self._owner == 'scan':
-                    if perception['pose'].get('platform') != self.patrol.current.platform_id:
-                        self._cancel_action('scan_left_platform')
-                    elif inside or any(mob_platform(m, self.core.motion.graph,
-                            self.cfg['combat']['platform_tolerance_px']) == self.patrol.current.platform_id
-                            for m in live_mobs(perception)):
-                        self._cancel_action('scan_target_found')
-                    elif now-self.patrol.last_fresh >= self.cfg['patrol']['idle_threshold_s']-self.period:
-                        self._cancel_action('scan_deadline')
-                if self.worker and now-self._action_started >= self._action_timeout:
-                    self._cancel_action('action_timeout')
-                # 冷却期间不启动新的移动；巡逻清完计时仍用真实帧时间更新。
-                combat_busy = self.fsm.state not in (CombatState.IDLE, CombatState.FAILED, CombatState.SELECT_TARGET)
-                self.patrol.update(perception, now, can_advance=not inside and not combat_busy and self.worker is None)
-                travelling = self.patrol.full_sweep and self.patrol.state == PatrolState.MOVE_NEXT
-                if travelling:
-                    if self.worker and self._owner != 'patrol' and self._action_kind != 'cast':
-                        # 不在绳上或纵向输入时打断移动；纵向动作仍受原15秒超时保护。
-                        pose = perception['pose']
-                        if isinstance(pose.get('platform'), int) and pose.get('rope') is None and not {'jump','up','down'} & self.core.driver.active:
-                            self._cancel_action('patrol_departure')
-                    if self.worker is None and self.caster.ready(now):
-                        self.fsm.yield_to_patrol(now)
-                        combat_busy = False
-                    elif self.worker is None:
-                        combat_busy = True  # 交还巡逻同样等本技能间隔，不在冷却中启动移动。
-                checkpoint('patrol_and_preempt')
-                if self.patrol.stop_reason:
-                    self.stop_session(self.patrol.stop_reason); return
-                if not travelling and (self.patrol.state == PatrolState.COMBAT or inside or self.fsm.state == CombatState.COOLDOWN
-                        or self.fsm.range_recovery):
-                    # 静态巡逻点负责范围外追逐；沿路范围内怪仍可立即攻击。
-                    # 否则追其它平台的新怪会永久阻止当前点清完和路线覆盖。
-                    filtered = combat_view(perception, self.fsm, self.core.motion.graph, self.cfg,
-                                           self.patrol.current.platform_id)
-                    self.fsm.update(filtered, now)
-                    if self.fsm._action and self.fsm._action.kind == 'cancel':
-                        self.fsm.get_action()
-                        self._cancel_action('combat_interrupt')
-                checkpoint('combat_fsm')
-                if self.worker is None:
-                    if self.fsm._action and not travelling:
-                        self._submit(self.fsm.get_action(), 'combat', now)
-                    elif self.patrol.state == PatrolState.MOVE_NEXT and not combat_busy:
-                        action = self.patrol.get_action()
-                        if action:
-                            self._submit(action, 'patrol', now)
-                    elif self.fsm.state == CombatState.IDLE and not self.patrol.full_sweep:
-                        action = self.scanner.next_action(perception, self.patrol, now)
-                        if action:
-                            self._record({'timestamp': now, 'kind': 'platform_scan',
-                                          'platform_id': action.platform_id, 'x': action.x})
-                            self._submit(action, 'scan', now)
-                checkpoint('dispatch')
-                signature = (self.fsm.state, self.patrol.state, self.fsm.stats.total_casts, len(self.patrol.visited))
-                if signature != self._last_signature:
-                    self._progress, self._last_signature = now, signature
-                self._note_motion_progress(now)
-                for machine in (self.fsm, self.patrol):
-                    while machine.events:
-                        self._record(asdict(machine.events.popleft()))
-                checkpoint('events')
+                    profile['phase'] = 'sweep_dispatch_and_events'
+                self._sweep_tick(perception, now)
+                checkpoint('sweep_dispatch_and_events')
             except Exception as exc:
                 log.exception('战斗循环异常，停止控制')
                 self.stop_session(f'combat_error: {exc}')

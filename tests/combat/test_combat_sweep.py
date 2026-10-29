@@ -70,7 +70,7 @@ def test_sweep_strategy_is_explicit_and_status_reports_route(tmp_path):
     try:
         s = l.status()
         assert s['strategy'] == 'sweep' and s['sweep']['points'] and s['sweep']['laps'] == 0
-        assert l.memory is None and l.travel is None
+        assert l.memory is None
     finally:
         l.stop_session()
 

@@ -5,7 +5,7 @@ def test_delay_strategy_and_once():
     r = ResumeSimulator(lambda: now[0])
     r.on_idle()
     assert r.tick(True) == "none"
-    r.arm("three_anchor")
+    r.arm("sweep")
     r.on_idle()
     assert r.status()["in_s"] == 2
     now[0] = 11
@@ -13,7 +13,7 @@ def test_delay_strategy_and_once():
     assert r.tick(True) == "none"
     now[0] = 12
     assert r.tick(True) == "resume"
-    assert r.strategy == "three_anchor"
+    assert r.strategy == "sweep"
     assert r.tick(True) == "none"
 
 def test_retry_deadline_cancellation_and_next_round():

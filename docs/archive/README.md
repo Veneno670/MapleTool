@@ -17,6 +17,7 @@
 
 2026-10-29 补充整理：
 
+- [旧巡逻策略](2026-10-legacy-strategies/README.md)：dynamic、三锚点与静态巡逻的源码、测试和删除清单；只保留 sweep 执行的四种巡逻。
 - [旧版人物与小地图识别](2026-10-legacy-recognition/README.md)：删除清单、归档的评估/A7 实验脚本与标定数据、新版已知差异。
 - [旧七页预览窗口与离线回放](2026-10-m7-preview/README.md)：`M7Window`、演示/回放/离线验收入口和截图验收脚本，以 `.py.txt` 保存。
 
