@@ -182,7 +182,7 @@ class CombatLoop(threading.Thread):
             self._action_cancel.wait(min(remaining, 1/self.cfg['motion']['loop_hz']))
 
     def _record(self, event):
-        if self.strategy == 'sweep' and self.sweep_hazards and event.get('kind') in (
+        if self.sweep_hazards and event.get('kind') in (
                 'sweep_unstick_jump', 'sweep_perception_failure'):
             pose = self._get_pose() if self._get_pose else None
             self.sweep_hazards.record(event.get('platform_id', getattr(pose, 'platform_id', None)),
@@ -373,7 +373,7 @@ class CombatLoop(threading.Thread):
             was_running = self.running
             if was_running:
                 self._session_ended = time.perf_counter()
-                if self.strategy == 'sweep' and self.sweep_hazards:
+                if self.sweep_hazards:
                     try:
                         self.sweep_hazards.save()
                     except OSError:
@@ -621,7 +621,7 @@ class CombatLoop(threading.Thread):
                                          if self._custom_route else {}),
                                       flow_coast_px=round(self._sweep_coast.value, 2),
                                       flow_coast_samples=self._sweep_coast.samples)}
-                       if self.strategy == 'sweep' and self.sweep else {})}
+                       if self.sweep else {})}
 
     def _cancel_action(self, reason):
         if self.worker and self.worker.is_alive():
@@ -1568,6 +1568,11 @@ class CombatLoop(threading.Thread):
         self._note_motion_progress(now)
 
     def tick(self, now=None):
+        """一拍决策：门控 → 观测 → 统一脱困 → 路线监视 → 施法维持与击杀统计 → 扫荡调度。
+
+        各阶段的先后顺序是行为的一部分（例如先登记移动进展再判无进展、脱困接管时本拍到此为止），
+        拆成方法只为可读，不能调换。``checkpoint`` 的阶段名写入 tick_overrun 诊断，保持不变。
+        """
         now = time.perf_counter() if now is None else now
         started = time.perf_counter()
         profile_enabled = self.cfg['combat'].get('profile_tick_details', False)
@@ -1582,12 +1587,7 @@ class CombatLoop(threading.Thread):
 
         with self._lock:
             checkpoint('lock')
-            self._tick_thread = threading.get_ident()
-            if self.running:
-                self._status_now = now
-            if self.running:
-                self._check_gate(now)
-            self._poll_worker(now)
+            self._tick_gate(now)
             checkpoint('gate_and_worker')
             if not self.running or self.paused:
                 self.caster.release()
@@ -1596,109 +1596,15 @@ class CombatLoop(threading.Thread):
                         'sections': {}} if profile_enabled else None)
             self._tick_profile = profile
             try:
-                perception = self.core.perception_status()
-                if self.strategy == 'sweep' and self.sweep_hazards:
-                    # 人物识别不可用只在扫荡风险里记一笔，不再作为停止条件（06B §9.8）
-                    occluded = perception.get('self', {}).get('position') == 'unusable'
-                    pose = self._get_pose() if self._get_pose else None
-                    if occluded and pose and pose.ok:
-                        if self._sweep_occluded_since is None:
-                            self._sweep_occluded_since = now
-                        if now-self._sweep_occluded_since > 1. and not self._sweep_occlusion_reported:
-                            self._sweep_occlusion_reported = True
-                            self._record({'timestamp': now, 'kind': 'sweep_perception_failure',
-                                          'platform_id': pose.platform_id, 'x': pose.x})
-                    else:
-                        self._sweep_occluded_since = None
-                        self._sweep_occlusion_reported = False
-                timestamp = perception.get('timestamp')
-                # 脱困的 frame_stale 只看快照本身；定位是否可用另由 nav_pose 表达（06B §3.2、§4）
-                frame_fresh = self._frame_fresh(perception, now)
-                # 调度有效性另外还要求定位可用；人物识别结果不再是停止条件（06B §9.3）
-                valid = (frame_fresh and perception.get('pose', {}).get('ok')
-                         and finite_position((perception['pose'].get('x'), perception['pose'].get('feet_y'))))
-                # 所有策略每拍都构造可信小地图导航视图：它是脱困 nav_pose 的唯一来源（06B §9.9）
-                navigation = self._patrol_navigation_view(now, perception)
-                if not valid or (self.strategy == 'sweep' and self._custom_route):
-                    raw_pose = self._get_pose() if self._get_pose else None
-                    age = max(now, time.perf_counter())-raw_pose.t if raw_pose is not None else None
-                    self._perception_diagnostic = {
-                        'self': {k: perception.get('self', {}).get(k)
-                                 for k in ('identity', 'position', 'reason')},
-                        'perception_pose': perception.get('pose'), 'stale': perception.get('stale'),
-                        'error': perception.get('error'), 'observation_timestamp': timestamp,
-                        'navigation_pose': (raw_pose.brief() if hasattr(raw_pose, 'brief') else
-                                            navigation['pose'] if navigation else None),
-                        'pose_age_s': round(age, 3) if age is not None and math.isfinite(age) else None,
-                        'navigation_trusted': navigation is not None,
-                        'keys': sorted(self.core.driver.active),
-                        'action': self._action_kind if self.worker else None,
-                        'owner': self._owner if self.worker else None}
+                perception, frame_fresh, valid, navigation = self._tick_observe(now)
                 checkpoint('perception_and_health')
-                # 统一脱困：旧的 A/B 类停止入口已换成线索，这里统一观察；接管时独占本拍（06B §9.3）
-                # 先用本拍新鲜定位登记移动进展，再判无进展：否则刚走出去的一步会被当成卡住
-                self._note_motion_progress(now)
-                # An earlier pose/rope/navigation problem must not hide a later
-                # fall. Active recovery returns below before the ordinary patrol
-                # watcher; merge off_route into that same episode once grounded.
-                if (self.recovery.state == 'active' and self.strategy == 'sweep'
-                        and self._custom_route and 'off_route' not in self.recovery.status().clues):
-                    if navigation is not None:
-                        self._patrol_watch(navigation, now)
-                    else:
-                        self._patrol_off_since = None
-                self.recovery.observe(self._recovery_inputs(perception, frame_fresh, navigation, now))
-                self._heartbeat(perception, navigation, now)
-                while self.recovery.events:
-                    event = self.recovery.events.popleft()
-                    self._record(event)
-                    if event.get('kind') == 'recovery_succeeded':
-                        # 脱困成功收尾：补上原回归完成时该做的收尾（06B §9.6）
-                        self._on_recovered(event.get('primary'), now)
-                    if event.get('kind') in ('recovery_handback', 'recovery_succeeded'):
-                        # 交回原任务时从现在重新计算进展，脱困耗时不能算作原任务的无进展
-                        self._progress = now
-                if self.recovery.state == 'failed':
-                    self.stop_session('recovery_failed'); return
-                if self.recovery.state == 'active':
-                    self._recovery_tick(now)
+                if not self._tick_recovery(perception, frame_fresh, navigation, now):
                     return
-                self._recovery_taken = False
-                # 血量由游戏宠物补给，战斗循环不读取或判断 HP。
-                if self.strategy == 'sweep' and self._custom_route:
-                    if navigation is not None:
-                        self._patrol_watch(navigation, now)
-                    else:
-                        self._patrol_off_since = None
-                    if not self.running:
-                        return
-                if not valid:
-                    self.caster.release()
-                    # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
-                    if self.worker and now-self._action_started >= self._action_timeout:
-                        self._cancel_action('action_timeout')
+                if not self._tick_route_guard(valid, navigation, now):
                     return
                 if profile is not None:
                     profile['phase'] = 'ground_and_kills'
-                if self._get_pose:
-                    grounded = self._tick_grounded if self._tick_grounded is not None else self._grounded()
-                    perception = dict(perception, pose=dict(perception['pose'], grounded=grounded))
-                self.caster.maintain(perception, allowed=(
-                    not bool({'jump', 'up', 'down'} & self.core.driver.active)
-                    and (self.worker is None or self._action_kind == 'walk')
-                    and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)))
-                # 此父区间包含事件输出子区间；诊断时不能把两层耗时直接相加。
-                with self._measure_tick('kill_observation'):
-                    for m in perception.get('mobs', []):
-                        if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
-                            self._kills.add(m['track_id'])
-                            self.fsm.stats.total_kills += 1
-                            if self._anchor:
-                                self._anchor.note_kill()
-                            if self.strategy == 'sweep' and (self.caster.holding or
-                                    attributed_death(now, self.caster.last_cast_time)):
-                                self._sweep_attributed_kills += 1
-                            self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
+                perception = self._tick_upkeep(perception, now)
                 checkpoint('ground_and_kills')
                 if profile is not None:
                     profile['phase'] = 'sweep_dispatch_and_events'
@@ -1709,24 +1615,152 @@ class CombatLoop(threading.Thread):
                 self.stop_session(f'combat_error: {exc}')
             finally:
                 checkpoint('tail')
-                self._tick_profile = None
-                self.last_tick_profile = ({
-                    'thread_cpu_ms': round((time.thread_time()-cpu_started)*1000, 3),
-                    'sections': {key: {'wall_ms': round(values[0], 3), 'cpu_ms': round(values[1], 3),
-                                       'calls': values[2]} for key, values in profile['sections'].items()}
-                } if profile is not None else {})
-                self.last_tick_ms = (time.perf_counter()-started)*1000
-                timings=getattr(self.core,'timings',None)
-                if timings is not None: timings.add('combat',self.last_tick_ms)
-                self.last_tick_phases_ms = phases
-                if self.last_tick_ms > self.max_tick_ms:
-                    self.max_tick_ms, self.max_tick_phases_ms = self.last_tick_ms, phases
-                    self.max_tick_profile = self.last_tick_profile
-                if self.last_tick_ms > self.period*1000:
-                    # 仅记录超时证据，不把偶发长迭代从性能统计中排除。
-                    self._record({'timestamp': now, 'kind': 'tick_overrun',
-                                  'duration_ms': round(self.last_tick_ms, 3), 'phases_ms': phases,
-                                  'profile': self.last_tick_profile})
+                self._finish_tick_timing(now, started, cpu_started, profile, phases)
+
+    def _tick_gate(self, now):
+        """急停/失焦门控，并回收已结束的动作线程。"""
+        self._tick_thread = threading.get_ident()
+        if self.running:
+            self._status_now = now
+            self._check_gate(now)
+        self._poll_worker(now)
+
+    def _tick_observe(self, now):
+        """读本拍感知；返回 (感知, 帧新鲜, 调度可用, 可信导航视图)。"""
+        perception = self.core.perception_status()
+        if self.sweep_hazards:
+            # 人物识别不可用只在扫荡风险里记一笔，不再作为停止条件（06B §9.8）
+            occluded = perception.get('self', {}).get('position') == 'unusable'
+            pose = self._get_pose() if self._get_pose else None
+            if occluded and pose and pose.ok:
+                if self._sweep_occluded_since is None:
+                    self._sweep_occluded_since = now
+                if now-self._sweep_occluded_since > 1. and not self._sweep_occlusion_reported:
+                    self._sweep_occlusion_reported = True
+                    self._record({'timestamp': now, 'kind': 'sweep_perception_failure',
+                                  'platform_id': pose.platform_id, 'x': pose.x})
+            else:
+                self._sweep_occluded_since = None
+                self._sweep_occlusion_reported = False
+        timestamp = perception.get('timestamp')
+        # 脱困的 frame_stale 只看快照本身；定位是否可用另由 nav_pose 表达（06B §3.2、§4）
+        frame_fresh = self._frame_fresh(perception, now)
+        # 调度有效性另外还要求定位可用；人物识别结果不再是停止条件（06B §9.3）
+        valid = (frame_fresh and perception.get('pose', {}).get('ok')
+                 and finite_position((perception['pose'].get('x'), perception['pose'].get('feet_y'))))
+        # 每拍都构造可信小地图导航视图：它是脱困 nav_pose 的唯一来源（06B §9.9）
+        navigation = self._patrol_navigation_view(now, perception)
+        if not valid or self._custom_route:
+            raw_pose = self._get_pose() if self._get_pose else None
+            age = max(now, time.perf_counter())-raw_pose.t if raw_pose is not None else None
+            self._perception_diagnostic = {
+                'self': {k: perception.get('self', {}).get(k)
+                         for k in ('identity', 'position', 'reason')},
+                'perception_pose': perception.get('pose'), 'stale': perception.get('stale'),
+                'error': perception.get('error'), 'observation_timestamp': timestamp,
+                'navigation_pose': (raw_pose.brief() if hasattr(raw_pose, 'brief') else
+                                    navigation['pose'] if navigation else None),
+                'pose_age_s': round(age, 3) if age is not None and math.isfinite(age) else None,
+                'navigation_trusted': navigation is not None,
+                'keys': sorted(self.core.driver.active),
+                'action': self._action_kind if self.worker else None,
+                'owner': self._owner if self.worker else None}
+        return perception, frame_fresh, valid, navigation
+
+    def _tick_recovery(self, perception, frame_fresh, navigation, now):
+        """统一脱困观察与接管；返回本拍是否继续常规调度。"""
+        # 统一脱困：旧的 A/B 类停止入口已换成线索，这里统一观察；接管时独占本拍（06B §9.3）
+        # 先用本拍新鲜定位登记移动进展，再判无进展：否则刚走出去的一步会被当成卡住
+        self._note_motion_progress(now)
+        # An earlier pose/rope/navigation problem must not hide a later
+        # fall. Active recovery returns below before the ordinary patrol
+        # watcher; merge off_route into that same episode once grounded.
+        if (self.recovery.state == 'active' and self._custom_route
+                and 'off_route' not in self.recovery.status().clues):
+            if navigation is not None:
+                self._patrol_watch(navigation, now)
+            else:
+                self._patrol_off_since = None
+        self.recovery.observe(self._recovery_inputs(perception, frame_fresh, navigation, now))
+        self._heartbeat(perception, navigation, now)
+        while self.recovery.events:
+            event = self.recovery.events.popleft()
+            self._record(event)
+            if event.get('kind') == 'recovery_succeeded':
+                # 脱困成功收尾：补上原回归完成时该做的收尾（06B §9.6）
+                self._on_recovered(event.get('primary'), now)
+            if event.get('kind') in ('recovery_handback', 'recovery_succeeded'):
+                # 交回原任务时从现在重新计算进展，脱困耗时不能算作原任务的无进展
+                self._progress = now
+        if self.recovery.state == 'failed':
+            self.stop_session('recovery_failed')
+            return False
+        if self.recovery.state == 'active':
+            self._recovery_tick(now)
+            return False
+        self._recovery_taken = False
+        return True
+
+    def _tick_route_guard(self, valid, navigation, now):
+        """指定路线的偏离监视，以及无效帧时的保守处理；返回本拍是否继续。"""
+        # 血量由游戏宠物补给，战斗循环不读取或判断 HP。
+        if self._custom_route:
+            if navigation is not None:
+                self._patrol_watch(navigation, now)
+            else:
+                self._patrol_off_since = None
+            if not self.running:
+                return False
+        if not valid:
+            self.caster.release()
+            # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
+            if self.worker and now-self._action_started >= self._action_timeout:
+                self._cancel_action('action_timeout')
+            return False
+        return True
+
+    def _tick_upkeep(self, perception, now):
+        """落地标记、按住攻击维持与击杀统计；返回带 grounded 标记的感知。"""
+        if self._get_pose:
+            grounded = self._tick_grounded if self._tick_grounded is not None else self._grounded()
+            perception = dict(perception, pose=dict(perception['pose'], grounded=grounded))
+        self.caster.maintain(perception, allowed=(
+            not bool({'jump', 'up', 'down'} & self.core.driver.active)
+            and (self.worker is None or self._action_kind == 'walk')
+            and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)))
+        # 此父区间包含事件输出子区间；诊断时不能把两层耗时直接相加。
+        with self._measure_tick('kill_observation'):
+            for m in perception.get('mobs', []):
+                if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
+                    self._kills.add(m['track_id'])
+                    self.fsm.stats.total_kills += 1
+                    if self._anchor:
+                        self._anchor.note_kill()
+                    if self.caster.holding or attributed_death(now, self.caster.last_cast_time):
+                        self._sweep_attributed_kills += 1
+                    self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
+        return perception
+
+    def _finish_tick_timing(self, now, started, cpu_started, profile, phases):
+        """记录本拍耗时；超出决策周期时写 tick_overrun 证据。"""
+        self._tick_profile = None
+        self.last_tick_profile = ({
+            'thread_cpu_ms': round((time.thread_time()-cpu_started)*1000, 3),
+            'sections': {key: {'wall_ms': round(values[0], 3), 'cpu_ms': round(values[1], 3),
+                               'calls': values[2]} for key, values in profile['sections'].items()}
+        } if profile is not None else {})
+        self.last_tick_ms = (time.perf_counter()-started)*1000
+        timings=getattr(self.core,'timings',None)
+        if timings is not None: timings.add('combat',self.last_tick_ms)
+        self.last_tick_phases_ms = phases
+        if self.last_tick_ms > self.max_tick_ms:
+            self.max_tick_ms, self.max_tick_phases_ms = self.last_tick_ms, phases
+            self.max_tick_profile = self.last_tick_profile
+        if self.last_tick_ms > self.period*1000:
+            # 仅记录超时证据，不把偶发长迭代从性能统计中排除。
+            self._record({'timestamp': now, 'kind': 'tick_overrun',
+                          'duration_ms': round(self.last_tick_ms, 3), 'phases_ms': phases,
+                          'profile': self.last_tick_profile})
 
     def run(self):
         while not self._halt.is_set():

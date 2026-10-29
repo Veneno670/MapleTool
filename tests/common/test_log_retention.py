@@ -158,7 +158,7 @@ def test_combat_log_rolls_over_in_same_session(tmp_path, monkeypatch):
         return value
     monkeypatch.setattr(Path, 'stat', oversized)
     from src.common.async_event_log import AsyncEventLog
-    loop = SimpleNamespace(strategy='patrol', events=[], _log_path=base, _event_log=AsyncEventLog(),
+    loop = SimpleNamespace(sweep_hazards=None, events=[], _log_path=base, _event_log=AsyncEventLog(),
                            _measure_tick=lambda _: nullcontext(), core=SimpleNamespace(emit=lambda _: None))
     CombatLoop._record(loop, {'kind': 'probe'})
     assert loop._event_log.close(2.)
