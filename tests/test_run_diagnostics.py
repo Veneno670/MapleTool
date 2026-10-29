@@ -119,7 +119,6 @@ def test_perception_records_actual_frame_and_identity(tmp_path):
     row = next(r['data'] for r in records(tmp_path / 'run') if r['kind'] == 'perception')
     assert row['frame_id'] == 10
     assert row['timestamp'] == 1.
-    assert row['backend'] == 'legacy'
     assert row['self']['position'] == 'visual'
     assert row['context']['mode'] == 'patrol'
 

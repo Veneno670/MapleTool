@@ -11,7 +11,6 @@ import pytest
 
 from src.common.config import ROOT, load_config
 from src.minimap.tracker import MinimapResult, MinimapTracker
-from src.player.backend import localization_backend
 from src.player.contract import TrackingContext
 from src.player.standalone.minimap import StandaloneMinimap
 from src.player.standalone.tracker import StandaloneSelfTracker
@@ -66,14 +65,12 @@ def test_real_native_name_match_uses_existing_calibrated_feet(tracker, tmp_path)
     assert before == {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in tmp_path.iterdir()}
 
 
-@pytest.mark.parametrize('backend,kind', [('legacy', MinimapTracker), ('standalone', StandaloneMinimap)])
-def test_selected_minimap_preserves_navigation_coordinate_system(backend, kind):
+def test_minimap_preserves_navigation_coordinate_system():
     cfg = load_config()
-    cfg['localization']['backend'] = backend
     directory = ROOT/'data/maps/103010000'
     graph = load_or_build(directory, Physics.from_cfg(cfg['physics']), BuildParams.from_cfg(cfg['topology']))
     localizer = Localizer(directory, graph, cfg)
-    assert isinstance(localizer.tracker, kind)
+    assert isinstance(localizer.tracker, StandaloneMinimap)
     for index, name in enumerate(('minimap_stand.png', 'minimap_jump.png')):
         frame = cv2.imdecode(np.frombuffer((ROOT/'tests/fixtures'/name).read_bytes(), np.uint8), 1)
         result = localizer.update(frame, float(index+1))
@@ -158,38 +155,36 @@ def test_conflict_or_stale_minimap_cannot_publish_attack_coordinates(tracker, mo
     assert result.position == 'unusable' and item._last_strong is None
 
 
-def test_factory_switches_both_backends_and_rejects_unknown(tmp_path):
+def test_engine_builds_standalone_tracker_and_follows_map_change(tmp_path):
     from src.perception.engine import PerceptionEngine
-    from src.player.tracker import SelfTracker
     cfg = load_config()
     cfg['character'] = {}
     capture(tmp_path/'player')
-    for backend, expected in [('legacy', SelfTracker), ('standalone', StandaloneSelfTracker)]:
-        cfg['localization']['backend'] = backend
-        engine = PerceptionEngine(tmp_path, [], cfg)
-        try:
-            assert isinstance(engine.self_tracker, expected)
-            if backend == 'standalone':
-                cfg['bot']['map_id'] = 'new-map'
-                engine.replace_mobs(engine.mobs)
-                assert engine.self_tracker.map_id == 'new-map'
-        finally:
-            engine.close()
-    assert localization_backend({}) == 'legacy'
-    with pytest.raises(ValueError):
-        localization_backend({'localization': {'backend': 'typo'}})
+    engine = PerceptionEngine(tmp_path, [], cfg)
+    try:
+        assert isinstance(engine.self_tracker, StandaloneSelfTracker)
+        cfg['bot']['map_id'] = 'new-map'
+        engine.replace_mobs(engine.mobs)
+        assert engine.self_tracker.map_id == 'new-map'
+    finally:
+        engine.close()
 
 
-def test_new_pipeline_never_constructs_old_recognizers(monkeypatch, tmp_path):
-    import src.player.others as old_others
+def test_obsolete_backend_key_is_ignored_when_loading_config(tmp_path):
+    from src.common import config as app_config
+    (tmp_path/'config'/'characters').mkdir(parents=True)
+    (tmp_path/'config'/'default.yaml').write_bytes((app_config.CONFIG_DIR/'default.yaml').read_bytes())
+    (tmp_path/'config'/'local.yaml').write_text('localization:\n  backend: legacy\n', encoding='utf-8')
+    cfg = load_config(tmp_path/'config')
+    assert 'backend' not in cfg['localization']
+
+
+def test_pipeline_never_constructs_map_identification_tracker(monkeypatch, tmp_path):
     import src.perception.engine as engine_module
     def forbidden(*args, **kwargs):
-        raise AssertionError('new backend called an old recognizer')
+        raise AssertionError('localization used the map-identification MinimapTracker')
     monkeypatch.setattr(MinimapTracker, '__init__', forbidden)
-    monkeypatch.setattr(old_others.OtherDotDetector, '__init__', forbidden)
-    monkeypatch.setattr(engine_module.SelfTracker, '__init__', forbidden)
     cfg = load_config()
-    cfg['localization']['backend'] = 'standalone'
     cfg['character'] = {}
     directory = ROOT/'data/maps/103010000'
     graph = load_or_build(directory, Physics.from_cfg(cfg['physics']), BuildParams.from_cfg(cfg['topology']))
@@ -253,17 +248,15 @@ def test_narrow_nameplate_without_glyph_identity_is_not_ready(tmp_path):
         tracker.close()
 
 
-@pytest.mark.parametrize('backend,resets', [('legacy', False), ('standalone', True)])
-def test_minimap_dropout_resets_marker_confirmation_only_for_standalone(backend, resets):
+def test_minimap_dropout_resets_marker_confirmation():
     cfg = load_config()
-    cfg['localization']['backend'] = backend
     directory = ROOT/'data/maps/103010000'
     graph = load_or_build(directory, Physics.from_cfg(cfg['physics']), BuildParams.from_cfg(cfg['topology']))
     localizer = Localizer(directory, graph, cfg)
     calls = []
     localizer.others.reset = lambda: calls.append(1)
     assert not localizer.update(np.zeros((768, 1366, 3), np.uint8), 1.).ok
-    assert bool(calls) is resets
+    assert calls
 
 
 def test_empty_template_is_reported_as_missing(tmp_path):

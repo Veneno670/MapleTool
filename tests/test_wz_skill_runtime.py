@@ -36,10 +36,8 @@ def test_save_reload_wz_skill_and_expanded_geometry(tmp_path):
     defaults = load_config()
     defaults['character'] = {'name': 'test'}
     (root / 'config/default.yaml').write_text(yaml.safe_dump(defaults), encoding='utf-8')
-    templates = root / 'data/templates/players/test'
-    templates.mkdir(parents=True)
-    for name in ('nametag.png', 'medal.png'):
-        (templates / name).touch()
+    from tests.ui.fakes.templates import write_templates
+    write_templates(root / 'data/templates/players/test')
     catalog = root / '.runtime/m7/skills/catalog.json'
     catalog.parent.mkdir(parents=True)
     box = {'lt': [-200, -150], 'rb': [200, 150]}

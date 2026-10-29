@@ -10,7 +10,6 @@ from src.common.profiles import character_name, atomic_write, merge
 from src.ui.character_profiles import CharacterProfiles
 
 FIELD_PATHS = {
-    'localization_backend': ('localization','backend'),
     'focus_auto_return': ('combat','focus_auto_return'),
     'character': ('character','name'), 'job': ('character','job'),
     'skill': ('combat','skill'), 'attack': ('input','keys','attack'),
@@ -52,17 +51,13 @@ class LiveConfigStore:
         directory=self.profiles.template_dir(name)
         if not all((directory/file).is_file() for file in ('nametag.png','medal.png')):
             raise ValueError('该角色缺少名牌或称号截图，请先截取角色模板')
-        if 'localization_backend' in values:
-            from src.player.backend import localization_backend
-            backend = localization_backend({'localization': {'backend': values['localization_backend']}})
-            if backend == 'standalone':
-                from src.player.standalone.tracker import StandaloneSelfTracker
-                tracker = StandaloneSelfTracker(directory, {}, 1., [])
-                try:
-                    if not tracker.ready:
-                        raise ValueError('新版人物识别模板不可用：'+'；'.join(tracker.missing))
-                finally:
-                    tracker.close()
+        from src.player.standalone.tracker import StandaloneSelfTracker
+        tracker = StandaloneSelfTracker(directory, {}, 1., [])
+        try:
+            if not tracker.ready:
+                raise ValueError('人物识别模板不可用：'+'；'.join(tracker.missing))
+        finally:
+            tracker.close()
         profile_path=self.profiles.path(name)
         original_profile=profile_path.read_bytes() if profile_path.exists() else b''
         if name not in self.profile_revisions:self.profile_revisions[name]=self.digest(original_profile)
@@ -80,7 +75,7 @@ class LiveConfigStore:
                 raise ValueError('角色配置已被外部修改，请重新选择角色')
             profile=self.profiles.read(name)
             for key,path in FIELD_PATHS.items():
-                if key not in values and key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return','localization_backend'):
+                if key not in values and key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return'):
                     continue  # Older callers preserve saved media settings.
                 node=profile
                 for part in path[:-1]:

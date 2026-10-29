@@ -15,10 +15,8 @@ def test_settings_saves_each_job_and_skill_and_switches_back(app, paths, tmp_pat
     default = yaml.safe_load((Path(__file__).parents[2]/'config/default.yaml').read_text(encoding='utf-8'))
     default['character'] = {'name':'test'}
     (root/'config/default.yaml').write_text(yaml.safe_dump(default), encoding='utf-8')
-    directory = root/'data/templates/players/test'
-    directory.mkdir(parents=True)
-    for name in ('nametag.png', 'medal.png'):
-        (directory/name).touch()
+    from tests.ui.fakes.templates import write_templates
+    write_templates(root/'data/templates/players/test')
     rows = [dict(key='thunderbolt', skill_id=2201005, name='Thunder', job='法师（冰，雷）',
                  level=30, range={'lt':[-170,-70], 'rb':[170,70]}, mob_count=6),
             dict(key='ice', skill_id=2211002, name='Ice', job='巫师（冰，雷）',

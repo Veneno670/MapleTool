@@ -504,7 +504,6 @@ class ConsoleCore:
             "emergency_key": self.emergency_key,
             "character": self.cfg.get('character',{}),
             "character_ready":self.character_ready,
-            "localization_backend": self.cfg.get('localization', {}).get('backend', 'legacy'),
             "diagnostics": self.run_diagnostics.status() if getattr(self, 'run_diagnostics', None) else None,
             "log_storage": retention_status(),
         }
@@ -658,8 +657,7 @@ class ConsoleCore:
         process = getattr(self, '_diagnostic_process', None)
         if process is None:
             self._diagnostic_process = process = psutil.Process()
-        return {'backend': self.cfg.get('localization', {}).get('backend', 'legacy'),
-                'map_id': self.cfg.get('bot', {}).get('map_id'),
+        return {'map_id': self.cfg.get('bot', {}).get('map_id'),
                 'recognizers': self.localization_summary(),
                 'allowed': self.allowed, 'keys': sorted(self.driver.active),
                 'capture': {'fps': self.capture.fps, 'backend': self.capture.backend_name,
@@ -677,12 +675,9 @@ class ConsoleCore:
 
     def localization_summary(self) -> str:
         """Report the recognizers actually constructed, not just the configured choice."""
-        from src.player.backend import BACKENDS
-        backend = self.cfg.get('localization', {}).get('backend', 'legacy')
         minimap = type(self.localizer.tracker).__name__ if self.localizer else '地图未加载'
         player = type(self.perception.engine.self_tracker).__name__
-        return (f"人物与小地图识别={backend}（{BACKENDS.get(backend, '未知识别模块')}），"
-                f"小地图={minimap}，人物={player}，角色模板就绪={self.character_ready}")
+        return f"小地图={minimap}，人物={player}，角色模板就绪={self.character_ready}"
 
     def shutdown(self) -> None:
         self._allow.clear()
@@ -744,7 +739,6 @@ class VisionLoop(threading.Thread):
                             diagnostics.offer('localization', {
                                 'frame_id': pkt.frame_id, 'timestamp': pkt.timestamp,
                                 'capture_backend': pkt.backend, 'shape': list(pkt.image.shape),
-                                'backend': self.core.cfg.get('localization', {}).get('backend', 'legacy'),
                                 'map_id': self.core.cfg.get('bot', {}).get('map_id'),
                                 'processing_ms': localization_ms,
                                 'age_s': max(0., time.perf_counter()-pkt.timestamp),

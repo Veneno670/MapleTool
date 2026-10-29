@@ -89,16 +89,6 @@ class WorkspaceSettings(QWidget):
             else:ll.addWidget(widget)
             ll.addSpacing(4); self.fields[key]=widget
         self.skill_note=label('技能范围使用当前启动配置','muted');ll.addWidget(self.skill_note)
-        from src.player.backend import BACKENDS
-        self.localization_backend = QComboBox()
-        for value, title in BACKENDS.items():
-            self.localization_backend.addItem(title, value)
-        self.fields['localization_backend'] = self.localization_backend
-        ll.addWidget(label('人物与小地图识别'))
-        ll.addWidget(self.localization_backend)
-        backend_note = label('两项识别一起切换，保存后重启生效。旧版保留，可随时切回。', 'muted')
-        backend_note.setWordWrap(True)
-        ll.addWidget(backend_note)
         self.attack=QLineEdit(); self.jump=QLineEdit()
         self.speed=QSpinBox(); self.speed.setRange(1,300); self.speed.setSuffix('  %')
         self.power=QSpinBox(); self.power.setRange(1,300); self.power.setSuffix('  %')
@@ -222,7 +212,6 @@ class WorkspaceSettings(QWidget):
             original=self.startup
             profile=self.store.observe_profile(name)
             self.startup=merge(original,profile)
-            self.startup.setdefault('localization', {})['backend'] = profile.get('localization', {}).get('backend', 'legacy')
             self.saved=self.defaults();self.saved['character']=name
             self.startup=original
             self._profile_selection_pending=False
@@ -310,7 +299,6 @@ class WorkspaceSettings(QWidget):
         return dict(character=c.get('character', {}).get('name', '林皇'), job=c.get('character',{}).get('job','法师（冰，雷）'), skill=c.get('combat',{}).get('skill','thunderbolt'),
             attack=c.get('input', {}).get('keys', {}).get('attack', 'A'), jump=c.get('input', {}).get('keys', {}).get('jump', 'ALT'),
             speed=c.get('physics', {}).get('speed_percent', 108), power=c.get('physics', {}).get('jump_percent', 100),
-            localization_backend=c.get('localization', {}).get('backend', 'legacy'),
             focus_auto_return=c.get('combat', {}).get('focus_auto_return', False),
             enabled=c.get('anticheat', {}).get('enabled', True), solve=c.get('anticheat', {}).get('auto_solve', True),
             resume=c.get('anticheat', {}).get('auto_resume', True), delay=c.get('anticheat', {}).get('resume_delay_s', 2),
@@ -323,7 +311,6 @@ class WorkspaceSettings(QWidget):
         return dict(character=self.character.currentText().strip(), job=self.job.currentText(), skill=self.skill.currentData(),
             attack=self.attack.text().strip().upper(), jump=self.jump.text().strip().upper(), speed=self.speed.value(),
             focus_auto_return=self.focus_auto_return.isChecked(),
-            localization_backend=self.localization_backend.currentData(),
             power=self.power.value(), enabled=self.enabled.isChecked(), solve=self.solve.isChecked(),
             resume=self.resume.isChecked(), delay=self.delay.value(), record_video=self.record_video.isChecked(),
             alert_sound=self.alert_sound.isChecked(), sound_path=self.sound_path.text(),
@@ -352,7 +339,8 @@ class WorkspaceSettings(QWidget):
             if raw:
                 data = json.loads(raw)
                 if not isinstance(data,dict):raise ValueError('草稿必须是对象')
-                for key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return','localization_backend'):
+                data.pop('localization_backend',None)  # 旧草稿：识别模块开关已移除
+                for key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return'):
                     data.setdefault(key,self.defaults()[key])
                 self.validate(data)
                 self.saved.update(data)
@@ -369,7 +357,7 @@ class WorkspaceSettings(QWidget):
             if isinstance(widget, QCheckBox): widget.setChecked(value)
             elif isinstance(widget, QLineEdit): widget.setText(value)
             elif isinstance(widget, QComboBox):
-                if key in ('skill','sound_device','localization_backend'):
+                if key in ('skill','sound_device'):
                     index=widget.findData(value)
                     if key=='sound_device' and index<0:
                         widget.addItem('已保存的设备（当前未连接）',value); index=widget.count()-1
@@ -380,8 +368,6 @@ class WorkspaceSettings(QWidget):
 
     def validate(self, values):
         if set(values) != set(self.defaults()): raise ValueError('草稿字段不完整')
-        from src.player.backend import localization_backend
-        localization_backend({'localization': {'backend': values['localization_backend']}})
         if not isinstance(values['character'], str) or not 1 <= len(values['character'].strip()) <= 32: raise ValueError('角色名称须为1–32个字符')
         if not self.store:
             if values['job'] != '法师（冰，雷）' or values['skill'] != 'thunderbolt': raise ValueError('职业或技能未支持')

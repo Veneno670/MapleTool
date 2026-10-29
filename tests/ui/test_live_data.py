@@ -102,7 +102,8 @@ def test_formal_config_preserves_other_fields_conflicts_and_startup(tmp_path):
     (root/'config/default.yaml').write_text(yaml.safe_dump(default,allow_unicode=True),encoding='utf-8')
     local=root/'config/local.yaml';local.write_text('unrelated: {keep: 42}\n',encoding='utf-8')
     profiles=CharacterProfiles(root)
-    profiles.capture('林皇',np.zeros((40,80,3),np.uint8),(2,2,20,8),(2,20,24,8),feet=(12,0))
+    from tests.ui.fakes.templates import readable_capture
+    readable_capture(profiles)
     running=load_config(root/'config');store=LiveConfigStore(root,startup=running)
     # Use the UI's public schema; QWidget fixture is unnecessary for this data test.
     old={'character':'林皇','job':'法师（冰，雷）','skill':'thunderbolt','attack':'A','jump':'ALT','speed':100,'power':100,'enabled':True,'solve':True,'resume':True,'delay':2.}

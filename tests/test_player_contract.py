@@ -5,10 +5,7 @@ import math
 
 import pytest
 
-from src.common.config import load_config
 from src.player.contract import OtherDot, OtherRegion, SelfObservation, TrackingContext
-from src.player.others import OthersParams
-from src.player.tracker import SelfTrackingParams
 
 
 def obs(**over):
@@ -71,38 +68,3 @@ def test_tracking_context_and_dots_validate():
         OtherRegion(0., 0., 0., 'other', True)
 
 
-def _cfg():
-    return dict(load_config()['perception']['self_tracking'])
-
-
-@pytest.mark.parametrize('key,value', [
-    ('gate_min_px', -1), ('cluster_px', math.nan), ('name_strong_score', 1.5), ('acquire_hits', 2.5),
-    ('learn_enabled', 'yes'), ('scene_self_mask', [200]), ('max_error_px', 0), ('coarse_scale', 0.),
-    ('gate_max_px', 10),          # 区间颠倒：上限小于 gate_min_px
-    ('name_part_score', .95),     # 分段门槛高于强门槛
-])
-def test_self_tracking_config_rejects_invalid_values(key, value):
-    cfg = _cfg()
-    cfg[key] = value
-    with pytest.raises(ValueError, match=key.split('_')[0]):
-        SelfTrackingParams.from_cfg(cfg)
-
-
-def test_self_tracking_config_requires_every_key():
-    cfg = _cfg()
-    del cfg['acquire_window_s']
-    with pytest.raises(ValueError, match='缺少配置项 perception.self_tracking.acquire_window_s'):
-        SelfTrackingParams.from_cfg(cfg)
-    SelfTrackingParams.from_cfg(_cfg())
-
-
-@pytest.mark.parametrize('key,value', [
-    ('min_pixels', 40), ('max_side', 1), ('red_hsv', [[0, 300, 0, 10, 255, 255]]), ('red_hsv', []),
-    ('orange_hsv', [[9, 200, 140, 22, 100, 255]]), ('match_px', 0), ('min_fill', 2)])
-def test_others_config_rejects_invalid_values(key, value):
-    cfg = dict(load_config()['minimap']['others'])
-    cfg[key] = value
-    with pytest.raises(ValueError):
-        OthersParams.from_cfg(cfg)
-    with pytest.raises(ValueError, match='缺少'):
-        OthersParams.from_cfg({k: v for k, v in load_config()['minimap']['others'].items() if k != 'max_missed'})

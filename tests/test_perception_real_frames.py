@@ -4,7 +4,7 @@ import pytest
 from src.common.config import ROOT, load_config
 from src.perception.mobs import MobDetector, iou
 
-# 人物识别的真实夹具用例随旧实现删除；新模块在 P2 用 scripts/replay_self_tracking.py 覆盖。
+# 人物识别的真实夹具用例随旧实现删除（见 docs/archive/2026-10-legacy-recognition/）。
 
 
 @pytest.mark.parametrize("file,mob_id,bbox", [

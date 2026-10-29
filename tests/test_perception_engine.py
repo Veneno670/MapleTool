@@ -242,21 +242,16 @@ def test_missing_map_keeps_console_diagnostic_bridge_available(tmp_path):
         core.shutdown()
 
 
-@pytest.mark.parametrize('backend,minimap,player', [
-    ('legacy', 'MinimapTracker', 'SelfTracker'),
-    ('standalone', 'StandaloneMinimap', 'StandaloneSelfTracker')])
-def test_startup_log_names_constructed_recognizers(tmp_path, backend, minimap, player):
+def test_startup_log_names_constructed_recognizers(tmp_path):
     from src.core import ConsoleCore
     cfg = load_config()
     cfg["runtime"]["dir"] = str(tmp_path)
     cfg["bot"]["map_id"] = "103010000"
     cfg["window"]["title"] = "__not_a_game__"
-    cfg["localization"]["backend"] = backend
     core = ConsoleCore(cfg, input_backend=SimpleNamespace(send=lambda key, down: None))
     try:
         summary = core.localization_summary()
-        assert f'人物与小地图识别={backend}' in summary
-        assert f'小地图={minimap}，' in summary and f'人物={player}，' in summary
+        assert '小地图=StandaloneMinimap，' in summary and '人物=StandaloneSelfTracker，' in summary
     finally:
         core.shutdown()
 
@@ -330,30 +325,6 @@ def real_scene(tmp_path):
         return store.latest
 
     return engine_, shot
-
-
-def test_real_recognition_drives_projection_and_between_detection_prediction(tmp_path):
-    engine_, shot = real_scene(tmp_path)
-    try:
-        first = engine_.process(shot(1.))
-        assert first.self_obs.position == 'unusable'          # 单帧不建立身份
-        for index in range(2, 5):
-            snapshot = engine_.process(shot(1. + index * .2))
-        assert snapshot.self_obs.identity == 'locked'
-        assert snapshot.self_obs.position == 'visual'
-        assert snapshot.self_obs.feet_screen[0] == pytest.approx(380, abs=6)
-        assert snapshot.brief(now=snapshot.observation.packet.timestamp)['projection_source'] == 'visual'
-        assert len(snapshot.mobs) == 1 and snapshot.mobs[0].world is not None
-        world = snapshot.mobs[0].world
-        # 镜头右移 20（背景与人物一起右移）：两次检测之间仍能按镜头模型外推
-        shifted = engine_.process(shot(2.0, camera=20, visible=False), detect_mobs=False)
-        assert shifted.self_obs.position == 'visual'
-        assert shifted.self_obs.feet_screen[0] == pytest.approx(400, abs=6)
-        assert shifted.mobs[0].world == pytest.approx(world, abs=8)
-        assert not engine_.process(shot(2.35, camera=20, visible=False),
-                                   detect_mobs=False).mobs[0].fresh
-    finally:
-        engine_.close()
 
 
 @pytest.mark.parametrize("source_fps", [24, 26, 30])

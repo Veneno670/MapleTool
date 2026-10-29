@@ -144,7 +144,8 @@ def test_media_settings_persist_in_selected_character_without_mutating_runtime(t
     (config/'default.yaml').write_text('character: {name: test}\nanticheat: {record_video: true}\n'
                                        'physics: {speed_percent: 100, jump_percent: 100}\n',encoding='utf-8')
     profiles=CharacterProfiles(tmp_path)
-    profiles.capture('test', np.zeros((40,80,3),np.uint8),(2,2,20,8),(2,20,24,8),feet=(12,0))
+    from tests.ui.fakes.templates import readable_capture
+    readable_capture(profiles, 'test')
     running=load_config(config)
     values=dict(character='test',job='法师（冰，雷）',skill='thunderbolt',attack='A',jump='ALT',
                 speed=100,power=100,enabled=True,solve=True,resume=True,delay=2.,

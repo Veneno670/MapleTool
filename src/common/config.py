@@ -62,8 +62,8 @@ def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
         revisions['profile']=hashlib.sha256(profile_raw).hexdigest()
         cfg=deep_merge(cfg,profile)
         cfg.setdefault('character',{})['name']=selected
-    from src.player.backend import localization_backend
-    localization_backend(cfg)
+    # 旧配置里的 localization.backend 已无作用（只剩新版识别），读取时丢弃。
+    cfg.get('localization', {}).pop('backend', None)
     from src.common.skills import migrate_wz_skill, selected_skill, valid_range
     for skill in cfg.get('skills', {}).values():
         migrate_wz_skill(skill)

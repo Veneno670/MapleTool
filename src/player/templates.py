@@ -1,20 +1,14 @@
-"""角色模板加载与模板截取用的掩码工具（06A §5.1）。
+"""角色模板截取用的掩码工具：帽子多边形掩码、整身 GrabCut 前景。
 
-模板目录由 ``character.template_dir`` 指定（越界检查在 ``PerceptionEngine``）。偏移量全部以
-**名牌中心**为基准，见 06A §4。本文件只做读取与派生掩码，不做匹配。
+模板的读取与识别在 ``src.player.standalone.templates``。
 """
 
 from __future__ import annotations
 
-import json
 import math
-from dataclasses import dataclass
-from pathlib import Path
 
 import cv2
 import numpy as np
-
-REQUIRED = ('nametag', 'medal', 'meta')
 
 
 def polygon_mask(points, w: int, h: int) -> np.ndarray:
@@ -85,129 +79,3 @@ def foreground_mask(image: np.ndarray, rect) -> np.ndarray:
         return np.zeros((h, w), np.uint8)
     fg = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
     return np.ascontiguousarray(fg[y-y0:y-y0+h, x-x0:x-x0+w])
-
-
-def glyph_mask(image: np.ndarray, s_max: float, v_min: float) -> np.ndarray:
-    """名牌/勋章上的白色文字像素。
-
-    装饰名牌两端的云朵也是白色，而且是同款名牌共用的装饰，没有区分度；所以只保留
-    **不接触模板边界**的白色连通域。全部接触边界（极少见）时退回全部白色像素。
-    """
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    white = ((hsv[..., 1] <= s_max) & (hsv[..., 2] >= v_min)).astype(np.uint8)
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=8)
-    h, w = white.shape
-    keep = np.zeros_like(white, bool)
-    for i in range(1, count):
-        x, y, bw, bh = stats[i, :4]
-        if x > 0 and y > 0 and x+bw < w and y+bh < h:
-            keep |= labels == i
-    return keep if keep.any() else white.astype(bool)
-
-
-@dataclass(frozen=True)
-class TextTemplate:
-    """名牌或勋章上“文字区域”的匹配模板：灰度文字块 + 底板像素与颜色。"""
-    gray: np.ndarray            # 文字框内灰度（float32）
-    color: np.ndarray           # 文字框内 BGR
-    plate: np.ndarray           # 文字框内底板像素（非字形）布尔掩码
-    box: tuple[int, int, int, int]   # 文字框在整张模板里的 (x, y, w, h)
-    columns: tuple[tuple[int, int], ...]   # 三段分段在文字框内的列区间 [x0, x1)
-
-
-def text_template(image: np.ndarray, s_max: float, v_min: float) -> TextTemplate | None:
-    """没有任何白色文字像素时返回 ``None``：这样的模板没有区分度，不能用来确认身份。"""
-    glyph = glyph_mask(image, s_max, v_min)
-    if np.count_nonzero(glyph) < 4:
-        return None
-    ys, xs = np.nonzero(glyph)
-    h, w = glyph.shape
-    x0, x1 = max(0, int(xs.min())-1), min(w, int(xs.max())+2)
-    y0, y1 = max(0, int(ys.min())-1), min(h, int(ys.max())+2)
-    crop = image[y0:y1, x0:x1]
-    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    plate = ~glyph[y0:y1, x0:x1]
-    # 三段按字形像素的列分布等分，保证每段都含有文字而不是只有底板
-    cols = np.nonzero(glyph[y0:y1, x0:x1].any(axis=0))[0]
-    edges = [int(cols[min(len(cols)-1, round(i*len(cols)/3))]) for i in range(3)] + [x1-x0]
-    edges[0] = 0
-    columns = tuple((edges[i], max(edges[i]+2, edges[i+1])) for i in range(3))
-    return TextTemplate(gray, crop.copy(), plate, (x0, y0, x1-x0, y1-y0), columns)
-
-
-def _image(path: Path, flags=cv2.IMREAD_COLOR):
-    if not path.is_file():
-        return None
-    data = np.fromfile(str(path), np.uint8)
-    image = cv2.imdecode(data, flags) if data.size else None
-    return image
-
-
-def _offset(meta: dict, key: str):
-    value = meta.get(key)
-    if (isinstance(value, (list, tuple)) and len(value) == 2
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-                    for v in value)):
-        return float(value[0]), float(value[1])
-    return None
-
-
-class PlayerTemplates:
-    """一个角色的全部模板。``ready`` 为假时人物识别每帧输出 ``templates_missing``。"""
-
-    def __init__(self, directory: Path, glyph_s_max: float, glyph_v_min: float):
-        self.directory = Path(directory).resolve()
-        self.missing: list[str] = []
-        self.nametag = _image(self.directory/'nametag.png')
-        self.medal = _image(self.directory/'medal.png')
-        meta = {}
-        meta_path = self.directory/'meta.json'
-        if meta_path.is_file():
-            try:
-                meta = json.loads(meta_path.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                meta = None
-        else:
-            meta = None
-        self.meta = meta if isinstance(meta, dict) else {}
-        self.feet_offset = _offset(self.meta, 'feet_offset')
-        self.medal_offset = _offset(self.meta, 'medal_offset')
-        if self.nametag is None or min(self.nametag.shape[:2]) < 4:
-            self.missing.append('nametag'); self.nametag = None
-        if self.medal is None or min(self.medal.shape[:2]) < 4:
-            self.missing.append('medal'); self.medal = None
-        if meta is None or self.feet_offset is None or self.medal_offset is None:
-            self.missing.append('meta')
-        self.name_text = self.medal_text = None
-        if self.nametag is not None:
-            self.name_text = text_template(self.nametag, glyph_s_max, glyph_v_min)
-            if self.name_text is None:
-                self.missing.append('nametag_glyph')
-        if self.medal is not None:
-            self.medal_text = text_template(self.medal, glyph_s_max, glyph_v_min)
-            if self.medal_text is None:
-                self.missing.append('medal_glyph')
-
-        # 可选：整身模板（带前景掩码）
-        self.body = _image(self.directory/'body.png')
-        self.body_mask = _image(self.directory/'body_mask.png', cv2.IMREAD_GRAYSCALE)
-        self.body_offset = _offset(self.meta, 'body_offset')
-        if (self.body is None or self.body_mask is None or self.body_offset is None
-                or self.body.shape[:2] != self.body_mask.shape[:2]
-                or np.count_nonzero(self.body_mask) < 16):
-            self.body = self.body_mask = self.body_offset = None
-        # 可选：帽子多边形
-        self.feature = _image(self.directory/'feature.png')
-        self.feature_mask = _image(self.directory/'feature_mask.png', cv2.IMREAD_GRAYSCALE)
-        feature = self.meta.get('feature') if isinstance(self.meta.get('feature'), dict) else {}
-        self.feature_offset = _offset(feature, 'offset')
-        self.feature_facing = feature.get('facing') if feature.get('facing') in ('left', 'right') else None
-        if (self.feature is None or self.feature_mask is None or self.feature_offset is None
-                or self.feature.shape[:2] != self.feature_mask.shape[:2]
-                or np.count_nonzero(self.feature_mask) < 16):
-            self.feature = self.feature_mask = self.feature_offset = None
-            self.feature_facing = None
-
-    @property
-    def ready(self) -> bool:
-        return not self.missing

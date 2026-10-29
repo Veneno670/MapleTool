@@ -11,7 +11,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from src.minimap.tracker import MinimapParams, MinimapResult, MinimapTracker
+from src.minimap.tracker import MinimapParams, MinimapResult
+from src.player.standalone.minimap import StandaloneMinimap
+from src.player.standalone.others import StandaloneOthers
 from src.topology.model import TopologyGraph
 from src.world.filter import InputAwareHorizontalKalman, KalmanParams
 
@@ -87,14 +89,8 @@ class Localizer:
         self.geo = MapGeometry.from_map_json(doc)
         self.graph = graph
         lcfg = cfg["localization"]
-        from src.player.backend import localization_backend
-        self.backend = localization_backend(cfg)
-        tracker_type = MinimapTracker
-        if self.backend == 'standalone':
-            from src.player.standalone.minimap import StandaloneMinimap
-            tracker_type = StandaloneMinimap
-        self.tracker = tracker_type(Path(map_dir) / "minimap.png",
-                                    MinimapParams.from_cfg(cfg["minimap"]))
+        self.tracker = StandaloneMinimap(Path(map_dir) / "minimap.png",
+                                         MinimapParams.from_cfg(cfg["minimap"]))
         # 0 = 客户端规则；非 0 为显式覆盖
         self.dot_feet_offset = (float(lcfg.get("dot_feet_offset") or 0.)
                                 or self.geo.dot_feet_offset(6))
@@ -103,16 +99,9 @@ class Localizer:
         self.sticky_tolerance = float(lcfg["sticky_tolerance"])
         self.end_slack = float(lcfg["end_slack"])
         # 红/橙点位检测运行在这里：只读像素，不影响黄点、Kalman 与平台吸附。
-        if self.backend == 'standalone':
-            from src.player.standalone.others import StandaloneOthers
-            self.others = StandaloneOthers(self.tracker, self.geo, self.dot_feet_offset,
-                                           cfg['minimap'].get('others', {}),
-                                           float(cfg['minimap']['overlay_diff']))
-        else:
-            from src.player.others import OtherDotDetector
-            self.others = OtherDotDetector(cfg.get("minimap", {}).get("others"), self.geo,
-                                           self.dot_feet_offset, self.tracker.canvas,
-                                           overlay_diff=float(cfg["minimap"]["overlay_diff"]))
+        self.others = StandaloneOthers(self.tracker, self.geo, self.dot_feet_offset,
+                                       cfg['minimap'].get('others', {}),
+                                       float(cfg['minimap']['overlay_diff']))
         self._last_platform = None
         self.kalman = InputAwareHorizontalKalman(
             KalmanParams.from_cfg(cfg["kalman"], cfg["physics"], doc),
@@ -147,9 +136,7 @@ class Localizer:
     def update(self, frame: np.ndarray, t: float) -> Pose:
         mres = self.tracker.update(frame, t)
         if not mres.ok:
-            # Legacy keeps its marker confirmations across a dropped minimap frame.
-            if self.backend == 'standalone':
-                self.others.reset()
+            self.others.reset()
             pose = Pose(False, mres.reason, t, minimap=mres)
         else:
             raw_x, raw_y = self.geo.canvas_to_world(*mres.dot_canvas)

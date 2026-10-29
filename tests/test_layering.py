@@ -26,10 +26,8 @@ LEVEL = {
     'ui': 5, 'app': 5,
 }
 
-# 已知例外：随旧版人物识别一起删除（整理阶段 4）。
-ALLOWED = {
-    ('src/common/config.py', 'src.player.backend'),
-}
+# 已知例外（文件, 被导入模块）。
+ALLOWED = set()
 
 
 def package_of(module):

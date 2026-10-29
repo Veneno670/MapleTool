@@ -57,7 +57,6 @@ def run_metadata(core):
             'wall_time': time.time(), 'monotonic': time.perf_counter(),
             'python': platform.python_version(), 'platform': platform.platform(),
             'opencv_version': cv2.__version__, 'opencv_threads': cv2.getNumThreads(),
-            'backend': core.cfg.get('localization', {}).get('backend', 'legacy'),
             'recognizers': core.localization_summary(), 'config': _redact(core.cfg),
             'source_sha256': hashes, 'character_template_sha256': assets}
 

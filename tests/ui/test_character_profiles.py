@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 import yaml
 from src.common.config import load_config
+from tests.ui.fakes.templates import readable_capture
 
 
 def _self_perception():
@@ -63,7 +64,7 @@ def test_missing_character_never_uses_shared_template(tmp_path):
          'skills':{'thunderbolt':{}},'combat':{}}
     engine=PerceptionEngine(root/'data/templates',[],cfg)
     assert not engine.self_tracker.ready
-    assert 'nametag' in engine.self_tracker.missing
+    assert engine.self_tracker.missing
     assert not (root/'data/templates/players/新角色').exists()
 
 
@@ -82,16 +83,18 @@ def test_runtime_template_resolution_uses_startup_snapshot_not_later_profile(tmp
     from src.ui.character_profiles import CharacterProfiles
     from src.perception.engine import PerceptionEngine
     root=base_root(tmp_path);store=CharacterProfiles(root)
-    profile=store.capture('林皇',np.full((40,80,3),20,np.uint8),(2,2,20,8),(2,20,24,8),feet=(12,0))
+    profile=readable_capture(store,shade=20)
     original=root/profile['character']['template_dir']
-    store.capture('林皇',np.full((40,80,3),200,np.uint8),(2,2,20,8),(2,20,24,8),feet=(12,0))
+    readable_capture(store,shade=200)
     cfg={**profile,'perception':_self_perception(),'skills':{'thunderbolt':{}},'combat':{}}
     engine=PerceptionEngine(root/'data/templates',[],cfg)
-    assert engine.self_tracker.templates.nametag is not None
-    # The first capture is retained and used by the already selected configuration.
-    assert engine.self_tracker.templates.directory == (root/original).resolve()
-    assert float(engine.self_tracker.templates.nametag.mean())==20
-    assert original.exists()
+    try:
+        assert engine.self_tracker.ready, engine.self_tracker.missing
+        # The first capture is retained and used by the already selected configuration.
+        assert engine.self_tracker.bridge.source.resolve() == original.resolve()
+        assert original.exists()
+    finally:
+        engine.close()
 
 
 def test_ui_switches_character_settings_and_discard_restores_selected_profile(app,paths,tmp_path):
@@ -117,8 +120,7 @@ def test_focus_return_setting_saved_for_restart(app, paths, tmp_path):
     from src.ui.workspace_settings import WorkspaceSettings
     root = base_root(tmp_path)
     profiles = CharacterProfiles(root)
-    profiles.capture('林皇', np.full((40,80,3),20,np.uint8),
-                     (2,2,20,8),(2,20,24,8),feet=(12,0))
+    readable_capture(profiles)
     startup = load_config(root/'config')
     settings = WorkspaceSettings(paths, startup, store=LiveConfigStore(root,startup=startup))
     assert not settings.focus_auto_return.isChecked()
@@ -139,7 +141,6 @@ def test_capture_saves_full_body_template_and_offset(tmp_path):
     import cv2, json
     from src.ui.character_profiles import CharacterProfiles
     from src.common.config import ROOT
-    from src.player.tracker import SelfTracker
     root=base_root(tmp_path);store=CharacterProfiles(root)
     image=cv2.imread(str(ROOT/'tests/fixtures/m8-body-walk0.png'))
     # 名牌中心 (159.5,150.5)：名牌 45x15、整身 64x78 从帽子到名牌下沿
@@ -148,10 +149,8 @@ def test_capture_saves_full_body_template_and_offset(tmp_path):
     assert (directory/'body.png').is_file() and (directory/'body_mask.png').is_file()
     meta=json.loads((directory/'meta.json').read_text(encoding='utf-8'))
     assert meta['body_box']==[127,65,64,93] and meta['body_offset']==[32.5,85.5]
-    tracker=SelfTracker(directory,load_config()['perception']['self_tracking'],1.)
-    assert tracker.ready
-    assert tracker.templates.body is not None and tracker.templates.body_mask is not None
-    assert tracker.templates.body_offset==pytest.approx((32.5,85.5))
+    mask=cv2.imdecode(np.fromfile(str(directory/'body_mask.png'),np.uint8),cv2.IMREAD_GRAYSCALE)
+    assert mask.shape==(93,64) and mask.any()
 
 
 def test_capture_rejects_body_box_without_character(tmp_path):
