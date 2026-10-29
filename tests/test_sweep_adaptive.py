@@ -5,7 +5,7 @@ from src.common.config import load_config
 
 
 def policy(start=0., cold=False):
-    from src.combat.sweep_adaptive import SweepAdaptive
+    from src.combat.sweep.adaptive import SweepAdaptive
     cfg = load_config()
     cfg['sweep'].update(rate_window_laps=2, tower_crowd_trigger=5, tower_max_age_s=300,
                         calibration_laps=1)
@@ -55,7 +55,7 @@ def test_rate_excludes_tower_time_and_effect_waits_for_two_main_laps():
 
 
 def test_only_cast_associated_deaths_contribute_to_rate():
-    from src.combat.sweep_adaptive import attributed_death
+    from src.combat.sweep.adaptive import attributed_death
     assert attributed_death(10., 7.5)
     assert not attributed_death(10., 7.49)
     assert not attributed_death(10., None)

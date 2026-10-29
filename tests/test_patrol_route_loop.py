@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.combat.loop import CombatLoop
-from src.combat.patrol_route import PatrolPlatform, RouteError, new_route, route_to_dict, save_route
+from src.combat.patrol.route import PatrolPlatform, RouteError, new_route, route_to_dict, save_route
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
 from src.world.localizer import Pose
 from src.minimap.tracker import MinimapResult
@@ -140,7 +140,7 @@ def test_multi_platform_route_refused_when_ring_cannot_close(tmp_path):
 
 
 def test_custom_route_disables_auto_plan_rebuild_adaptive_and_hazard_adjust(tmp_path, monkeypatch):
-    from src.combat import sweep_cache, sweep_hazards
+    from src.combat.sweep import cache as sweep_cache, hazards as sweep_hazards
     monkeypatch.setattr(sweep_cache, 'load_or_build_route', lambda *a, **k: pytest.fail('不应调用自动规划'))
     monkeypatch.setattr(sweep_hazards.HazardStore, 'adjust_plan', lambda *a, **k: pytest.fail('不应调整计划'))
     loop, core = scene(tmp_path, cfg_update=dict(tower_trigger='adaptive', hazard_enabled=True))
@@ -157,7 +157,7 @@ def test_custom_route_disables_auto_plan_rebuild_adaptive_and_hazard_adjust(tmp_
 
 
 def test_without_route_sweep_uses_auto_plan(tmp_path, monkeypatch):
-    from src.combat import sweep_cache
+    from src.combat.sweep import cache as sweep_cache
     called = []
     original = sweep_cache.load_or_build_route
     monkeypatch.setattr(sweep_cache, 'load_or_build_route', lambda *a, **k: called.append(1) or original(*a, **k))
@@ -402,7 +402,7 @@ def test_bridge_lists_patrol_routes():
 
 
 def test_list_routes_reports_validity(tmp_path):
-    from src.combat.patrol_route import list_routes
+    from src.combat.patrol.route import list_routes
     from src.common.config import load_config
     graph = three_platforms()
     save_route(route_obj(name='好'), tmp_path)
@@ -415,7 +415,7 @@ def test_list_routes_reports_validity(tmp_path):
 
 
 def test_list_routes_marks_multi_route_executable_with_legs(tmp_path):
-    from src.combat.patrol_route import list_routes
+    from src.combat.patrol.route import list_routes
     from src.common.config import load_config
     graph = three_platforms()
     save_route(route_obj((1, 2), 'multi', name='环'), tmp_path)
@@ -452,7 +452,7 @@ def test_session_remembers_route_source_for_lie_detector_resume(tmp_path):
 # ---- 圈数：用户路线按覆盖计圈 ----
 
 def coverage_route(points=4):
-    from src.combat.sweep import SweepPoint, SweepRoute
+    from src.combat.sweep.route import SweepPoint, SweepRoute
     from src.common.config import load_config
     route = SweepRoute([SweepPoint(1, 100*i) for i in range(points)], None, load_config(), 0., 0)
     route.lap_by_coverage = True
@@ -499,7 +499,7 @@ def test_custom_route_rejoin_does_not_clear_progress_via_start(tmp_path):
 
 def test_auto_route_keeps_ring_head_lap_boundary(tmp_path):
     """自动规划路线不变：从环尾接入的半圈不计（补环插在圈首前）。"""
-    from src.combat.sweep import SweepPoint, SweepRoute
+    from src.combat.sweep.route import SweepPoint, SweepRoute
     from src.common.config import load_config
     route = SweepRoute([SweepPoint(1, 100*i) for i in range(4)], None, load_config(), 0., 0)
     assert not route.lap_by_coverage

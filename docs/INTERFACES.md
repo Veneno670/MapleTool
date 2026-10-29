@@ -230,7 +230,7 @@
 - 启动：`POST /combat/start {"approved": true, "strategy": "sweep", "route": "<路线名>"}`；不带 `route` 即全图巡逻。
 - 路线列表：`GET /patrol/routes` → 当前地图路线名、模式、平台、校验结果。
 - 路线文件：`data/maps/<map_id>/patrol_routes/<name>.json`，字段 `patrol_mode`、`platforms[{platform_id, pick:[wx,wy], x_range}]`、`topology_signature` 等。
-- 纯算法模块：`src/combat/patrol_route.py`（点选命中、路线点生成、方向规划、可达性检查），不依赖 Qt，M7 可直接调用来预览。
+- 纯算法模块：`src/combat/patrol/route.py`（点选命中、路线点生成、方向规划、可达性检查），不依赖 Qt，M7 可直接调用来预览。
 - 状态：`combat_status()["sweep"]["patrol_route"]` = 名称、平台、`remapped`、预计每圈秒数、`off_route_count`、`last_off_route`、`returning`。
 - 事件（在 `combat_status()["events"]`）：`patrol_off_route`、`patrol_rejoined`。
 - 开发文档还要求一个独立的路线编辑测试 UI（`tools/patrol_editor/`），M7 地图页可以参考它的交互：选模式 → 在高清地图上点平台 → 预览路线与每段耗时 → 保存 → 启动。

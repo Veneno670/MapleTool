@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from src.combat.patrol_route import load_route, resolve_route, topology_signature
+from src.combat.patrol.route import load_route, resolve_route, topology_signature
 from src.common.config import load_config
 from src.topology.builder import BuildParams, Physics
 from src.topology.cache import load_or_build
@@ -173,7 +173,7 @@ def test_focus_game_skips_activation_when_already_foreground(monkeypatch):
 # ---- 规划委派 ----
 
 def test_generate_loop_seconds_matches_production_planner():
-    from src.combat.patrol_route import plan_multi_platform
+    from src.combat.patrol.route import plan_multi_platform
     from src.ui.render_routes import planner_config
     g, cfg = ring_graph(), load_config()
     speed = cfg['physics']['walk_speed']
@@ -189,7 +189,7 @@ def test_generate_loop_seconds_matches_production_planner():
 
 def test_generate_uses_direction_chosen_by_production_planner():
     """进入方向由 P2 决定：编辑器不再一律从左端进入。"""
-    from src.combat.patrol_route import plan_multi_platform
+    from src.combat.patrol.route import plan_multi_platform
     g, cfg = ring_graph(), load_config()
     planned = plan_multi_platform(g, [1, 2, 3], cfg)
     first = next(p.x for p in planned.points if p.platform_id == 1)

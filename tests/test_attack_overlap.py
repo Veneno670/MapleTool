@@ -8,7 +8,7 @@ from src.common.config import load_config
 from src.perception.mobs import MobDetector
 from src.perception.attack import evaluate_attack
 from src.combat.targeting import coverage_at
-from src.combat.sweep_skills import sweep_cast_view
+from src.combat.sweep.skills import sweep_cast_view
 from src.combat.cast import CastController
 from tests.test_combat import Driver, perception
 

@@ -6,7 +6,7 @@ import yaml
 from src.common.config import load_config
 from src.perception.attack import evaluate_attack
 from src.combat.cast import CastController
-from src.combat.sweep_skills import sweep_cast_view
+from src.combat.sweep.skills import sweep_cast_view
 from tests.test_combat import Driver, perception
 
 
@@ -161,7 +161,7 @@ def test_directional_coverage_does_not_combine_two_casts():
 
 def test_effective_coverage_keeps_directional_blind_spot():
     from tests.test_combat import graph
-    from src.combat.sweep import effective_coverage, SweepPoint
+    from src.combat.sweep.route import effective_coverage, SweepPoint
     from src.combat.sites import SpawnPoint
     cfg = load_config()
     cfg['combat']['skill'] = 'gap'

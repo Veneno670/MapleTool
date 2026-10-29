@@ -104,7 +104,7 @@ def test_unknown_window_breaks_consecutive_misses():
 def test_patrol_move_next_keeps_recovery_target_after_it_leaves_range(tmp_path, monkeypatch):
     import threading
     from src.combat.loop import CombatLoop
-    from src.combat.patrol import PatrolPoint, PatrolState
+    from src.combat.patrol.dynamic import PatrolPoint, PatrolState
     from tests.test_combat_integration import TestCore
     core = TestCore(tmp_path)
     f = feedback_fsm(); three_casts(f); action = f.get_action()

@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 import yaml
-from src.combat.patrol_route import plan_multi_platform
+from src.combat.patrol.route import plan_multi_platform
 from src.common.config import derive_physics, load_config
 from src.topology.builder import Physics, BuildParams, build_graph
 from src.topology.cache import signature
@@ -21,7 +21,7 @@ class MapBundle:
     walk_speed: float
     signature: str
     cfg: dict | None = None
-    guard: object = None    # src.combat.edge_guard.GuardContext：与控制台同口径的出生点
+    guard: object = None    # src.combat.patrol.edge_guard.GuardContext：与控制台同口径的出生点
 
 
 def load_bundle(path, config=None):
@@ -42,7 +42,7 @@ def load_bundle(path, config=None):
     params = BuildParams.from_cfg(cfg["topology"])
     graph = build_graph(doc, phys, params)
     validate_graph(graph, phys.walk_speed)
-    from src.combat.edge_guard import context_from_map
+    from src.combat.patrol.edge_guard import context_from_map
     try:
         guard = context_from_map(doc, graph, cfg)
     except ValueError:
@@ -143,7 +143,7 @@ def _first_unreachable(graph, ids, speed, cfg):
     成环失败意味着不存在任何方向组合能让整圈连通，所以对每一段只要四种端点组合
     都不可达，该段就是断点（守卫点平台两端相同，组合会自然去重）。
     """
-    from src.combat.patrol_route import single_platform_points
+    from src.combat.patrol.route import single_platform_points
     ends = []
     for pid in ids:
         pts = single_platform_points(graph, pid, cfg, None)
@@ -166,7 +166,7 @@ def endpoint_reachable(graph, a, b, speed):
 def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=None, anchor=None):
     """用生产规划器（P2）决定进入方向与可达性，再展开为可播放的动作段。
 
-    方向选择、每圈秒数与"哪一段不通"都来自 src.combat.patrol_route.plan_multi_platform，
+    方向选择、每圈秒数与"哪一段不通"都来自 src.combat.patrol.route.plan_multi_platform，
     与战斗循环实际执行的路线完全一致；这里只额外把每段拆成走位/跳跃动作供预览播放。
     """
     validate_graph(graph, speed)
@@ -179,7 +179,7 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=No
         raise ValueError("平台端点留距无效")
     planning = planner_config(speed, cfg=cfg)
     if mode == 'anchor':
-        from src.combat.patrol_route import anchor_plan, check_anchor, RouteError
+        from src.combat.patrol.route import anchor_plan, check_anchor, RouteError
         try:
             check_anchor(anchor or {})
             ap = anchor_plan(graph, ids[0], planning, overrides=anchor,
@@ -243,7 +243,7 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=No
         closed = True
     else:
         closed = bool(actions[-1].target == ids[0] and actions[-1].points[-1] == start)
-    from src.combat.patrol_route import RouteError, anchor_plan, check_anchor, guard_summary
+    from src.combat.patrol.route import RouteError, anchor_plan, check_anchor, guard_summary
     summary = None
     if mode == "anchor":
         # 与控制台 resolve_route 同一口径：站位点、容差与间隔都来自生产代码。

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.common.config import load_config
-from src.combat.sweep import SweepPoint, SweepRoute
+from src.combat.sweep.route import SweepPoint, SweepRoute
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,7 @@ def presses(events, key):
 
 @pytest.mark.parametrize('dx', [300., -300., 120.])
 def test_flow_walk_is_one_continuous_press_without_pulses(dx):
-    from src.combat.sweep_motion import CoastModel, flow_walk
+    from src.combat.sweep.motion import CoastModel, flow_walk
     graph, world, motion, cancel, events = sim(500., 500.)
     target = world.x+dx
     assert flow_walk(motion, target, coast=CoastModel(10.))
@@ -55,7 +55,7 @@ def test_legacy_walk_to_x_pulses_for_comparison():
 
 
 def test_flow_walk_short_distance_still_moves_once():
-    from src.combat.sweep_motion import CoastModel, flow_walk
+    from src.combat.sweep.motion import CoastModel, flow_walk
     graph, world, motion, cancel, events = sim(500., 500.)
     start = world.x
     assert flow_walk(motion, start+25, coast=CoastModel(10.))
@@ -65,7 +65,7 @@ def test_flow_walk_short_distance_still_moves_once():
 
 def test_flow_walk_short_move_with_start_delay_actually_moves():
     # 实机起步约100ms才动（F23），且滑行远大于剩余距离：旧逻辑100ms即松键，一步不走反复派发。
-    from src.combat.sweep_motion import CoastModel, flow_walk
+    from src.combat.sweep.motion import CoastModel, flow_walk
     graph, world, motion, cancel, events = sim(500., 500.)
     original, pressed = world.step, {}
     def delayed(dt):
@@ -89,7 +89,7 @@ def test_flow_walk_short_move_with_start_delay_actually_moves():
 
 
 def test_flow_walk_respects_platform_bounds():
-    from src.combat.sweep_motion import CoastModel, flow_walk
+    from src.combat.sweep.motion import CoastModel, flow_walk
     graph, world, motion, cancel, events = sim(500., 500.)
     platform = world.platform
     assert flow_walk(motion, platform.x_max+500, bounds=(platform.x_min, platform.x_max), coast=CoastModel(10.))
@@ -98,7 +98,7 @@ def test_flow_walk_respects_platform_bounds():
 
 
 def test_flow_walk_settle_calibrates_coast_model():
-    from src.combat.sweep_motion import CoastModel, flow_walk
+    from src.combat.sweep.motion import CoastModel, flow_walk
     graph, world, motion, cancel, events = sim(500., 500.)
     coast = CoastModel(40.)
     for target in (800., 500., 800.):
@@ -108,7 +108,7 @@ def test_flow_walk_settle_calibrates_coast_model():
 
 
 def test_flow_walk_cancel_and_blocked_input_release_keys():
-    from src.combat.sweep_motion import flow_walk
+    from src.combat.sweep.motion import flow_walk
     from src.motion.controller import MotionAborted
     graph, world, motion, cancel, events = sim(500., 500.)
     cancel.set()
@@ -133,7 +133,7 @@ def joint_graph(gap=-20., dy=0.):
 
 
 def test_seamless_joint_detection():
-    from src.combat.sweep_motion import is_seamless_joint
+    from src.combat.sweep.motion import is_seamless_joint
     graph, edge = joint_graph()
     assert is_seamless_joint(graph, edge, 10)
     assert not is_seamless_joint(graph, edge, 0)
@@ -145,7 +145,7 @@ def test_joint_execution_never_releases_on_source_and_skips_landing_wait():
     import threading
     from src.input.input_driver import InputDriver
     from src.motion.controller import MotionController
-    from src.combat.sweep_motion import execute_descent
+    from src.combat.sweep.motion import execute_descent
     from tests.test_motion import KEYS, MP, World
     graph, edge = joint_graph()
     world = World(graph, 150., 500.)
@@ -185,7 +185,7 @@ def stairs():
 
 
 def test_descent_chain_holds_direction_down_every_step():
-    from src.combat.sweep_motion import execute_descent_chain
+    from src.combat.sweep.motion import execute_descent_chain
     graph, world, motion, events = stairs()
     result, steps = execute_descent_chain(motion, graph.edges)
     assert result.ok and result.landed == 4 and [s['ok'] for s in steps] == [True]*3
@@ -196,7 +196,7 @@ def test_descent_chain_holds_direction_down_every_step():
 
 
 def test_descent_chain_is_faster_than_step_by_step():
-    from src.combat.sweep_motion import execute_descent, execute_descent_chain
+    from src.combat.sweep.motion import execute_descent, execute_descent_chain
     graph, world, motion, events = stairs()
     chained, _ = execute_descent_chain(motion, graph.edges)
     graph, world, motion, events = stairs()
@@ -206,7 +206,7 @@ def test_descent_chain_is_faster_than_step_by_step():
 
 
 def test_descent_chain_continues_to_then_x_on_last_platform():
-    from src.combat.sweep_motion import CoastModel, execute_descent_chain
+    from src.combat.sweep.motion import CoastModel, execute_descent_chain
     graph, world, motion, events = stairs()
     result, _ = execute_descent_chain(motion, graph.edges, then_x=900., coast=CoastModel(10.))
     world.sleep(.5)
@@ -216,7 +216,7 @@ def test_descent_chain_continues_to_then_x_on_last_platform():
 
 def test_descent_chain_unexpected_landing_stops_and_releases():
     from dataclasses import replace
-    from src.combat.sweep_motion import execute_descent_chain
+    from src.combat.sweep.motion import execute_descent_chain
     graph, world, motion, events = stairs()
     # 规划认为P1可直接落到P3再接P3→P4，实际先落在P2：中间台读到非目标平台即停止并松键。
     edges = [replace(graph.edges[0], target=3, landing=(300, 306)), graph.edges[2]]
@@ -227,7 +227,7 @@ def test_descent_chain_unexpected_landing_stops_and_releases():
 
 def test_descent_chain_rejects_mixed_direction_or_gap():
     from dataclasses import replace
-    from src.combat.sweep_motion import execute_descent_chain
+    from src.combat.sweep.motion import execute_descent_chain
     graph, world, motion, events = stairs()
     result, _ = execute_descent_chain(motion, [graph.edges[0], graph.edges[2]])
     assert not result.ok and not any(e[1] for e in events)
@@ -563,7 +563,7 @@ def c_walking_cast(combat):
 
 
 def test_descent_tolerates_cast_pauses_but_stops_on_real_wall():
-    from src.combat.sweep_motion import STALL_S, execute_descent
+    from src.combat.sweep.motion import STALL_S, execute_descent
     from tests.test_sweep_descents import simulated_descent
     world, motion, cancel, edge, events = simulated_descent()
     original = world.step
@@ -579,7 +579,7 @@ def test_descent_tolerates_cast_pauses_but_stops_on_real_wall():
 
 
 def test_chain_start_and_finish_tolerate_overlap_platform_flapping():
-    from src.combat.sweep_motion import CoastModel, execute_descent_chain
+    from src.combat.sweep.motion import CoastModel, execute_descent_chain
     graph, edge = joint_graph()
     import threading
     from src.input.input_driver import InputDriver
@@ -603,7 +603,7 @@ def test_chain_start_and_finish_tolerate_overlap_platform_flapping():
 
 
 def test_worker_uses_flow_walk_for_sweep_walk_only_when_enabled(tmp_path, monkeypatch):
-    from src.combat import sweep_motion
+    from src.combat.sweep import motion as sweep_motion
     from src.combat.loop import CombatLoop
     from src.combat.models import CombatAction
     from tests.test_combat_integration import TestCore

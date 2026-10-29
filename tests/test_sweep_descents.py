@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.common.config import load_config
-from src.combat.sweep import SweepPoint, SweepRoute
+from src.combat.sweep.route import SweepPoint, SweepRoute
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
 
 
@@ -102,7 +102,7 @@ def simulated_descent(direction='right'):
 
 @pytest.mark.parametrize('direction', ['left', 'right'])
 def test_continuous_descent_holds_direction_until_leaving_source(direction):
-    from src.combat.sweep_motion import execute_descent
+    from src.combat.sweep.motion import execute_descent
     world, motion, cancel, edge, events = simulated_descent(direction)
     result = execute_descent(motion, edge)
     assert result.ok and result.landed == edge.target
@@ -113,7 +113,7 @@ def test_continuous_descent_holds_direction_until_leaving_source(direction):
 
 
 def test_continuous_descent_cancel_releases_keys():
-    from src.combat.sweep_motion import execute_descent
+    from src.combat.sweep.motion import execute_descent
     world, motion, cancel, edge, events = simulated_descent()
     original_sleep = motion.sleep
     def cancelling_sleep(dt):
@@ -127,7 +127,7 @@ def test_continuous_descent_cancel_releases_keys():
 
 
 def test_continuous_descent_blocked_input_never_presses_direction():
-    from src.combat.sweep_motion import execute_descent
+    from src.combat.sweep.motion import execute_descent
     world, motion, cancel, edge, events = simulated_descent()
     motion.driver.gate = lambda: False
     result = execute_descent(motion, edge)
@@ -136,7 +136,7 @@ def test_continuous_descent_blocked_input_never_presses_direction():
 
 
 def test_continuous_descent_obstruction_has_bounded_timeout():
-    from src.combat.sweep_motion import execute_descent
+    from src.combat.sweep.motion import execute_descent
     world, motion, cancel, edge, events = simulated_descent()
     world.step = lambda dt: None
     result = execute_descent(motion, edge)
@@ -145,7 +145,7 @@ def test_continuous_descent_obstruction_has_bounded_timeout():
 
 
 def test_continuous_descent_rejects_changed_source_before_pressing():
-    from src.combat.sweep_motion import execute_descent
+    from src.combat.sweep.motion import execute_descent
     world, motion, cancel, edge, events = simulated_descent()
     edge = replace(edge, source=edge.target)
     result = execute_descent(motion, edge)
@@ -153,7 +153,7 @@ def test_continuous_descent_rejects_changed_source_before_pressing():
 
 
 def test_continuous_descent_reports_unexpected_landing_instead_of_success():
-    from src.combat.sweep_motion import execute_descent
+    from src.combat.sweep.motion import execute_descent
     world, motion, cancel, edge, events = simulated_descent()
     motion.graph.platforms[100] = Platform(100, [Foothold(100, 0, 0, 0, 600, 1000, 600, 0, 0)])
     result = execute_descent(motion, replace(edge, target=100))
@@ -162,7 +162,7 @@ def test_continuous_descent_reports_unexpected_landing_instead_of_success():
 
 
 def test_source_recovery_jump_does_not_begin_fall_phase_before_edge():
-    from src.combat.sweep_motion import execute_descent
+    from src.combat.sweep.motion import execute_descent
     world, motion, cancel, edge, events = simulated_descent()
     source = motion.graph.platforms[edge.source]
     source.segments = [replace(source.segments[0], x2=900)]

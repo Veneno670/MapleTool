@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from src.combat.sweep_cache import load_or_build_route, plan_signature
+from src.combat.sweep.cache import load_or_build_route, plan_signature
 from tests.test_combat_sites import real_map
 
 
@@ -13,7 +13,7 @@ def test_cache_hit_preserves_plan_but_not_execution_state(tmp_path, monkeypatch)
     first.laps = 12
     def forbidden(*args, **kwargs):
         raise AssertionError('缓存命中不可重新规划')
-    monkeypatch.setattr('src.combat.sweep_cache.build_sweep_plan', forbidden)
+    monkeypatch.setattr('src.combat.sweep.cache.build_sweep_plan', forbidden)
     second = load_or_build_route(doc, graph, cfg, directory=tmp_path)
     assert second.cache_hit and not first.cache_hit
     assert second.main == first.main and second.tower == first.tower
@@ -53,7 +53,7 @@ def test_respawn_model_invalidates_plan_signature():
 
 
 def test_cache_applies_persisted_hazards_and_invalidates_after_new_risk(tmp_path):
-    from src.combat.sweep_hazards import HazardStore
+    from src.combat.sweep.hazards import HazardStore
     doc, graph, cfg = real_map()
     directory = tmp_path/'sweep_plans'
     cfg['sweep']['hazard_enabled'] = True

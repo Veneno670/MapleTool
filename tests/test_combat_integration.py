@@ -171,7 +171,7 @@ def test_external_cancel_cannot_be_cleared_by_loop(tmp_path):
 
 
 def test_attack_in_wait_spawn_resumes_patrol_and_cooldown(tmp_path):
-    from src.combat.patrol import PatrolState
+    from src.combat.patrol.dynamic import PatrolState
     l, c = loop(tmp_path); l.start_session(True)
     l.patrol.state = PatrolState.WAIT_SPAWN
     l.tick(time.perf_counter())

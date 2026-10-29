@@ -137,7 +137,7 @@ class PatrolStore:
 
     def _path(self, map_id, name):
         if self.formal:
-            from src.combat.patrol_route import check_name
+            from src.combat.patrol.route import check_name
             check_name(name)          # 与控制台同名的合法性判定，避免存了却读不回来
             return self._dir(map_id) / (name + ".json")
         key = hashlib.sha256((text_key(map_id)+"/"+text_key(name)).encode()).hexdigest()

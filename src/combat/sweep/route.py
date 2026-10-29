@@ -22,7 +22,7 @@ def _ends(spawns, pid, graph, cfg):
 
 
 def _platform_points(spawns, pid, graph, cfg):
-    from src.combat.patrol_route import single_platform_points
+    from src.combat.patrol.route import single_platform_points
     return single_platform_points(graph, pid, cfg,
                                   spawn_xs=[s.x for s in spawns if s.platform_id == pid])
 
@@ -30,7 +30,7 @@ def _platform_points(spawns, pid, graph, cfg):
 def _static_spawn_ids(spawns, pids, graph, cfg):
     # 只统计扫荡平台安全地面上技能框可打的出生坐标；不是实际清空。
     skill = dict(selected_skill(cfg), mob_count=len(spawns) or 1)
-    from src.combat.sweep_skills import facing_skill
+    from src.combat.sweep.skills import facing_skill
     boxes = [facing_skill(skill, d) for d in ('left', 'right')]
     inset = cfg['combat']['attack_range_margin_px']
     hit = set()
@@ -156,7 +156,7 @@ class SweepRoute:
         return self._match_px() if self.cfg['sweep'].get('continuous_joints', False) else 0.
 
     def _on_surface(self, pid, point):
-        from src.combat.sweep_motion import same_surface
+        from src.combat.sweep.motion import same_surface
         return same_surface(self.graph, pid, point.platform_id, point.x, self._match_px())
 
     def arrival_tolerance(self):
@@ -185,7 +185,7 @@ class SweepRoute:
 
     def _descent_chain(self, pid, x, goal):
         """从当前位置朝goal按规划逐边展开同方向连续下降/接缝边，返回[(边, 落点x)]。"""
-        from src.combat.sweep_motion import is_continuous_edge
+        from src.combat.sweep.motion import is_continuous_edge
         chain, plat, here = [], pid, x
         while plat != goal.platform_id and len(chain) < 12:
             plan = self._plan(plat, here, goal)
@@ -327,7 +327,7 @@ class SweepRoute:
         selected_steps = plan.steps
         aligned = self.cfg['sweep'].get('replan_with_penalties', True) and bool(self.navigation_penalties)
         if sweep.get('continuous_descents', False):
-            from src.combat.sweep_motion import is_continuous_edge
+            from src.combat.sweep.motion import is_continuous_edge
             edge = plan.steps[0].edge
             chain = self._descent_chain(pid, x, point) if self._chaining() else []
             if chain and chain[0][0].id == edge.id and (len(chain) > 1 or self._chain_then_x(chain, point) is not None):
@@ -576,7 +576,7 @@ def effective_coverage(spawns, units, graph, cfg, *, bidirectional=True):
         lo, hi = min(p.x for p in points), max(p.x for p in points)
         count = max(1, math.ceil((hi-lo)/cfg['sites']['sample_step_px']))
         xs = [lo+(hi-lo)*i/count for i in range(count+1)]
-        from src.combat.sweep_skills import facing_skill
+        from src.combat.sweep.skills import facing_skill
         directions = ('left', 'right') if bidirectional or len(points) == 1 else (
             'right' if points[-1].x > points[0].x else 'left',)
         boxes = [facing_skill(skill, d) for d in directions]
@@ -666,7 +666,7 @@ def _coverage_audit(plan, spawns, graph, cfg):
 
 def plan_signature(*args, **kwargs):
     """缓存签名独立存放，避免规划模块依赖磁盘读写。"""
-    from src.combat.sweep_cache import plan_signature as signature
+    from src.combat.sweep.cache import plan_signature as signature
     return signature(*args, **kwargs)
 
 

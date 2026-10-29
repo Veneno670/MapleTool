@@ -143,8 +143,8 @@ patrol_route:
 
 | 文件 | 改动 |
 |---|---|
-| `src/combat/patrol_route.py` | `MODES` 加 `anchor`；`check_anchor` 结构校验；`walk_bounds` 抽出可走区间计算；`auto_tolerance`、`anchor_plan`/`AnchorPlan` 计算站位、容差和间隔；`resolve_route`、`list_routes` 输出 `anchor` |
-| `src/combat/anchor_patrol.py`（新） | 纯逻辑状态机 `AnchorPatrol`，不依赖按键和画面 |
+| `src/combat/patrol/route.py` | `MODES` 加 `anchor`；`check_anchor` 结构校验；`walk_bounds` 抽出可走区间计算；`auto_tolerance`、`anchor_plan`/`AnchorPlan` 计算站位、容差和间隔；`resolve_route`、`list_routes` 输出 `anchor` |
+| `src/combat/patrol/anchor.py`（新） | 纯逻辑状态机 `AnchorPatrol`，不依赖按键和画面 |
 | `src/combat/loop.py` | 路线准备时生成定点；`_anchor_tick` 每 tick 推进状态机并切换路线点；`anchor_chase` 动作；暂停顺延计时；防击落加收同步到巡逻端点；状态输出 `patrol_route.anchor` |
 | `config/default.yaml` | `patrol_route.anchor` 配置 |
 | `src/ui/anchor_settings.py`（新） | 编辑器「定点参数」面板：间隔方式（倍数 / 固定秒数）、倍数、秒数、圈数、容差（0 = 自动）、小步追开关 |

@@ -4,7 +4,7 @@
 
 ## 2026-10-13：P1 第一步——离线纯算法
 
-新增 `src/combat/patrol_route.py`（不依赖 Qt/桥接，拓扑只读）：
+新增 `src/combat/patrol/route.py`（不依赖 Qt/桥接，拓扑只读）：
 
 | 功能 | 接口 | 规格 |
 |---|---|---|

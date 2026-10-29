@@ -6,7 +6,7 @@ import pytest
 
 from src.combat.loop import CombatLoop
 from src.combat.models import CombatAction
-from src.combat.sweep_learning import record_sweep_result
+from src.combat.sweep.learning import record_sweep_result
 from src.input.input_driver import InputBlocked
 from tests.test_combat_sweep import scene
 from tests.test_combat_costs import model

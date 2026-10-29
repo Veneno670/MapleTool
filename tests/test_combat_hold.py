@@ -62,7 +62,7 @@ def test_sweep_loop_releases_held_key(tmp_path, block):
 
 
 def test_worker_completion_preserves_hold_and_navigation_releases(tmp_path, monkeypatch):
-    monkeypatch.setattr('src.combat.sweep_motion.flow_walk', lambda *a, **kw: True)
+    monkeypatch.setattr('src.combat.sweep.motion.flow_walk', lambda *a, **kw: True)
     loop, core = make_loop(tmp_path)
     loop.start_session(True)
     core.snapshot = perception([mob()], ts=time.perf_counter())

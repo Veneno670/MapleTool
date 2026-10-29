@@ -4,8 +4,8 @@ from unittest.mock import Mock
 import pytest
 
 from tests.test_combat_costs import model
-from src.combat.sweep_learning import SweepLearning, record_sweep_result
-from src.combat.sweep import SweepPoint
+from src.combat.sweep.learning import SweepLearning, record_sweep_result
+from src.combat.sweep.route import SweepPoint
 
 
 def test_motion_steps_record_actual_edges_and_alignment_distance():
@@ -97,8 +97,8 @@ def test_loaded_cache_skips_calibration_and_config_can_disable(tmp_path):
     assert not SweepLearning(costs, cfg).calibrating(0)
 def test_short_ring_unchanged_cost_does_not_request_rebuild():
     from src.combat.costs import CostModel
-    from src.combat.sweep import SweepPoint
-    from src.combat.sweep_learning import SweepLearning
+    from src.combat.sweep.route import SweepPoint
+    from src.combat.sweep.learning import SweepLearning
     from src.common.config import load_config
     from tests.test_combat import graph
     cfg = load_config()

@@ -2,8 +2,8 @@
 import pytest
 
 from src.common.config import load_config
-from src.combat.patrol_route import anchor_plan, single_platform_points, short_patrol_bounds, RouteError
-from src.combat.sweep import _platform_points, SweepRoute, SweepPoint
+from src.combat.patrol.route import anchor_plan, single_platform_points, short_patrol_bounds, RouteError
+from src.combat.sweep.route import _platform_points, SweepRoute, SweepPoint
 from src.topology.model import Edge, LadderRope
 from tests.test_anchor_patrol import graph, flat
 

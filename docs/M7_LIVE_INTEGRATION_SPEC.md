@@ -74,7 +74,7 @@ scripts/launchers/run_m7_patrol_editor.cmd ──► src.ui.app --patrol-editor 
 
 - `tests/ui/test_isolation.py::test_import_does_not_load_production`：`import src.ui.app` 不能加载任何 `src.*` 模块。**真实宿主必须做成另一个入口或延迟导入**，不要在 `src/ui/app.py` 顶层导入 `src`。
 - `test_entry_rejects_live`：`src.ui.app --live` 必须报参数错误。可以保留，新入口用别的名字（见第 4 节）；如果要改这个测试，先和用户确认。
-- `src/ui/render_routes.py` 等编辑器模块已经按需导入 `src.combat.patrol_route` / `src.topology`（只读规划）。这是允许的例外，不要扩大到导入 `src.core`。
+- `src/ui/render_routes.py` 等编辑器模块已经按需导入 `src.combat.patrol.route` / `src.topology`（只读规划）。这是允许的例外，不要扩大到导入 `src.core`。
 
 ## 3. 选定的架构：M7 主窗口作为宿主进程
 
@@ -197,7 +197,7 @@ def cancel_auto_resume(self) -> dict    # {"cancelled": bool, "pending_was": boo
 4. **测谎期间**：测谎状态为 COUNTDOWN 或 ACTIVE 时，M7 不能发起启动（核心本身也会因为测谎暂停或停止会话）。`SessionController` 已经检查 `anticheat.resume.pending`，再加上 `anticheat.active` 时禁用开始。
 5. **单实例**：第 4 节步骤 3。
 6. **前台**：第 4 节步骤 2 和 4。不要为了通过就绪检查去掉核心里的前台检查，核心的检查是失焦保护的一部分。
-7. **路线一致性**：编辑器、路线列表、核心执行都用 `src.combat.patrol_route` 的同一个规划器，并传同一个出生点上下文（`edge_guard`）。不要在 M7 里另算端点或圈时。
+7. **路线一致性**：编辑器、路线列表、核心执行都用 `src.combat.patrol.route` 的同一个规划器，并传同一个出生点上下文（`edge_guard`）。不要在 M7 里另算端点或圈时。
 
 ## 6. 测试要求
 

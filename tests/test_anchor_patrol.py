@@ -4,11 +4,11 @@ import time
 
 import pytest
 
-from src.combat.anchor_patrol import AnchorPatrol
-from src.combat.patrol_route import (AnchorPlan, PatrolPlatform, RouteError, anchor_plan, auto_tolerance,
+from src.combat.patrol.anchor import AnchorPatrol
+from src.combat.patrol.route import (AnchorPlan, PatrolPlatform, RouteError, anchor_plan, auto_tolerance,
                                      new_route, route_from_dict, route_to_dict, save_route, load_route)
 from src.common.config import load_config
-from src.combat.sweep import SweepPoint
+from src.combat.sweep.route import SweepPoint
 from src.topology.model import Foothold, LadderRope, Platform, TopologyGraph
 from tests.test_combat import mob
 from tests.test_patrol_route_loop import finish, frame, kinds, scene
@@ -395,7 +395,7 @@ def test_anchor_spawn_midpoint_ignores_rope_and_guard():
 def test_anchor_real_map_preview_matches_runtime():
     from pathlib import Path
     from src.ui.render_routes import load_bundle, generate
-    from src.combat.patrol_route import resolve_route
+    from src.combat.patrol.route import resolve_route
     root = Path(__file__).resolve().parents[1]
     b = load_bundle(root/'data/maps/200060000/map.json')
     r = new_route('200060000', 'test', 'anchor', b.signature, [PatrolPlatform(9, (900., -85.))])

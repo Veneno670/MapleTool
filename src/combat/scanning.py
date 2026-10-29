@@ -1,7 +1,7 @@
 """宽平台在五秒清完等待内扫描；只调用 M3 行走，不改变静态巡逻顺序。"""
 from src.combat.approach import rope_safe_positions
 from src.combat.models import CombatAction
-from src.combat.patrol import PatrolState
+from src.combat.patrol.dynamic import PatrolState
 from src.combat.targeting import can_attack, live_mobs, mob_platform
 
 

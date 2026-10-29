@@ -19,7 +19,7 @@ def sweep_cfg(cfg):
 
 def test_real_map_sweep_route_snakes_the_two_densest_long_platforms():
     from src.combat.sites import load_spawns
-    from src.combat.sweep import build_sweep_route
+    from src.combat.sweep.route import build_sweep_route
     from tests.test_combat_sites import real_map
     doc, g, cfg = real_map()
     route = build_sweep_route(load_spawns(doc, g, sweep_cfg(cfg)), g, cfg)
@@ -257,7 +257,7 @@ def ext_cfg(cfg):
 
 def test_real_map_main_ring_takes_cheap_spur_and_tower_covers_the_rest():
     from src.combat.sites import load_spawns
-    from src.combat.sweep import build_sweep_route
+    from src.combat.sweep.route import build_sweep_route
     from tests.test_combat_sites import real_map
     doc, g, cfg = real_map()
     route = build_sweep_route(load_spawns(doc, g, ext_cfg(cfg)), g, cfg)
@@ -271,7 +271,7 @@ def test_real_map_main_ring_takes_cheap_spur_and_tower_covers_the_rest():
 
 
 def route_of(cfg, main, tower):
-    from src.combat.sweep import SweepRoute, SweepPoint
+    from src.combat.sweep.route import SweepRoute, SweepPoint
     from tests.test_combat import graph
     return SweepRoute([SweepPoint(*p) for p in main], graph(), cfg, 0., 0,
                       tower=[SweepPoint(*p) for p in tower])
@@ -307,7 +307,7 @@ def test_tower_point_navigation_failures_skip_point_instead_of_stopping(tmp_path
     l, c = scene(tmp_path)
     try:
         ext_cfg(l.cfg)
-        from src.combat.sweep import SweepPoint
+        from src.combat.sweep.route import SweepPoint
         l.sweep.tower = [SweepPoint(2, 500.), SweepPoint(2, 900.)]
         l.sweep.phase, l.sweep.tower_index = 'tower', 0
         t = time.perf_counter()

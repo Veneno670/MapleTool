@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.combat.edge_guard import GuardContext, end_cap, platform_guard, settings
-from src.combat.patrol_route import plan_multi_platform, single_platform_points
+from src.combat.patrol.edge_guard import GuardContext, end_cap, platform_guard, settings
+from src.combat.patrol.route import plan_multi_platform, single_platform_points
 from src.common.config import load_config
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
 
@@ -107,7 +107,7 @@ def test_runtime_extra_is_bounded_by_cap(cfg):
 def live(tmp_path, monkeypatch):
     from tests.test_patrol_route_loop import frame, scene
     from src.combat.loop import CombatLoop
-    from src.combat.patrol_route import PatrolPlatform, new_route
+    from src.combat.patrol.route import PatrolPlatform, new_route
     monkeypatch.setattr(CombatLoop, 'edge_guard_context', lambda self: ctx(500, 950))
     g = graph()
     route = new_route('103010000', 'g', 'single', 'sig', [PatrolPlatform(1, (500., 90.))])

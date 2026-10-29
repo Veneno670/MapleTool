@@ -12,7 +12,7 @@ def test_r2_profiles_ignore_cost_and_hazard_changes_between_legs(tmp_path, monke
     def forbidden(*args, **kwargs):
         raise AssertionError('R2不能加载会话间变化的成本或风险表')
     monkeypatch.setattr('src.combat.loop.CostModel', forbidden)
-    monkeypatch.setattr('src.combat.sweep_hazards.HazardStore', forbidden)
+    monkeypatch.setattr('src.combat.sweep.hazards.HazardStore', forbidden)
     routes = []
     for name in ('r2_main_only', 'r2_tower_every_lap'):
         override = yaml.safe_load((ROOT/f'config/experiments/{name}.yaml').read_text(encoding='utf-8'))

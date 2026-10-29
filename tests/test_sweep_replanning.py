@@ -5,7 +5,7 @@ import pytest
 
 from src.common.config import load_config
 from src.combat.costs import CostModel
-from src.combat.sweep import SweepPoint, SweepRoute
+from src.combat.sweep.route import SweepPoint, SweepRoute
 from src.topology.builder import Physics, BuildParams
 from src.topology.cache import load_or_build
 

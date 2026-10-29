@@ -13,7 +13,7 @@ import re
 import tempfile
 
 from src.combat.approach import rope_safe_positions
-from src.combat.sweep import SweepPoint
+from src.combat.sweep.route import SweepPoint
 
 ROUTE_VERSION = 1
 MODES = ('single', 'multi', 'anchor')
@@ -595,7 +595,7 @@ def plan_multi_platform(graph, platform_ids, cfg, x_ranges=None, cost=None, guar
         try:
             inset = (0., 0.)
             if guard is not None:
-                from src.combat.edge_guard import platform_guard
+                from src.combat.patrol.edge_guard import platform_guard
                 pg = platform_guard(graph, pid, cfg, pids, guard)
                 plan.guards[pid] = pg
                 inset = (pg.left.inset, pg.right.inset)

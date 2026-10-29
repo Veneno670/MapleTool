@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 from src.common.config import load_config
 from src.combat.costs import CostModel
 from src.combat.sites import load_spawns
-from src.combat.sweep_cache import load_or_build_route
+from src.combat.sweep.cache import load_or_build_route
 from src.topology.builder import Physics, BuildParams
 from src.topology.cache import load_or_build
 

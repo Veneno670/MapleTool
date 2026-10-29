@@ -16,7 +16,7 @@ def remap_route(route, bundle):
     if route["topology_signature"] == bundle.signature:
         return route, False
     import copy
-    from src.combat.patrol_route import pick_platform
+    from src.combat.patrol.route import pick_platform
     from src.common.config import load_config
     cfg = bundle.cfg or load_config()
     remapped, ids = copy.deepcopy(route), []

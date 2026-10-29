@@ -3,7 +3,7 @@ import threading
 from types import SimpleNamespace
 
 from src.common.config import load_config
-from src.combat.patrol import build_route, PlatformPatrolFSM, PatrolState
+from src.combat.patrol.dynamic import build_route, PlatformPatrolFSM, PatrolState
 from tests.test_combat import graph, perception, mob
 
 

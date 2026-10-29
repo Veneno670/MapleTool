@@ -1,7 +1,7 @@
 from src.common.config import load_config
 from src.perception.mobs import MobDetection
 from src.combat.targeting import live_mobs, coverage_at
-from src.combat.sweep_skills import sweep_cast_view
+from src.combat.sweep.skills import sweep_cast_view
 from src.combat.cast import CastController
 from tests.test_combat import Driver
 from tests.test_perception_engine import engine, observation

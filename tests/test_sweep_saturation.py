@@ -1,12 +1,12 @@
 """刷新饱和目标与真实游走区覆盖性质，替代零成本密度目标。"""
 from src.combat.sites import load_spawns, SpawnPoint
-from src.combat.sweep import SweepPoint, build_sweep_plan
+from src.combat.sweep.route import SweepPoint, build_sweep_plan
 from tests.test_combat_sites import real_map
 from tests.test_combat import graph
 
 
 def test_coverage_uses_walk_zone_and_deduplicates_cross_layer_units():
-    from src.combat.sweep import effective_coverage
+    from src.combat.sweep.route import effective_coverage
     _, _, cfg = real_map()
     g = graph()
     spawns = [SpawnPoint(0, 1, 500, 100, (0, 1000))]
@@ -18,7 +18,7 @@ def test_coverage_uses_walk_zone_and_deduplicates_cross_layer_units():
 
 
 def test_saturated_rate_is_finite_at_zero_time_and_respects_tau():
-    from src.combat.sweep import saturated_rate
+    from src.combat.sweep.route import saturated_rate
     assert saturated_rate(5., 0., 20., 1.) == .25
     assert saturated_rate(5., .000001, 20., 1.) <= .25
     assert saturated_rate(5., 10., 10., 1.) > saturated_rate(5., 10., 40., 1.)
@@ -51,7 +51,7 @@ def test_default_real_map_meets_feasible_revised_backbone_properties():
     spawns = load_spawns(doc, g, cfg)
     plan = build_sweep_plan(spawns, g, cfg, CostModel(g, cfg))
     assert plan.e_main >= cfg['sweep']['main_min_coverage']*plan.e_reachable
-    from src.combat.sweep import effective_coverage, _platform_points
+    from src.combat.sweep.route import effective_coverage, _platform_points
     units = {s.platform_id for s in spawns}
     ranked = sorted(units, key=lambda p: -sum(effective_coverage(spawns,
         [_platform_points(spawns, p, g, cfg)], g, cfg).values()))
@@ -63,7 +63,7 @@ def test_default_real_map_meets_feasible_revised_backbone_properties():
 def test_real_map_effective_coverage_is_relative_to_its_own_ceiling():
     doc, g, cfg = real_map()
     spawns = load_spawns(doc, g, cfg)
-    from src.combat.sweep import effective_coverage, _platform_points
+    from src.combat.sweep.route import effective_coverage, _platform_points
     units = [_platform_points(spawns, p, g, cfg) for p in {s.platform_id for s in spawns}]
     ceiling = sum(effective_coverage(spawns, units, g, cfg).values())
     plan = build_sweep_plan(spawns, g, cfg)

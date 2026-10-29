@@ -530,7 +530,7 @@ class ConsoleCore:
 
     def patrol_routes(self) -> dict:
         """只读列出当前地图的指定平台巡逻路线及校验结果。"""
-        from src.combat.patrol_route import list_routes
+        from src.combat.patrol.route import list_routes
         map_id = str(self.cfg["bot"]["map_id"])
         if self.motion is None:
             return {"map_id": map_id, "routes": [], "error": self.map_error}

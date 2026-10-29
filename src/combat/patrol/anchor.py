@@ -12,7 +12,7 @@ update() 返回给战斗循环的指令：None、'anchor'（路线点切回定�
 """
 import math
 
-from src.combat.patrol_route import anchor_settings, skill_half_width
+from src.combat.patrol.route import anchor_settings, skill_half_width
 
 STATES = ('hold', 'recenter', 'chase', 'sweep')
 

@@ -19,7 +19,7 @@ def config():
 
 
 def scene():
-    from src.combat.triangle import TriangleRoute, RouteLeg, ThreeAnchorScheduler
+    from src.combat.patrol.triangle import TriangleRoute, RouteLeg, ThreeAnchorScheduler
     sites = [WorkSite(i, i+1, 100., (20., 400.), frozenset({i})) for i in range(5)]
     legs = tuple(RouteLeg(a, b, frozenset({a, b}), 10., 1)
                  for a, b in [(0, 1), (1, 2), (2, 0)])
@@ -212,7 +212,7 @@ def test_no_new_probe_if_outbound_service_and_return_exceed_batch_budget():
 
 
 def test_real_map_route_has_exactly_three_anchors_and_seventyfive_percent_static_coverage():
-    from src.combat.triangle import build_triangle_route
+    from src.combat.patrol.triangle import build_triangle_route
     from src.combat.sites import load_spawns,build_sites
     from src.combat.costs import CostModel
     doc,g,cfg=real_map(); cfg['three_anchor']=config()['three_anchor']
@@ -226,7 +226,7 @@ def test_real_map_route_has_exactly_three_anchors_and_seventyfive_percent_static
 
 
 def test_route_rejects_insufficient_candidates_without_adding_fourth_anchor():
-    from src.combat.triangle import build_triangle_route
+    from src.combat.patrol.triangle import build_triangle_route
     from src.combat.sites import load_spawns,build_sites
     from src.combat.costs import CostModel
     doc,g,cfg=real_map();cfg['three_anchor']=config()['three_anchor']
@@ -236,7 +236,7 @@ def test_route_rejects_insufficient_candidates_without_adding_fourth_anchor():
 
 
 def test_supplement_service_windows_match_actual_chase_radius_and_cover_all_births():
-    from src.combat.triangle import build_service_sites
+    from src.combat.patrol.triangle import build_service_sites
     from src.combat.sites import load_spawns,build_sites
     doc,g,cfg=real_map();cfg['three_anchor']=config()['three_anchor']
     spawns=load_spawns(doc,g,cfg);base=build_sites(spawns,g,cfg)
@@ -247,7 +247,7 @@ def test_supplement_service_windows_match_actual_chase_radius_and_cover_all_birt
 
 
 def test_every_service_hittable_has_a_safe_ground_cast_position():
-    from src.combat.triangle import build_service_sites
+    from src.combat.patrol.triangle import build_service_sites
     from src.combat.sites import load_spawns,build_sites,_positions,_safe_anchor
     from src.combat.targeting import coverage_at
     doc,g,cfg=real_map();spawns=load_spawns(doc,g,cfg);base=build_sites(spawns,g,cfg)
@@ -264,6 +264,6 @@ def test_every_service_hittable_has_a_safe_ground_cast_position():
 
 @pytest.mark.parametrize('value',[0.,1.01,float('nan')])
 def test_invalid_coverage_rejected(value):
-    from src.combat.triangle import build_triangle_route
+    from src.combat.patrol.triangle import build_triangle_route
     cfg=config();cfg['three_anchor']['min_coverage']=value
     with pytest.raises(ValueError):build_triangle_route([],[],None,cfg,None)

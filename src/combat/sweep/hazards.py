@@ -8,14 +8,14 @@ from pathlib import Path
 import tempfile
 
 from src.combat.sites import _safe_anchor
-from src.combat.sweep import SweepPoint
+from src.combat.sweep.route import SweepPoint
 from src.combat.targeting import coverage_at
 
 
 class HazardStore:
     def __init__(self, map_id, path=None):
         self.map_id = str(map_id)
-        directory = Path(path) if path is not None else Path(__file__).resolve().parents[2] / '.runtime/combat/map_hazards'
+        directory = Path(path) if path is not None else Path(__file__).resolve().parents[3] / '.runtime/combat/map_hazards'
         name = ''.join(c for c in self.map_id if c.isalnum() or c in '-_') or 'unknown'
         self.path = directory / f'{name}.json'
         self.clusters = []
@@ -102,7 +102,7 @@ class HazardStore:
                     continue
                 platform = graph.platforms[point.platform_id]
                 wanted = covered(point)
-                from src.combat.sweep import effective_coverage, point_units
+                from src.combat.sweep.route import effective_coverage, point_units
                 before = effective_coverage(spawns, point_units(points), graph, cfg,
                                              bidirectional=label == 'main')
                 candidates = [c['x'] + sign * clear for c in nearby for sign in (-1, 1)]

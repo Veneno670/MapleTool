@@ -21,16 +21,16 @@ from src.combat.models import CombatAction
 from src.combat.action_result import action_cancelled
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.grounding import GroundMonitor
-from src.combat.patrol import build_route, choose_entry_index, PlatformPatrolFSM, PatrolState, PatrolPoint, patrol_mode
+from src.combat.patrol.dynamic import build_route, choose_entry_index, PlatformPatrolFSM, PatrolState, PatrolPoint, patrol_mode
 from src.combat.sites import load_spawns, build_sites
 from src.combat.memory import MobMemory
 from src.combat.view import view_rect, visible_fraction
 from src.combat.costs import CostModel
 from src.combat.scheduler import SiteScheduler
-from src.combat.triangle import build_triangle_route, build_service_sites, ThreeAnchorScheduler
+from src.combat.patrol.triangle import build_triangle_route, build_service_sites, ThreeAnchorScheduler
 from src.combat.travel import Travel
-from src.combat.sweep import build_sweep_route
-from src.combat.sweep_adaptive import SweepAdaptive, attributed_death
+from src.combat.sweep.route import build_sweep_route
+from src.combat.sweep.adaptive import SweepAdaptive, attributed_death
 from src.combat.scanning import PlatformScanner
 from src.combat.targeting import live_mobs, finite_position, can_attack, mob_platform, coverage_at
 from src.player.contract import TrackingContext
@@ -133,7 +133,7 @@ class CombatLoop(threading.Thread):
                                            nearest_route_point=self._recovery_route_point)
         self._recovery_taken = False
         self._tick_grounded = self._ground_pose = self._tick_thread = None
-        from src.combat.sweep_motion import CoastModel
+        from src.combat.sweep.motion import CoastModel
         # 滑行模型跨会话保留：初值由客户端地面阻力与延迟推导，停稳复核只在线修正延迟部分的偏差。
         self._sweep_coast = CoastModel(self._initial_coast_px())
         self._status_now = None
@@ -364,7 +364,7 @@ class CombatLoop(threading.Thread):
                     self.costs = prepared_costs
                     self._sweep_learning = None
                     if self.costs:
-                        from src.combat.sweep_learning import SweepLearning
+                        from src.combat.sweep.learning import SweepLearning
                         self._sweep_learning = SweepLearning(self.costs, self.cfg)
                     self._sweep_rebuild = self._sweep_rebuilt = None
                     self._sweep_adaptive = None
@@ -380,7 +380,7 @@ class CombatLoop(threading.Thread):
                     self._custom_route = getattr(self.sweep, 'patrol_route', None)
                     anchor_plan = getattr(self.sweep, 'anchor_plan', None)
                     if anchor_plan is not None:
-                        from src.combat.anchor_patrol import AnchorPatrol
+                        from src.combat.patrol.anchor import AnchorPatrol
                         self._anchor = AnchorPatrol(anchor_plan, self.cfg, self._session_started)
                         self.sweep.precise_arrival = True
                     if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive' and not self._custom_route:
@@ -792,7 +792,7 @@ class CombatLoop(threading.Thread):
                             stages['navigate_start'] = time.perf_counter()
                             try:
                                 if owner == 'sweep' and action.edge_ids:
-                                    from src.combat.sweep_motion import execute_descent_chain
+                                    from src.combat.sweep.motion import execute_descent_chain
                                     graph = self.core.motion.graph
                                     by_id = {e.id: e for e in graph.edges}
                                     chain = [by_id.get(i) for i in action.edge_ids]
@@ -805,7 +805,7 @@ class CombatLoop(threading.Thread):
                                         self.core.motion, chain, joint_px=joint_px, then_x=action.then_x,
                                         coast=flow_options.get('coast'))
                                 elif owner == 'sweep' and action.edge_id is not None:
-                                    from src.combat.sweep_motion import execute_descent
+                                    from src.combat.sweep.motion import execute_descent
                                     edge = next((e for e in self.core.motion.graph.edges
                                                  if e.id == action.edge_id), None)
                                     if edge is None or edge.target != action.platform_id:
@@ -838,7 +838,7 @@ class CombatLoop(threading.Thread):
                                     if (owner == 'sweep' and action.kind == 'walk'
                                             and not self._platform_patrol_no_rope() and self.cfg['sweep'].get('flow_walk', False)):
                                         # 扫荡行走不追求精确停点：连续按住、提前松键，不刹车点按、不回头。
-                                        from src.combat.sweep_motion import flow_walk
+                                        from src.combat.sweep.motion import flow_walk
                                         ok = flow_walk(self.core.motion, action.x,
                                                        bounds=(platform.x_min, platform.x_max), timeout=remaining,
                                                        **flow_options)
@@ -1299,7 +1299,7 @@ class CombatLoop(threading.Thread):
         self._dynamic_events()
 
     def _prepare_sweep(self):
-        from src.combat.sweep_cache import load_or_build_route
+        from src.combat.sweep.cache import load_or_build_route
         graph = self.core.motion.graph
         spawns = load_spawns(self.map_doc, graph, self.cfg)
         costs = None
@@ -1319,7 +1319,7 @@ class CombatLoop(threading.Thread):
 
     def _topology_signature(self):
         """当前拓扑签名；地图目录不可用时返回None，路线一律按点选位置重新定位。"""
-        from src.combat.patrol_route import topology_signature
+        from src.combat.patrol.route import topology_signature
         map_dir = getattr(self.core, 'map_dir', None)
         try:
             return topology_signature(map_dir, self.cfg) if map_dir else None
@@ -1328,9 +1328,9 @@ class CombatLoop(threading.Thread):
 
     def _prepare_patrol_route(self, source):
         """用户指定平台的巡逻路线：替换自动规划的点序，执行仍由SweepRoute完成（规格§4.4）。"""
-        from src.combat.patrol_route import (PatrolRoute, RouteError, guard_summary, load_route,
+        from src.combat.patrol.route import (PatrolRoute, RouteError, guard_summary, load_route,
                                              resolve_route, route_from_dict)
-        from src.combat.sweep import SweepRoute, _static_spawns
+        from src.combat.sweep.route import SweepRoute, _static_spawns
         graph = self.core.motion.graph
         if isinstance(source, PatrolRoute):
             route = source
@@ -1367,7 +1367,7 @@ class CombatLoop(threading.Thread):
         sweep.hazard_store = None
         if self.cfg['sweep'].get('hazard_enabled', False):
             # 运行期风险点提示保留；不调用adjust_plan，用户路线点不被平移。
-            from src.combat.sweep_hazards import HazardStore
+            from src.combat.sweep.hazards import HazardStore
             sweep.hazard_store = HazardStore(map_id, self.core.runtime/'combat'/'map_hazards')
         sweep.patrol_route = {'name': route.name, 'patrol_mode': route.patrol_mode,
                               'platforms': list(resolved.platform_ids), 'x_ranges': resolved.x_ranges,
@@ -1383,7 +1383,7 @@ class CombatLoop(threading.Thread):
 
     def edge_guard_context(self):
         """防击落内缩所需的出生点；每次解析路线新建，运行时加收只在本次会话内有效。"""
-        from src.combat.edge_guard import context_from_map
+        from src.combat.patrol.edge_guard import context_from_map
         graph = getattr(self.core.motion, 'graph', None)
         if graph is None:
             return None
@@ -1395,7 +1395,7 @@ class CombatLoop(threading.Thread):
 
     def _edge_guard_fall(self, now):
         """离开路线前最后站在某路线平台的端点附近：记一次该端被击落，满次数后本会话加收一次。"""
-        from src.combat.edge_guard import platform_guard, settings
+        from src.combat.patrol.edge_guard import platform_guard, settings
         last, context = self._patrol_last_on, self._edge_guard
         if last is None or context is None:
             return
@@ -1432,7 +1432,7 @@ class CombatLoop(threading.Thread):
         """只改该平台路线点的 x，点序与圈数统计不变；跨度不足以分两端时不改。"""
         if self._anchor is not None:
             return  # 定点端点由技能覆盖计算，不参与运行时防击落内缩。
-        from src.combat.patrol_route import guard_entry, single_platform_points
+        from src.combat.patrol.route import guard_entry, single_platform_points
         route = self._custom_route
         index = route['platforms'].index(pid)
         x_range = route['x_ranges'][index] if route.get('x_ranges') else None
@@ -1481,7 +1481,7 @@ class CombatLoop(threading.Thread):
         return (set(plan.platforms) if plan else set()) | {pid}
 
     def _patrol_on_route(self, pid, x):
-        from src.combat.sweep_motion import same_surface
+        from src.combat.sweep.motion import same_surface
         match = float(self.cfg['sweep'].get('surface_match_px', 0.))
         return any(same_surface(self.core.motion.graph, rp, pid, x, match)
                    for rp in self._custom_route['platforms'])
@@ -1745,7 +1745,7 @@ class CombatLoop(threading.Thread):
         snapshot, generation = self.costs.snapshot(), self._start_generation
 
         def rebuild():
-            from src.combat.sweep_cache import load_or_build_route
+            from src.combat.sweep.cache import load_or_build_route
             try:
                 new = load_or_build_route(self.map_doc, self.core.motion.graph, self.cfg, snapshot,
                     self.core.runtime/'combat'/'sweep_plans', rebuild=True)
@@ -1792,7 +1792,7 @@ class CombatLoop(threading.Thread):
         if action_cancelled(result):
             return True
         if self.costs:
-            from src.combat.sweep_learning import record_sweep_result
+            from src.combat.sweep.learning import record_sweep_result
             record_sweep_result(self.costs, result, kind=self._action_kind,
                 start_x=self._sweep_start_pose.get('x'), start_pid=self._sweep_start_pose.get('platform'),
                 goal_x=self._action_x)
@@ -1894,7 +1894,7 @@ class CombatLoop(threading.Thread):
         skill = self.cfg['skills'][self.caster.skill_name]
         if (self.cfg['sweep'].get('skill_generalization', False)
                 or skill.get('needs_facing') or skill.get('range_source') == 'wz'):
-            from src.combat.sweep_skills import sweep_cast_view
+            from src.combat.sweep.skills import sweep_cast_view
             held = {'left', 'right'} & self.core.driver.active
             moving = self._sweep_walking(perception)
             direction = next(iter(held)) if moving and len(held) == 1 else None
@@ -2130,7 +2130,7 @@ class CombatLoop(threading.Thread):
                     checkpoint('sweep_dispatch_and_events')
                     return
                 if selected_skill(self.cfg).get('needs_facing'):
-                    from src.combat.sweep_skills import sweep_cast_view
+                    from src.combat.sweep.skills import sweep_cast_view
                     perception = sweep_cast_view(perception, self.cfg)
                 if self.caster.holding:
                     # The game repeats the skill. Do not queue synthetic cast jobs or count hits.

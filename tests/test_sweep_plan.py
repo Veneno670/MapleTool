@@ -6,7 +6,7 @@ import pytest
 from src.common.config import load_config
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
 from src.combat.sites import SpawnPoint, load_spawns
-from src.combat import sweep
+from src.combat.sweep import route as sweep
 from tests.test_combat_sites import real_map
 
 

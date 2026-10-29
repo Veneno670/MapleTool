@@ -136,8 +136,8 @@ A–D 类的重试次数、等待时长和最终停止条件仍待逐项讨论�
 | B2、B3 | `src/combat/loop.py` 的 `_sweep_result`、`_sweep_tick`、`_sweep_stop_reason` |
 | B4 | `src/combat/loop.py` 的 `_fail_patrol_return`、`_patrol_return_tick` |
 | B5 | `src/combat/loop.py` 的 `_triangle_rope_recovery`、`_poll_worker` |
-| C1 | `src/combat/patrol.py` 的 `_advance` 及 `src/combat/loop.py` 的巡逻停止检查 |
-| C2 | `src/combat/scheduler.py`、`src/combat/triangle.py` 和 `src/combat/loop.py` 的 `_dynamic_tick` |
+| C1 | `src/combat/patrol/dynamic.py` 的 `_advance` 及 `src/combat/loop.py` 的巡逻停止检查 |
+| C2 | `src/combat/scheduler.py`、`src/combat/patrol/triangle.py` 和 `src/combat/loop.py` 的 `_dynamic_tick` |
 | D1 | `src/combat/loop.py` 的 `_check_gate` |
 | D2 | `src/combat/loop.py` 的 `tick` 异常处理；`src/ui/live_workspace.py` 的 `failed`、`command` |
 | E1 的现有能力边界 | `src/core.py` 的 `_maybe_switch_map` |

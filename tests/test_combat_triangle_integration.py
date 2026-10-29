@@ -73,7 +73,7 @@ def test_triangle_execution_window_limits_chase_and_disables_observation_wanderi
 
 def test_real_triangle_session_constructs_scheduler_and_preserves_45_birth_status(tmp_path):
     from tests.test_combat_sites import real_map
-    from src.combat.triangle import ThreeAnchorScheduler
+    from src.combat.patrol.triangle import ThreeAnchorScheduler
     doc,g,cfg=real_map()
     c=TestCore(tmp_path);c.cfg=cfg;c.map_doc=doc;c.motion.graph=g
     c.cfg['patrol']['mode']='dynamic'

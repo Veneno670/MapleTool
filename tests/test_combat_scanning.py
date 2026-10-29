@@ -67,7 +67,7 @@ def test_scan_does_not_delay_attack_or_replace_target_approach(tmp_path):
 
 def test_scanner_uses_remaining_five_second_budget_and_preserves_route():
     from src.combat.scanning import PlatformScanner
-    from src.combat.patrol import PlatformPatrolFSM, PatrolPoint
+    from src.combat.patrol.dynamic import PlatformPatrolFSM, PatrolPoint
     from tests.test_combat import graph
     from src.common.config import load_config
     cfg = load_config(); g = graph()
@@ -85,7 +85,7 @@ def test_scanner_uses_remaining_five_second_budget_and_preserves_route():
 
 def test_narrow_or_live_or_different_platform_is_not_scanned():
     from src.combat.scanning import PlatformScanner
-    from src.combat.patrol import PlatformPatrolFSM, PatrolPoint
+    from src.combat.patrol.dynamic import PlatformPatrolFSM, PatrolPoint
     from tests.test_combat import graph
     from src.common.config import load_config
     cfg = load_config(); g = graph()

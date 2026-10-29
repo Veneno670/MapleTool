@@ -303,7 +303,7 @@ def test_fsm_tracks_platform_change_and_replans():
 
 
 def test_patrol_density_route_and_cache(tmp_path):
-    from src.combat.patrol import build_route
+    from src.combat.patrol.dynamic import build_route
     doc = dict(life=[dict(type='m', x=200, cy=100, fh=1),
                      dict(type='m', x=200, cy=200, fh=2),
                      dict(type='m', x=300, cy=200, fh=2),
@@ -314,7 +314,7 @@ def test_patrol_density_route_and_cache(tmp_path):
 
 
 def patrol():
-    from src.combat.patrol import PatrolPoint, PlatformPatrolFSM
+    from src.combat.patrol.dynamic import PatrolPoint, PlatformPatrolFSM
     return PlatformPatrolFSM([PatrolPoint(1, 200, 2), PatrolPoint(2, 200, 1)], load_config())
 
 

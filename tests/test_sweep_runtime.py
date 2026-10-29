@@ -84,12 +84,12 @@ def test_preparing_start_is_cancelled_by_stop(tmp_path):
 
 
 def test_ready_rebuild_is_installed_only_at_lap_boundary(tmp_path):
-    from src.combat.sweep import build_sweep_route
+    from src.combat.sweep.route import build_sweep_route
     from types import SimpleNamespace
     loop, core = scene(tmp_path)
     try:
         old = loop.sweep
-        from src.combat.sweep import build_sweep_plan
+        from src.combat.sweep.route import build_sweep_plan
         new = build_sweep_route(loop.spawns, core.motion.graph, loop.cfg,
                                plan=build_sweep_plan(loop.spawns, core.motion.graph, loop.cfg))
         new.tower_spawn_ids = set()
@@ -110,7 +110,7 @@ def test_ready_rebuild_is_installed_only_at_lap_boundary(tmp_path):
 
 
 def test_skipping_last_tower_point_keeps_return_in_tower_segment(tmp_path):
-    from src.combat.sweep import SweepPoint
+    from src.combat.sweep.route import SweepPoint
     loop, core = scene(tmp_path)
     try:
         loop._enable_sweep_adaptive(False)
@@ -174,7 +174,7 @@ def test_endpoint_turn_attacks_rear_before_departure(tmp_path):
 
 
 def test_known_hazard_jumps_after_short_stall(tmp_path):
-    from src.combat.sweep_hazards import HazardStore
+    from src.combat.sweep.hazards import HazardStore
     loop, core = scene(tmp_path)
     try:
         loop.sweep_hazards = HazardStore('test', tmp_path/'hazards')
@@ -211,7 +211,7 @@ def test_stale_perception_no_longer_stops_and_occlusion_still_records_hazard(tmp
 
     扫荡风险点（人物识别不可用）仍然只记录、不停止，并带当前时间写入风险库。
     """
-    from src.combat.sweep_hazards import HazardStore
+    from src.combat.sweep.hazards import HazardStore
     loop, core = scene(tmp_path)
     try:
         loop.sweep_hazards = HazardStore('test', tmp_path/'hazards')
@@ -247,14 +247,14 @@ def test_adaptive_setup_uses_precomputed_coverage_inside_session_lock(tmp_path, 
     try:
         def forbidden(*args, **kwargs):
             raise AssertionError('锁内不能重新采样全图覆盖')
-        monkeypatch.setattr('src.combat.sweep._static_spawn_ids', forbidden)
+        monkeypatch.setattr('src.combat.sweep.route._static_spawn_ids', forbidden)
         loop._enable_sweep_adaptive(False)
     finally:
         loop.stop_session()
 
 
 def test_single_point_ring_has_timed_boundaries_for_adaptive_tower(tmp_path):
-    from src.combat.sweep import SweepPoint
+    from src.combat.sweep.route import SweepPoint
     loop, core = scene(tmp_path)
     try:
         loop.sweep.main = [SweepPoint(1, 100)]
@@ -276,7 +276,7 @@ def test_single_point_ring_has_timed_boundaries_for_adaptive_tower(tmp_path):
 
 
 def test_single_point_tower_return_ends_segment_on_actual_pose(tmp_path):
-    from src.combat.sweep import SweepPoint
+    from src.combat.sweep.route import SweepPoint
     loop, core = scene(tmp_path)
     try:
         loop.sweep.main = [SweepPoint(1, 100)]

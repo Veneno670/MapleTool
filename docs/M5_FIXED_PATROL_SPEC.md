@@ -56,7 +56,7 @@
 
 ### 2.3 现有执行器可以直接复用
 
-`src/combat/sweep.py::SweepRoute` 是通用的"按路线点循环"执行器：
+`src/combat/sweep/route.py::SweepRoute` 是通用的"按路线点循环"执行器：
 
 - 构造：`SweepRoute(points, graph, cfg, transition_s, static_spawns, tower=(), total_static_spawns=None)`，`points` 为 `SweepPoint(platform_id, x)` 列表。
 - `next_action(pose)`：到点即推进到下一点；同平台用连续行走（`flow_walk`，可边走边施法）；跨平台自动调用 `find_path` 导航，并已处理连续下台阶、预走、失败改道惩罚。
@@ -102,7 +102,7 @@ sweep 路线的创建位置：`CombatLoop._prepare_sweep()`（loop.py 约 1039 �
 
 ## 4. 算法
 
-所有纯算法放在新模块 `src/combat/patrol_route.py`，**不得依赖 Qt 或桥接**，以便 UI、战斗循环和未来的 M7 控制台共用。
+所有纯算法放在新模块 `src/combat/patrol/route.py`，**不得依赖 Qt 或桥接**，以便 UI、战斗循环和未来的 M7 控制台共用。
 
 ### 4.1 点选 → 平台（命中检测）
 
@@ -153,7 +153,7 @@ cost(a: SweepPoint, b: SweepPoint):
     return inf if plan is None else plan.total_time
 ```
 
-若 `sweep.online_costs` 打开且已有 `CostModel`，可改用 `src/combat/sweep.py::_cost_function(graph, cfg, cost)` 的预测值，与自动规划口径一致。实现时缓存成本（同一对端点只算一次）。
+若 `sweep.online_costs` 打开且已有 `CostModel`，可改用 `src/combat/sweep/route.py::_cost_function(graph, cfg, cost)` 的预测值，与自动规划口径一致。实现时缓存成本（同一对端点只算一次）。
 
 **方向选择（动态规划，n 为平台数）：**
 
@@ -283,7 +283,7 @@ on 回到路线平台:
    - 切换模式时保留已选平台；从多平台切到固定平台时只保留第一个，并提示。
 3. 右键已选平台：移除。再次点击已选平台：不重复加入，提示已存在。
 4. 拖动已选平台在画布上的两个端点手柄：设置 `x_range`（可选功能，P1 可以不做手柄，用列表里的数字输入）。
-5. 每次变化立即调用 `src/combat/patrol_route.py` 重新规划并重画；错误时禁用"保存"和"启动"；4.6 的"掉下去回不来"警告不阻止保存，但要显示。
+5. 每次变化立即调用 `src/combat/patrol/route.py` 重新规划并重画；错误时禁用"保存"和"启动"；4.6 的"掉下去回不来"警告不阻止保存，但要显示。
 6. "用此路线启动战斗"：读取 `.runtime/bridge.json` 取得地址和令牌 → 弹窗确认（显示模式和平台）→ `POST /combat/start {approved:true, strategy:"sweep", route:<名称>}`（全图模式不带 `route`）。控制台未运行或未允许控制时显示桥接返回的原因。
 7. 底部状态栏显示鼠标所在的世界坐标与像素坐标，便于核对换算。
 8. 运行中（可选）：每秒读取 `/combat/status`，在画布上显示人物位置、当前目标点、是否在回归中、离开路线次数。
@@ -332,7 +332,7 @@ L5/L6 需要让角色离开平台：优先等待自然掉落；需要人为制�
 
 ## 7. 交付清单
 
-- `src/combat/patrol_route.py`（纯算法）及测试 `tests/test_patrol_route.py`
+- `src/combat/patrol/route.py`（纯算法）及测试 `tests/test_patrol_route.py`
 - `src/combat/loop.py`、`src/bridge/server.py`、`scripts/bridge.py` 的最小接入改动及测试
 - `config/default.yaml` 新增 `patrol_route:` 段（`pick_above_px: 20`、`pick_below_px: 80`、`routes_dir`、`optimize_max_exact: 8`、`off_route_confirm_s: 0.5`、`rejoin_nearest: true`——false 时掉落后回到原来的下一个目标点，作对照）
 - `tools/patrol_editor/`、`tools/patrol_editor.py`、`tools/启动巡逻路线编辑.cmd`
