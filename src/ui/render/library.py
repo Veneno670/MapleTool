@@ -91,11 +91,11 @@ class RenderLibrary:
             return Path(raw)
         if fallback:
             return Path(fallback)
-        return Path(__file__).resolve().parents[2]/"data/maps"/route["map_id"]/"map.json"
+        return Path(__file__).resolve().parents[3]/"data/maps"/route["map_id"]/"map.json"
 
     def stamp(self, route, map_path):
         """A cheap change hint; only fresh signature validation can make a draft usable."""
-        paths = [map_path, Path(__file__).resolve().parents[2]/"config/default.yaml",
+        paths = [map_path, Path(__file__).resolve().parents[3]/"config/default.yaml",
                  self.store._path(route["map_id"],route["name"])]
         result = []
         for path in paths:
@@ -105,7 +105,7 @@ class RenderLibrary:
 
     def prepare(self, identity, fallback=None):
         # These permitted pure modules load only when explicitly checking an HD draft.
-        from src.ui.render_routes import load_bundle, generate
+        from src.ui.render.routes import load_bundle, generate
         from src.ui.map_media import load_scene
         route = self.store.load(*identity)
         if not is_hd(route):

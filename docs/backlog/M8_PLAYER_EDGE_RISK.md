@@ -122,7 +122,7 @@
 
 ### 6.1 当前缺口与结果语义
 
-当前 `PlayerDetector.last_identity` 仅保存在检测器实例，未进入 `PlayerView.brief()` / `PerceptionSnapshot.brief()`；主 UI 使用 `src/ui/workspace_records.py` 的 `WorkspaceDiagnostics`。只修改旧版 `src/ui/diagnostics.py` 不会完成当前主 UI 的接入。
+当前 `PlayerDetector.last_identity` 仅保存在检测器实例，未进入 `PlayerView.brief()` / `PerceptionSnapshot.brief()`；主 UI 使用 `src/ui/workspace/records.py` 的 `WorkspaceDiagnostics`。只修改旧版 `src/ui/diagnostics.py` 不会完成当前主 UI 的接入。
 
 不能直接把 `last_identity` 显示成最终结论：
 

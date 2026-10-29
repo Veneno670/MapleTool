@@ -3,11 +3,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
     QListWidgetItem, QStackedWidget, QCheckBox, QComboBox, QMessageBox, QFrame, QScrollArea, QLayout)
-from src.ui.workspace_widgets import WORKSPACE_STYLE, button, surface, workspace_style, DesignStack, DesignViewport
-from src.ui.workspace_settings import WorkspaceSettings, read_startup
-from src.ui.workspace_records import WorkspaceDiagnostics, WorkspaceTools
+from src.ui.workspace.widgets import WORKSPACE_STYLE, button, surface, workspace_style, DesignStack, DesignViewport
+from src.ui.workspace.settings import WorkspaceSettings, read_startup
+from src.ui.workspace.records import WorkspaceDiagnostics, WorkspaceTools
 from src.ui.preview import PreviewPanel
-from src.ui.workspace_widgets import label, heading, divider, Switch, UpwardComboBox
+from src.ui.workspace.widgets import label, heading, divider, Switch, UpwardComboBox
 from src.ui.icons import icon
 from src.ui.diagnostics import SELF_STATUS_TEXTS, self_status
 
@@ -19,7 +19,7 @@ class WorkspaceWindow(QMainWindow):
         self.paths=paths
         self.live_binding=None
         self.backend=backend
-        self.root=Path(root or Path(__file__).resolve().parents[2])
+        self.root=Path(root or Path(__file__).resolve().parents[3])
         self._closed=False
         self.editor=None
         self.map_path=map_path
@@ -42,7 +42,7 @@ class WorkspaceWindow(QMainWindow):
         self.header_description=label('控制台工作区 · 运行与观察','muted'); self.header_description.setWordWrap(False); header.addWidget(self.header_description); header.addStretch(1)
         self.preview_badge=label('界面预览 · 后端未接入','badge'); self.preview_badge.setWordWrap(False); header.addWidget(self.preview_badge)
         from datetime import datetime
-        from src.ui.workspace_records import BEIJING
+        from src.ui.workspace.records import BEIJING
         self.header_date=label(datetime.now(BEIJING).date().isoformat(),'muted'); self.header_date.setWordWrap(False); header.addWidget(self.header_date)
         outer.addWidget(top)
         body=QHBoxLayout(); body.setContentsMargins(0,0,16,0); body.setSpacing(16)
@@ -85,7 +85,7 @@ class WorkspaceWindow(QMainWindow):
         self.nav.currentRowChanged.connect(self.change_page); self.nav.setCurrentRow(0)
         self.refresh_routes()
         if backend is not None:
-            from src.ui.live_workspace import WorkspaceLive
+            from src.ui.workspace.live import WorkspaceLive
             self.live_binding=WorkspaceLive(self,backend)
             footer_brand.setText('MAPLETOOL　│　真实模式')
             self.settings.capture_requested.connect(self.capture_templates)
@@ -242,7 +242,7 @@ class WorkspaceWindow(QMainWindow):
     def ensure_editor(self):
         if self.editor:return
         # Import on navigation, preserving startup isolation and avoiding eager map work.
-        from src.ui.workspace_routes import WorkspaceRouteEditor
+        from src.ui.workspace.routes import WorkspaceRouteEditor
         path=self.map_path
         if path is None:
             cfg=self.settings.startup

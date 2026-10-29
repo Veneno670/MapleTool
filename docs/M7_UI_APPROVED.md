@@ -99,7 +99,7 @@
 
 ## 原生工作区实现（2026-10-14）
 
-默认入口已切换至 `src/ui/workspace.py`。地图页延迟创建已有 RenderEditor，路线保存仍使用正式地图目录；嵌入模式禁止从编辑器启动巡逻。独立编辑器行为保留。
+默认入口已切换至 `src/ui/workspace/window.py`。地图页延迟创建已有 RenderEditor，路线保存仍使用正式地图目录；嵌入模式禁止从编辑器启动巡逻。独立编辑器行为保留。
 
 配置读取 default/local YAML 作为初始值，但本阶段只保存 `.runtime/m7/config/workspace-draft.json`，带原子替换、冲突检测和离页保存提示。该草稿不会用于生产配置；正式配置写入须在真实宿主阶段实现。
 

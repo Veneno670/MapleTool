@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtWidgets import QMessageBox
-from src.ui.workspace import WorkspaceWindow
-from src.ui.workspace_settings import WorkspaceSettings, read_startup
-from src.ui.workspace_records import WorkspaceTools, WorkspaceDiagnostics, beijing
+from src.ui.workspace.window import WorkspaceWindow
+from src.ui.workspace.settings import WorkspaceSettings, read_startup
+from src.ui.workspace.records import WorkspaceTools, WorkspaceDiagnostics, beijing
 from src.ui.contracts import UiEvent
 
 
@@ -71,7 +71,7 @@ def test_invalid_yaml_does_not_abort_window(app, paths, tmp_path):
 
 
 def test_beijing_filter_and_export(app, paths, monkeypatch):
-    import src.ui.workspace_records as records
+    import src.ui.workspace.records as records
     data = [dict(started_at='2026-10-13T17:00:00Z', ended_at='2026-10-13T17:00:08Z',
         character='林皇', kind='测谎事件', events=[dict(timestamp='2026-10-13T17:00:01Z', message='触发')]),
         dict(started_at='2026-10-13T15:00:00Z', kind='瞬时误触发')]
@@ -105,7 +105,7 @@ def test_diagnostics_filters_and_history_bound(app, paths):
 
 
 def test_embedded_editor_cannot_launch_game(app, paths):
-    from src.ui.render_editor import RenderEditor
+    from src.ui.render.editor import RenderEditor
     w = RenderEditor(paths, embedded=True)
     assert w.start_btn.isHidden()
     w.start_patrol()
@@ -115,7 +115,7 @@ def test_embedded_editor_cannot_launch_game(app, paths):
 def test_selected_route_presentation_keeps_planning_and_save(app, paths):
     import time
     from pathlib import Path
-    from src.ui.workspace_routes import WorkspaceRouteEditor
+    from src.ui.workspace.routes import WorkspaceRouteEditor
     map_path = Path(__file__).resolve().parents[2] / 'data/maps/103010000/map.json'
     w = WorkspaceRouteEditor(paths, map_path)
     try:
@@ -151,7 +151,7 @@ def test_selected_route_presentation_keeps_planning_and_save(app, paths):
 def test_switch_thumb_and_keyboard(app, paths):
     from PySide6.QtTest import QTest
     from PySide6.QtCore import Qt, QPoint
-    from src.ui.workspace_settings import WorkspaceSettings
+    from src.ui.workspace.settings import WorkspaceSettings
     w=WorkspaceSettings(paths,{})
     w.show(); app.processEvents()
     original=w.enabled.isChecked()

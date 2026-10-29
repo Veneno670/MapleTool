@@ -2,7 +2,7 @@ from pathlib import Path
 
 from src.ui.contracts import UiEvent
 from src.ui.lie_records import LieRecords
-from src.ui.workspace_settings import WorkspaceSettings
+from src.ui.workspace.settings import WorkspaceSettings
 
 
 def test_sound_preview_uses_unsaved_settings_and_can_stop(app, paths, tmp_path, monkeypatch):
@@ -14,8 +14,8 @@ def test_sound_preview_uses_unsaved_settings_and_can_stop(app, paths, tmp_path, 
         calls.append((path, kwargs))
         entered.set()
         stop.wait(2)
-    monkeypatch.setattr('src.ui.workspace_settings.play_alert', play)
-    monkeypatch.setattr('src.ui.workspace_settings.audio_outputs', lambda: [('headset', '耳机')])
+    monkeypatch.setattr('src.ui.workspace.settings.play_alert', play)
+    monkeypatch.setattr('src.ui.workspace.settings.audio_outputs', lambda: [('headset', '耳机')])
     settings = WorkspaceSettings(paths, {})
     audio = tmp_path / 'preview.wav'; audio.write_bytes(b'audio')
     settings.sound_path.setText(str(audio))
@@ -35,7 +35,7 @@ def test_sound_preview_uses_unsaved_settings_and_can_stop(app, paths, tmp_path, 
 def test_sound_preview_reports_failure(app, paths, tmp_path, monkeypatch):
     from PySide6.QtTest import QTest
     def fail(*args, **kwargs): raise OSError('设备不可用')
-    monkeypatch.setattr('src.ui.workspace_settings.play_alert', fail)
+    monkeypatch.setattr('src.ui.workspace.settings.play_alert', fail)
     settings = WorkspaceSettings(paths, {})
     audio = tmp_path / 'preview.wav'; audio.write_bytes(b'audio')
     settings.sound_path.setText(str(audio))
@@ -49,8 +49,8 @@ def test_sound_preview_reports_failure(app, paths, tmp_path, monkeypatch):
 
 def test_sound_dialog_owned_by_real_host(app, paths, tmp_path, monkeypatch):
     from PySide6.QtCore import Qt
-    from src.ui.workspace import WorkspaceWindow
-    monkeypatch.setattr('src.ui.workspace_settings.audio_outputs', lambda: [])
+    from src.ui.workspace.window import WorkspaceWindow
+    monkeypatch.setattr('src.ui.workspace.settings.audio_outputs', lambda: [])
     window = WorkspaceWindow(paths, root=tmp_path, startup={})
     window.show()
     window.nav.setCurrentRow(2)
@@ -64,7 +64,7 @@ def test_sound_dialog_owned_by_real_host(app, paths, tmp_path, monkeypatch):
         assert not window.settings.testAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         assert not window.pages.testAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         return selection, ''
-    monkeypatch.setattr('src.ui.workspace_settings.QFileDialog.getOpenFileName', choose)
+    monkeypatch.setattr('src.ui.workspace.settings.QFileDialog.getOpenFileName', choose)
     try:
         window.settings.choose_sound()
         app.processEvents()
@@ -81,9 +81,9 @@ def test_sound_dialog_owned_by_real_host(app, paths, tmp_path, monkeypatch):
 
 
 def test_sound_picker_and_media_settings_survive_save(app, paths, tmp_path, monkeypatch):
-    monkeypatch.setattr('src.ui.workspace_settings.audio_outputs',lambda:[('speaker','扬声器'),('headset','耳机')])
+    monkeypatch.setattr('src.ui.workspace.settings.audio_outputs',lambda:[('speaker','扬声器'),('headset','耳机')])
     audio = tmp_path/'提示音.mp3'; audio.write_bytes(b'local audio')
-    monkeypatch.setattr('src.ui.workspace_settings.QFileDialog.getOpenFileName',
+    monkeypatch.setattr('src.ui.workspace.settings.QFileDialog.getOpenFileName',
                         lambda *args: (str(audio), ''))
     settings = WorkspaceSettings(paths, {})
     settings.sound_choose.click()
@@ -97,7 +97,7 @@ def test_sound_picker_and_media_settings_survive_save(app, paths, tmp_path, monk
     assert restored.alert_sound.isChecked() and not restored.record_video.isChecked()
     assert Path(restored.sound_path.text()) == audio
     assert restored.sound_device.currentData() == 'headset'
-    monkeypatch.setattr('src.ui.workspace_settings.audio_outputs',lambda:[('speaker','扬声器')])
+    monkeypatch.setattr('src.ui.workspace.settings.audio_outputs',lambda:[('speaker','扬声器')])
     restored.sound_refresh.click()
     assert restored.sound_device.currentData() == 'headset'
     assert '未连接' in restored.sound_device.currentText()
@@ -124,10 +124,10 @@ def test_late_recording_result_attaches_to_correct_episode(tmp_path):
 
 
 def test_record_detail_opens_local_video(app, paths, tmp_path, monkeypatch):
-    from src.ui.workspace_records import WorkspaceTools
+    from src.ui.workspace.records import WorkspaceTools
     video = tmp_path/'test.avi'; video.write_bytes(b'video')
     opened = []
-    monkeypatch.setattr('src.ui.workspace_records.QDesktopServices.openUrl', lambda url: opened.append(url))
+    monkeypatch.setattr('src.ui.workspace.records.QDesktopServices.openUrl', lambda url: opened.append(url))
     tools = WorkspaceTools(paths, lambda: [dict(kind='测谎事件', recording={'video_path':str(video)})])
     tools.records_table.selectRow(0)
     assert tools.video_btn.isEnabled()

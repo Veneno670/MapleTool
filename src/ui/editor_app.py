@@ -18,7 +18,7 @@ def main(argv=None) -> int:
     from PySide6.QtWidgets import QApplication
     from src.ui.icons import load_fonts
     from src.ui.paths import PreviewPaths
-    from src.ui.render_editor import RenderEditor
+    from src.ui.render.editor import RenderEditor
     app = QApplication.instance() or QApplication(sys.argv[:1])
     load_fonts()
     # 正式路线写入控制台读取的 data/maps。

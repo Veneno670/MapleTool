@@ -9,8 +9,8 @@ from pathlib import Path
 import yaml
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit,
     QSpinBox, QDoubleSpinBox, QCheckBox, QScrollArea, QMessageBox, QFileDialog)
-from src.ui.workspace_widgets import surface, button
-from src.ui.workspace_widgets import label, heading, divider, Switch, DisclosureButton
+from src.ui.workspace.widgets import surface, button
+from src.ui.workspace.widgets import label, heading, divider, Switch, DisclosureButton
 from src.ui.config_store import KEYS
 from src.ui.icons import icon
 from PySide6.QtCore import Signal, QTimer

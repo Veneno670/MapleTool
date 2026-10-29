@@ -14,10 +14,10 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, Q
 
 from src.ui.map_media import load_scene
 from src.ui.patrol_store import PatrolStore, check
-from src.ui.render_routes import load_bundle, generate, ACTION_NAMES
+from src.ui.render.routes import load_bundle, generate, ACTION_NAMES
 from src.ui.theme import STYLE, UI_FONT_FAMILIES, label
 from src.ui.icons import icon
-from src.ui.route_demo import RouteDemo
+from src.ui.render.route_demo import RouteDemo
 from src.ui.anchor_settings import AnchorSettings
 
 MODES = ("single", "multi", "anchor")
@@ -347,7 +347,7 @@ class RenderEditor(QMainWindow):
         # data_root 给定时写入控制台正式路线目录（data/maps），否则用 M7 预览目录（测试/演示）。
         self.store = PatrolStore(paths, data_root)
         # 仓库根目录：桥接信息与控制台共用 .runtime/bridge.json。
-        self.root_dir = Path(__file__).resolve().parents[2]
+        self.root_dir = Path(__file__).resolve().parents[3]
         self._saved_name = None
         self.render_source = None
         self._loaded_identity = self._loaded_revision = None
@@ -627,7 +627,7 @@ class RenderEditor(QMainWindow):
 
     @staticmethod
     def source_stamp(path):
-        files = (Path(path), Path(__file__).resolve().parents[2]/"config/default.yaml")
+        files = (Path(path), Path(__file__).resolve().parents[3]/"config/default.yaml")
         return tuple((p.stat().st_mtime_ns,p.stat().st_size) for p in files)
 
     def file_dialog_parent(self):
@@ -981,7 +981,7 @@ class RenderEditor(QMainWindow):
             self.status.setText(f"读取失败：{exc}")
 
     def refresh_saved(self, selected=None):
-        from src.ui.render_library import is_hd
+        from src.ui.render.library import is_hd
         selected = selected or self.saved_routes.currentData()
         self._saved_revisions = {}
         self.saved_routes.clear()
@@ -1019,7 +1019,7 @@ class RenderEditor(QMainWindow):
         self._loaded_identity = (route["map_id"],route["name"])
         self._loaded_revision = self.store.revision(route)
         self.name.setText(route["name"])
-        from src.ui.render_library import remap_route
+        from src.ui.render.library import remap_route
         route, remapped = remap_route(route, self.bundle)
         if len(route["platforms"]) > 32 or any(p["platform_id"] not in self.bundle.graph.platforms for p in route["platforms"]):
             raise ValueError("草稿平台不存在或数量超出限制")

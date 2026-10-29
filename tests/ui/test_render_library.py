@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from src.ui.patrol_store import PatrolStore
-from src.ui.render_library import RenderLibrary
-from src.ui.render_routes import load_bundle
+from src.ui.render.library import RenderLibrary
+from src.ui.render.routes import load_bundle
 
 
 @pytest.fixture(scope="module")
@@ -117,8 +117,8 @@ def test_missing_source_and_map_mismatch(app,paths,draft,tmp_path):
 
 
 def test_map_changed_during_edit_cannot_be_saved(app,paths,draft,tmp_path):
-    from src.ui.render_editor import RenderEditor
-    from src.ui.render_routes import generate
+    from src.ui.render.editor import RenderEditor
+    from src.ui.render.routes import generate
     path=tmp_path/"map.json"
     path.write_bytes(Path(draft["editor_source"]["map_path"]).read_bytes())
     editor=RenderEditor(paths,path)

@@ -6,7 +6,7 @@ import yaml
 from src.common.config import load_config
 from src.common.skills import attack_bounds, selected_skill
 from src.ui.live_config import LiveConfigStore
-from src.ui.workspace_settings import WorkspaceSettings
+from src.ui.workspace.settings import WorkspaceSettings
 
 
 def test_settings_saves_each_job_and_skill_and_switches_back(app, paths, tmp_path):

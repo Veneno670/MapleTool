@@ -1,6 +1,6 @@
 import pytest
 from PySide6.QtTest import QTest
-from src.ui.workspace import WorkspaceWindow
+from src.ui.workspace.window import WorkspaceWindow
 from src.ui.core_adapter import CoreBackend
 from tests.ui.test_live_host import LiveCore
 

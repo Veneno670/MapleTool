@@ -7,7 +7,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QThread, Signal, QTimer, QUrl
 from PySide6.QtGui import QImage, QPixmap, QDesktopServices
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QDialog, QComboBox, QSpinBox, QPlainTextEdit, QApplication, QScrollArea
-from src.ui.workspace_widgets import label, button
+from src.ui.workspace.widgets import label, button
 from src.ui.template_capture import CaptureView
 from src.ui.chat_monitor import white_text_image, new_lines, append_records, GameChatCapture
 

@@ -56,7 +56,7 @@ def test_frame_poller_discards_pending_frame_on_pause(app):
 
 
 def test_new_raw_frames_continue_while_status_is_blocked(app, paths, tmp_path):
-    from src.ui.workspace import WorkspaceWindow
+    from src.ui.workspace.window import WorkspaceWindow
     from tests.ui.test_live_host import LiveCore
     core = LiveCore()
     packet = SimpleNamespace(frame_id=90, timestamp=100., backend='wgc',

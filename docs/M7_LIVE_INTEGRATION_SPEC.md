@@ -74,7 +74,7 @@ scripts/launchers/run_m7_patrol_editor.cmd ──► src.ui.app --patrol-editor 
 
 - `tests/ui/test_isolation.py::test_import_does_not_load_production`：`import src.ui.app` 不能加载任何 `src.*` 模块。**真实宿主必须做成另一个入口或延迟导入**，不要在 `src/ui/app.py` 顶层导入 `src`。
 - `test_entry_rejects_live`：`src.ui.app --live` 必须报参数错误。可以保留，新入口用别的名字（见第 4 节）；如果要改这个测试，先和用户确认。
-- `src/ui/render_routes.py` 等编辑器模块已经按需导入 `src.combat.patrol.route` / `src.topology`（只读规划）。这是允许的例外，不要扩大到导入 `src.core`。
+- `src/ui/render/routes.py` 等编辑器模块已经按需导入 `src.combat.patrol.route` / `src.topology`（只读规划）。这是允许的例外，不要扩大到导入 `src.core`。
 
 ## 3. 选定的架构：M7 主窗口作为宿主进程
 

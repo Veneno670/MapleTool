@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from src.ui.render_routes import generate, load_bundle
+from src.ui.render.routes import generate, load_bundle
 from src.topology.model import Foothold, Platform, TopologyGraph
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,7 +46,7 @@ def test_real_map_107000400_p34():
 
 
 def test_real_map_200060000_p5_stationary_plan_can_save(app, paths):
-    from src.ui.render_editor import RenderEditor
+    from src.ui.render.editor import RenderEditor
     w = RenderEditor(paths)
     try:
         w.bundle = w.canvas.bundle = load_bundle(ROOT/'data/maps/200060000/map.json')
@@ -81,8 +81,8 @@ def test_store_checks_anchor_fields(paths):
 
 
 def test_editor_anchor_mode_preview_save_and_reload(app, paths):
-    from src.ui.render_editor import RenderEditor
-    from src.ui.render_routes import MapBundle
+    from src.ui.render.editor import RenderEditor
+    from src.ui.render.routes import MapBundle
     w = RenderEditor(paths)
     try:
         w.bundle = w.canvas.bundle = MapBundle(Path("not-read"), graph(), 100, "anchor-test")
@@ -124,7 +124,7 @@ def test_editor_anchor_mode_preview_save_and_reload(app, paths):
 
 
 def test_workspace_editor_shows_anchor_panel(app, paths):
-    from src.ui.workspace_routes import WorkspaceRouteEditor
+    from src.ui.workspace.routes import WorkspaceRouteEditor
     w = WorkspaceRouteEditor(paths, ROOT/"data/maps/107000400/map.json")
     try:
         w.show()

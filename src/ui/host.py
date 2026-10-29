@@ -73,7 +73,7 @@ def main(argv=None):
     from src.core import ConsoleCore
     from src.bridge.server import BridgeServer
     from src.ui.core_adapter import CoreBackend
-    from src.ui.workspace import WorkspaceWindow
+    from src.ui.workspace.window import WorkspaceWindow
     from src.ui.paths import PreviewPaths
     from src.ui.icons import load_fonts
     app=QApplication.instance() or QApplication(sys.argv[:1]); load_fonts()

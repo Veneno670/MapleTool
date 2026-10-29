@@ -51,7 +51,7 @@ QListWidget#platforms {background:transparent;border:0;}
 QListWidget#platforms::item {padding:0;margin:0 0 6px 0;border:1px solid #33586d;border-radius:6px;background:#132f40;}
 QListWidget#platforms::item:selected {border-color:#32ddc9;background:#154441;}
 """
-WORKSPACE_STYLE += 'QCheckBox::indicator:checked {image:url("' + (Path(__file__).parent / 'assets/icons/check.svg').as_posix() + '");}'
+WORKSPACE_STYLE += 'QCheckBox::indicator:checked {image:url("' + (Path(__file__).parents[1] / 'assets/icons/check.svg').as_posix() + '");}'
 
 
 def label(text, kind=None):

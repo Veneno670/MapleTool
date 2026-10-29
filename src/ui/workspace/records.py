@@ -8,8 +8,8 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit,
     QCheckBox, QTableWidgetItem, QStackedWidget, QFileDialog, QPlainTextEdit, QDialog, QScrollArea, QHeaderView, QGridLayout, QFrame)
-from src.ui.workspace_widgets import surface, button, table, ToolCard
-from src.ui.workspace_widgets import label, heading, divider, Switch
+from src.ui.workspace.widgets import surface, button, table, ToolCard
+from src.ui.workspace.widgets import label, heading, divider, Switch
 from src.ui.icons import icon
 
 BEIJING = timezone(timedelta(hours=8), 'Asia/Shanghai')

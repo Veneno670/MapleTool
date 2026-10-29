@@ -2,7 +2,7 @@
 import threading
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QCheckBox
-from src.ui.workspace_widgets import label, button
+from src.ui.workspace.widgets import label, button
 from src.common.bark import DEFAULTS, load_settings, save_settings, parse_url, send_push
 
 

@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtTest import QTest
 
-from src.ui.workspace import WorkspaceWindow
+from src.ui.workspace.window import WorkspaceWindow
 
 
 @pytest.mark.skipif(os.environ.get("MAPLE_TEST_BUNDLE_IMPORT") != "1", reason="explicit local Bundle integration only")

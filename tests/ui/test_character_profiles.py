@@ -100,7 +100,7 @@ def test_runtime_template_resolution_uses_startup_snapshot_not_later_profile(tmp
 def test_ui_switches_character_settings_and_discard_restores_selected_profile(app,paths,tmp_path):
     from src.ui.character_profiles import CharacterProfiles
     from src.ui.live_config import LiveConfigStore
-    from src.ui.workspace_settings import WorkspaceSettings
+    from src.ui.workspace.settings import WorkspaceSettings
     root=base_root(tmp_path);profiles=CharacterProfiles(root)
     profiles.save('林皇',{'character':{'job':'法师（冰，雷）'},'physics':{'speed_percent':108}})
     profiles.save('另一个角色',{'character':{'job':'法师（冰，雷）'},'physics':{'speed_percent':125}})
@@ -117,7 +117,7 @@ def test_ui_switches_character_settings_and_discard_restores_selected_profile(ap
 def test_focus_return_setting_saved_for_restart(app, paths, tmp_path):
     from src.ui.character_profiles import CharacterProfiles
     from src.ui.live_config import LiveConfigStore
-    from src.ui.workspace_settings import WorkspaceSettings
+    from src.ui.workspace.settings import WorkspaceSettings
     root = base_root(tmp_path)
     profiles = CharacterProfiles(root)
     readable_capture(profiles)

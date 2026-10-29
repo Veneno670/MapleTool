@@ -6,7 +6,7 @@ import numpy as np
 
 from src.ui.character_profiles import CharacterProfiles
 from src.ui.live_config import LiveConfigStore
-from src.ui.workspace_settings import WorkspaceSettings
+from src.ui.workspace.settings import WorkspaceSettings
 from src.common.config import load_config
 
 
@@ -76,7 +76,7 @@ def test_saved_draft_with_obsolete_backend_field_still_loads(app, paths, tmp_pat
 
 
 def test_pending_page_resize_is_cancelled_when_window_destroyed(app, paths, tmp_path, monkeypatch):
-    from src.ui.workspace import WorkspaceWindow
+    from src.ui.workspace.window import WorkspaceWindow
     import shiboken6
     window = WorkspaceWindow(paths, root=tmp_path)
     app.processEvents()

@@ -1,8 +1,8 @@
 """Selected map-route design, reusing the existing planner and persistence."""
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea, QFrame
-from src.ui.render_editor import RenderEditor
-from src.ui.workspace_widgets import WORKSPACE_STYLE, label, button, surface, divider, DisclosureButton
+from src.ui.render.editor import RenderEditor
+from src.ui.workspace.widgets import WORKSPACE_STYLE, label, button, surface, divider, DisclosureButton
 from src.ui.icons import icon
 
 

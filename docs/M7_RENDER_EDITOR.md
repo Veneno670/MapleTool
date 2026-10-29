@@ -48,7 +48,7 @@
 
 依据 `git show m6:docs/INTERFACES.md` §7/§10：复用 `src.topology.model`、`builder.build_graph`、`planner.find_path/landing_x` 与缓存的纯序列化接口；默认配置派生仅调用 `derive_physics`。构图完全在内存中，不调用会写正式 `topology.json` 的 `load_or_build`，不导入或构造 ConsoleCore、Navigator、输入桥接及战斗循环，不修改任何 `src/` 文件。
 
-当前 `src/combat/patrol/route.py` 预留接口尚未存在于本 M7 基线，平台巡逻拼接暂放 `src/ui/render_routes.py`。将来该接口就绪后替换适配器；本轮不导入其他分支代码、不接线实际执行。M7 保存的公共字段与 §7 预留格式一致，`preview` 是带 `offline=true` 的 M7 额外数据；当前签名是 M7 预览签名，正式上线须由真实路线接口重新校验/转换，不能直接复制草稿到正式目录使用。
+当前 `src/combat/patrol/route.py` 预留接口尚未存在于本 M7 基线，平台巡逻拼接暂放 `src/ui/render/routes.py`。将来该接口就绪后替换适配器；本轮不导入其他分支代码、不接线实际执行。M7 保存的公共字段与 §7 预留格式一致，`preview` 是带 `offline=true` 的 M7 额外数据；当前签名是 M7 预览签名，正式上线须由真实路线接口重新校验/转换，不能直接复制草稿到正式目录使用。
 
 寻路复用字典序 Dijkstra。现有接口在到达目标平台后才追加目标 X 的步行耗时，可能优先返回落点较远的边。本地适配器在临时图添加虚拟终点，让最后步行在搜索过程中计价；虚拟平台/边不会进入预览和存储，不改变源图或生产算法。原算法按入边压缩状态的近似仍存在，本版称“标准路线”，不宣称连续坐标下的全局最短路线，也不优化平台顺序。
 

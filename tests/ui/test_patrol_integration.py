@@ -10,7 +10,7 @@ from src.common.config import load_config
 from src.topology.builder import BuildParams, Physics
 from src.topology.cache import load_or_build
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
-from src.ui.render_routes import MapBundle, generate
+from src.ui.render.routes import MapBundle, generate
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,7 +87,7 @@ def test_editor_saved_route_is_readable_by_console(tmp_path, paths):
 def test_editor_bundle_signature_matches_console(tmp_path):
     """签名必须与控制台完全一致，否则控制台会把路线当拓扑变化而重新定位。"""
     map_dir = ROOT / "data" / "maps" / "103010000"
-    from src.ui.render_routes import load_bundle
+    from src.ui.render.routes import load_bundle
     bundle = load_bundle(map_dir / "map.json")
     assert bundle.signature == topology_signature(map_dir, load_config())
 
@@ -174,7 +174,7 @@ def test_focus_game_skips_activation_when_already_foreground(monkeypatch):
 
 def test_generate_loop_seconds_matches_production_planner():
     from src.combat.patrol.route import plan_multi_platform
-    from src.ui.render_routes import planner_config
+    from src.ui.render.routes import planner_config
     g, cfg = ring_graph(), load_config()
     speed = cfg['physics']['walk_speed']
     plan = generate(g, [1, 2, 3], speed, "multi", cfg=cfg)
@@ -203,7 +203,7 @@ def test_generate_uses_direction_chosen_by_production_planner():
 def test_console_route_with_foreign_signature_is_remapped_by_pick(paths, tmp_path):
     """控制台创建的路线（无 preview、签名来自换行符不同的 checkout）也能在编辑器里打开。"""
     from src.ui.patrol_store import PatrolStore
-    from src.ui.render_library import RenderLibrary
+    from src.ui.render.library import RenderLibrary
     data = tmp_path / "maps"
     (data / "103010000").mkdir(parents=True)
     src_map = ROOT / "data" / "maps" / "103010000" / "map.json"
@@ -223,7 +223,7 @@ def test_console_route_with_foreign_signature_is_remapped_by_pick(paths, tmp_pat
 
 def test_foreign_signature_with_unpickable_point_is_rejected(paths, tmp_path):
     from src.ui.patrol_store import PatrolStore
-    from src.ui.render_library import RenderLibrary
+    from src.ui.render.library import RenderLibrary
     data = tmp_path / "maps"
     (data / "103010000").mkdir(parents=True)
     (data / "103010000" / "map.json").write_bytes((ROOT / "data/maps/103010000/map.json").read_bytes())

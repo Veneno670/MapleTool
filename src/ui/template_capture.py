@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt,Signal,QPointF
 from PySide6.QtGui import QImage,QPixmap,QPen,QPolygonF
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QGraphicsView,QGraphicsScene,QDialogButtonBox,QComboBox
-from src.ui.workspace_widgets import label,button
+from src.ui.workspace.widgets import label,button
 
 
 class CaptureView(QGraphicsView):

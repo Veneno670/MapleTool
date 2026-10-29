@@ -93,7 +93,7 @@ def test_short_id_is_zero_padded(maps_root, tmp_path):
 
 def test_editor_imports_by_id_and_opens_map(app, paths, monkeypatch, maps_root):
     import src.mapimport.importer as importer
-    from src.ui.render_editor import RenderEditor
+    from src.ui.render.editor import RenderEditor
     real = importer.ensure_map
     monkeypatch.setattr(importer, "ensure_map_isolated",
                         lambda map_id, maps_root=None: real(map_id, Path("."), maps_root_override, render=fake_render([]), mobs=None))
@@ -114,7 +114,7 @@ def test_editor_imports_by_id_and_opens_map(app, paths, monkeypatch, maps_root):
 
 
 def test_editor_rejects_bad_id_without_starting(app, paths):
-    from src.ui.render_editor import RenderEditor
+    from src.ui.render.editor import RenderEditor
     w = RenderEditor(paths)
     w.map_id_edit.setText("abc")
     w.import_map_id()
@@ -124,7 +124,7 @@ def test_editor_rejects_bad_id_without_starting(app, paths):
 
 def test_editor_recovers_from_worker_resource_failure(app, paths, monkeypatch):
     import src.mapimport.importer as importer
-    from src.ui.render_editor import RenderEditor
+    from src.ui.render.editor import RenderEditor
 
     def fail(*args, **kwargs):
         raise RuntimeError("地图导入进程退出（可能达到 2 GiB 内存上限）")

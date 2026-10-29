@@ -82,7 +82,7 @@
 用户决定 M7 成为唯一应用，后续单平台/多平台实机测试都用图形化编辑器发起。M7 分支曾以 a33c833 回退 m5-combat 合并，因此先把 m5-fixed-patrol 合入（d3419a2，生产源码取 M5 侧；M7 在共享目录的改动全部是该回退造成的删除）。
 
 接入内容（f26b5c4、7c5b040、3775b85）：
-- 规划：`src/ui/render_routes.generate` 改为调用 `plan_multi_platform`，进入方向、每圈秒数、哪一段不通都与战斗循环一致；删除编辑器自带的 endpoint_path 规划。窄平台（≤point_span_px）按生产规则折叠为守点。
+- 规划：`src/ui/render/routes.generate` 改为调用 `plan_multi_platform`，进入方向、每圈秒数、哪一段不通都与战斗循环一致；删除编辑器自带的 endpoint_path 规划。窄平台（≤point_span_px）按生产规则折叠为守点。
 - 地图：物理/拓扑参数取 default.yaml+local.yaml，签名用 `src.topology.cache.signature`。
 - 存储：`PatrolStore(paths, data_root)` 写入控制台正式目录 `data/maps/<地图>/patrol_routes/<名称>.json`，名称经 `check_name` 校验；无 preview 的控制台路线也列入编辑器。
 - 启动：新增 `src/ui/bridge_client.py`（只做 localhost HTTP），编辑器与地图页的“用此路线启动巡逻”经 `/combat/start` 带 route 启动，控制台拒绝原因原样显示；预览失效后不能启动。

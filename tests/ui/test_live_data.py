@@ -18,7 +18,7 @@ def test_phase_statistics_expire_and_do_not_repeat_snapshot_samples():
 
 
 def test_missing_metrics_display_dash_and_zero_remains_zero(app,paths):
-    from src.ui.workspace_records import WorkspaceDiagnostics
+    from src.ui.workspace.records import WorkspaceDiagnostics
     from src.ui.contracts import UiSnapshot
     panel=WorkspaceDiagnostics(paths)
     panel.set_snapshot(UiSnapshot(0,{'capture_fps':None,'vision_fps':0},{'max_tick_ms':None,'last_tick_ms':None},{'fps':None},{}))
@@ -47,7 +47,7 @@ def test_m6_records_transient_real_recovery_and_restart(tmp_path):
     assert real['kind']=='测谎事件' and real['resume']=='恢复失败'
     assert real['duration_s']==20 and real['character']=='林皇'
     assert all(r['game_result']=='未知' for r in rows)
-    from src.ui.workspace_records import beijing
+    from src.ui.workspace.records import beijing
     assert beijing(transient['started_at'])[:10]!=beijing(transient['ended_at'])[:10]
 
 
@@ -72,7 +72,7 @@ def test_m6_end_preserves_cancel_and_does_not_promise_disabled_recovery(tmp_path
 
 
 def test_record_export_cannot_overwrite_internal_store(app,paths,monkeypatch):
-    import src.ui.workspace_records as records
+    import src.ui.workspace.records as records
     widget=records.WorkspaceTools(paths,lambda:[])
     internal=paths.logs_dir/'lie-detector-records.json';internal.parent.mkdir(parents=True,exist_ok=True)
     internal.write_text('preserved',encoding='utf-8')
@@ -94,7 +94,7 @@ def test_transient_continuation_does_not_depend_on_auto_resume_switch(tmp_path):
 def test_formal_config_preserves_other_fields_conflicts_and_startup(tmp_path):
     from src.ui.character_profiles import CharacterProfiles
     from src.ui.live_config import LiveConfigStore
-    from src.ui.workspace_settings import WorkspaceSettings
+    from src.ui.workspace.settings import WorkspaceSettings
     from src.common.config import load_config
     import numpy as np
     root=tmp_path; (root/'config').mkdir()

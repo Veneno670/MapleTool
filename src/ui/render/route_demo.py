@@ -189,7 +189,7 @@ class RouteDemo(QWidget):
             return
         frame = self.timeline.sample(self.elapsed)
         # The pure planning module is imported only after an explicit HD plan exists.
-        from src.ui.render_routes import ACTION_NAMES
+        from src.ui.render.routes import ACTION_NAMES
         action = self.timeline.actions[frame.index]
         state = "完成" if frame.finished else "播放中" if self.playing else "暂停"
         direction = "向右" if frame.direction[0] > .01 else "向左" if frame.direction[0] < -.01 else "向下" if frame.direction[1] > 0 else "向上"

@@ -4,7 +4,7 @@ import pytest
 from PySide6.QtTest import QTest
 from src.ui.host import serve, existing_console
 from src.ui.core_adapter import CoreBackend
-from src.ui.workspace import WorkspaceWindow
+from src.ui.workspace.window import WorkspaceWindow
 from tests.ui.test_core_adapter import CoreDouble
 
 

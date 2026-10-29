@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QFileDialog
 from PySide6.QtTest import QTest
 from PySide6.QtCore import Qt
-from src.ui.workspace import WorkspaceWindow
+from src.ui.workspace.window import WorkspaceWindow
 
 
 @pytest.mark.parametrize('selection', ['', 'data/maps/103010000/map.json'])

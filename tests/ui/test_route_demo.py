@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from src.ui.route_demo import RouteDemo, RouteTimeline
+from src.ui.render.route_demo import RouteDemo, RouteTimeline
 
 
 def action(points, seconds, kind="sweep"):
@@ -91,8 +91,8 @@ def test_hiding_pauses_playback(app):
 
 
 def test_editor_source_changes_disable_demo_and_close_stops_timer(app,paths,monkeypatch):
-    from src.ui.render_editor import RenderEditor
-    from src.ui.render_routes import generate
+    from src.ui.render.editor import RenderEditor
+    from src.ui.render.routes import generate
     map_path = Path(__file__).resolve().parents[2]/"data/maps/103010000/map.json"
     editor = RenderEditor(paths,map_path)
     editor.show()

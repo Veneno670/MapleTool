@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 from src.ui.controller import SessionController
-from src.ui.live_workspace import WorkspaceLive
+from src.ui.workspace.live import WorkspaceLive
 from src.common import bark
 from src.core import ConsoleCore
 from tests.test_combat_integration import loop

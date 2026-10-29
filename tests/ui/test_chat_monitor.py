@@ -29,7 +29,7 @@ def test_white_badge_background_is_not_text():
 
 def test_game_selection_pins_window_and_uses_native_dialog(app, paths, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QDialog
-    from src.ui.workspace import WorkspaceWindow
+    from src.ui.workspace.window import WorkspaceWindow
     import src.ui.chat_monitor_ui as ui
     window = WorkspaceWindow(paths, root=tmp_path)
     window.tools.open_chat()

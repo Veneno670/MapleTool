@@ -3,7 +3,7 @@ import time
 import pytest
 
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
-from src.ui.render_routes import generate, surface_points, load_bundle
+from src.ui.render.routes import generate, surface_points, load_bundle
 
 
 def platform(pid, y=0, width=1000):
@@ -101,7 +101,7 @@ def test_loading_map_never_writes_cache(tmp_path):
 
 
 def test_editor_invalidates_reorder_mode_name_and_saved_plan(app, paths, bundle):
-    from src.ui.render_editor import RenderEditor
+    from src.ui.render.editor import RenderEditor
     w = RenderEditor(paths)
     w.bundle = bundle
     w.canvas.bundle = bundle
@@ -139,8 +139,8 @@ def test_editor_invalidates_reorder_mode_name_and_saved_plan(app, paths, bundle)
 
 def test_editor_unreachable_closure_and_canvas_hit(app, paths):
     from PySide6.QtCore import QPointF
-    from src.ui.render_editor import RenderEditor
-    from src.ui.render_routes import MapBundle
+    from src.ui.render.editor import RenderEditor
+    from src.ui.render.routes import MapBundle
     g = graph([edge(1,1,2)])
     w = RenderEditor(paths)
     b = MapBundle(Path("not-read"),g,100,"test-signature")
@@ -161,8 +161,8 @@ def test_editor_unreachable_closure_and_canvas_hit(app, paths):
 
 
 def test_single_auto_preview_replacement_rename_and_reload(app, paths):
-    from src.ui.render_editor import RenderEditor
-    from src.ui.render_routes import MapBundle
+    from src.ui.render.editor import RenderEditor
+    from src.ui.render.routes import MapBundle
 
     def ready(w):
         deadline = time.monotonic()+2
