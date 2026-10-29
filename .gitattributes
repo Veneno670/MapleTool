@@ -1,0 +1,4 @@
+# Windows 脚本必须是 CRLF：cmd.exe 在 LF 换行下会把中文注释与下一行粘连解析。
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.vbs text eol=crlf
