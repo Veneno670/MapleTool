@@ -104,7 +104,10 @@ class LogRetention:
                         protected.add(max(records))
                 combat = [path for _, _, path in files if path.parent == self.runtime / 'combat']
                 if combat:
-                    protected.add(max(combat, key=lambda p: p.name))
+                    def segment_order(path):
+                        base, marker, number = path.stem.rpartition('-part')
+                        return (base, int(number)) if marker and number.isdigit() else (path.stem, 0)
+                    protected.add(max(combat, key=segment_order))
                 # Previous runs first, then shared log backups, then closed segments in this run.
                 files.sort(key=lambda row: (2 if self.active and row[2].parent == self.active
                                             else 0 if row[2].is_relative_to(self.runtime / 'run_logs') else 1,

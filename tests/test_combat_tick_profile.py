@@ -26,11 +26,11 @@ def profiled_loop(tmp_path, monkeypatch):
     finally:
         loop._log_path = path
         loop.stop_session()
+        loop._event_log.close(2.)
 
 
 @pytest.mark.parametrize('target', [
     'ground_pose', 'ground_update', 'kill_observation', 'event_emit',
-    'event_log_open', 'event_log_write', 'event_log_close',
 ])
 def test_slow_ground_or_event_call_is_identified(profiled_loop, monkeypatch, target):
     loop, core, clock = profiled_loop
@@ -48,20 +48,6 @@ def test_slow_ground_or_event_call_is_identified(profiled_loop, monkeypatch, tar
                 return 'die1'
         core.snapshot['mobs'][0]['action'] = SlowAction()
 
-    class Stream:
-        def __enter__(self): return self
-        def __exit__(self, *args): self.close()
-        def write(self, text):
-            delay('event_log_write')
-            lines.append(text)
-        def close(self): delay('event_log_close')
-
-    class Path:
-        def open(self, *args, **kwargs):
-            delay('event_log_open')
-            return Stream()
-
-    loop._log_path = Path()
     original_pose, original_update, original_emit = loop._get_pose, loop.ground.update, core.emit
     def get_pose():
         delay('ground_pose')
@@ -87,7 +73,9 @@ def test_slow_ground_or_event_call_is_identified(profiled_loop, monkeypatch, tar
         'wall_ms': 340., 'cpu_ms': 5., 'calls': 1}
     overrun = next(e for e in core.events if e.get('kind') == 'tick_overrun')
     assert overrun['profile'] == profile
-    assert [json.loads(line)['kind'] for line in lines] == ['estimated_kill', 'tick_overrun']
+    assert loop._event_log.close(2.)
+    kinds = [json.loads(line)['kind'] for line in loop._log_path.read_text(encoding='utf-8').splitlines()]
+    assert kinds[-2:] == ['estimated_kill', 'tick_overrun']
     assert status['stats']['total_kills'] == 1
 
 

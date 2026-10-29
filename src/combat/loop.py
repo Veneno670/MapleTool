@@ -1,4 +1,5 @@
 """5Hz 决策与异步 M3 动作；会话独占桥接控制锁，停止后必须等动作退出。"""
+from src.common.async_event_log import AsyncEventLog
 from src.common.skills import selected_skill, cast_interval_s
 from collections import deque
 from contextlib import contextmanager
@@ -147,6 +148,7 @@ class CombatLoop(threading.Thread):
         self._cancel_reason = ''
         self.events = deque(maxlen=int(self.cfg['combat']['event_buffer']))
         self._log_path = None
+        self._event_log = AsyncEventLog()
         self.last_tick_ms = self.max_tick_ms = 0.
         self.last_tick_phases_ms = {}
         self.max_tick_phases_ms = {}
@@ -217,25 +219,8 @@ class CombatLoop(threading.Thread):
         with self._measure_tick('event_emit'):
             self.core.emit({'type': 'combat', **event})
         if self._log_path:
-            try:
-                if self._log_path.exists() and self._log_path.stat().st_size >= 64 * 2**20:
-                    base = getattr(self, '_log_base', self._log_path)
-                    self._log_base = base
-                    self._log_part = getattr(self, '_log_part', 0) + 1
-                    self._log_path = base.with_name(f'{base.stem}-part{self._log_part:06d}{base.suffix}')
-                with self._measure_tick('event_log_open'):
-                    stream = self._log_path.open('a', encoding='utf-8')
-                try:
-                    with self._measure_tick('event_json'):
-                        payload = json.dumps(event, ensure_ascii=False)+'\n'
-                    with self._measure_tick('event_log_write'):
-                        stream.write(payload)
-                finally:
-                    # 文本缓冲可能直到close才真正写盘，必须与write分开测量。
-                    with self._measure_tick('event_log_close'):
-                        stream.close()
-            except OSError:
-                log.exception('战斗事件写入失败')
+            with self._measure_tick('event_log_enqueue'):
+                self._event_log.submit(self._log_path, event)
 
     def cancel_start(self, request_id):
         if type(request_id) is not int or request_id < 0:
@@ -448,7 +433,6 @@ class CombatLoop(threading.Thread):
                 self._action_cancel.clear()
                 self.core.executor.cancel.clear()
                 self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
-                self._log_base, self._log_part = self._log_path, 0
                 self.recovery.reset('session_start')
                 self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
                 if self.strategy == 'sweep':
@@ -722,6 +706,8 @@ class CombatLoop(threading.Thread):
                     'tick_profile_enabled': bool(self.cfg['combat'].get('profile_tick_details', False)),
                     'last_motion_progress': self.last_motion_progress,
                     'event_log': str(self._log_path) if self._log_path else None,
+                    'event_log_dropped': self._event_log.dropped,
+                    'event_log_errors': self._event_log.errors,
                     'events': list(self.events)[-20:], 'mode': self.mode, 'strategy': self.strategy,
                     'recovery': self.recovery.status().brief(),
                     **(self._dynamic_status() if self.mode == 'dynamic' and self.memory and self.strategy != 'sweep' else {}),
@@ -2283,3 +2269,5 @@ class CombatLoop(threading.Thread):
             self.join(timeout=1.)
         with self._lock:
             self._poll_worker(time.perf_counter())
+
+        self._event_log.close(timeout=1.)

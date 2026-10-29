@@ -157,12 +157,13 @@ def test_combat_log_rolls_over_in_same_session(tmp_path, monkeypatch):
             return SimpleNamespace(st_size=64 * 2**20)
         return value
     monkeypatch.setattr(Path, 'stat', oversized)
-    loop = SimpleNamespace(strategy='patrol', events=[], _log_path=base,
+    from src.common.async_event_log import AsyncEventLog
+    loop = SimpleNamespace(strategy='patrol', events=[], _log_path=base, _event_log=AsyncEventLog(),
                            _measure_tick=lambda _: nullcontext(), core=SimpleNamespace(emit=lambda _: None))
     CombatLoop._record(loop, {'kind': 'probe'})
+    assert loop._event_log.close(2.)
     assert base.read_text() == 'old\n'
-    assert loop._log_path.name == 'session-events-part000001.jsonl'
-    assert json.loads(loop._log_path.read_text())['kind'] == 'probe'
+    assert json.loads((tmp_path/'session-events-part000001.jsonl').read_text())['kind'] == 'probe'
 
 
 def test_summary_detects_missing_whole_record_without_retention_marker(tmp_path):
@@ -175,3 +176,15 @@ def test_summary_detects_missing_whole_record_without_retention_marker(tmp_path)
     rows = [line for line in path.read_text().splitlines() if json.loads(line)['kind'] != 'event']
     path.write_text('\n'.join(rows) + '\n')
     assert not summarize(tmp_path)['clean_recording']
+
+def test_retention_protects_latest_combat_segment_not_base_file(tmp_path):
+    folder = tmp_path/'combat'
+    folder.mkdir()
+    base = folder/'20261028-220000-events.jsonl'
+    latest = folder/'20261028-220000-events-part000002.jsonl'
+    base.write_text('old')
+    latest.write_text('active')
+    cleaner = LogRetention(tmp_path, limit_bytes=0, min_free_bytes=0)
+    cleaner.prune()
+    assert latest.exists()
+    assert not base.exists()
