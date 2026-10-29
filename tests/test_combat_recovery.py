@@ -16,7 +16,7 @@ def recovery_loop(tmp_path, x=100., platform=1, rope=None, pose_t=1.2):
                                                    raw_y=60., platform_id=platform, rope_id=rope)
     calls = []
     core.motion.walk_to_x = lambda x, **k: calls.append((x, k)) or True
-    loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    loop = CombatLoop(core, core.map_doc)
     loop.start_session(True)
     loop.ground.update(SimpleNamespace(ok=True, t=.8, x=x, feet_y=100., raw_y=60.,
                                       platform_id=platform, rope_id=rope), .8)

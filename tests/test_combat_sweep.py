@@ -45,7 +45,7 @@ def scene(tmp_path, mobs=()):
     minimap = SimpleNamespace(ok=True, ambiguous=False, offset_from_hold=False, confidence=1.)
     core.motion.get_pose = lambda: SimpleNamespace(ok=True, t=time.perf_counter(), x=100., raw_x=100., raw_y=100.,
                                                    feet_y=100., platform_id=1, rope_id=None, minimap=minimap)
-    l = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    l = CombatLoop(core, core.map_doc)
     l._grounded = lambda: core.snapshot['pose'].get('grounded') is True
     l.caster.ground_guard = l._grounded
     l.caster.clock = lambda: l._status_now  # 合成时间驱动真实冷却门控

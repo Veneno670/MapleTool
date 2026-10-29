@@ -15,7 +15,7 @@ def moving_loop(tmp_path,monkeypatch):
     pose.brief=lambda:{'ok':True,'x':pose.x,'feet_y':pose.feet_y,'platform':pose.platform_id,'rope':pose.rope_id}
     c.motion.get_pose=lambda:pose
     monkeypatch.setattr('src.combat.loop.time.perf_counter',lambda:pose.t)
-    l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344));l.start_session(True)
+    l=CombatLoop(c,c.map_doc);l.start_session(True)
     l.worker=SimpleNamespace(is_alive=lambda:True)
     l._owner='patrol';l._action_kind='navigate';l._action_platform=2;l._action_x=500.
     l._action_started=10.;l._action_timeout=1000.

@@ -105,7 +105,7 @@ def test_route_travel_is_not_repeatedly_interrupted_by_local_mobs(tmp_path):
     c.map_doc={'life':[dict(type='m',x=x,cy=100,fh=1) for x in (100,900)]}
     entered,leave=threading.Event(),threading.Event()
     c.motion.walk_to_x=lambda *a,**k: entered.set() or leave.wait(1) or True
-    l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344)); l.start_session(True)
+    l=CombatLoop(c,c.map_doc); l.start_session(True)
     try:
         l.patrol.update(perception(x=500),10); action=l.patrol.get_action()
         l._submit(action,'patrol',10); assert entered.wait(1)
@@ -123,7 +123,7 @@ def test_expired_dwell_leaves_combat_and_dispatches_next_point(tmp_path):
     from tests.test_combat_integration import TestCore
     c=TestCore(tmp_path); c.cfg['patrol']['full_spawn_route']=True
     c.map_doc={'life':[dict(type='m',x=x,cy=100,fh=1) for x in (100,900)]}
-    l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344)); l.start_session(True)
+    l=CombatLoop(c,c.map_doc); l.start_session(True)
     try:
         l.patrol.update(perception([mob()]),10)
         l.fsm.state=CombatState.ATTACK
@@ -142,7 +142,7 @@ def test_departure_waits_for_real_cast_cooldown(tmp_path):
     c=TestCore(tmp_path); c.cfg['patrol']['full_spawn_route']=True
     c.cfg['combat']['attack_mode'] = 'tap'  # This test covers the optional tap-mode cooldown.
     c.map_doc={'life':[dict(type='m',x=x,cy=100,fh=1) for x in (100,900)]}
-    l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344)); l.start_session(True)
+    l=CombatLoop(c,c.map_doc); l.start_session(True)
     try:
         l.patrol.update(perception([mob()]),10)
         l.caster.last_cast_time=l.fsm.last_cast_time=29.8
@@ -161,7 +161,7 @@ def test_patrol_departure_cancellation_is_not_a_target_failure(tmp_path):
     from src.combat.fsm import CombatState
     from src.combat.models import CombatAction
     from tests.test_combat_integration import TestCore
-    c=TestCore(tmp_path); l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344)); l.start_session(True)
+    c=TestCore(tmp_path); l=CombatLoop(c,c.map_doc); l.start_session(True)
     try:
         l.fsm.update(c.snapshot,c.snapshot['timestamp'])
         l.fsm.in_flight=CombatAction('walk',1,900,1)

@@ -12,7 +12,7 @@ from src.combat.models import CombatAction
 def test_motion_action_timing_records_dispatch_execution_and_poll(tmp_path):
     c=TestCore(tmp_path)
     c.navigator.navigate=lambda *a:SimpleNamespace(ok=True,reason='',steps=[{'edge':1,'elapsed':.4}])
-    l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344));l.start_session(True)
+    l=CombatLoop(c,c.map_doc);l.start_session(True)
     try:
         l._submit(CombatAction('navigate',1,200,timeout_s=15),'scan',time.perf_counter())
         l.worker.join(1);l._poll_worker(time.perf_counter())

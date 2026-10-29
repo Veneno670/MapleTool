@@ -85,7 +85,7 @@ def test_loop_reads_m3_pose_and_input_listener_before_dispatch(tmp_path, monkeyp
     core.driver = InputDriver(core.cfg['input']['keys'], SimpleNamespace(send=lambda *a: None), core._gate)
     current = [pose(10.)]
     core.motion.get_pose = lambda: current[0]
-    l = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    l = CombatLoop(core, core.map_doc)
     monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: current[0].t)
     l.start_session(True)
     try:

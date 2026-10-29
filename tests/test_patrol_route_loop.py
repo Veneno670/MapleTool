@@ -48,7 +48,7 @@ def scene(tmp_path, route=None, graph=None, start_pid=2, start_x=500., cfg_updat
     core.map_doc = {'life': [dict(type='m', x=x, cy=200, fh=2, rx0=0, rx1=1000) for x in (100, 900)]}
     frame(core, time.perf_counter(), pid=start_pid, x=start_x)
     core.motion.get_pose = lambda: core.navigation_pose
-    loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    loop = CombatLoop(core, core.map_doc)
     loop._grounded = lambda: core.snapshot['pose'].get('grounded') is True
     # These route tests supply the landing verdict explicitly; recovery tests use the real monitor.
     loop.ground.update = lambda pose, now: core.snapshot['pose'].get('grounded') is True

@@ -65,7 +65,7 @@ class MotionCancellation:
 
 
 class CombatLoop(threading.Thread):
-    def __init__(self, core, map_doc, hp_reader=None):
+    def __init__(self, core, map_doc):
         super().__init__(name='CombatLoop', daemon=True)
         self.core, self.cfg, self.map_doc = core, core.cfg, map_doc
         fps = float(self.cfg['combat']['fps'])
@@ -86,7 +86,6 @@ class CombatLoop(threading.Thread):
         self.caster = CastController(core.driver, self.cfg, wait=self._action_cancel.wait,
                                      ground_guard=self._grounded if self._get_pose else None,
                                      on_cast=lambda: self._wake.set())
-        # hp_reader is retained only for compatibility with older callers; never invoked.
         self.fsm = self.patrol = None
         self.mode = patrol_mode(self.cfg)
         self.strategy = 'dynamic'

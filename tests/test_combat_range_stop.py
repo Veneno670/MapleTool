@@ -14,7 +14,7 @@ def approaching(tmp_path, monkeypatch):
                                platform_id=1, rope_id=None)]
     core.motion.get_pose = lambda: current[0]
     monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: current[0].t)
-    loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    loop = CombatLoop(core, core.map_doc)
     loop.start_session(True)
     loop.fsm.update(perception([mob(x=500, in_range=False)], ts=9.4), 9.4)
     action = loop.fsm.get_action()

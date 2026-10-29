@@ -18,7 +18,7 @@ def scene(tmp_path):
     core.cfg['sites']['leash_px'] = 100
     core.map_doc = {'life': [dict(type='m', x=200, cy=100, fh=1, rx0=150, rx1=250),
                               dict(type='m', x=850, cy=200, fh=2, rx0=800, rx1=900)]}
-    loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    loop = CombatLoop(core, core.map_doc)
     loop.start_session(True)
     loop.dispatched = []
     def submit(action, owner, now):
@@ -295,7 +295,7 @@ def test_dynamic_invalid_frame_breaks_empty_confirmation(tmp_path):
 def test_explicit_legacy_mode_overrides_boolean_without_changing_old_assertions(tmp_path, mode, flag, count):
     core = TestCore(tmp_path); core.cfg['patrol'].update(mode=mode, full_spawn_route=flag)
     core.map_doc = dict(life=[dict(type='m', fh=1, x=200, cy=100), dict(type='m', fh=1, x=800, cy=100)])
-    loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    loop = CombatLoop(core, core.map_doc)
     loop.start_session(True)
     assert len(loop.patrol.route) == count
     assert loop.memory is None
@@ -327,7 +327,7 @@ def test_real_p50_recovery_and_chase_requests_never_leave_400px_window(tmp_path)
     core = TestCore(tmp_path); core.cfg['patrol']['mode'] = 'dynamic'
     core.motion.graph = from_dict(json.loads(open('data/maps/103010000/topology.json', encoding='utf8').read())['graph'])
     core.map_doc = json.loads(open('data/maps/103010000/map.json', encoding='utf8').read())
-    loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344)); loop.start_session(True)
+    loop = CombatLoop(core, core.map_doc); loop.start_session(True)
     site = next(s for s in loop.sites if s.platform_id == 50)
     loop._site_id, loop.site_state = site.id, 'engage'
     y = core.motion.graph.platforms[50].surface_y_at(site.anchor_x)

@@ -10,7 +10,7 @@ def wide_loop(tmp_path):
     calls = []
     core.motion.walk_to_x = lambda x, **kw: calls.append((x, kw)) or True
     core.snapshot = perception([], ts=10.)
-    loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    loop = CombatLoop(core, core.map_doc)
     loop.start_session(True)
     return loop, core, calls
 

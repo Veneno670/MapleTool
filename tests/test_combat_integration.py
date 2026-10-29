@@ -7,33 +7,11 @@ from types import SimpleNamespace
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-import cv2
-import numpy as np
 import pytest
 
 from src.bridge.server import BridgeServer
-from src.common.config import ROOT, load_config
+from src.common.config import load_config
 from tests.test_combat import Driver, graph, mob, perception
-
-
-def test_hp_reader_real_hud_and_unknown_pixels():
-    from src.combat.health import HealthReader
-    image = cv2.imdecode(np.fromfile(str(ROOT/'tests/fixtures/m5-hp.png'), np.uint8), 1)
-    r = HealthReader(load_config())
-    assert r.read_crop(image) == (1344, 1344)
-    assert r.read_crop(np.zeros_like(image)) is None
-
-
-def test_hp_reader_low_values_and_leading_blanks():
-    from src.combat.health import HealthReader
-    cfg = load_config(); r = HealthReader(cfg)
-    ref = json.loads((ROOT/cfg['combat']['hp_glyphs']).read_text())
-    crop = np.zeros((7, 62, 3), np.uint8)
-    for offset, text in ((3, ' 123'), (35, '1344')):
-        for i, char in enumerate(text):
-            if char != ' ':
-                crop[:, offset+i*6:offset+i*6+5] = np.array(ref['glyphs'][char], np.uint8)[..., None]*255
-    assert r.read_crop(crop) == (123, 1344)
 
 
 class TestCore:
@@ -58,7 +36,7 @@ class TestCore:
 def loop(tmp_path):
     from src.combat.loop import CombatLoop
     core = TestCore(tmp_path)
-    l = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    l = CombatLoop(core, core.map_doc)
     return l, core
 
 
@@ -77,23 +55,6 @@ def test_loop_reserves_shared_control_lock(tmp_path):
     l.stop_session('test')
     assert c.executor._busy.acquire(False)
     c.executor._busy.release()
-
-
-def test_loop_does_not_read_hp_or_stop_for_low_hp(tmp_path):
-    l, c = loop(tmp_path)
-    def unexpected_read():
-        pytest.fail("HP must not be read")
-    l.hp_reader = unexpected_read
-    l.start_session(True)
-    try:
-        l.tick(time.perf_counter())
-        s = l.status()
-        assert s['running']
-        assert not {'hp', 'hp_warning', 'hp_state'} & s.keys()
-        assert not c.executor.cancel.is_set()
-        assert not any(e.get('kind') == 'session_stop' for e in c.events)
-    finally:
-        l.stop_session('test')
 
 
 def test_loop_stale_perception_reports_clue_instead_of_stopping(tmp_path):
@@ -335,7 +296,7 @@ def test_m3_injected_wait_is_interruptible_for_attack_priority(tmp_path):
     from src.combat.loop import CombatLoop
     from src.motion.controller import MotionAborted
     c = TestCore(tmp_path); c.motion.sleep = time.sleep
-    l = CombatLoop(c, c.map_doc, hp_reader=lambda: (1344, 1344))
+    l = CombatLoop(c, c.map_doc)
     entered, exited = threading.Event(), threading.Event()
     def waiting():
         entered.set()

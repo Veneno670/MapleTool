@@ -11,7 +11,7 @@ def test_route_preparation_does_not_hold_session_lock(tmp_path, monkeypatch):
     from tests.test_combat_sweep import sweep_cfg
     core = TestCore(tmp_path)
     sweep_cfg(core.cfg)
-    loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    loop = CombatLoop(core, core.map_doc)
     acquired = []
 
     def prepare():

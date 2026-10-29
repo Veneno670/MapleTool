@@ -14,13 +14,13 @@ from tests.test_combat_triangle import config, scene
 
 
 def test_start_strategy_is_explicit_and_unknown_strategy_is_rejected(tmp_path):
-    c=TestCore(tmp_path);l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344))
+    c=TestCore(tmp_path);l=CombatLoop(c,c.map_doc)
     with pytest.raises(ValueError,match='strategy'):l.start_session(True,strategy='four_anchor')
     assert not l.running and not l._owns_control
 
 
 def test_three_anchor_cannot_start_without_user_approval(tmp_path):
-    c=TestCore(tmp_path);l=CombatLoop(c,c.map_doc,hp_reader=lambda:(1344,1344))
+    c=TestCore(tmp_path);l=CombatLoop(c,c.map_doc)
     with pytest.raises(ValueError,match='approved'):l.start_session(False,strategy='three_anchor')
     assert not l.running
 
@@ -77,7 +77,7 @@ def test_real_triangle_session_constructs_scheduler_and_preserves_45_birth_statu
     doc,g,cfg=real_map()
     c=TestCore(tmp_path);c.cfg=cfg;c.map_doc=doc;c.motion.graph=g
     c.cfg['patrol']['mode']='dynamic'
-    l=CombatLoop(c,doc,hp_reader=lambda:(1344,1344))
+    l=CombatLoop(c,doc)
     try:
         status=l.start_session(True,strategy='three_anchor')
         assert isinstance(l.scheduler,ThreeAnchorScheduler)
@@ -118,7 +118,7 @@ def test_route_preparation_time_is_not_live_session_time(tmp_path,monkeypatch):
     def prepare(*args):
         route=original(*args);clock[0]+=10.;return route
     monkeypatch.setattr(module,'build_triangle_route',prepare)
-    l=CombatLoop(c,doc,hp_reader=lambda:(1344,1344))
+    l=CombatLoop(c,doc)
     try:
         l.start_session(True,strategy='three_anchor')
         assert l._session_started==110. and l._progress==110.

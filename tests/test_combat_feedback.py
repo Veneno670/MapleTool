@@ -109,7 +109,7 @@ def test_patrol_move_next_keeps_recovery_target_after_it_leaves_range(tmp_path, 
     core = TestCore(tmp_path)
     f = feedback_fsm(); three_casts(f); action = f.get_action()
     core.motion.graph = f.graph
-    loop = CombatLoop(core, core.map_doc, hp_reader=lambda: (1344, 1344))
+    loop = CombatLoop(core, core.map_doc)
     clock = [3.6]; monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: clock[0])
     loop.start_session(True); loop.fsm = f
     loop.patrol.route = [PatrolPoint(2, 500, 1)]; loop.patrol.state = PatrolState.MOVE_NEXT
