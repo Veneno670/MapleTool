@@ -9,6 +9,12 @@ import tempfile
 
 from src.common import config as app_config
 
+# 系统 TEMP 不可写时 tempfile 会退回当前目录，pytest/torch 的临时目录就落到仓库根。
+# 统一放到 .runtime/tmp（在 pytest 创建 basetemp 之前设置）。
+_TMP = app_config.ROOT / '.runtime' / 'tmp'
+_TMP.mkdir(parents=True, exist_ok=True)
+tempfile.tempdir = str(_TMP)
+
 
 def pytest_configure(config):
     directory = tempfile.TemporaryDirectory(prefix='mapletool-test-config-')
