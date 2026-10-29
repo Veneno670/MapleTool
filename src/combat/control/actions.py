@@ -1,0 +1,267 @@
+"""CombatLoop 的动作线程：提交、执行与回收移动/脱困动作，取消，以及移动进展登记。"""
+import logging
+import math
+import threading
+import time
+
+from src.combat.action_result import action_cancelled
+from src.input.input_driver import InputBlocked
+from src.motion.controller import MotionAborted
+
+# 与 CombatLoop 共用记录器名，控制台日志的来源显示不变。
+log = logging.getLogger('src.combat.loop')
+
+
+class ActionMixin:
+    """动作线程：提交、执行与回收移动/脱困动作，取消，以及移动进展登记。状态属性由 CombatLoop.__init__ 统一初始化。"""
+
+    def _motion_wait(self, duration):
+        deadline = time.perf_counter()+duration
+        while True:
+            if self._motion_cancel.is_set():
+                raise MotionAborted('急停')
+            remaining = deadline-time.perf_counter()
+            if remaining <= 0:
+                return
+            self._action_cancel.wait(min(remaining, 1/self.cfg['motion']['loop_hz']))
+
+    def _release_control(self):
+        if self._owns_control and not (self.worker and self.worker.is_alive()):
+            self._action_cancel.clear()
+            self._owns_control = False
+            self.core.executor._busy.release()
+
+    def _cancel_action(self, reason):
+        if self.worker and self.worker.is_alive():
+            self._cancel_reason = reason
+            self._action_cancel.set()
+
+    def _submit(self, action, owner, now):
+        if self.worker is not None:
+            raise RuntimeError('动作线程尚未回收')
+        if action.kind not in ('cast', 'walk'):
+            self.caster.release()
+        self._owner, self._result, self._cancel_reason = owner, None, ''
+        self._action_kind = action.kind
+        self._action_edge_id = action.edge_id
+        # 下降链可施法的地面：各边源平台，及需继续前行的末台；空中仍按导航门控不施法。
+        graph = getattr(getattr(self.core, 'motion', None), 'graph', None)
+        by_id = {e.id: e for e in graph.edges} if graph is not None and action.edge_ids else {}
+        self._action_ground = {by_id[i].source for i in action.edge_ids if i in by_id}
+        # 下降链逐级落地时落地确认反复重置；链进行中不为施法停步，站稳时照常边走边打。
+        self._action_chain = bool(action.edge_ids)
+        if action.edge_ids and action.then_x is not None:
+            self._action_ground.add(action.platform_id)
+        self._action_platform = action.platform_id
+        self._action_x = action.x
+        self._action_started, self._action_timeout = now, action.timeout_s
+        carry, goal = self._stall_carry, (owner, action.platform_id, action.x)
+        retry_s = float(self.cfg['recovery'].get('retry_carry_s', 3.0))
+        retry = bool(carry and carry[0] == goal and 0 <= now-carry[2] <= retry_s)
+        self._move_progress = carry[1] if retry else now
+        if not retry:
+            # 成功后的再次回点是独立动作，不能沿用上次已接近零的最佳距离。
+            self._motion_goal = self._motion_best = self._motion_pose_t = None
+        self._stall_carry = None
+        if owner == 'sweep':
+            self._sweep_start_pose = dict(self.core.perception_status().get('pose', {}))
+        self._action_cancel.clear()
+        stages = {'dispatch': time.perf_counter(), 'transition': now}
+        flow_options = {}
+        if owner == 'sweep' and self.sweep is not None:
+            # 派发时固定参数；预走后接M3动作本来要停稳，借此校准滑行距离。
+            flow_options = dict(coast=self._sweep_coast, settle=self._sweep_kind == 'prewalk',
+                                match_px=self.sweep._match_px())
+
+        # 回调仅在本次恢复动作的线程作用域内生效，覆盖导航中间平台及抓绳内部重试。
+        from src.combat.recovery_clear import RecoveryClear
+        from src.motion.preflight import ground_preflight
+        clear = (RecoveryClear(self.core, self._motion_wait, self._motion_cancel.is_set)
+                 if owner == 'unstuck' else None)
+        if clear is not None:
+            clear.caster.last_cast_time = self.caster.last_cast_time
+
+        def execute_action():
+            result = {'ok': False, 'reason': 'cancelled'}
+            started = time.perf_counter()
+            stages['worker_start'] = started
+            motion_steps = []
+            try:
+                if not self._motion_cancel.is_set() and self.core._gate():
+                    if clear is not None and action.kind != 'navigate':
+                        pose = self.core.motion.get_pose()
+                        clear(getattr(pose, 'platform_id', None))
+                    if action.kind == 'unstuck':
+                        # 脱困动作在动作线程内执行；成败最终由 supervisor 核验（06B §9.7）
+                        from src.recovery.executor import run as run_unstuck
+                        result = run_unstuck(self.core, action.params[0], self._motion_wait)
+                    else:
+                        ok, reason = True, ''
+                        if action.kind == 'navigate':
+                            stages['navigate_start'] = time.perf_counter()
+                            try:
+                                if owner == 'sweep' and action.edge_ids:
+                                    from src.combat.sweep.motion import execute_descent_chain
+                                    graph = self.core.motion.graph
+                                    by_id = {e.id: e for e in graph.edges}
+                                    chain = [by_id.get(i) for i in action.edge_ids]
+                                    if any(e is None for e in chain) or chain[-1].target != action.platform_id:
+                                        raise ValueError('下降链已失效')
+                                    sweep_cfg = self.cfg['sweep']
+                                    joint_px = (float(sweep_cfg.get('surface_match_px', 0.))
+                                                if sweep_cfg.get('continuous_joints', False) else 0.)
+                                    nav, motion_steps = execute_descent_chain(
+                                        self.core.motion, chain, joint_px=joint_px, then_x=action.then_x,
+                                        coast=flow_options.get('coast'))
+                                elif owner == 'sweep' and action.edge_id is not None:
+                                    from src.combat.sweep.motion import execute_descent
+                                    edge = next((e for e in self.core.motion.graph.edges
+                                                 if e.id == action.edge_id), None)
+                                    if edge is None or edge.target != action.platform_id:
+                                        raise ValueError('下降边已失效')
+                                    sweep_cfg = self.cfg['sweep']
+                                    joint_px = (float(sweep_cfg.get('surface_match_px', 0.))
+                                                if sweep_cfg.get('flow_route', False)
+                                                and sweep_cfg.get('continuous_joints', False) else 0.)
+                                    step = execute_descent(self.core.motion, edge, joint_px=joint_px)
+                                    motion_steps = [dict(edge=edge.id, action=edge.action,
+                                        dir=edge.direction, **{'from': edge.source, 'to': edge.target},
+                                        ok=step.ok, landed=step.landed, reason=step.reason, elapsed=step.elapsed)]
+                                    nav = step
+                                else:
+                                    nav = self.core.navigator.navigate(action.platform_id)
+                            finally:
+                                stages['navigate_end'] = time.perf_counter()
+                            if action.edge_id is None or owner != 'sweep':
+                                motion_steps = [{k:v for k,v in step.items() if k!='samples'}
+                                                for step in getattr(nav,'steps',[])]
+                            ok, reason = nav.ok, nav.reason
+                        remaining = action.timeout_s-(time.perf_counter()-started)
+                        if ok and not self._motion_cancel.is_set() and remaining > 0:
+                            # 巡逻/脱困导航只到平台；工作坐标由随后单独的 walk 完成。
+                            if action.kind != 'navigate' or owner not in ('sweep', 'unstuck'):
+                                platform = self.core.motion.graph.platforms[action.platform_id]
+                                stages['walk_start'] = time.perf_counter()
+                                try:
+                                    if (owner == 'sweep' and action.kind == 'walk'
+                                            and not self._platform_patrol_no_rope() and self.cfg['sweep'].get('flow_walk', False)):
+                                        # 扫荡行走不追求精确停点：连续按住、提前松键，不刹车点按、不回头。
+                                        from src.combat.sweep.motion import flow_walk
+                                        ok = flow_walk(self.core.motion, action.x,
+                                                       bounds=(platform.x_min, platform.x_max), timeout=remaining,
+                                                       **flow_options)
+                                    else:
+                                        tolerance = (min(self.cfg['motion']['walk_tolerance'],
+                                                         self._anchor.plan.tolerance_px)
+                                                     if owner == 'unstuck' and self._anchor else
+                                                     self.sweep.arrival_tolerance() if owner == 'sweep' and self._platform_patrol_no_rope() else None)
+                                        ok = self.core.motion.walk_to_x(action.x, bounds=(None if self._platform_patrol_no_rope() and owner == 'sweep' else (platform.x_min, platform.x_max)),
+                                                                        timeout=remaining, tolerance=tolerance)
+                                finally:
+                                    stages['walk_end'] = time.perf_counter()
+                        else:
+                            ok = False
+                        result = {'ok': bool(ok), 'reason': reason or ('' if ok else 'motion_failed')}
+            except Exception as exc:
+                if isinstance(exc, (MotionAborted, InputBlocked)) or self._action_cancel.is_set():
+                    # 施法停步、改道、测谎、失焦等预期取消，不是程序错误
+                    log.info('战斗动作取消: %s', exc)
+                else:
+                    log.exception('战斗动作失败')
+                result = {'ok': False, 'reason': str(exc), 'cancelled': isinstance(exc, InputBlocked)}
+            finally:
+                if result.get('ok') and self.caster.holding and not self._motion_cancel.is_set():
+                    # A successful walk/cast boundary must not pulse the held attack key.
+                    for key in tuple(self.core.driver.active):
+                        if key != self.cfg['skills'][self.caster.skill_name]['key']:
+                            self.core.driver.key_up(key)
+                else:
+                    self.core.driver.release_all()
+                stages['worker_end'] = time.perf_counter()
+                if clear is not None:
+                    result['recovery_clear_events'] = list(clear.events)
+                    if clear.caster.last_cast_time is not None:
+                        with self.caster._lock:
+                            self.caster.last_cast_time = max(
+                                self.caster.last_cast_time or float('-inf'), clear.caster.last_cast_time)
+                if action.kind != 'cast':
+                    result.update(timing=dict(stages),motion_steps=motion_steps)
+                with self._lock:
+                    self._result = result
+
+        def execute():
+            with ground_preflight(clear):
+                execute_action()
+
+        self.worker = threading.Thread(target=execute, name='CombatAction', daemon=True)
+        self.worker.start()
+
+    def _poll_worker(self, now):
+        if not self.worker or self.worker.is_alive():
+            return
+        result, owner, reason = self._result, self._owner, self._cancel_reason
+        self.worker = self._result = self._owner = None
+        self._action_cancel.clear()
+        if not self.running:
+            self._release_control()
+            return
+        result = result or {'ok': False, 'reason': 'worker_no_result'}
+        for event in result.pop('recovery_clear_events', []):
+            self._record(event)
+        if 'timing' in result:
+            # 一次回收记录所有阶段，动作线程内不写日志，避免埋点阻塞移动。
+            self._record({'timestamp':now,'kind':'action_timing','owner':owner,
+                          'action':self._action_kind,'platform_id':self._action_platform,
+                          'x':self._action_x,'stages':dict(result['timing'],poll=now)})
+        if reason:
+            result = dict(result,ok=False,reason=reason,cancelled=reason != 'action_timeout')
+        if owner == 'sweep':
+            # 历史E系列缺少实际起终点；后续成本回放必须保留派发时的位置。
+            result = dict(result, action=self._action_kind, start_pose=dict(self._sweep_start_pose),
+                          goal_pose={'platform': self._action_platform, 'x': self._action_x})
+        self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
+        if owner == 'sweep':
+            if not self._sweep_result(result, now):
+                return
+        elif owner == 'unstuck':
+            # 脱困动作的成败只交给 supervisor 核验，不计入任何原任务的成败统计（06B §9.7）
+            self.recovery.on_action_result(result, now)
+        # anchor_chase：小步追只是同平台走位，不计路线到达或导航失败
+        if result.get('ok'):
+            self._progress = now
+        elif not action_cancelled(result):
+            # 真实移动失败/超时：保留无进展起点，紧接着重派同一目标时继承
+            self._stall_carry = ((owner, self._action_platform, self._action_x), self._move_progress, now)
+
+    def _stuck_elapsed(self, now):
+        # 等待刷怪/感知恢复的时间不能算作刚派发动作的无进展时间。
+        since = max(self._progress, self._action_started) if self.worker else self._progress
+        return max(0., now-since)
+
+    def _note_motion_progress(self, now):
+        # 只读新鲜M3位置；用朝固定动作目标的最好距离识别净进展，摆动不能续命。
+        if not self.worker or not self._get_pose:
+            return
+        pose = self._get_pose()
+        if (pose is None or not pose.ok or not all(isinstance(v,(int,float)) and math.isfinite(v)
+                for v in (pose.t,pose.x,pose.feet_y))
+                or not 0 <= now-pose.t <= min(self.cfg['motion']['pose_timeout'],self.cfg['perception']['stale_s'])
+                or (self._motion_pose_t is not None and pose.t <= self._motion_pose_t)):
+            return
+        platform = self.core.motion.graph.platforms.get(self._action_platform)
+        if platform is None or self._action_x is None:
+            return
+        y = platform.surface_y_at(self._action_x)
+        if y is None:
+            return
+        self._motion_pose_t = pose.t
+        goal = (self._owner,self._action_platform,self._action_x)
+        remaining = math.hypot(pose.x-self._action_x,pose.feet_y-y)
+        if goal != self._motion_goal:
+            self._motion_goal,self._motion_best = goal,remaining
+        elif self._motion_best-remaining >= self.cfg['combat']['motion_progress_px']:
+            self._motion_best,self._progress = remaining,now
+            self._move_progress = now
+            self.last_motion_progress = {'timestamp':now,'pose_timestamp':pose.t,'x':pose.x,
+                'feet_y':pose.feet_y,'remaining_px':remaining,'owner':self._owner,
+                'goal_platform':self._action_platform,'goal_x':self._action_x}

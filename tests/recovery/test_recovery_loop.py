@@ -194,7 +194,10 @@ def test_user_stop_and_lie_detector_take_precedence(tmp_path):
 # ---- #18 停止入口白名单（静态检查） ----
 
 def test_old_stop_reasons_are_gone_from_the_loop():
-    source = (ROOT/'src/combat/loop.py').read_text(encoding='utf-8')
+    # CombatLoop 的方法分布在 loop.py 与 control/ 的各组件里，白名单要覆盖全部。
+    files = [ROOT/'src/combat/loop.py', *sorted((ROOT/'src/combat/control').glob('*.py'))]
+    source = '\n'.join(path.read_text(encoding='utf-8') for path in files)
+    assert 'def stop_session' in source and 'def _check_gate' in source
     for old in ('perception_timeout', 'possible_stuck', 'sweep_navigation_failed', 'sweep_no_path',
                 'patrol_return_failed', 'rope_recovery_'):
         assert old not in source, old

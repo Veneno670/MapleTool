@@ -361,9 +361,10 @@ MapleTool/
 │   ├── player/             # 人物识别（standalone/ 为唯一实现）与数据契约
 │   ├── perception/         # 观测快照、怪物检测跟踪、投影与攻击范围
 │   ├── recovery/           # 统一脱困线索、状态机与动作执行适配
-│   ├── combat/             # 5Hz 战斗循环、施法、站点调度
-│   │   ├── sweep/          # 单平台扫描策略
-│   │   └── patrol/         # 动态巡逻、指定平台路线、定点、边缘保护
+│   ├── combat/             # 战斗循环 loop.py（状态与 5Hz tick 调度）、施法、统计
+│   │   ├── control/        # CombatLoop 组件：会话、动作线程、脱困衔接、指定路线、全地图扫荡
+│   │   ├── sweep/          # 全地图巡逻路线规划、缓存、风险点、自适应塔楼
+│   │   └── patrol/         # 指定路线（单平台/多平台/定点）、路线进度、边缘保护
 │   ├── anticheat/          # 测谎检测、鼠标自动通关和通过弹窗
 │   ├── bridge/             # 本机 HTTP 查询与控制接口
 │   ├── bundle_parser/      # 客户端 Bundle 解析与地图渲染

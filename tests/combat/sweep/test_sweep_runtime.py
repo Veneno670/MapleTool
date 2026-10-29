@@ -339,7 +339,7 @@ def test_crowd_does_not_count_other_species_in_overlapping_zones(tmp_path, monke
                        SpawnPoint(1, 1, 100., 100., (0.,1000.), '0100102')]
         loop.sweep.tower_spawn_ids = {1}
         loop._enable_sweep_adaptive(False)
-        monkeypatch.setattr('src.combat.loop.view_rect', lambda *args: ViewRect(0,1000,0,300))
+        monkeypatch.setattr('src.combat.control.sweep.view_rect', lambda *args: ViewRect(0,1000,0,300))
         t = time.perf_counter()
         frame(core, t, [mob(1)])
         loop._sweep_observe(core.snapshot, t)
