@@ -5,10 +5,9 @@
 | 文件 | 用途 |
 | --- | --- |
 | `启动主UI.vbs` | 根目录 BAT 调用的主界面启动辅助，不显示控制台 |
-| `run_mapletool.cmd` | 主界面调试入口，保留控制台输出；支持 `--preview` |
+| `run_mapletool.cmd` | 主界面调试入口，保留控制台输出 |
 | `run_m7_patrol_editor.cmd` | 独立巡逻路线编辑器 |
-| `run_m7_preview.cmd` | 演示数据界面预览 |
-| `run_m7_replay.cmd` | 历史数据回放，可将 session.json 拖到脚本上 |
-| `run_m7_offline_check.cmd` | 离线专项检查 |
+
+预览、回放、离线检查入口已于 2026-10-29 归档到 `docs/archive/2026-10-m7-preview/launchers/`。
 
 旧文档中单独提到这些文件名时，实际位置均为本目录。旧版控制台入口已移除；同一时间只运行一个真实宿主。

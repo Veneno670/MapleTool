@@ -1,4 +1,4 @@
-from src.ui.resume_simulator import ResumeSimulator
+from tests.ui.fakes.resume_simulator import ResumeSimulator
 
 def test_delay_strategy_and_once():
     now = [10.]
@@ -37,7 +37,7 @@ def test_retry_deadline_cancellation_and_next_round():
 
 
 def test_demo_auto_resume_and_cancel():
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     now = [0.]
     b = DemoBackend("running", clock=lambda: now[0])
     b.simulate_m6("active"); b.simulate_m6("cooldown"); b.simulate_m6("idle")

@@ -62,14 +62,3 @@ def test_conflict_and_write_failure_leave_original(paths, monkeypatch):
     assert not list(paths.config_dir.glob("*.tmp"))
 
 
-def test_settings_save_does_not_change_runtime(app, paths):
-    from src.ui.config_store import PreviewConfigStore
-    from src.ui.settings_panel import SettingsPanel
-    store = PreviewConfigStore(paths)
-    panel = SettingsPanel(store, store.load().values)
-    panel.frequency.setValue(4)
-    panel.save()
-    assert panel.startup["sweep"]["tower_every_laps"] == 2
-    assert store.load().values["sweep"]["tower_every_laps"] == 4
-    assert "重启" in panel.message.text()
-    panel.close()

@@ -20,7 +20,7 @@
 | 测谎接口 | [M6_INTERFACE](M6_INTERFACE.md) | 检测、暂停与恢复接口；实现和验收状态按对应记录判断 |
 | 客户端数据审计 | [CLIENT_DATA_AUDIT](CLIENT_DATA_AUDIT.md) | 实测参数逐项对照客户端来源：已接入、可接入、需代码分析、只能实测 |
 | 客户端物理常量 | [CLIENT_PHYSICS](CLIENT_PHYSICS.md) | 客户端快照常量、地面/空中模型、跳跃抛物线、延迟补偿与实机测试要点；未经实机验收 |
-| 独立预览、编辑与回放 | [独立预览](INDEPENDENT_PREVIEW.md)、[渲染编辑器](M7_RENDER_EDITOR.md)、[离线工具](M7_OFFLINE.md) | 保留的独立入口；模拟/回放与真实宿主有不同的隔离边界 |
+| 独立预览、编辑与回放 | [独立预览](INDEPENDENT_PREVIEW.md)、[渲染编辑器](M7_RENDER_EDITOR.md)、[离线工具（已归档）](archive/2026-10-m7-preview/M7_OFFLINE.md) | 保留的独立入口；模拟/回放与真实宿主有不同的隔离边界 |
 
 ## 如何处理新旧规范
 

@@ -60,11 +60,7 @@ def serve(cfg, runtime, app, root, *, core_factory, bridge_factory, window_facto
 def main(argv=None):
     import argparse
     parser=argparse.ArgumentParser(description='MAPLETOOL 真实后端主界面')
-    parser.add_argument('--preview',action='store_true',help='仅打开离线前端预览')
-    args=parser.parse_args(argv)
-    if args.preview:
-        from src.ui.app import main as preview
-        return preview([])
+    parser.parse_args(argv)
     from src.ui.launcher import admin, elevate
     if not admin():
         return 0 if elevate(list(argv or []),module='src.ui.host') else 1

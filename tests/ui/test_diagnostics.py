@@ -13,7 +13,7 @@ def test_event_buffer_is_bounded_and_reports_drops():
 
 def test_unknown_stats_and_m6_do_not_fabricate_normal(app, paths):
     from src.ui.diagnostics import DiagnosticsPanel
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     panel = DiagnosticsPanel(paths)
     b = DemoBackend("no_window")
     panel.set_snapshot(b.snapshot())

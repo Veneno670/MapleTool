@@ -8,7 +8,6 @@ import pytest
 from src.ui.patrol_store import PatrolStore
 from src.ui.render_library import RenderLibrary
 from src.ui.render_routes import load_bundle
-from src.ui.window import M7Window
 
 
 @pytest.fixture(scope="module")
@@ -106,47 +105,6 @@ def test_prepare_recalculates_and_rejects_wrong_signature(app,paths,draft):
         library.prepare((draft["map_id"],draft["name"]))
 
 
-def test_host_restore_rename_delete_and_restart(app,paths,draft):
-    library=RenderLibrary(paths);library.store.save(draft);library.remember(draft)
-    w=M7Window(None,paths)
-    try:
-        settle(app,w,lambda:w.render_panel.plan is not None)
-        assert w.render_panel.route["name"]==draft["name"]
-        assert w.render_panel.saved_box.currentData()==(draft["map_id"],draft["name"])
-        assert not w.start_btn.isEnabled()
-        w.rename_render_route((draft["map_id"],draft["name"]),"重新命名")
-        assert w.render_panel.route["name"]=="重新命名"
-        assert library.remembered()==(draft["map_id"],"重新命名")
-    finally:w.close()
-    w=M7Window(None,paths)
-    try:
-        settle(app,w,lambda:w.render_panel.plan is not None)
-        assert w.render_panel.route["name"]=="重新命名"
-        w.delete_render_route((draft["map_id"],"重新命名"))
-        assert w.render_panel.route is None and library.remembered() is None
-        assert library.catalog()[0]==[]
-        assert list(library.store.root.glob(".trash/*.json"))
-    finally:w.close()
-
-
-def test_file_change_invalidates_and_bad_load_preserves_other_selection(app,paths,draft):
-    library=RenderLibrary(paths);library.store.save(draft)
-    w=M7Window(None,paths)
-    try:
-        w.load_render_route((draft["map_id"],draft["name"]))
-        settle(app,w,lambda:w.render_panel.plan is not None)
-        bad=stale(draft,name="损坏签名")
-        library.store.save(bad);w.refresh_render_catalog()
-        w.load_render_route((bad["map_id"],bad["name"]))
-        settle(app,w,lambda:w._render_future is None)
-        assert w.render_panel.route["name"]==draft["name"] and w.render_panel.plan
-        library.store.save(stale(draft))
-        w._render_watch_at=0;w._poll_render_library()
-        assert w.render_panel.plan is None and "失效" in w.render_panel.message.text()
-        assert w.render_panel.views.currentIndex()==0
-    finally:w.close()
-
-
 def test_missing_source_and_map_mismatch(app,paths,draft,tmp_path):
     library=RenderLibrary(paths)
     missing=copy.deepcopy(draft);missing["editor_source"]["map_path"]=str(tmp_path/"missing.json")
@@ -156,27 +114,6 @@ def test_missing_source_and_map_mismatch(app,paths,draft,tmp_path):
     library.store.save(wrong)
     with pytest.raises(ValueError,match="地图 ID"):
         library.prepare((wrong["map_id"],wrong["name"]))
-
-
-def test_invalid_draft_can_be_repaired_in_editor(app,paths,draft):
-    library=RenderLibrary(paths)
-    bad=stale(draft)
-    library.store.save(bad)
-    w=M7Window(None,paths)
-    try:
-        identity=(bad["map_id"],bad["name"])
-        w.load_render_route(identity)
-        settle(app,w,lambda:w._render_future is None)
-        assert w.render_panel.invalid_identity==identity
-        w.open_render_editor()
-        editor=w.render_editor
-        assert editor and editor.name.text()==draft["name"] and not editor.ids()
-        editor.group.button(0).setChecked(True);editor.mode_changed();editor.pick(50)
-        settle(app,w,lambda:editor.plan is not None)
-        editor.save()
-        assert w.render_editor is None and w.render_panel.plan.closed
-        assert library.store.load(*identity)["topology_signature"]==draft["topology_signature"]
-    finally:w.close()
 
 
 def test_map_changed_during_edit_cannot_be_saved(app,paths,draft,tmp_path):

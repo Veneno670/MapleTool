@@ -90,52 +90,6 @@ def test_hiding_pauses_playback(app):
     widget.close()
 
 
-def test_host_demo_does_not_control_backend_and_invalidation_cleans_marker(app, paths):
-    from src.ui.demo import DemoBackend
-    from src.ui.window import M7Window
-    from src.ui.render_routes import generate
-    map_path = Path(__file__).resolve().parents[2]/"data/maps/103010000/map.json"
-    backend = DemoBackend()
-    window = M7Window(backend,paths,render_map=map_path)
-    window.show()
-    window.poller.close()
-    window.tick_timer.stop()
-    try:
-        window.nav.setCurrentRow(2)
-        window.open_render_editor()
-        editor = window.render_editor
-        editor.group.button(0).setChecked(True)
-        editor.mode_changed()
-        editor.pick(50)
-        editor.accept_plan(generate(editor.bundle.graph,[50],editor.bundle.walk_speed,"single"))
-        editor.demo.toggle()
-        editor.demo.timer.stop()
-        editor.demo.advance(5)
-        assert editor.canvas.demo_marker is not None
-        editor.name.setText("新的离线草稿")
-        assert editor.demo.timeline is None and editor.canvas.demo_marker is None
-        editor.accept_plan(generate(editor.bundle.graph,[50],editor.bundle.walk_speed,"single"))
-        editor.save_btn.click()
-        panel = window.render_panel
-        before = backend.snapshot()
-        files = {p:p.read_bytes() for p in paths.root.rglob('*.json')}
-        assert files
-        panel.demo.toggle()
-        panel.demo.timer.stop()
-        panel.demo.advance(4)
-        assert panel.canvas.demo_marker is not None
-        assert not backend.snapshot().combat['running']
-        assert backend.snapshot().topology == before.topology
-        assert files == {p:p.read_bytes() for p in paths.root.rglob('*.json')}
-        assert panel.start_btn.isEnabled()   # 演示播放不会改动启动按钮，路线本身仍可启动
-        panel.invalidate_selection("地图已变化")
-        assert not panel.start_btn.isEnabled()
-        assert panel.demo.timeline is None and panel.canvas.demo_marker is None
-        assert not panel.demo.timer.isActive()
-    finally:
-        window.close()
-
-
 def test_editor_source_changes_disable_demo_and_close_stops_timer(app,paths,monkeypatch):
     from src.ui.render_editor import RenderEditor
     from src.ui.render_routes import generate

@@ -40,26 +40,8 @@ def test_store_and_invalid_selection(paths):
         validate_route(r,t,"demo-map")
 
 
-def test_editor_pick_mode_and_readonly(app, paths):
-    from src.ui.demo import DemoBackend
-    from src.ui.patrol_editor import PatrolEditor
-    b = DemoBackend()
-    b.patrol_store = PatrolStore(paths)
-    p = PatrolEditor(b)
-    p.set_snapshot(b.snapshot())
-    p.mode.setCurrentIndex(1)
-    p.pick(-600,600)
-    assert p.selection.count() == 1
-    p.name.setText("单平台")
-    p.save()
-    assert len(b.list_patrol_routes()) == 1
-    p.set_editable(False)
-    assert not p.save_btn.isEnabled()
-    b.close()
-
-
 def test_backend_route_rechecks_saved_signature(paths):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     b=DemoBackend(); b.patrol_store=PatrolStore(paths)
     snap=b.snapshot()
     r={"version":1,"name":"one","map_id":"demo-map","patrol_mode":"single","topology_signature":signature(snap.topology),"platforms":[{"platform_id":1,"pick":[-600,600],"x_range":None}]}
@@ -71,7 +53,7 @@ def test_backend_route_rechecks_saved_signature(paths):
 
 
 def test_route_return_is_displayed_from_backend_state(app,paths):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     from src.ui.map_panel import MapPanel
     b=DemoBackend(); b.patrol_store=PatrolStore(paths)
     t=b.snapshot().topology
@@ -86,7 +68,7 @@ def test_route_return_is_displayed_from_backend_state(app,paths):
 
 
 def test_default_demo_character_uses_selected_platform(paths):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     b=DemoBackend(); b.patrol_store=PatrolStore(paths)
     t=b.snapshot().topology
     r={"version":1,"name":"upper","map_id":"demo-map","patrol_mode":"single","topology_signature":signature(t),"platforms":[{"platform_id":2,"pick":[100,365],"x_range":None}]}

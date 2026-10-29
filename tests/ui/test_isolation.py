@@ -40,15 +40,8 @@ def test_link_escape_is_rejected(tmp_path):
             (root / "link").unlink()
 
 
-def test_entry_rejects_live():
-    result = subprocess.run([sys.executable, "-m", "src.ui.app", "--live"],
-                            capture_output=True, text=True)
-    assert result.returncode == 2
-    assert "--live" in result.stderr
-
-
 def test_import_does_not_load_production():
     result = subprocess.run([sys.executable, "-c",
-        "import src.ui.app, sys; assert not any(n.startswith('src.') and n != 'src.ui' and not n.startswith('src.ui.') for n in sys.modules)"],
+        "import src.ui.editor_app, sys; assert not any(n.startswith('src.') and n != 'src.ui' and not n.startswith('src.ui.') for n in sys.modules)"],
         capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

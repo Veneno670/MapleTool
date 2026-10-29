@@ -2,7 +2,7 @@
 import math
 import threading
 import time
-from src.ui.demo import DemoBackend
+from tests.ui.fakes.demo import DemoBackend
 
 
 class FaultBackend(DemoBackend):

@@ -57,17 +57,15 @@ $env:MAPLETOOL_PYTHON = 'C:\Path\To\python.exe'
 
 ## 启动入口
 
-日常双击根目录的 `启动主UI.bat` 即可。界面源码统一位于 `src/ui/`，旧版控制台已移除；`python -m src.app` 同样启动正式主界面。它调用 `scripts/launchers/启动主UI.vbs` 隐藏控制台窗口；辅助文件请保留在该目录。调试、预览、回放等入口集中在 `scripts/launchers/`。
+日常双击根目录的 `启动主UI.bat` 即可。界面源码统一位于 `src/ui/`，旧版控制台已移除；`python -m src.app` 同样启动正式主界面。它调用 `scripts/launchers/启动主UI.vbs` 隐藏控制台窗口；辅助文件请保留在该目录。调试、路线编辑等入口集中在 `scripts/launchers/`。
 
 | 入口 | 用途 |
 | --- | --- |
 | `启动主UI.bat` | 日常启动五页主 UI，不显示控制台窗口 |
 | `scripts/launchers/run_mapletool.cmd` | 同一主 UI 的调试入口，保留控制台输出 |
-| `scripts/launchers/run_mapletool.cmd --preview` | 五页界面预览，不启动真实核心 |
-| `scripts/launchers/run_m7_patrol_editor.cmd` | 独立高清巡逻编辑器 |
-| `scripts/launchers/run_m7_preview.cmd` | 独立模拟界面，使用演示后端 |
-| `scripts/launchers/run_m7_replay.cmd` | 离线回放入口 |
-| `scripts/launchers/run_m7_offline_check.cmd` | 生成离线验证包并执行专项检查 |
+| `scripts/launchers/run_m7_patrol_editor.cmd` | 独立高清巡逻编辑器（`python -m src.ui.editor_app`） |
+
+旧的五页预览、演示后端和离线回放已于 2026-10-29 归档到 `docs/archive/2026-10-m7-preview/`。
 
 也可以直接启动主宿主：
 
@@ -344,12 +342,6 @@ data/maps/<地图ID>/patrol_routes/.trash/<归档文件>.json
 git diff --check
 ```
 
-离线验收：
-
-```powershell
-.\.venv\Scripts\python.exe -m src.ui.offline_check
-```
-
 测试使用假核心、内存输入、临时目录及离屏 Qt 验证可取消启动、布局、记录、配置冲突和状态采样等行为。自动化通过不等于所有地图、所有职业和真实客户端场景已完成实机验收。
 
 2026-10-15 本次提交验证：完整测试 **1335 项通过**，Python 编译检查和 Git 补丁空白检查通过。
@@ -406,7 +398,6 @@ MapleTool/
 - [防击落端点内缩](docs/M5_EDGE_MARGIN.md)
 - [核心接口](docs/INTERFACES.md)
 - [测谎模块接口](docs/M6_INTERFACE.md)
-- [离线包与回放](docs/M7_OFFLINE.md)
 - [Bundle 解析与渲染](src/bundle_parser/README.md)
 
 功能说明基线：**2026-10-15**；目录结构与文档引用同步：**2026-10-22**。上方测试结果保留原验证日期，不代表本次文档同步重跑了全量测试。

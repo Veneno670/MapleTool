@@ -36,7 +36,7 @@ def test_preview_hidden_missing_stale_and_aspect(app):
 
 
 def test_demo_generates_corresponding_frame():
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     b = DemoBackend()
     snapshot = b.snapshot()
     assert snapshot.frame is not None

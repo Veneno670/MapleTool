@@ -14,7 +14,7 @@ class DemoBackend:
         self.config = copy.deepcopy(config or defaults())
         self.resources = resources
         self.clock = clock
-        from src.ui.resume_simulator import ResumeSimulator
+        from tests.ui.fakes.resume_simulator import ResumeSimulator
         self.resume = ResumeSimulator(clock)
         self._sessions = 0
         self.patrol_store = None
@@ -268,7 +268,7 @@ class DemoBackend:
 
     def _make_frame(self, now, pose):
         if self._frame is None or now - self._frame.timestamp >= .5:
-            from src.ui.demo_scene import make_frame
+            from tests.ui.fakes.demo_scene import make_frame
             self._frame_id += 1
             self._frame = make_frame(self._frame_id, now, pose["x"])
         return self._frame

@@ -1,5 +1,3 @@
-from dataclasses import replace
-from src.ui.demo import DemoBackend
 from src.ui.event_mapping import normalize_event, CombatEvents, stop_reason
 
 
@@ -15,18 +13,6 @@ def test_event_wall_clock_and_repeated_combat_poll():
     assert len(stream.consume(dict(data,event_log="two"),12)) == 1
     assert stop_reason("hp_below_threshold") == "血量过低"
     assert stop_reason("future_reason") == "future_reason"
-
-
-def test_overview_hp_admin_and_stopping(app):
-    from src.ui.overview import OverviewPanel
-    b=DemoBackend(); s=b.snapshot(); p=OverviewPanel()
-    assert "HP" not in p.system_info.text()
-    s=replace(s,system=dict(s.system,admin=False),combat=dict(s.combat,hp=None,action_running=True))
-    p.set_snapshot(s,b.config)
-    assert "管理员" in p.system_info.text()
-    assert "HP" not in p.system_info.text()
-    assert "正在停止" in p.detail_label.text()
-    b.close()
 
 
 def test_m6_overlay_requires_frame_binding():

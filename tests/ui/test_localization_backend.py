@@ -105,21 +105,6 @@ def test_new_character_does_not_inherit_previous_backend(app, paths, tmp_path):
     settings.close()
 
 
-def test_overview_shows_running_backend_independent_of_draft(app):
-    from dataclasses import replace
-    from src.ui.demo import DemoBackend
-    from src.ui.overview import OverviewPanel
-    backend = DemoBackend()
-    panel = OverviewPanel()
-    snapshot = backend.snapshot()
-    panel.set_snapshot(replace(snapshot, system=dict(snapshot.system, localization_backend='standalone')), backend.config)
-    assert '新版人物识别' in panel.system_info.text()
-    panel.set_snapshot(replace(snapshot, system=dict(snapshot.system, localization_backend='legacy')), backend.config)
-    assert '旧版人物识别' in panel.system_info.text()
-    panel.close()
-    backend.close()
-
-
 def test_pending_page_resize_is_cancelled_when_window_destroyed(app, paths, tmp_path, monkeypatch):
     from src.ui.workspace import WorkspaceWindow
     import shiboken6

@@ -11,7 +11,7 @@ def pump(controller):
 
 
 def test_countdown_cancel_and_focus_gate(app):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     from src.ui.controller import SessionController
     now = [0.]
     b = DemoBackend()
@@ -38,7 +38,7 @@ def test_countdown_cancel_and_focus_gate(app):
 
 
 def test_success_and_emergency_stop(app):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     from src.ui.controller import SessionController
     now = [0.]
     b = DemoBackend()
@@ -57,7 +57,7 @@ def test_success_and_emergency_stop(app):
 
 
 def test_slow_start_cannot_survive_stop_or_close(app):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     from src.ui.controller import SessionController
     for action in ("stop", "close"):
         entered, release = threading.Event(), threading.Event()
@@ -86,7 +86,7 @@ def test_slow_start_cannot_survive_stop_or_close(app):
 
 
 def test_focus_lost_during_active_countdown_cancels(app):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     from src.ui.controller import SessionController
     now = [0.]
     b = DemoBackend()
@@ -109,7 +109,7 @@ def test_focus_lost_during_active_countdown_cancels(app):
 
 
 def test_negative_start_result_does_not_claim_running(app):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     from src.ui.controller import SessionController
     class Refuses(DemoBackend):
         def start_combat(self, strategy, request_id):

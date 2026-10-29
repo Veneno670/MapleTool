@@ -17,7 +17,7 @@ def test_route_indexes_and_unknowns():
 
 
 def test_map_renders_world_position_and_hides_stale(app):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     from src.ui.map_panel import MapPanel
     backend = DemoBackend()
     panel = MapPanel()

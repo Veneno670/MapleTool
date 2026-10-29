@@ -4,7 +4,7 @@ import pytest
 
 
 def test_scenarios_and_snapshot_isolation():
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     b = DemoBackend()
     for scenario in ("no_window", "idle", "running", "focus_lost", "stale", "error"):
         b.set_scenario(scenario)
@@ -24,7 +24,7 @@ def test_scenarios_and_snapshot_isolation():
 
 
 def test_backend_cancel_and_close_prevent_start():
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     b = DemoBackend()
     b.set_allowed(True)
     b.cancel_start(1)
@@ -41,12 +41,12 @@ def test_backend_cancel_and_close_prevent_start():
 
 
 def test_missing_stats_not_fabricated():
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     assert DemoBackend("no_window").snapshot().combat["stats"] is None
 
 
 def test_poller_does_not_overlap(app):
-    from src.ui.demo import DemoBackend
+    from tests.ui.fakes.demo import DemoBackend
     from src.ui.polling import SnapshotPoller
     release = threading.Event()
     entered = threading.Event()

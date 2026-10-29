@@ -2,7 +2,7 @@
 setlocal
 for %%I in ("%~dp0..\..") do set "MAPLETOOL_ROOT=%%~fI"
 cd /d "%MAPLETOOL_ROOT%"
-rem Live host. Use --preview for the isolated frontend preview.
+rem Live host with console output.
 if defined MAPLETOOL_PYTHON (
     "%MAPLETOOL_PYTHON%" -m src.ui.host %*
 ) else (
