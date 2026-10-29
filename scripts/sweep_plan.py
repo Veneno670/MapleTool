@@ -21,7 +21,7 @@ EVALUATION_MAPS = ('100040000', '101010100', '102010000', '103000101',
 
 
 def bundle_document(assets, mid):
-    from scripts.import_map import flatten_footholds, _num
+    from src.mapimport.importer import flatten_footholds, _num
     data = assets.load_map(mid)
     return {'map_id': mid, 'info': data.get('info', {}),
             'footholds': flatten_footholds(data['foothold']),
@@ -82,8 +82,8 @@ def main(argv=None):
         parser.error('需要数字地图 ID 或 --all')
     assets = None
     if args.from_bundle:
-        from tools.bundle_parser.map_assets import MapAssets
-        from tools.bundle_parser.maple_bundle import DEFAULT_SOURCE
+        from src.bundle_parser.map_assets import MapAssets
+        from src.bundle_parser.maple_bundle import DEFAULT_SOURCE
         assets = MapAssets(args.source or Path(DEFAULT_SOURCE))
     cfg, results = load_config(), {}
     if args.backbone:

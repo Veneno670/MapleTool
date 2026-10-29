@@ -4,7 +4,7 @@ import struct
 
 import pytest
 
-from tools.bundle_parser import map_assets
+from src.bundle_parser import map_assets
 
 
 @pytest.mark.parametrize("suffix", [".wzspritesheet", ".asset"])
@@ -46,7 +46,7 @@ def legacy_payload(page=0, width=247.0, trailer=(0, 0)):
 
 def test_legacy_geometry_links_and_crop():
     from PIL import Image
-    from tools.bundle_parser import wzss
+    from src.bundle_parser import wzss
 
     decoded = wzss.decode_legacy_sheet(legacy_payload())
     record = wzss.resolve_sprite(decoded, wzss.sprite_key(decoded["sheet"] + "/alias"))
@@ -56,7 +56,7 @@ def test_legacy_geometry_links_and_crop():
 
 
 def test_legacy_alias_keeps_its_own_pivot():
-    from tools.bundle_parser import wzss
+    from src.bundle_parser import wzss
     name = b"shifted"
     raw = (legacy_payload()[:-8] + struct.pack("<ii", 1, len(name)) + name + b"\0"
            + struct.pack("<i2fi", 0, 0.0, 1.0, 0))

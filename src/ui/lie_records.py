@@ -4,7 +4,7 @@ from datetime import datetime,timezone
 import json
 import math
 import uuid
-from src.ui.character_profiles import atomic_write
+from src.common.profiles import atomic_write
 
 
 class LieRecords:

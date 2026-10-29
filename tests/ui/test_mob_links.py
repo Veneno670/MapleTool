@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from tools.bundle_parser import extract_mob
-from scripts.build_mob_templates import build_export
+from src.bundle_parser import extract_mob
+from src.mapimport.mob_templates import build_export
 
 
 def fake_assets(monkeypatch, nodes):

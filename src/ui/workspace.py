@@ -228,7 +228,7 @@ class WorkspaceWindow(QMainWindow):
             self.settings.message.setText('请先停止巡逻，再截取角色模板');return
         if self.latest.perception.get('age_s',0)>1.5:
             self.settings.message.setText('当前画面已过期，请等待新画面');return
-        from src.ui.character_profiles import character_name
+        from src.common.profiles import character_name
         from src.ui.template_capture import TemplateCapture
         from PySide6.QtWidgets import QDialog
         try:

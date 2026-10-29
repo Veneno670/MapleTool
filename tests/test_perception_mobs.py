@@ -260,7 +260,7 @@ def test_iou_and_nms_keep_highest_score_across_species():
 
 
 def test_builder_retains_actual_bundle_metadata_and_rgba(tmp_path):
-    from scripts.build_mob_templates import build_export
+    from src.mapimport.mob_templates import build_export
     source = Path("data/templates/mobs/0130100")
     shipped = json.loads((source / "meta.json").read_text(encoding="utf-8"))
     export = tmp_path / "export"

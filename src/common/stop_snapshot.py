@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from src.bridge.recorder import save_png
+from src.common.images import save_png
 
 log = logging.getLogger(__name__)
 

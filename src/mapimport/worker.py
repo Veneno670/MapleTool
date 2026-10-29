@@ -80,7 +80,7 @@ def main():
     started = time.monotonic()
     try:
         usage = constrain_process()
-        from scripts.import_map import ROOT, ensure_map
+        from src.mapimport.importer import ROOT, ensure_map
         lock_path = ROOT / ".runtime" / "map-import.lock"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         with lock_path.open("a+b") as lock:

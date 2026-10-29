@@ -56,7 +56,7 @@ def render_arguments(options, job_directory):
         "--monster-details": options.monster_details,
         "--show-hidden-life": options.show_hidden_life,
     }
-    return [sys.executable, "-m", "tools.bundle_parser.render_map", "--source", options.source,
+    return [sys.executable, "-m", "src.bundle_parser.render_map", "--source", options.source,
             "--output", str(job_directory), "--map-id", value.zfill(9), "--maprender", "--scale", "1",
             *[flag for flag, selected in flags.items() if selected]]
 

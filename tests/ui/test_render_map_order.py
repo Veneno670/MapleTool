@@ -4,7 +4,7 @@
 """
 from PIL import Image
 
-from tools.bundle_parser.render_map import draw_background
+from src.bundle_parser.render_map import draw_background
 
 
 class Frame:
@@ -44,7 +44,7 @@ def test_background_is_placed_for_a_map_centre_camera():
 
 
 def test_mosaic_is_an_opaque_checkerboard():
-    from tools.bundle_parser.render_map import mosaic
+    from src.bundle_parser.render_map import mosaic
     image = mosaic((100, 70), cell=32)
     assert image.size == (100, 70)
     assert image.getpixel((5, 5)) != image.getpixel((40, 5)) == image.getpixel((5, 40))
@@ -52,7 +52,7 @@ def test_mosaic_is_an_opaque_checkerboard():
 
 
 def test_editor_scene_render_omits_backgrounds(tmp_path, monkeypatch):
-    import scripts.import_map as importer
+    import src.mapimport.importer as importer
     seen = {}
     monkeypatch.setattr(importer.subprocess, "run", lambda cmd, **kw: seen.update(cmd=cmd))
     assert importer.render_scene("106000130", tmp_path, tmp_path) is None

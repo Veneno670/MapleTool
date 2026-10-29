@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from scripts.import_map import ensure_map, ensure_mob_templates
+from src.mapimport.importer import ensure_map, ensure_mob_templates
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,7 +68,7 @@ def test_missing_bundle_source_is_reported(tmp_path):
 
 
 def test_missing_minimap_reports_map_and_leaves_no_directory(tmp_path, monkeypatch):
-    import scripts.import_map as importer
+    import src.mapimport.importer as importer
 
     class MissingMinimapAssets:
         def __init__(self, source):
@@ -92,7 +92,7 @@ def test_short_id_is_zero_padded(maps_root, tmp_path):
 
 
 def test_editor_imports_by_id_and_opens_map(app, paths, monkeypatch, maps_root):
-    import scripts.import_map as importer
+    import src.mapimport.importer as importer
     from src.ui.render_editor import RenderEditor
     real = importer.ensure_map
     monkeypatch.setattr(importer, "ensure_map_isolated",
@@ -123,7 +123,7 @@ def test_editor_rejects_bad_id_without_starting(app, paths):
 
 
 def test_editor_recovers_from_worker_resource_failure(app, paths, monkeypatch):
-    import scripts.import_map as importer
+    import src.mapimport.importer as importer
     from src.ui.render_editor import RenderEditor
 
     def fail(*args, **kwargs):

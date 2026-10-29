@@ -49,7 +49,7 @@ def mob_row(mob_id: str, load) -> dict:
 
 
 def extract(source: Path, output: Path, mob_ids: list[str], map_id: str = "200060000") -> Path:
-    from tools.bundle_parser.map_assets import MapAssets
+    from src.bundle_parser.map_assets import MapAssets
     assets = MapAssets(Path(source))
     assets.load_map(map_id)
     rows = {m: mob_row(m, lambda i: assets.node_root(f"Mob/{i}")) for m in mob_ids}

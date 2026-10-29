@@ -102,7 +102,7 @@ def check_source_pixels(run, report, bundle_paths) -> int:
 
 def _minimap_presentation(run, report, native_size):
     """Load the recorded Canvas and derive its exact native inset reservation."""
-    from tools.bundle_parser.render_map import display_font
+    from src.bundle_parser.render_map import display_font
 
     inset = report["presentation"].get("minimap_inset")
     if inset is None:
@@ -137,13 +137,13 @@ def _minimap_presentation(run, report, native_size):
 
 def _check_v4_annotations(run, report, layout, bounds, native_size, derived, entities):
     """Rebuild labels from source-grounded entities and exported sprite pivots."""
-    from tools.bundle_parser.map_annotations import draw_entity_labels
-    from tools.bundle_parser.map_entities import _footholds, _grounded_item
-    from tools.bundle_parser.map_overlay import (
+    from src.bundle_parser.map_annotations import draw_entity_labels
+    from src.bundle_parser.map_entities import _footholds, _grounded_item
+    from src.bundle_parser.map_overlay import (
         geometry_obstacles,
         render_geometry_overlay,
     )
-    from tools.bundle_parser.render_map import paste_clipped, position_sprite
+    from src.bundle_parser.render_map import paste_clipped, position_sprite
 
     presentation = report["presentation"]
     options = presentation.get("display_options") if report["renderer_version"] == 5 else None
@@ -316,7 +316,7 @@ def _check_v5_selection(report, source_life, entities):
 
 
 def _check_v4_main(run, report, native_size, derived, minimap=None, inset=None):
-    from tools.bundle_parser.render_map import paste_clipped
+    from src.bundle_parser.render_map import paste_clipped
 
     expected = derived["clean"]
     if report["maprender"]:
@@ -343,12 +343,12 @@ def check_v3_artifacts(run, report, native_size, source):
         from ..map_entities import _entity_id, _footholds, _grounded_item
         from ..map_overlay import render_geometry_overlay
     except ImportError:  # pragma: no cover - direct command from the project root
-        from tools.bundle_parser.map_entities import (
+        from src.bundle_parser.map_entities import (
             _entity_id,
             _footholds,
             _grounded_item,
         )
-        from tools.bundle_parser.map_overlay import render_geometry_overlay
+        from src.bundle_parser.map_overlay import render_geometry_overlay
 
     version = report["renderer_version"]
     bounds = report.get("world_bounds")
@@ -476,7 +476,7 @@ def check_v3_artifacts(run, report, native_size, source):
         try:
             from ..map_assets import MapAssets
         except ImportError:  # pragma: no cover - direct command from project root
-            from tools.bundle_parser.map_assets import MapAssets
+            from src.bundle_parser.map_assets import MapAssets
         # MapAssets prints resource progress; keep this verifier's JSON output portable.
         with contextlib.redirect_stdout(io.StringIO()):
             original_assets = MapAssets(run_directory(source))
@@ -484,7 +484,7 @@ def check_v3_artifacts(run, report, native_size, source):
             require(fresh == layout, "Saved layout differs from original Bundle map data")
             if version >= 4 and maprender and not (
                     version == 5 and report["entity_collection"]["mode"] == "not_selected"):
-                from tools.bundle_parser.map_entities import collect_static_entities
+                from src.bundle_parser.map_entities import collect_static_entities
 
                 times = {entity.get("time_ms") for entity in entities}
                 require(all(type(time) is int and time >= 0 for time in times)

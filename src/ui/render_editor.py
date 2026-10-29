@@ -653,7 +653,7 @@ class RenderEditor(QMainWindow):
         if not map_id.isdigit() or len(map_id) > 9:
             self.status.setText("地图 ID 必须是最多 9 位数字")
             return
-        from scripts.import_map import ensure_map_isolated
+        from src.mapimport.importer import ensure_map_isolated
         self.import_future = self.import_pool.submit(ensure_map_isolated, map_id, maps_root=self.root_dir/"data"/"maps")
         self.import_btn.setEnabled(False)
         self.map_id_edit.setEnabled(False)

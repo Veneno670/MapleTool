@@ -54,9 +54,9 @@ def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
     revisions={'local':hashlib.sha256(local_raw).hexdigest()}
     selected=cfg.get('character',{}).get('name')
     if selected:
-        from src.ui.character_profiles import CharacterProfiles
-        profile_path=CharacterProfiles(config_dir.parent).path(selected)
-        profile_raw=profile_path.read_bytes() if profile_path.exists() else b''
+        from src.common.profiles import profile_path
+        path=profile_path(config_dir.parent,selected)
+        profile_raw=path.read_bytes() if path.exists() else b''
         profile=yaml.safe_load(profile_raw.decode('utf-8')) or {}
         if not isinstance(profile,dict):raise ValueError('角色配置必须是对象')
         revisions['profile']=hashlib.sha256(profile_raw).hexdigest()

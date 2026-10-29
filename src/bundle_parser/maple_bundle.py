@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 DEFAULT_SOURCE = r"E:\冒险岛online\mxdclassic\Maplestory_Classic_Data\StreamingAssets\aa\w"
-DEFAULT_OUTPUT = Path(__file__).resolve().parent / "data"
+DEFAULT_OUTPUT = Path(__file__).resolve().parents[2] / "tools" / "output" / "bundle_parser" / "data"
 PREFIX = "Assets/WzAssets/Json/"
 
 

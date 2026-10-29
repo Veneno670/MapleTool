@@ -33,7 +33,7 @@
 命令行可指定来源：
 
 ```powershell
-.venv/Scripts/python.exe -m tools.bundle_parser.skill_catalog --source <Bundle目录> --output .runtime/m7/skills/catalog.json
+.venv/Scripts/python.exe -m src.bundle_parser.skill_catalog --source <Bundle目录> --output .runtime/m7/skills/catalog.json
 ```
 
 WZ 数据带资源包哈希和节点来源。配置页选择职业与主攻技能并保存后，角色资料会保存 WZ 范围和目标数，重启后由识别、选怪、走位、施法及巡逻规划统一读取；无需实机标定，也无需逐技能修改代码。重新选择雷电术保存时同样使用目录中的 WZ 范围 `[-170,-70] → [170,70]`；尚未重新保存的旧雷电术配置仍保留原实测范围。WZ 原始左向范围另存为 `source_range`，运行时统一为右向坐标，朝左时镜像，保留近身盲区、身后覆盖和原点偏移。目标数不再固定为六只，窄技能的走位内缩量自动限制，旧 WZ 配置会在加载时迁移。技能参数参与规划缓存签名。

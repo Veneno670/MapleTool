@@ -204,8 +204,8 @@ class WorkspaceLive(QObject):
 
     def extract_skills(self):
         if self.skill_future is not None:return
-        from tools.bundle_parser.skill_catalog import extract
-        from tools.bundle_parser.maple_bundle import DEFAULT_SOURCE
+        from src.bundle_parser.skill_catalog import extract
+        from src.bundle_parser.maple_bundle import DEFAULT_SOURCE
         self.skill_future=self.pool.submit(extract,DEFAULT_SOURCE,self.w.settings.catalog.path)
         self.w.settings.extract_btn.setEnabled(False)
         self.w.settings.message.setText('正在从本地 WZ 资源提取职业技能…')

@@ -206,7 +206,7 @@ class WorkspaceSettings(QWidget):
 
     def select_character(self):
         if not self.store:return
-        from src.ui.character_profiles import character_name,merge
+        from src.common.profiles import character_name,merge
         try:
             name=character_name(self.character.currentText())
             if name==self.saved['character']:return

@@ -4,7 +4,7 @@ import hashlib
 import pytest
 from UnityPy.helpers.CompressionHelper import compress_lz4
 
-from tools.bundle_parser import stream_bundle as streaming
+from src.bundle_parser import stream_bundle as streaming
 
 
 def bundle_file(tmp_path, at_end=False):

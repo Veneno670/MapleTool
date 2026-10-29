@@ -6,7 +6,7 @@
 
 | 来源 | 内容 | 方法 |
 |---|---|---|
-| `StreamingAssets/aa/w/json_*.bundle`（17 个） | 16997 个 WZ 资源：Character 11806、Map 2000、Mob 1237、Npc 1024、Reactor 338、Item 183、String 170、Skill 101、Etc 45、Feature 10、UI 5 等 | `tools.bundle_parser.maple_bundle inspect` 全量清单 + 按需解码 |
+| `StreamingAssets/aa/w/json_*.bundle`（17 个） | 16997 个 WZ 资源：Character 11806、Map 2000、Mob 1237、Npc 1024、Reactor 338、Item 183、String 170、Skill 101、Etc 45、Feature 10、UI 5 等 | `src.bundle_parser.maple_bundle inspect` 全量清单 + 按需解码 |
 | `prefab_*.bundle` | UI 预制体（含 `UIMiniMap.prefab`） | UnityPy 读取 GameObject / RectTransform |
 | `spriteset_*`、`atlas_*` | UI 精灵名称、尺寸、pivot | UnityPy 枚举 Sprite |
 | `GameAssembly.dll` + `global-metadata.dat` | IL2CPP 代码（metadata v39） | 只做了字符串检索，见“仍需代码分析” |
@@ -33,7 +33,7 @@
 
 | 项目 | 客户端来源 | 说明 |
 |---|---|---|
-| 怪物出生动画时长 | `Mob/<id>.wzjson` 的 `regen` 帧 delay，例 4130102 食人花 850 ms | 已导出到 `data/mobs/client-timing.json`（`python -m tools.bundle_parser.mob_catalog --source <bundle 目录>`）；`perception.spawn_wait_client: true` 时按它延迟 `attack_ready`，默认关闭，`spawn_wait_ms` 手写值优先。多数怪物没有 `regen` 动作（无等待） |
+| 怪物出生动画时长 | `Mob/<id>.wzjson` 的 `regen` 帧 delay，例 4130102 食人花 850 ms | 已导出到 `data/mobs/client-timing.json`（`python -m src.bundle_parser.mob_catalog --source <bundle 目录>`）；`perception.spawn_wait_client: true` 时按它延迟 `attack_ready`，默认关闭，`spawn_wait_ms` 手写值优先。多数怪物没有 `regen` 动作（无等待） |
 | 怪物死亡、受击动画时长 | `die1`、`hit1` 帧 delay（4130102：650 / 600 ms） | 同一目录里已导出 `hit_ms`/`die_ms`，识别侧未用 |
 | 怪物移动速度 | `Mob info.speed`（以及 `info.fs`） | 同一目录里已导出，追击/目标预测未用；`speed` 是相对值（-70~25），换算为 px/s 的公式未确认 |
 | 坐骑速度 | `TamingMob/<id>.wzjson info.speed/jump/fs` | 当前不支持骑乘 |

@@ -5,10 +5,10 @@
 从项目根目录运行：
 
 ```powershell
-python -m tools.bundle_parser.maple_bundle inspect --source '<Bundle目录>' --output '<独立输出目录>'
-python -m tools.bundle_parser.maple_bundle extract --source '<Bundle目录>' --output '<独立输出目录>'
-python -m tools.bundle_parser.render_map --source '<Bundle目录>' --output '<独立地图目录>' --map-id 107000200 --scale 1
-python -m tools.bundle_parser.render_map --source '<Bundle目录>' --output '<独立地图目录>' --map-id 104040000 --maprender --scale 1
+python -m src.bundle_parser.maple_bundle inspect --source '<Bundle目录>' --output '<独立输出目录>'
+python -m src.bundle_parser.maple_bundle extract --source '<Bundle目录>' --output '<独立输出目录>'
+python -m src.bundle_parser.render_map --source '<Bundle目录>' --output '<独立地图目录>' --map-id 107000200 --scale 1
+python -m src.bundle_parser.render_map --source '<Bundle目录>' --output '<独立地图目录>' --map-id 104040000 --maprender --scale 1
 python tools/render.py
 ```
 
@@ -42,7 +42,7 @@ python tools/render.py
 验证生成结果：
 
 ```powershell
-python -m tools.bundle_parser.verification.verify_render '<运行目录>' --source '<Bundle目录>' --check-source-pixels --report '<新验证报告.json>'
+python -m src.bundle_parser.verification.verify_render '<运行目录>' --source '<Bundle目录>' --check-source-pixels --report '<新验证报告.json>'
 ```
 
 v5报告记录显式图层选择、未选择内容的可选缺失及派生层哈希；验证器核对原生尺寸、重画原始几何与标注、支撑脚点来源和最终主图叠层，并可从源Bundle重读地图、怪物名称／等级／资源身份及逐像素比对导出精灵。文字重画需要一致的现有系统字体；换字体会明确像素不符。旧v2/v3/v4报告保持可验证。上述核对不等于整张地图与运行客户端逐像素一致。

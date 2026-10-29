@@ -1,42 +1,12 @@
 """Named profiles and immutable captures, shared by UI and startup config loading."""
-import copy
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import shutil
-import tempfile
 import uuid
 import yaml
 
-
-def character_name(value):
-    if not isinstance(value,str) or not 1<=len(value.strip())<=32:
-        raise ValueError('角色名称须为1–32个字符')
-    value=value.strip()
-    reserved={'CON','PRN','AUX','NUL',*(f'COM{i}' for i in range(1,10)),*(f'LPT{i}' for i in range(1,10))}
-    if (any(c in value for c in '<>:"/\\|?*') or any(ord(c)<32 for c in value)
-            or value.endswith(('.', ' ')) or value.split('.')[0].upper() in reserved):
-        raise ValueError('角色名称包含无效文件名字符')
-    return value
-
-
-def merge(base,extra):
-    result=copy.deepcopy(base)
-    for key,value in extra.items():
-        result[key]=merge(result.get(key,{}) if isinstance(result.get(key),dict) else {},value) if isinstance(value,dict) else copy.deepcopy(value)
-    return result
-
-
-def atomic_write(path,payload):
-    path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
-    temporary=None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
-            temporary=Path(f.name); f.write(payload); f.flush(); os.fsync(f.fileno())
-        os.replace(temporary,path)
-    finally:
-        if temporary and temporary.exists():temporary.unlink()
+from src.common.profiles import atomic_write, character_name, merge, profile_path
 
 
 class CharacterProfiles:
@@ -45,9 +15,7 @@ class CharacterProfiles:
         self.directory=self.root/'config/characters'
 
     def path(self,name):
-        path=(self.directory/(character_name(name)+'.yaml')).resolve()
-        if not path.is_relative_to(self.directory.resolve()):raise ValueError('角色配置路径越界')
-        return path
+        return profile_path(self.root,name)
 
     def list(self):
         return sorted(p.stem for p in self.directory.glob('*.yaml') if p.is_file())

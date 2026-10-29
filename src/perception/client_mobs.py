@@ -1,4 +1,4 @@
-"""客户端怪物动画时长（data/mobs/client-timing.json，由 tools.bundle_parser.mob_catalog 生成）。"""
+"""客户端怪物动画时长（data/mobs/client-timing.json，由 src.bundle_parser.mob_catalog 生成）。"""
 
 from __future__ import annotations
 

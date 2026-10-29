@@ -100,8 +100,8 @@ def skill_rows(job_id,node,strings,body=None):
 
 
 def extract(source,output):
-    from tools.bundle_parser.map_assets import MapAssets
-    from src.ui.character_profiles import atomic_write
+    from src.bundle_parser.map_assets import MapAssets
+    from src.common.profiles import atomic_write
     assets=MapAssets(Path(source)); strings=assets.node_root('String/CN/Skill')
     # Loading any skill resource exposes the owning bundle's complete catalog.
     assets.node_root('Skill/220')
@@ -119,7 +119,7 @@ def extract(source,output):
 
 
 def main():
-    from tools.bundle_parser.maple_bundle import DEFAULT_SOURCE
+    from src.bundle_parser.maple_bundle import DEFAULT_SOURCE
     parser=argparse.ArgumentParser(description='提取职业技能名称和 WZ 原始范围')
     parser.add_argument('--source',default=DEFAULT_SOURCE)
     parser.add_argument('--output',type=Path,default=Path('data/skills/catalog.json'))

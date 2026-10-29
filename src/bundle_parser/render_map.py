@@ -491,7 +491,7 @@ def reconstruct(args) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="用原始地图图集重建静态高清地图")
     parser.add_argument("--source", default=DEFAULT_SOURCE)
-    parser.add_argument("--output", default=str(Path(__file__).resolve().parent / "maps"))
+    parser.add_argument("--output", default=str(Path(__file__).resolve().parents[2] / "tools" / "output" / "bundle_parser" / "maps"))
     parser.add_argument("--map-id", default="107000200")
     parser.add_argument("--time-ms", type=int, default=0, help="物件动画取样时间")
     parser.add_argument("--scale", type=int, default=1, help="1为原生像素，2–4为最近邻放大")

@@ -183,7 +183,7 @@ data/maps/<地图ID>/patrol_routes/.trash/<归档文件>.json
 .\.venv\Scripts\python.exe scripts/build_topology.py 103010000 --path '50:-1000:1'
 ```
 
-完整地图渲染与资源验证说明见 [Bundle 工具 README](tools/bundle_parser/README.md)。`scene.png` 和拓扑缓存/可视化图片由本机生成，不随 Git 提交。
+完整地图渲染与资源验证说明见 [Bundle 工具 README](src/bundle_parser/README.md)。`scene.png` 和拓扑缓存/可视化图片由本机生成，不随 Git 提交。
 
 ## 角色模板与技能
 
@@ -221,7 +221,7 @@ data/maps/<地图ID>/patrol_routes/.trash/<归档文件>.json
 配置页高级设置可以从本地资源提取职业技能；也可使用：
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.bundle_parser.skill_catalog --source 'D:\Game\StreamingAssets\aa\w' --output .runtime/m7/skills/catalog.json
+.\.venv\Scripts\python.exe -m src.bundle_parser.skill_catalog --source 'D:\Game\StreamingAssets\aa\w' --output .runtime/m7/skills/catalog.json
 ```
 
 配置页选择职业和主攻技能后保存，重启即按所选 WZ 矩形范围统一进行识别、选怪、走位和巡逻，无需逐技能标定或改代码。方向镜像、近身盲区、目标数量、窄范围余量与规划缓存均跟随所选技能；重新选择雷电术保存时也使用 WZ 范围。目录采用提取到的最高等级。当前默认 `combat.attack_mode: hold`：有可攻击活怪时持续按住技能键，由游戏控制连发，无目标或暂停时松键。以下间隔仅用于 `tap` 点按兼容模式：攻击按键间隔按 `max(特效帧总时长, cooltime冷却毫秒数) × 1.1` 设置，雷电术为 `7 × 75 × 1.1 = 577.5ms，向上取整为578ms`；这是用户指定的估算规则，不是游戏实际施法耗时。只有缺少可用时长时才回退到870ms，可通过技能的 `cast_interval_ms` 调整；`combat.cooldown_ms` 默认0，不再增加统一870ms下限。到期提前唤醒战斗检查，避免被200ms轮询取整。特殊弹道、召唤、蓄力等机制不由矩形范围推断。字段依据与限制见 [攻击节奏说明](docs/ATTACK_CADENCE.md)。
@@ -407,6 +407,6 @@ MapleTool/
 - [核心接口](docs/INTERFACES.md)
 - [测谎模块接口](docs/M6_INTERFACE.md)
 - [离线包与回放](docs/M7_OFFLINE.md)
-- [Bundle 解析与渲染](tools/bundle_parser/README.md)
+- [Bundle 解析与渲染](src/bundle_parser/README.md)
 
 功能说明基线：**2026-10-15**；目录结构与文档引用同步：**2026-10-22**。上方测试结果保留原验证日期，不代表本次文档同步重跑了全量测试。

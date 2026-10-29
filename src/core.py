@@ -11,7 +11,8 @@ from datetime import datetime
 from pathlib import Path
 
 from src.bridge.actions import Limits, SequenceExecutor
-from src.bridge.recorder import ExperimentRecorder, save_png
+from src.bridge.recorder import ExperimentRecorder
+from src.common.images import save_png
 from src.capture.capture import CaptureManager
 from src.common.config import ROOT, runtime_dir
 from src.common.storage import StorageManager

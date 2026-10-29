@@ -137,7 +137,7 @@ class PerceptionEngine:
         name=character.get('name')
         directory=Path(template_root)/'player'
         if name:
-            from src.ui.character_profiles import character_name
+            from src.common.profiles import character_name
             root=Path(template_root).resolve().parents[1]
             expected=(Path(template_root)/'players'/character_name(name)).resolve()
             relative=character.get('template_dir')

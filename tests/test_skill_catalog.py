@@ -1,4 +1,4 @@
-from tools.bundle_parser.skill_catalog import skill_rows
+from src.bundle_parser.skill_catalog import skill_rows
 
 
 def test_wz_range_level_name_and_missing_range_preserved():
