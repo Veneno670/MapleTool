@@ -8,7 +8,7 @@ from src.combat.models import CombatAction
 from src.common.config import load_config
 from tests.combat.test_combat import Driver, mob, perception
 from tests.combat.test_combat_sweep import scene, frame
-from tests.combat.test_combat_integration import loop as make_loop
+from tests.combat.test_combat_integration import sweep_loop
 
 
 def test_one_keydown_across_ticks_and_target_id_changes():
@@ -63,16 +63,15 @@ def test_sweep_loop_releases_held_key(tmp_path, block):
 
 def test_worker_completion_preserves_hold_and_navigation_releases(tmp_path, monkeypatch):
     monkeypatch.setattr('src.combat.sweep.motion.flow_walk', lambda *a, **kw: True)
-    loop, core = make_loop(tmp_path)
-    loop.start_session(True)
+    loop, core = sweep_loop(tmp_path)
+    loop.start_session(True, strategy='sweep')
+    loop.caster.ground_guard = lambda: True   # 本测试只关心动作收尾不松开按住的攻击键
     core.snapshot = perception([mob()], ts=time.perf_counter())
     try:
-        loop._submit(CombatAction('cast'), 'combat', time.perf_counter())
-        loop.worker.join(2)
-        assert not loop.worker.is_alive()
-        assert core.driver.active == {'attack'}
-        loop._poll_worker(time.perf_counter())
-        # A walk completion also must not release a concurrently held attack.
+        # 全地图巡逻在决策线程直接施法；按住模式下攻击键保持按下。
+        assert loop.caster.cast(core.snapshot)['ok']
+        assert core.driver.active == {'attack'} and loop.caster.holding
+        # A walk completion must not release a concurrently held attack.
         loop._submit(CombatAction('walk', 1, 100, timeout_s=2), 'sweep', time.perf_counter())
         loop.worker.join(2)
         assert core.driver.active == {'attack'}

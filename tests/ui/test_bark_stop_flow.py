@@ -6,11 +6,11 @@ from src.ui.controller import SessionController
 from src.ui.workspace.live import WorkspaceLive
 from src.common import bark
 from src.core import ConsoleCore
-from tests.combat.test_combat_integration import loop
+from tests.combat.test_combat_integration import sweep_loop
 
 
 def runtime(tmp_path, monkeypatch, *, manual=False):
-    combat, core = loop(tmp_path)
+    combat, core = sweep_loop(tmp_path)
     core.combat = combat
     core._sinks = [core.events.append]
     core.emit = lambda event: ConsoleCore.emit(core, event)
@@ -31,7 +31,7 @@ def runtime(tmp_path, monkeypatch, *, manual=False):
     controller = SessionController(core, live=True)
     controller._generation = 1
     controller.state = 'running'
-    combat.start_session(True, request_id=1)
+    combat.start_session(True, strategy='sweep', request_id=1)
     return combat, core, controller, sent
 
 

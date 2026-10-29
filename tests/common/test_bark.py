@@ -129,8 +129,8 @@ def test_hot_settings_manual_filter_and_retry(tmp_path, monkeypatch):
 
 def test_core_routes_real_stop_once_and_preserves_other_sinks(tmp_path, monkeypatch):
     from src.core import ConsoleCore
-    from tests.combat.test_combat_integration import loop
-    combat, core = loop(tmp_path)
+    from tests.combat.test_combat_integration import sweep_loop
+    combat, core = sweep_loop(tmp_path)
     sent = []
     monkeypatch.setattr(bark, 'send_push', lambda *args: sent.append(args))
     path = tmp_path/'bark.local.json'
@@ -139,7 +139,7 @@ def test_core_routes_real_stop_once_and_preserves_other_sinks(tmp_path, monkeypa
     core._sinks = [core.events.append]
     core.emit = lambda event: ConsoleCore.emit(core, event)
     try:
-        combat.start_session(True)
+        combat.start_session(True, strategy='sweep')
         combat.stop_session('recovery_failed')
         combat.stop_session('core_shutdown')
         core.emit({'type': 'stop', 'reason': '急停'})

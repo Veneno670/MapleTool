@@ -6,15 +6,7 @@ import pytest
 
 from src.combat.loop import CombatLoop
 from tests.combat.test_combat import mob, perception
-from tests.combat.test_combat_integration import TestCore
-
-
-def sweep_cfg(cfg):
-    cfg['sweep'] = dict(prewalk_min_px=200., prewalk_stop_px=60., max_stop_s=2.,
-                        max_nav_failures=3, nav_timeout_k=2., nav_timeout_margin_s=5.,
-                        nav_timeout_min_s=8., unstick_after_s=1.5, unstick_px=4., unstick_cooldown_s=2.,
-                        unstick_jump_ms=80.)
-    return cfg
+from tests.combat.test_combat_integration import TestCore, sweep_cfg
 
 
 def test_real_map_sweep_route_snakes_the_two_densest_long_platforms():

@@ -144,15 +144,15 @@ def test_recovery_walk_does_not_stop_at_the_same_thin_range_edge(tmp_path, monke
 
 def test_loop_overrun_reports_slow_phase_without_misreporting_pass(tmp_path, monkeypatch):
     from src.combat.loop import CombatLoop
-    from tests.combat.test_combat_integration import TestCore
+    from tests.combat.test_combat_integration import sweep_loop
     clock = [0.]
     monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: clock[0])
-    core = TestCore(tmp_path); core.snapshot = perception([], ts=0.)
+    _, core = sweep_loop(tmp_path); core.snapshot = perception([], ts=0.)
     def slow_perception():
         clock[0] += .35
         return core.snapshot
     loop = CombatLoop(core, core.map_doc)
-    loop.start_session(True)
+    loop.start_session(True, strategy='sweep')
     core.perception_status = slow_perception
     try:
         loop.tick(0.)

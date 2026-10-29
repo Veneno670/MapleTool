@@ -4,25 +4,29 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from tests.combat.test_combat_integration import TestCore
+from tests.combat.test_combat_integration import TestCore, sweep_loop
 from src.combat.loop import CombatLoop
 from src.combat.models import CombatAction
 
 
 def test_motion_action_timing_records_dispatch_execution_and_poll(tmp_path):
-    c=TestCore(tmp_path)
+    l,c=sweep_loop(tmp_path)
     c.navigator.navigate=lambda *a:SimpleNamespace(ok=True,reason='',steps=[{'edge':1,'elapsed':.4}])
-    l=CombatLoop(c,c.map_doc);l.start_session(True)
+    l.start_session(True,strategy='sweep')
     try:
-        l._submit(CombatAction('navigate',1,200,timeout_s=15),'scan',time.perf_counter())
+        # 跨平台导航：巡逻导航只到平台，终点走位另派 walk。
+        l._submit(CombatAction('navigate',1,200,timeout_s=15),'sweep',time.perf_counter())
         l.worker.join(1);l._poll_worker(time.perf_counter())
-        event=next(e for e in c.events if e.get('kind')=='action_timing')
-        stages=event['stages']
+        stages=[e for e in c.events if e.get('kind')=='action_timing'][-1]['stages']
         assert stages['dispatch']<=stages['worker_start']<=stages['navigate_start']
-        assert stages['navigate_start']<=stages['navigate_end']<=stages['walk_start']
-        assert stages['walk_start']<=stages['walk_end']<=stages['worker_end']<=stages['poll']
-        result=next(e for e in c.events if e.get('kind')=='action_result')
+        assert stages['navigate_start']<=stages['navigate_end']<=stages['worker_end']<=stages['poll']
+        result=[e for e in c.events if e.get('kind')=='action_result'][-1]
         assert result['motion_steps'][0]['elapsed']==.4
+        l._submit(CombatAction('walk',1,200,timeout_s=15),'sweep',time.perf_counter())
+        l.worker.join(1);l._poll_worker(time.perf_counter())
+        stages=[e for e in c.events if e.get('kind')=='action_timing'][-1]['stages']
+        assert stages['dispatch']<=stages['worker_start']<=stages['walk_start']
+        assert stages['walk_start']<=stages['walk_end']<=stages['worker_end']<=stages['poll']
     finally:l.stop_session()
 
 

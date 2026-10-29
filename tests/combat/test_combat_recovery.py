@@ -7,17 +7,17 @@ from types import SimpleNamespace
 
 from src.combat.loop import CombatLoop
 from tests.combat.test_combat import perception
-from tests.combat.test_combat_integration import TestCore
+from tests.combat.test_combat_integration import sweep_loop
 
 
 def recovery_loop(tmp_path, x=100., platform=1, rope=None, pose_t=1.2):
-    core = TestCore(tmp_path)
+    _, core = sweep_loop(tmp_path)
     core.motion.get_pose = lambda: SimpleNamespace(ok=True, t=pose_t, x=x, feet_y=100.,
                                                    raw_y=60., platform_id=platform, rope_id=rope)
     calls = []
     core.motion.walk_to_x = lambda x, **k: calls.append((x, k)) or True
     loop = CombatLoop(core, core.map_doc)
-    loop.start_session(True)
+    loop.start_session(True, strategy='sweep')
     loop.ground.update(SimpleNamespace(ok=True, t=.8, x=x, feet_y=100., raw_y=60.,
                                       platform_id=platform, rope_id=rope), .8)
     core.snapshot = perception([], ts=1.2)
@@ -74,7 +74,9 @@ def test_valid_player_does_not_start_any_recovery(tmp_path):
     try:
         core.snapshot['stale'] = False
         loop.tick(1.2)
-        assert loop.worker is None and not calls
+        # 全地图巡逻在有效帧上照常派发巡逻行走；要验证的是没有任何脱困接管。
+        assert loop.recovery.state == 'idle'
+        assert loop.worker is None or loop._owner == 'sweep'
         assert loop.running
     finally:
         loop.stop_session()

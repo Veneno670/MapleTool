@@ -80,23 +80,26 @@ def test_unconfirmed_ground_cannot_interrupt_combat_navigation():
 def test_loop_reads_m3_pose_and_input_listener_before_dispatch(tmp_path, monkeypatch):
     from src.combat.loop import CombatLoop
     from src.input.input_driver import InputDriver
-    from tests.combat.test_combat_integration import TestCore
-    core = TestCore(tmp_path)
+    from tests.combat.test_combat_integration import sweep_loop
+    _, core = sweep_loop(tmp_path)
     core.driver = InputDriver(core.cfg['input']['keys'], SimpleNamespace(send=lambda *a: None), core._gate)
     current = [pose(10.)]
     core.motion.get_pose = lambda: current[0]
     l = CombatLoop(core, core.map_doc)
     monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: current[0].t)
-    l.start_session(True)
+    l.start_session(True, strategy='sweep')
     try:
         core.snapshot['timestamp'] = 10.
         l.tick(10.)
-        assert l.worker is None
+        # 首帧落地尚未确认：怪在范围内也不施法。
+        assert l.caster.last_cast_time is None
         current[0] = pose(10.31); core.snapshot['timestamp'] = 10.31
         assert l._grounded()
         core.driver.key_down('jump'); core.driver.key_up('jump')
         current[0] = pose(10.4); core.snapshot['timestamp'] = 10.4
+        # 输入监听登记了跳跃：已确认的落地失效，本拍仍不施法。
+        assert not l._grounded()
         l.tick(10.4)
-        assert l.worker is None and l.caster.last_cast_time is None
+        assert l.caster.last_cast_time is None
     finally:
         l.stop_session()

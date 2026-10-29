@@ -4,20 +4,20 @@ import pytest
 
 from src.combat.loop import CombatLoop
 from tests.combat.test_combat import graph, perception
-from tests.combat.test_combat_integration import TestCore
+from tests.combat.test_combat_integration import sweep_loop
 
 
 def moving_loop(tmp_path,monkeypatch):
-    c=TestCore(tmp_path)
+    _,c=sweep_loop(tmp_path)
     # 可信小地图定位：脱困的 pose_lost 只看它，主画面是否看见人物无关（06B §4）
     mm=SimpleNamespace(ok=True,ambiguous=False,offset_from_hold=False,confidence=1.)
     pose=SimpleNamespace(ok=True,t=10.,x=100.,feet_y=100.,raw_x=100.,raw_y=80.,platform_id=1,rope_id=None,minimap=mm)
     pose.brief=lambda:{'ok':True,'x':pose.x,'feet_y':pose.feet_y,'platform':pose.platform_id,'rope':pose.rope_id}
     c.motion.get_pose=lambda:pose
     monkeypatch.setattr('src.combat.loop.time.perf_counter',lambda:pose.t)
-    l=CombatLoop(c,c.map_doc);l.start_session(True)
+    l=CombatLoop(c,c.map_doc);l.start_session(True,strategy='sweep')
     l.worker=SimpleNamespace(is_alive=lambda:True)
-    l._owner='patrol';l._action_kind='navigate';l._action_platform=2;l._action_x=500.
+    l._owner='sweep';l._action_kind='navigate';l._action_platform=2;l._action_x=500.
     l._action_started=10.;l._action_timeout=1000.
     c.snapshot=perception([],ts=10.);l.tick(10.)
     return l,c,pose

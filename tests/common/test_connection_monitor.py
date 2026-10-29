@@ -136,9 +136,9 @@ def test_idle_does_not_alert_or_load_detector():
 def test_confirmed_disconnect_stops_saves_exact_frame_and_pushes_once(tmp_path, monkeypatch):
     from src.common import bark
     from src.core import ConsoleCore
-    from tests.combat.test_combat_integration import loop
+    from tests.combat.test_combat_integration import sweep_loop
 
-    combat, core = loop(tmp_path)
+    combat, core = sweep_loop(tmp_path)
     core.combat = combat
     core._sinks = [core.events.append]
     core.emit = lambda event: ConsoleCore.emit(core, event)
@@ -157,7 +157,7 @@ def test_confirmed_disconnect_stops_saves_exact_frame_and_pushes_once(tmp_path, 
     sent = []
     monkeypatch.setattr(bark, 'send_push', lambda *args: sent.append(args))
     core.bark_notifier = bark.BarkNotifier(path)
-    combat.start_session(True)
+    combat.start_session(True, strategy='sweep')
     session = ConsoleCore._connection_session(core)
     packet = FramePacket(scene(), 12, 12, 'wgc')
     match = DisconnectDialog(TEMPLATE).detect(packet.image)
@@ -176,7 +176,7 @@ def test_confirmed_disconnect_stops_saves_exact_frame_and_pushes_once(tmp_path, 
         assert np.array_equal(saved, packet.image)
         # A late result from the old session cannot stop a manually restarted patrol.
         core.allowed = True
-        combat.start_session(True)
+        combat.start_session(True, strategy='sweep')
         assert not ConsoleCore._on_game_disconnected(core, session, match, packet)
         assert combat.running
     finally:

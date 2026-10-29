@@ -40,17 +40,42 @@ def loop(tmp_path):
     return l, core
 
 
+def sweep_cfg(cfg):
+    cfg['sweep'] = dict(prewalk_min_px=200., prewalk_stop_px=60., max_stop_s=2.,
+                        max_nav_failures=3, nav_timeout_k=2., nav_timeout_margin_s=5.,
+                        nav_timeout_min_s=8., unstick_after_s=1.5, unstick_px=4., unstick_cooldown_s=2.,
+                        unstick_jump_ms=80.)
+    return cfg
+
+
+def sweep_loop(tmp_path):
+    """全地图巡逻（strategy=sweep）会话的通用夹具；保留真实动作线程，供门控/急停等通用机制测试。"""
+    from src.combat.loop import CombatLoop
+    core = TestCore(tmp_path)
+    sweep_cfg(core.cfg)
+    core.map_doc = {'life': [dict(type='m', x=x, cy=100, fh=1, rx0=0, rx1=1000) for x in (100, 900)] +
+                            [dict(type='m', x=x, cy=200, fh=2, rx0=0, rx1=1000) for x in (100, 900)]}
+    minimap = SimpleNamespace(ok=True, ambiguous=False, offset_from_hold=False, confidence=1.)
+    core.motion.get_pose = lambda: SimpleNamespace(ok=True, t=time.perf_counter(), x=100., raw_x=100., raw_y=100.,
+                                                   feet_y=100., platform_id=1, rope_id=None, minimap=minimap)
+    return CombatLoop(core, core.map_doc), core
+
+
+def start_sweep(l):
+    return l.start_session(True, strategy='sweep')
+
+
 def test_loop_start_requires_user_approval(tmp_path):
-    l, c = loop(tmp_path)
+    l, c = sweep_loop(tmp_path)
     with pytest.raises(ValueError, match='approved'):
         l.start_session(False)
     c.allowed = False
-    with pytest.raises(RuntimeError): l.start_session(True)
+    with pytest.raises(RuntimeError): start_sweep(l)
     assert not l.status()['running']
 
 
 def test_loop_reserves_shared_control_lock(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True)
+    l, c = sweep_loop(tmp_path); start_sweep(l)
     assert not c.executor._busy.acquire(False)
     l.stop_session('test')
     assert c.executor._busy.acquire(False)
@@ -59,7 +84,7 @@ def test_loop_reserves_shared_control_lock(tmp_path):
 
 def test_loop_stale_perception_reports_clue_instead_of_stopping(tmp_path):
     """旧 5 秒断流停止已删除；断流交给统一脱困的 frame_stale 线索（06B §9.4）。"""
-    l, c = loop(tmp_path); l.start_session(True)
+    l, c = sweep_loop(tmp_path); start_sweep(l)
     seen = []
     original = l.recovery.observe
     l.recovery.observe = lambda inputs: (seen.append(inputs), original(inputs))[1]
@@ -75,7 +100,7 @@ def test_loop_stale_perception_reports_clue_instead_of_stopping(tmp_path):
 
 
 def test_loop_does_not_count_repeated_death_frames(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True)
+    l, c = sweep_loop(tmp_path); start_sweep(l)
     t = time.perf_counter(); c.snapshot = perception([mob(action='die1')], ts=t)
     l.tick(t); l.tick(t+.2)
     assert l.status()['stats']['total_kills'] == 1
@@ -83,7 +108,7 @@ def test_loop_does_not_count_repeated_death_frames(tmp_path):
 
 
 def test_loop_focus_loss_pauses_then_resumes_same_session(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True); c.foreground = False
+    l, c = sweep_loop(tmp_path); start_sweep(l); c.foreground = False
     t = time.perf_counter()
     l.tick(t)
     status = l.status()
@@ -96,8 +121,8 @@ def test_loop_focus_loss_pauses_then_resumes_same_session(tmp_path):
 
 
 def test_focus_countdown_status_tracks_elapsed_time(tmp_path, monkeypatch):
-    l, c = loop(tmp_path)
-    l.start_session(True)
+    l, c = sweep_loop(tmp_path)
+    start_sweep(l)
     c.foreground = False
     l.tick()
     started = l._paused_at
@@ -111,7 +136,7 @@ def test_focus_countdown_status_tracks_elapsed_time(tmp_path, monkeypatch):
 
 
 def test_loop_focus_loss_stops_after_resume_window(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True); c.foreground = False
+    l, c = sweep_loop(tmp_path); start_sweep(l); c.foreground = False
     t = time.perf_counter()
     l.tick(t); l.tick(t+29)
     assert l.status()['running']
@@ -122,14 +147,14 @@ def test_loop_focus_loss_stops_after_resume_window(tmp_path):
 
 
 def test_loop_disallowed_control_still_stops_immediately(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True); c.allowed = False
+    l, c = sweep_loop(tmp_path); start_sweep(l); c.allowed = False
     l.tick(time.perf_counter())
     assert not l.status()['running'] and l.status()['stop_reason'] == 'external_stop_or_focus_lost'
 
 
 @pytest.mark.parametrize('outcome', ['success', 'failure', 'exception', 'disallowed'])
 def test_focus_auto_return_at_timeout(tmp_path, outcome):
-    l, c = loop(tmp_path)
+    l, c = sweep_loop(tmp_path)
     c.cfg['combat']['focus_auto_return'] = True
     calls = []
     def activate():
@@ -138,7 +163,7 @@ def test_focus_auto_return_at_timeout(tmp_path, outcome):
             raise OSError('activation failed')
         c.foreground = outcome == 'success'
     c.focus_game_window = activate
-    l.start_session(True)
+    start_sweep(l)
     c.foreground = False
     l.tick()
     paused_at = l._paused_at
@@ -154,7 +179,7 @@ def test_focus_auto_return_at_timeout(tmp_path, outcome):
 
 
 def test_loop_watchdog_allows_intentional_empty_wait(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True)
+    l, c = sweep_loop(tmp_path); start_sweep(l)
     t = time.perf_counter()
     for dt in range(0, 61):
         c.snapshot = perception(ts=t+dt)
@@ -164,8 +189,8 @@ def test_loop_watchdog_allows_intentional_empty_wait(tmp_path):
     l.stop_session()
 
 
-def test_external_cancel_cannot_be_cleared_by_loop(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True)
+def test_external_cancel_cannot_be_cleared_by_sweep_loop(tmp_path):
+    l, c = sweep_loop(tmp_path); start_sweep(l)
     c.executor.cancel.set(); l.tick(time.perf_counter())
     assert not l.status()['running'] and c.executor.cancel.is_set()
 
@@ -185,7 +210,7 @@ def test_attack_in_wait_spawn_resumes_patrol_and_cooldown(tmp_path):
 
 
 def test_stale_frame_cannot_start_an_attack_even_with_stale_flag_false(tmp_path):
-    l, c = loop(tmp_path); l.start_session(True)
+    l, c = sweep_loop(tmp_path); start_sweep(l)
     c.snapshot = perception([mob()], ts=time.perf_counter()-1)
     l.tick(time.perf_counter())
     assert c.driver.downs == [] and l.worker is None
@@ -200,8 +225,8 @@ def test_loop_live_mobs_are_observed_by_patrol_during_attack(tmp_path):
 
 
 def test_combat_thread_can_start_after_session_initialization(tmp_path):
-    l, c = loop(tmp_path); c.snapshot = perception(ts=time.perf_counter())
-    l.start_session(True)
+    l, c = sweep_loop(tmp_path); c.snapshot = perception(ts=time.perf_counter())
+    start_sweep(l)
     try:
         l.start()
         assert l.is_alive()
@@ -210,7 +235,7 @@ def test_combat_thread_can_start_after_session_initialization(tmp_path):
 
 
 def test_stopped_session_keeps_its_final_kill_rate(tmp_path, monkeypatch):
-    l, c = loop(tmp_path); l.start_session(True)
+    l, c = sweep_loop(tmp_path); start_sweep(l)
     l.fsm.stats.total_kills = 15
     start = l._session_started
     monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: start+60)
@@ -221,18 +246,17 @@ def test_stopped_session_keeps_its_final_kill_rate(tmp_path, monkeypatch):
 
 
 def test_navigation_cancellation_drains_worker_before_restart(tmp_path):
-    l, c = loop(tmp_path)
-    c.map_doc['life'][0]['fh'] = 2
-    l.map_doc = c.map_doc
+    from src.combat.models import CombatAction
+    l, c = sweep_loop(tmp_path)
     entered, leave = threading.Event(), threading.Event()
     def blocking(*args):
         entered.set(); leave.wait(2)
         return SimpleNamespace(ok=False, reason='cancelled')
     c.navigator.navigate = blocking
-    c.snapshot = perception([mob(x=500, pid=2, in_range=False)], ts=time.perf_counter())
-    l.start_session(True); l.tick(time.perf_counter()); assert entered.wait(1)
+    start_sweep(l)
+    l._submit(CombatAction('navigate', 2, 500), 'sweep', time.perf_counter()); assert entered.wait(1)
     l.stop_session()
-    with pytest.raises(RuntimeError): l.start_session(True)
+    with pytest.raises(RuntimeError): start_sweep(l)
     assert c.executor.cancel.is_set()
     leave.set(); l.worker.join(2); l.tick(time.perf_counter())
     assert c.executor._busy.acquire(False); c.executor._busy.release()
@@ -259,14 +283,14 @@ def test_patrol_keeps_climbing_when_mobs_are_in_range_on_rope(tmp_path):
 
 def test_transient_combat_perception_loss_does_not_abort_valid_m3_navigation(tmp_path):
     from src.combat.models import CombatAction
-    l, c = loop(tmp_path)
+    l, c = sweep_loop(tmp_path)
     entered, leave = threading.Event(), threading.Event()
     def moving(*args):
         entered.set(); leave.wait(2)
         return SimpleNamespace(ok=True, reason='')
     c.navigator.navigate = moving
-    l.start_session(True); t = l._progress
-    l._submit(CombatAction('navigate', 1, 100), 'patrol', t)
+    start_sweep(l); t = l._progress
+    l._submit(CombatAction('navigate', 1, 100), 'sweep', t)
     try:
         assert entered.wait(1)
         c.snapshot['stale'] = True

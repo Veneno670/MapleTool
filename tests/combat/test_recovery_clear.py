@@ -216,8 +216,8 @@ def test_cooldown_is_respected_when_entering_clear():
 def test_combat_worker_installs_clear_only_for_recovery_and_publishes_events(tmp_path, monkeypatch, owner):
     import time
     from src.combat.models import CombatAction
-    from tests.combat.test_combat_integration import loop
-    combat, core = loop(tmp_path)
+    from tests.combat.test_combat_integration import sweep_loop
+    combat, core = sweep_loop(tmp_path)
     calls = []
     cast_time = time.perf_counter()
     class Clear:
@@ -235,7 +235,7 @@ def test_combat_worker_installs_clear_only_for_recovery_and_publishes_events(tmp
         before_ground_move(2)
         return NS(ok=True, reason='', steps=[])
     core.navigator.navigate = navigate
-    combat.start_session(True)
+    combat.start_session(True, strategy='sweep')
     try:
         combat._submit(CombatAction('navigate', 2, 100., timeout_s=20.), owner, time.perf_counter())
         combat.worker.join(2.)
