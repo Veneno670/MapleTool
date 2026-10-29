@@ -1,6 +1,6 @@
 """离线回放实验录制，逐帧输出定位结果（用于验证 M2，不需要游戏）。
 
-python scripts/replay_localization.py .runtime/experiments/<dir> [--every 3]
+python scripts/diagnostics/replay_localization.py .runtime/experiments/<dir> [--every 3]
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.common.config import load_config  # noqa: E402

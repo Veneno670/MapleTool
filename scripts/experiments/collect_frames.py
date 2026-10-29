@@ -1,4 +1,4 @@
-"""只读采集同帧 PNG、Pose、按键：python scripts/collect_frames.py standing --n 40 --fps 10。"""
+"""只读采集同帧 PNG、Pose、按键：python scripts/experiments/collect_frames.py standing --n 40 --fps 10。"""
 from __future__ import annotations
 import argparse
 from datetime import datetime
@@ -8,7 +8,7 @@ import sys
 import time
 from urllib.request import Request, urlopen
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 

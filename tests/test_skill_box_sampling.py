@@ -1,4 +1,4 @@
-from scripts.exp_skill_box import sampling_summary
+from scripts.experiments.exp_skill_box import sampling_summary
 
 
 def test_sampling_uses_saved_frames_instead_of_requested_rate():

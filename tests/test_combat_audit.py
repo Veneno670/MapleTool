@@ -27,7 +27,7 @@ def test_motion_action_timing_records_dispatch_execution_and_poll(tmp_path):
 
 
 def test_audit_uses_observed_minutes_and_reports_debt_and_driveby(tmp_path):
-    from scripts.combat_audit import audit
+    from scripts.diagnostics.combat_audit import audit
     events=tmp_path/'events.jsonl'
     events.write_text('\n'.join(json.dumps(e) for e in [
         {'timestamp':10,'kind':'session_start'},
@@ -49,7 +49,7 @@ def test_audit_uses_observed_minutes_and_reports_debt_and_driveby(tmp_path):
 
 
 def test_audit_uses_final_historical_peak_between_samples_for_b6(tmp_path):
-    from scripts.combat_audit import audit
+    from scripts.diagnostics.combat_audit import audit
     events = tmp_path/'events.jsonl'
     events.write_text(json.dumps(dict(timestamp=0, kind='session_start')), encoding='utf8')
     rows = [dict(timestamp=t, status=dict(combat_state='idle', patrol_state='combat',

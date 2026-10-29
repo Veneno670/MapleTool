@@ -1,7 +1,7 @@
 """只读战斗监控：每秒拉取状态，每十秒批量保存；Ctrl+C 不改变游戏状态。
 
-python scripts/combat_monitor.py --duration 600
-python scripts/combat_monitor.py --summarize .runtime/combat/SESSION-events.jsonl
+python scripts/diagnostics/combat_monitor.py --duration 600
+python scripts/diagnostics/combat_monitor.py --summarize .runtime/combat/SESSION-events.jsonl
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.bridge import call
 
@@ -83,7 +83,7 @@ def main(argv=None):
     p.add_argument('--audit',type=Path,help='只读审计保存目录，输出时间占比、每分钟击杀、导航误差和清怪间隔')
     args = p.parse_args(argv)
     if args.audit:
-        from scripts.combat_audit import audit
+        from scripts.diagnostics.combat_audit import audit
         result=audit(args.audit)
         print(json.dumps({k:result[k] for k in ('state_fractions','kills_per_minute','minute_observed_s',
             'navigation','max_anchor_deviation_px','max_spawn_uncleared_s','driveby_casts')},ensure_ascii=False,indent=2))

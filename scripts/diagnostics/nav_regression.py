@@ -1,6 +1,6 @@
 """全图随机导航回归：随机抽目标平台连续导航，统计每类动作边的首试成功率。
 
-python scripts/nav_regression.py --n 15 [--seed 1] [--out .runtime/nav_regression.jsonl]
+python scripts/diagnostics/nav_regression.py --n 15 [--seed 1] [--out .runtime/nav_regression.jsonl]
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.bridge import call  # noqa: E402
 

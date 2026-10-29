@@ -8,7 +8,7 @@ from pathlib import Path
 import statistics
 import sys
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 from src.common.config import load_config
 from src.topology.cache import from_dict

@@ -1,6 +1,6 @@
 """只读感知采样：人物识别状态/位置可用率统计；--shots 5 表示每五秒保存同帧 overlay。
 
-python scripts/perception_watch.py --seconds 600 --jsonl .runtime/player-watch.jsonl
+python scripts/diagnostics/perception_watch.py --seconds 600 --jsonl .runtime/player-watch.jsonl
 结束时打印可见比例、身份/位置分布、处理耗时 p50/p95，可直接作为实机验收记录。
 """
 import argparse
@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.bridge import call
 

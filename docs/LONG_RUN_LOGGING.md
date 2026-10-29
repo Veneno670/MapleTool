@@ -46,7 +46,7 @@ CPU 首次读数为基线，之后为相邻健康采样之间的进程占用。
 在项目目录运行：
 
 ```powershell
-.venv/Scripts/python.exe scripts/summarize_run.py '.runtime/run_logs/新版目录' '.runtime/run_logs/旧版目录'
+.venv/Scripts/python.exe scripts/diagnostics/summarize_run.py '.runtime/run_logs/新版目录' '.runtime/run_logs/旧版目录'
 ```
 
 工具按 `识别阶段/上下文模式/会话号` 分组，输出有效定位比例、visual/estimated/unusable

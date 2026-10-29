@@ -310,10 +310,10 @@ M7 地图页需要预留：巡逻模式单选（全图/固定平台/多平台）
 |---|---|
 | `.runtime/` | 所有运行数据（截图、实验、战斗日志），总量上限 `runtime.storage_limit_gb`，自动删除最旧 |
 | `.runtime/combat/*-events.jsonl` | 每次战斗会话的完整事件 |
-| `scripts/combat_monitor.py` | 实测时每秒采集战斗状态并保存 |
-| `scripts/combat_audit.py` | 离线分析一次战斗记录（移动/空等/施法分布） |
-| `scripts/collect_frames.py`、`perception_watch.py`、`pose_log.py` | 采集画面、监视识别、记录定位 |
-| `scripts/nav_regression.py`、`nav_report.py` | 导航回归测试 |
+| `scripts/diagnostics/combat_monitor.py` | 实测时每秒采集战斗状态并保存 |
+| `scripts/diagnostics/combat_audit.py` | 离线分析一次战斗记录（移动/空等/施法分布） |
+| `scripts/experiments/collect_frames.py`、`perception_watch.py`、`pose_log.py` | 采集画面、监视识别、记录定位 |
+| `scripts/diagnostics/nav_regression.py`、`nav_report.py` | 导航回归测试 |
 | `.runtime/m6/` | 测谎回放脚本与结果 |
 
 UI 诊断页建议：显示 `.runtime` 占用、最近会话列表（可打开 JSONL）、"导出最近日志"按钮。

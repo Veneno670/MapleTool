@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.bridge import call
-from scripts.collect_frames import coherent_frame
+from scripts.experiments.collect_frames import coherent_frame
 
 
 def sampling_summary(meta):

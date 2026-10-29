@@ -382,7 +382,7 @@ MapleTool/
 
 `.venv/`、`.runtime/`、个人角色配置/模板、资源工具输出和本机生成的场景/拓扑文件由 `.gitignore` 排除；保存路线与当前提交的环境覆盖配置属于版本管理内容。
 
-根目录保留启动入口、项目配置与说明文件。可复用的诊断和分析命令放在 `scripts/`（长测汇总入口为 `scripts/summarize_run.py`）；一次性排查脚本、截图及分析中间文件放在 `.runtime/analysis/`，不要放置根目录 `tmp_*` 文件。pytest 缓存统一写入 `.runtime/pytest-cache/`。
+根目录保留启动入口、项目配置与说明文件。可复用的诊断和分析命令放在 `scripts/`（长测汇总入口为 `scripts/diagnostics/summarize_run.py`）；一次性排查脚本、截图及分析中间文件放在 `.runtime/analysis/`，不要放置根目录 `tmp_*` 文件。pytest 缓存统一写入 `.runtime/pytest-cache/`。
 
 现行依据、专项规范及其覆盖关系见[文档索引](docs/README.md)；历史阶段方案与审核记录见[历史文档索引](docs/archive/README.md)。
 

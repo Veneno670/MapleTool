@@ -1,4 +1,4 @@
-"""按固定频率记录 /pose 到 JSONL（实时验证用）。python scripts/pose_log.py out.jsonl --seconds 180 --hz 10"""
+"""按固定频率记录 /pose 到 JSONL（实时验证用）。python scripts/diagnostics/pose_log.py out.jsonl --seconds 180 --hz 10"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.bridge import call  # noqa: E402
 
 

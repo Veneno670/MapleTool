@@ -1,4 +1,4 @@
-"""调用 /navigate 并打印精简报告。python scripts/nav_report.py <平台> [--x X]"""
+"""调用 /navigate 并打印精简报告。python scripts/diagnostics/nav_report.py <平台> [--x X]"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.bridge import call  # noqa: E402
 
 

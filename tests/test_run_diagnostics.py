@@ -89,7 +89,7 @@ logging.shutdown()
 
 
 def test_summary_separates_patrol_from_idle_and_detects_truncated_run(tmp_path):
-    from scripts.summarize_run import summarize
+    from scripts.diagnostics.summarize_run import summarize
     recorder = RunDiagnostics(tmp_path, {'backend': 'standalone', 'opencv_threads': 2})
     for mode, ok in [('idle', False), ('patrol', True), ('patrol', True)]:
         recorder.offer('localization', {'context': {'mode': mode, 'session': 1},

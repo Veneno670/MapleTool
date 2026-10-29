@@ -1,6 +1,6 @@
 """斜跳抓绳对照实验：从绳一侧不同助跑距离起跑，统计抓住率。
 
-python scripts/exp_rope_grab.py --platform 14 --rope-x 134 --side 1 --offsets 50,60,70,85,100 --reps 4
+python scripts/experiments/exp_rope_grab.py --platform 14 --rope-x 134 --side 1 --offsets 50,60,70,85,100 --reps 4
 side=1 表示从绳右侧向左跑；抓住后按↓下爬回到平台再进行下一次。结果追加到 .runtime/exp_rope_grab.jsonl
 """
 
@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.bridge import call  # noqa: E402
 

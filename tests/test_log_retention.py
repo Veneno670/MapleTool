@@ -68,7 +68,7 @@ def test_does_not_follow_symlink_outside_runtime(tmp_path):
 
 def test_summary_flags_retention_even_with_clean_end(tmp_path):
     from src.common.run_diagnostics import RunDiagnostics
-    from scripts.summarize_run import summarize
+    from scripts.diagnostics.summarize_run import summarize
     recorder = RunDiagnostics(tmp_path, {})
     recorder.close()
     (tmp_path / 'retention.json').write_text('{"removed_files":1,"removed_bytes":100}')
@@ -168,7 +168,7 @@ def test_combat_log_rolls_over_in_same_session(tmp_path, monkeypatch):
 
 def test_summary_detects_missing_whole_record_without_retention_marker(tmp_path):
     from src.common.run_diagnostics import RunDiagnostics
-    from scripts.summarize_run import summarize
+    from scripts.diagnostics.summarize_run import summarize
     recorder = RunDiagnostics(tmp_path, {})
     recorder.offer('event', {'kind': 'session_start'})
     recorder.close()

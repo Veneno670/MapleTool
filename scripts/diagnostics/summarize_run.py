@@ -1,4 +1,4 @@
-"""Compare archived runs: python scripts/summarize_run.py RUN_DIRECTORY [...]."""
+"""Compare archived runs: python scripts/diagnostics/summarize_run.py RUN_DIRECTORY [...]."""
 import argparse
 from collections import Counter
 import json
