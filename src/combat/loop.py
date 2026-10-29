@@ -232,132 +232,159 @@ class CombatLoop(threading.Thread):
             raise ValueError('必须显式 approved=true')
         if strategy not in (None, 'sweep'):
             raise ValueError('未知combat strategy：只支持 sweep')
-        with self._lock:
-            if cancel_event is not None and cancel_event.is_set():
-                return {'running':False,'stop_reason':'start_cancelled'}
-            if request_id is not None:
-                if type(request_id) is not int or request_id < 0:
-                    raise ValueError('启动请求编号必须为非负整数')
-                if request_id <= max(self._cancelled_through, self._latest_start_request):
-                    return {'running': False, 'stop_reason': 'start_cancelled'}
-                self._latest_start_request = request_id
-            generation = self._start_generation
-        route_source = route      # 下方 route 变量会被复用为巡逻点；原始来源供测谎后恢复同一路线
+        generation = self._register_start_request(request_id, cancel_event)
+        if generation is None:
+            return {'running': False, 'stop_reason': 'start_cancelled'}
+        route_source = route      # 原始来源供测谎后恢复同一路线
         with self._lock:
             if self.running:
                 return self.status()
         # 首次规划和磁盘缓存不持会话锁；期间tick/status/stop仍可正常响应。
         prepared = self._prepare_sweep() if route is None else self._prepare_patrol_route(route)
         with self._lock:
-            if cancel_event is not None and cancel_event.is_set():
-                return {'running':False,'stop_reason':'start_cancelled'}
-            if request_id is not None and (request_id <= self._cancelled_through
-                    or request_id != self._latest_start_request
-                    or generation != self._start_generation):
+            if self._start_cancelled(request_id, cancel_event, generation):
                 return {'running': False, 'stop_reason': 'start_cancelled'}
-            if generation != self._start_generation:
-                raise ExecutorBusy('路线准备期间会话已停止或重新启动')
             if self.running:
                 return self.status()
-            if self.worker and self.worker.is_alive():
-                raise ExecutorBusy('停止中的战斗动作尚未退出')
-            self._poll_worker(time.perf_counter())
-            ready = self.core.allowed and (self.core._game_foreground() if hasattr(self.core, '_game_foreground')
-                                          else self.core._gate())
-            detector = getattr(self.core, 'lie_detector', None)
-            if detector is not None and detector.is_active():
-                raise RuntimeError('测谎期间不能启动巡逻')
-            if not ready or self.core.motion is None or self.core.navigator is None:
-                raise RuntimeError('需允许控制、游戏前台及有效 M3 导航')
-            if getattr(self.core,'character_ready',True) is False:
-                raise RuntimeError('当前角色缺少名牌或称号模板，请截取模板并重启')
-            if not self.core.executor._busy.acquire(blocking=False):
-                raise ExecutorBusy('已有动作在执行')
-            self._owns_control = True
+            self._claim_control()
             try:
                 directory = self.core.runtime/'combat'
                 directory.mkdir(parents=True, exist_ok=True)
-                self.route_source = route_source
-                self._custom_route = None
-                self._anchor = None
-                self.spawns, self.sweep, prepared_costs = prepared
-                route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.points]
-                if not route:
-                    raise RuntimeError('地图没有可用怪物巡逻点')
-                # 战斗状态机只作统计与冷却计时（击杀、施法次数、上次施法时间）。
-                self.fsm = CombatFSM(self.core.motion.graph, self.cfg)
-                initial = self.core.perception_status()
-                # 路线进度沿用巡逻状态机记录（到达点、索引、访问）。
-                self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph)
-                self.fsm.last_cast_time = self.caster.last_cast_time
-                if self.caster.last_cast_time is not None and not self.caster.ready():
-                    self.fsm.state = CombatState.COOLDOWN
-                self.fsm.stats.session_start = time.time()
-                self._session_started = self._progress = time.perf_counter()
-                self._status_now = self._session_started
-                # B11按本次会话计量，旧会话的启动峰值不能污染新一轮实测。
-                self.last_tick_ms = self.max_tick_ms = 0.
-                self.max_tick_phases_ms = {}
-                self.last_tick_profile = {}
-                self.max_tick_profile = {}
-                self.memory = None
-                self.costs = prepared_costs
-                self._sweep_learning = None
-                if self.costs:
-                    from src.combat.sweep.learning import SweepLearning
-                    self._sweep_learning = SweepLearning(self.costs, self.cfg)
-                self._sweep_rebuild = self._sweep_rebuilt = None
-                self._sweep_adaptive = None
-                self._sweep_attributed_kills = 0
-                self._sweep_seen_laps = self._sweep_seen_towers = 0
-                self._select_sweep_skill()
-                self.sweep_hazards = getattr(self.sweep, 'hazard_store', None)
-                self._sweep_occluded_since = None
-                self._sweep_occlusion_reported = False
-                self._sweep_holding_since = None
-                self._sweep_tower_returning = False
-                # 用户指定路线没有补环，也不能被自动规划结果替换（后台重建在边界处同样跳过）。
-                self._custom_route = getattr(self.sweep, 'patrol_route', None)
-                anchor_plan = getattr(self.sweep, 'anchor_plan', None)
-                if anchor_plan is not None:
-                    from src.combat.patrol.anchor import AnchorPatrol
-                    self._anchor = AnchorPatrol(anchor_plan, self.cfg, self._session_started)
-                    self.sweep.precise_arrival = True
-                if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive' and not self._custom_route:
-                    self._enable_sweep_adaptive(bool(self.costs and not self.costs.cache_loaded))
-                if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
-                    self.sweep.start(initial['pose'])
-                self._patrol_reset(initial.get('pose', {}))
-                self._sweep_kind = None
-                self._sweep_hold_until = self._sweep_no_stop_until = None
-                self._sweep_failures = 0
-                self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
-                self._sweep_still = self._sweep_jump_at = None
-                self._sweep_ungrounded_since = None
-                self._session_ended = None
-                self._perception_diagnostic = {}
-                self._kills = set()
-                self._last_signature = None
-                self._motion_goal = self._motion_best = self._motion_pose_t = None
-                self.last_motion_progress = None
-                self.events.clear()
-                self.stop_reason, self.state, self.running = '', 'running', True
-                self._auto_resume_cancel_event=cancel_event
-                self.paused = self._paused_at = None
-                self._start_generation += 1
-                self._action_cancel.clear()
-                self.core.executor.cancel.clear()
-                self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
-                self.recovery.reset('session_start')
-                self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
-                self._record({'timestamp': self._session_started, 'kind': 'sweep_route_selected',
-                              **self.sweep.status()})
-                for group in self.sweep.status().get('unreachable_groups', []):
-                    self._record({'timestamp': self._session_started, 'kind': 'sweep_unreachable_group', **group})
+                self._init_sweep_session(prepared, route_source)
+                self._reset_session_state(directory, cancel_event)
+                self._record_session_start()
                 return self.status()
             except Exception:
                 self._release_control()
                 raise
+
+    def _register_start_request(self, request_id, cancel_event):
+        """登记启动请求；已被取消或被更新请求取代时返回 None，否则返回当前会话代号。"""
+        with self._lock:
+            if cancel_event is not None and cancel_event.is_set():
+                return None
+            if request_id is not None:
+                if type(request_id) is not int or request_id < 0:
+                    raise ValueError('启动请求编号必须为非负整数')
+                if request_id <= max(self._cancelled_through, self._latest_start_request):
+                    return None
+                self._latest_start_request = request_id
+            return self._start_generation
+
+    def _start_cancelled(self, request_id, cancel_event, generation):
+        """路线准备（不持锁）期间请求是否已取消；会话被停止或重启则抛 ExecutorBusy。须持锁调用。"""
+        if cancel_event is not None and cancel_event.is_set():
+            return True
+        if request_id is not None and (request_id <= self._cancelled_through
+                or request_id != self._latest_start_request
+                or generation != self._start_generation):
+            return True
+        if generation != self._start_generation:
+            raise ExecutorBusy('路线准备期间会话已停止或重新启动')
+        return False
+
+    def _claim_control(self):
+        """启动前置检查并占用共享控制锁；不满足条件时抛出中文原因。须持锁调用。"""
+        if self.worker and self.worker.is_alive():
+            raise ExecutorBusy('停止中的战斗动作尚未退出')
+        self._poll_worker(time.perf_counter())
+        ready = self.core.allowed and (self.core._game_foreground() if hasattr(self.core, '_game_foreground')
+                                      else self.core._gate())
+        detector = getattr(self.core, 'lie_detector', None)
+        if detector is not None and detector.is_active():
+            raise RuntimeError('测谎期间不能启动巡逻')
+        if not ready or self.core.motion is None or self.core.navigator is None:
+            raise RuntimeError('需允许控制、游戏前台及有效 M3 导航')
+        if getattr(self.core,'character_ready',True) is False:
+            raise RuntimeError('当前角色缺少名牌或称号模板，请截取模板并重启')
+        if not self.core.executor._busy.acquire(blocking=False):
+            raise ExecutorBusy('已有动作在执行')
+        self._owns_control = True
+
+    def _init_sweep_session(self, prepared, route_source):
+        """按准备好的路线建立本次会话：统计、路线进度、定点、自适应塔楼与扫荡计数。"""
+        self.route_source = route_source
+        self._custom_route = None
+        self._anchor = None
+        self.spawns, self.sweep, prepared_costs = prepared
+        route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.points]
+        if not route:
+            raise RuntimeError('地图没有可用怪物巡逻点')
+        # 战斗状态机只作统计与冷却计时（击杀、施法次数、上次施法时间）。
+        self.fsm = CombatFSM(self.core.motion.graph, self.cfg)
+        initial = self.core.perception_status()
+        # 路线进度沿用巡逻状态机记录（到达点、索引、访问）。
+        self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph)
+        self.fsm.last_cast_time = self.caster.last_cast_time
+        if self.caster.last_cast_time is not None and not self.caster.ready():
+            self.fsm.state = CombatState.COOLDOWN
+        self.fsm.stats.session_start = time.time()
+        self._session_started = self._progress = time.perf_counter()
+        self._status_now = self._session_started
+        # B11按本次会话计量，旧会话的启动峰值不能污染新一轮实测。
+        self.last_tick_ms = self.max_tick_ms = 0.
+        self.max_tick_phases_ms = {}
+        self.last_tick_profile = {}
+        self.max_tick_profile = {}
+        self.memory = None
+        self.costs = prepared_costs
+        self._sweep_learning = None
+        if self.costs:
+            from src.combat.sweep.learning import SweepLearning
+            self._sweep_learning = SweepLearning(self.costs, self.cfg)
+        self._sweep_rebuild = self._sweep_rebuilt = None
+        self._sweep_adaptive = None
+        self._sweep_attributed_kills = 0
+        self._sweep_seen_laps = self._sweep_seen_towers = 0
+        self._select_sweep_skill()
+        self.sweep_hazards = getattr(self.sweep, 'hazard_store', None)
+        self._sweep_occluded_since = None
+        self._sweep_occlusion_reported = False
+        self._sweep_holding_since = None
+        self._sweep_tower_returning = False
+        # 用户指定路线没有补环，也不能被自动规划结果替换（后台重建在边界处同样跳过）。
+        self._custom_route = getattr(self.sweep, 'patrol_route', None)
+        anchor_plan = getattr(self.sweep, 'anchor_plan', None)
+        if anchor_plan is not None:
+            from src.combat.patrol.anchor import AnchorPatrol
+            self._anchor = AnchorPatrol(anchor_plan, self.cfg, self._session_started)
+            self.sweep.precise_arrival = True
+        if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive' and not self._custom_route:
+            self._enable_sweep_adaptive(bool(self.costs and not self.costs.cache_loaded))
+        if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
+            self.sweep.start(initial['pose'])
+        self._patrol_reset(initial.get('pose', {}))
+        self._sweep_kind = None
+        self._sweep_hold_until = self._sweep_no_stop_until = None
+        self._sweep_failures = 0
+        self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
+        self._sweep_still = self._sweep_jump_at = None
+        self._sweep_ungrounded_since = None
+
+    def _reset_session_state(self, directory, cancel_event):
+        """通用会话状态清零并进入运行；新会话代号使旧的启动请求失效。"""
+        self._session_ended = None
+        self._perception_diagnostic = {}
+        self._kills = set()
+        self._last_signature = None
+        self._motion_goal = self._motion_best = self._motion_pose_t = None
+        self.last_motion_progress = None
+        self.events.clear()
+        self.stop_reason, self.state, self.running = '', 'running', True
+        self._auto_resume_cancel_event=cancel_event
+        self.paused = self._paused_at = None
+        self._start_generation += 1
+        self._action_cancel.clear()
+        self.core.executor.cancel.clear()
+        self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
+        self.recovery.reset('session_start')
+
+    def _record_session_start(self):
+        self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
+        self._record({'timestamp': self._session_started, 'kind': 'sweep_route_selected',
+                      **self.sweep.status()})
+        for group in self.sweep.status().get('unreachable_groups', []):
+            self._record({'timestamp': self._session_started, 'kind': 'sweep_unreachable_group', **group})
 
     def _release_control(self):
         if self._owns_control and not (self.worker and self.worker.is_alive()):
