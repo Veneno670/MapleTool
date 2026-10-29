@@ -335,7 +335,7 @@ data/maps/<地图ID>/patrol_routes/.trash/<归档文件>.json
 针对主界面或本轮修复的检查：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/test_storage_status.py tests/test_m0.py tests/ui/test_workspace.py tests/ui/test_preview_fixes.py tests/ui/test_live_host.py tests/ui/test_character_profiles.py -q
+.\.venv\Scripts\python.exe -m pytest tests/common/test_storage_status.py tests/core/test_console_basics.py tests/ui/test_workspace.py tests/ui/test_preview_fixes.py tests/ui/test_live_host.py tests/ui/test_character_profiles.py -q
 .\.venv\Scripts\python.exe -m compileall -q src m7 scripts tools
 git diff --check
 ```
@@ -349,30 +349,37 @@ git diff --check
 ```text
 MapleTool/
 ├── src/
+│   ├── app.py              # 正式主界面入口（python -m src.app）
 │   ├── core.py             # 真实控制核心及生命周期
-│   ├── capture/            # 游戏窗口捕获
-│   ├── window/             # 窗口查找、几何和 DPI
-│   ├── input/              # 按键驱动、输入门控、急停
-│   ├── minimap/            # 小地图跟踪和地图识别
-│   ├── world/              # 世界定位
+│   ├── common/             # 配置、日志、存储、计时、角色档案与图像工具（最底层，不依赖其他包）
+│   ├── window/ capture/    # 窗口查找与 DPI；游戏窗口捕获
+│   ├── input/              # 按键驱动、鼠标、输入门控、急停
+│   ├── minimap/            # 地图识别（MapIdentifier）
+│   ├── world/              # 世界定位（小地图黄点 → 世界坐标、平台/绳梯归属）
 │   ├── topology/           # 平台建图、缓存和路径规划
 │   ├── motion/             # 行走、跳跃、绳梯与导航
-│   ├── player/             # 自身人物识别、身份跟踪与他人区域
+│   ├── player/             # 人物识别（standalone/ 为唯一实现）与数据契约
 │   ├── perception/         # 观测快照、怪物检测跟踪、投影与攻击范围
 │   ├── recovery/           # 统一脱困线索、状态机与动作执行适配
-│   ├── combat/             # 战斗、巡逻与指定平台路线
-│   ├── anticheat/          # 测谎检测、鼠标控制和通过弹窗
+│   ├── combat/             # 5Hz 战斗循环、施法、站点调度
+│   │   ├── sweep/          # 单平台扫描策略
+│   │   └── patrol/         # 动态巡逻、指定平台路线、定点、边缘保护
+│   ├── anticheat/          # 测谎检测、鼠标自动通关和通过弹窗
 │   ├── bridge/             # 本机 HTTP 查询与控制接口
-│   ├── ui/                 # 正式主 UI、角色配置、路线编辑、适配器与离线工具
-│   └── common/             # 配置、日志、存储和计时
-├── config/                 # 默认值、当前覆盖与标定配置
+│   ├── bundle_parser/      # 客户端 Bundle 解析与地图渲染
+│   ├── mapimport/          # 地图/怪物模板导入
+│   └── ui/                 # 主 UI 宿主、角色配置、适配器
+│       ├── workspace/      # 正式五页主界面
+│       └── render/         # 高清巡逻路线编辑器（editor_app.py 为独立入口）
+├── config/                 # 默认值与当前覆盖配置
 ├── data/maps/              # 地图数据及正式保存路线
 ├── data/templates/         # 识别模板；角色个人模板默认忽略
-├── scripts/                # 导入、分析、标定与桥接命令
-│   └── launchers/          # 主 UI 辅助启动、调试、预览与回放入口
-├── tools/                  # Bundle 解析与地图渲染工具
-├── tests/                  # 核心、定位、导航和资源测试
-│   └── ui/                 # UI、适配器、配置与记录测试
+├── scripts/                # 地图导入、拓扑构建、角色截图等常用命令与桥接客户端
+│   ├── diagnostics/        # 只读诊断与运行分析
+│   ├── experiments/        # 一次性实验与采集
+│   └── launchers/          # 主 UI 辅助启动、调试与路线编辑器入口
+├── tools/                  # 地图渲染工具
+├── tests/                  # 按 src 包分目录（combat/、perception/、ui/ ……）；test_layering.py 检查依赖方向
 ├── docs/                   # 设计、实现与验证报告
 │   ├── design/             # 专项设计与早期参考设计，适用范围见文档索引
 │   ├── backlog/            # 待评审、待开发方案，不代表已实现

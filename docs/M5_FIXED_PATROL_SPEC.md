@@ -332,7 +332,7 @@ L5/L6 需要让角色离开平台：优先等待自然掉落；需要人为制�
 
 ## 7. 交付清单
 
-- `src/combat/patrol/route.py`（纯算法）及测试 `tests/test_patrol_route.py`
+- `src/combat/patrol/route.py`（纯算法）及测试 `tests/combat/patrol/test_patrol_route.py`
 - `src/combat/loop.py`、`src/bridge/server.py`、`scripts/bridge.py` 的最小接入改动及测试
 - `config/default.yaml` 新增 `patrol_route:` 段（`pick_above_px: 20`、`pick_below_px: 80`、`routes_dir`、`optimize_max_exact: 8`、`off_route_confirm_s: 0.5`、`rejoin_nearest: true`——false 时掉落后回到原来的下一个目标点，作对照）
 - `tools/patrol_editor/`、`tools/patrol_editor.py`、`tools/启动巡逻路线编辑.cmd`

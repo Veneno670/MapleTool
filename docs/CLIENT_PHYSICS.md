@@ -92,7 +92,7 @@ Y 轴向下，`map_fs` 取地图 `info.fs`，缺省为 1。
 - 起跳前助跑 `pre_run_ms`：方向键和跳跃键经过相同延迟，助跑位移 = `walk_distance(pre_run_ms)`（30 ms ≈ 0.6 px），替代手写的 `pre_run_shift_px`。
 - 出绳探测从静止起步，输入延迟期间不动，只补偿定位滞后。
 
-仿真测试（`tests/test_motion.py::World`）的地面、空中运动用同一套客户端模型，并按 `input_latency_ms` 延迟按键生效。
+仿真测试（`tests/motion/test_motion.py::World`）的地面、空中运动用同一套客户端模型，并按 `input_latency_ms` 延迟按键生效。
 
 ## 实机测试要点
 
@@ -100,4 +100,4 @@ Y 轴向下，`map_fs` 取地图 `info.fs`，缺省为 1。
 2. 原地斜跳与助跑跳：落点水平距离应约为 69 px（100% 跳跃力、同高度），以此确认起跳水平速度。
 3. 空中松方向键：本模型预测水平速度几乎不变，与 F34/F35「立即归零」的记录相反，需要直接对照。
 4. 两个延迟值：用按键时间戳与读数变化的时间差复测，必要时只改 `input_latency_ms`/`release_lead_ms`。
-5. `info.fs`：已核对客户端全部 1750 张地图，只有 26 张带 `fs`（例如 211000000 系列为 0.2），本项目已导入的 8 张都没有，按客户端默认 1 处理，不是导入遗漏。`Physics.from_cfg(cfg, map_doc)` 把地图的 `fs` 同时传给构图、卡尔曼滤波、`MotionController`（换图时也更新），导入带 `fs` 的地图后自动生效；`tests/test_client_physics.py::test_map_fs_reaches_every_physics_consumer` 覆盖。
+5. `info.fs`：已核对客户端全部 1750 张地图，只有 26 张带 `fs`（例如 211000000 系列为 0.2），本项目已导入的 8 张都没有，按客户端默认 1 处理，不是导入遗漏。`Physics.from_cfg(cfg, map_doc)` 把地图的 `fs` 同时传给构图、卡尔曼滤波、`MotionController`（换图时也更新），导入带 `fs` 的地图后自动生效；`tests/topology/test_client_physics.py::test_map_fs_reaches_every_physics_consumer` 覆盖。

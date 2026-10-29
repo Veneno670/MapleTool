@@ -121,7 +121,7 @@ def cancel_auto_resume(self) -> dict    # {"cancelled": bool, "pending_was": boo
 - 测谎恢复需要的状态：`status()["anticheat"]` 里加 `resume`：`{"pending": bool, "in_s": float|None, "strategy": str|None, "route": str|None}`，取 `_resume_pending` 和 `_resume_at - now`。M7 的倒计时横幅和 `interface_mapping.validate_anticheat` 已经按这个字段格式写好。
 - 旧的 `start_combat(approved, strategy, route)` 保留，桥接还在用。
 
-测试：在 `tests/test_patrol_route_loop.py` 或新文件里，用 `TestCore` 覆盖这四种情况：
+测试：在 `tests/combat/patrol/test_patrol_route_loop.py` 或新文件里，用 `TestCore` 覆盖这四种情况：
 1. 取消发生在准备前，不派发动作。
 2. 取消发生在准备完成后，不派发动作，按键为空。
 3. 迟到的旧编号不会覆盖新会话。
@@ -209,7 +209,7 @@ def cancel_auto_resume(self) -> dict    # {"cancelled": bool, "pending_was": boo
   - `M7Window(live=True)` 隐藏模拟控件、文案正确、开始按钮启用条件（不检查前台）。
   - 真实模式路线列表来自 `list_patrol_routes`。
   - 单实例检查。
-- 可以用 `tests/test_combat_integration.TestCore` 和 `tests/ui` 里的假核心组装出 `CoreBackend`，做不连游戏的端到端测试：窗口 → 控制器 → 适配器 → 假核心。
+- 可以用 `tests/combat/test_combat_integration.TestCore` 和 `tests/ui` 里的假核心组装出 `CoreBackend`，做不连游戏的端到端测试：窗口 → 控制器 → 适配器 → 假核心。
 
 ## 7. 文档
 
