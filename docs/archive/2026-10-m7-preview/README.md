@@ -25,3 +25,8 @@
 - 演示后端 `demo.py`、`demo_scene.py`、`resume_simulator.py` 和故障注入 `faults.py` 移到 `tests/ui/fakes/`，作为 UI 测试替身。
 - `src/ui/demo_config.yaml` 是 `config_store.defaults()` 的默认配置，留在原处。
 - 文档 [M7_OFFLINE.md](M7_OFFLINE.md) 随本目录归档。
+
+## 2026-10-30 补充归档的文档
+
+- [M7_SPEC.md](M7_SPEC.md)：七页独立控制台的设计基线（原 `docs/M7_SPEC.md`）。
+- [M7_LIVE_INTEGRATION_SPEC.md](M7_LIVE_INTEGRATION_SPEC.md)：主界面接入真实后端的开发说明（原 `docs/M7_LIVE_INTEGRATION_SPEC.md`）。接入已完成，现行用法见 [M7_LIVE](../../guides/M7_LIVE.md)。

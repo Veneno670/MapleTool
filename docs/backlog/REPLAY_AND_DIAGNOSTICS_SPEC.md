@@ -12,20 +12,20 @@
 
 首版不开发完整游戏物理模拟器，不自动执行录像中的按键，不把新策略在旧录像上的输出当作真实游戏结果。录像可以替代大量识别回归和决策规则验证；涉及实际转身、位移和动作时序的效果仍需单独验证。
 
-相关待开发项：[B01 离绳](ROPE_TOP_EXIT_VERIFICATION.md)、[B02 人物身份](M8_PLAYER_EDGE_RISK.md)、[B10 朝向融合](PLAYER_FACING_FUSION.md)、[B11 目标锁](ATTACK_TARGET_LOCK.md)。本方案先提供通用载体，未实现的算法字段显示“不支持”，不能伪造诊断值。
+相关待开发项：[B01 离绳](ROPE_TOP_EXIT_VERIFICATION.md)、[B02 人物身份](../archive/2026-10-legacy-recognition/M8_PLAYER_EDGE_RISK.md)、[B10 朝向融合](PLAYER_FACING_FUSION.md)、[B11 目标锁](ATTACK_TARGET_LOCK.md)。本方案先提供通用载体，未实现的算法字段显示“不支持”，不能伪造诊断值。
 
 ## 2. 现有能力盘点
 
 | 现有文件 | 可以复用 | 需要补齐 |
 |---|---|---|
-| [collect_frames.py](../../scripts/collect_frames.py) | 从桥接读取同帧 PNG 与元数据，写 index.jsonl，去除重复采集 | 缺少完整配置/资源版本、输入事件流、统一清单和丢帧记录；轮询不等于完整帧流 |
+| [collect_frames.py](../../scripts/experiments/collect_frames.py) | 从桥接读取同帧 PNG 与元数据，写 index.jsonl，去除重复采集 | 缺少完整配置/资源版本、输入事件流、统一清单和丢帧记录；轮询不等于完整帧流 |
 | [recorder.py](../../src/bridge/recorder.py) | 实验录制 PNG、ROI、采集时间和逻辑按键事件 | 该工具会执行实验动作，新被动录制不能直接沿用其 run；需旧格式导入与完整性检查 |
-| [evaluate_perception.py](../../scripts/evaluate_perception.py) | 实际人物/怪物检测、追踪、人工标签精度评估、未标注指标置空 | 使用记录 Pose，不重算定位；不运行完整战斗；每段重建 tracker，但 PlayerDetector 在各 index 间共享，需统一状态隔离 |
+| `scripts/evaluate_perception.py`（已删除，原文见提交 f42cf57 之前的历史） | 实际人物/怪物检测、追踪、人工标签精度评估、未标注指标置空 | 使用记录 Pose，不重算定位；不运行完整战斗；每段重建 tracker，但 PlayerDetector 在各 index 间共享，需统一状态隔离 |
 | [benchmark_perception_cpu.py](../../tools/benchmark_perception_cpu.py) | 相同帧串并行比较、分位耗时 | 当前合成等间隔时间用于性能对比，不能当原始动作时序回放；预热状态需明确 |
 | [observation.py](../../src/perception/observation.py) | 同帧图像/Pose 封装、只读图像、严格时间一致检查 | 记录输入采样时间和历史事件；不能把发布时读取的最新方向当采集瞬间方向 |
 | [engine.py](../../src/perception/engine.py) | 感知快照、范围计算、叠加图和耗时 | brief 默认读取真实时钟，离线必须传回放时钟；搜索时间预算可能影响确定性 |
 | [loop.py](../../src/combat/loop.py) | 战斗事件、会话 JSONL、动作与耗时记录 | 各提前返回路径缺少统一决策摘要；不可增加高频同步写盘负担 |
-| [workspace_records.py](../../m7/workspace_records.py)、[core_adapter.py](../../m7/core_adapter.py) | 当前主 UI 诊断页、性能表及快照传递 | 添加决策详情与离线数据源；不是只修改旧诊断界面 |
+| [workspace_records.py](../../src/ui/workspace/records.py)、[core_adapter.py](../../src/ui/core_adapter.py) | 当前主 UI 诊断页、性能表及快照传递 | 添加决策详情与离线数据源；不是只修改旧诊断界面 |
 
 ## 3. 四种运行模式与结论边界
 

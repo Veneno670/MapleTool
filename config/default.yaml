@@ -181,7 +181,7 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
     runtime_after_falls: 2    # 同一端在一次会话里被击落达到此次数，本会话再加收一次
     runtime_step_px: 40       # 每次运行时加收量
     runtime_max_px: 40        # 运行时加收总量上限（不写回路线文件，下一次启动重新计算）
-  anchor:                     # 单平台定点（docs/M8_ANCHOR_PATROL_SPEC.md）；路线文件 anchor 字段可逐项覆盖
+  anchor:                     # 单平台定点（docs/specs/M8_ANCHOR_PATROL_SPEC.md）；路线文件 anchor 字段可逐项覆盖
     tolerance_ratio: 0.125    # 未指定容差时按可走跨度×此比例自适应（P34跨度476px→约60px）
     keep_hit_px: 30           # 容差上限=技能半宽-此值：站在容差边上技能仍覆盖中点
     idle_s: 1.0               # 技能范围内持续无怪此时长才回中点，避免刷怪间隙来回走
@@ -378,7 +378,7 @@ anticheat:                     # M6 测谎小游戏检测（baseline-v2.6，用�
   confirm_score: 0.75          # 弹窗模板匹配分数（弹窗帧 ≥0.8，其余帧最高 0.37）
   confirm_resume_delay_s: 0.5  # 弹窗关闭后再等此时长才继续巡逻
 
-physics:                       # 运动常量全部取自客户端快照，见 docs/CLIENT_PHYSICS.md
+physics:                       # 运动常量全部取自客户端快照，见 docs/specs/CLIENT_PHYSICS.md
   client_snapshot: data/physics/client-20261022.json   # Physics.wzjson 导出；走速/跳速/重力/下落上限/地面与空中阻力
   speed_percent: 108           # 角色能力 → 移动速度（换装备/技能后改这里）
   jump_percent: 100            # 角色能力 → 跳跃力

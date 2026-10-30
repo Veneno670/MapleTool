@@ -1,4 +1,4 @@
-"""单平台定点（docs/M8_ANCHOR_PATROL_SPEC.md）：路线校验、站位计算、状态机与战斗循环接入；离线合成，不控制游戏。"""
+"""单平台定点（docs/specs/M8_ANCHOR_PATROL_SPEC.md）：路线校验、站位计算、状态机与战斗循环接入；离线合成，不控制游戏。"""
 import math
 import time
 

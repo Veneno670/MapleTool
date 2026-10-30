@@ -1,6 +1,7 @@
 # B10：适配现有架构的人物朝向融合算法
 
 > 状态：初步开发方案，待详细设计，尚未实施。
+> **2026-10-30 注**：本方案的接入点按当时的旧版人物识别（`src/player/tracker.py` 等）撰写，该实现已于 2026-10-29 删除，现用识别为 `src/player/standalone/`。融合思路仍可参考，实施前需按新实现重新确定接入点。
 > 日期：2026-10-15。用户选择参考视觉、按键和速度融合；本次只整理方案，后续与其他待开发项目一起细化。
 > 代码依据复核：2026-10-20，已按 06 重构更新本方案的接入点；朝向融合仍未实施，本文不改变现行人物识别或攻击契约。
 
@@ -35,8 +36,8 @@
 |---|---|---|
 | [input_driver.py](../../src/input/input_driver.py) | `facing` 初始为 right；通过门控并调用 backend 后，左右 key_down 更新朝向；已有带时间戳的事件监听 | 保留输入职责，新增事件来源、序号与时间关联；初始 right 不能当作实际确认 |
 | [observation.py](../../src/perception/observation.py)、[core.py](../../src/core.py) | 截图与同帧 Pose 发布，附发布时读取的按键、输入朝向和 `TrackingContext` | 建立采集时间对应的输入历史，避免旧截图配上更新的转向事件；输入状态需一致地读取 |
-| [player/tracker.py](../../src/player/tracker.py)、[player/contract.py](../../src/player/contract.py) | `SelfTracker.update` 接收画面、Pose、跟踪上下文及帧时间/编号，输出 `SelfObservation`；现契约没有视觉朝向字段 | 复用已确认身份和可靠位置确定局部朝向 ROI；先设计融合结果的契约与唯一写入方，不能把 `position='visual'` 解释为朝向已确认 |
-| [player/evidence.py](../../src/player/evidence.py)、[player/appearance.py](../../src/player/appearance.py) | 帽子/整身证据及在线外观学习服务于身份与定位，使用原图和镜像模板对；在线学习受身份、可见性、隔离等条件约束 | 保留定位用途；镜像匹配与学习模板当前不提供独立朝向真值，后续须另外设计方向标签和证据来源 |
+| `src/player/tracker.py`（已删除，原文见提交 f42cf57 之前的历史）、[player/contract.py](../../src/player/contract.py) | `SelfTracker.update` 接收画面、Pose、跟踪上下文及帧时间/编号，输出 `SelfObservation`；现契约没有视觉朝向字段 | 复用已确认身份和可靠位置确定局部朝向 ROI；先设计融合结果的契约与唯一写入方，不能把 `position='visual'` 解释为朝向已确认 |
+| `src/player/evidence.py`（已删除，原文见提交 f42cf57 之前的历史）、`src/player/appearance.py`（已删除，原文见提交 f42cf57 之前的历史） | 帽子/整身证据及在线外观学习服务于身份与定位，使用原图和镜像模板对；在线学习受身份、可见性、隔离等条件约束 | 保留定位用途；镜像匹配与学习模板当前不提供独立朝向真值，后续须另外设计方向标签和证据来源 |
 | [engine.py](../../src/perception/engine.py) | 人物跟踪结果为 `self_obs`，快照通过 `brief()['self']` 发布；攻击范围计算仍使用 `observation.facing` | 设计同帧融合状态的发布和消费方式，攻击盒、预览与战斗使用统一语义；不将输入朝向冒充人物视觉输出 |
 | [cast.py](../../src/combat/cast.py) | 单向技能比较两侧覆盖；静止时按 `driver.facing` 决定是否点按转身，时长来自 `combat.facing_tap_ms` | 目标方向与有效朝向分开，必要时执行有界转向确认并重新评估目标 |
 | [loop.py](../../src/combat/loop.py) | 行走施法从唯一按住的左右键取得方向 | 保留移动控制权，不能由视觉模块擅自反向发键；冲突交给战斗控制器处理 |
@@ -49,7 +50,7 @@
 ### 4.1 视觉：确认自己看见的方向
 
 - 复用自身人物定位，在头部、脸部或非对称服饰局部 ROI 内比较左右模板，避免全屏搜索把其他玩家当作自己。
-- ROI 以实际人物位置为准，适应地图边缘偏离屏幕中心；人物身份不可靠、目标切换、遮挡或裁剪不完整时，不产生高可信朝向结论。与 [B02](M8_PLAYER_EDGE_RISK.md) 的身份诊断联动。
+- ROI 以实际人物位置为准，适应地图边缘偏离屏幕中心；人物身份不可靠、目标切换、遮挡或裁剪不完整时，不产生高可信朝向结论。与 [B02](../archive/2026-10-legacy-recognition/M8_PLAYER_EDGE_RISK.md) 的身份诊断联动。
 - 同时保留左右分数、差值、可见性与模板来源；低分、左右近似、近乎对称外观返回未知。匹配分数不是“正确概率”。
 - 强证据可快速确认；普通证据需要连续新帧和时间窗口，过期帧、重复帧与乱序帧不累计。
 - 模板按角色外观/姿态和版本隔离。可使用明确标注的左右样本作独立锚点，镜像模板需验证是否符合实际外观；不能默认所有装备和动画都严格镜像。
@@ -109,7 +110,7 @@
 
 诊断至少展示三种方向、来源、可信状态、左右视觉分数及差值、速度来源、输入事件时间、图像时间、保护期和冲突原因。沿用同帧快照与现有事件日志，界面不能把“输入推断”显示成“已确认”。
 
-可复用并扩展 [test_m0.py](../../tests/test_m0.py)、[人物契约测试](../../tests/test_player_contract.py)、[视觉证据测试](../../tests/test_player_evidence.py)、[人物跟踪测试](../../tests/test_player_tracker.py)、[新人物感知接入测试](../../tests/test_player_engine.py)、[test_perception_engine.py](../../tests/test_perception_engine.py)、[test_sweep_skills.py](../../tests/test_sweep_skills.py) 和 [test_wz_skill_runtime.py](../../tests/test_wz_skill_runtime.py)。这些现有测试验证各自当前职责，不代表朝向融合已实现或已有独立视觉朝向真值。
+可复用并扩展 [test_m0.py](../../tests/core/test_console_basics.py)、[人物契约测试](../../tests/player/test_player_contract.py)、视觉证据测试（`tests/test_player_evidence.py` 已删除，原文见提交 f42cf57 之前的历史）、人物跟踪测试（`tests/test_player_tracker.py` 已删除，原文见提交 f42cf57 之前的历史）、[新人物感知接入测试](../../tests/player/test_player_engine.py)、[test_perception_engine.py](../../tests/perception/test_perception_engine.py)、[test_sweep_skills.py](../../tests/combat/sweep/test_sweep_skills.py) 和 [test_wz_skill_runtime.py](../../tests/combat/test_wz_skill_runtime.py)。这些现有测试验证各自当前职责，不代表朝向融合已实现或已有独立视觉朝向真值。
 
 ## 8. 后续详细版待定项
 

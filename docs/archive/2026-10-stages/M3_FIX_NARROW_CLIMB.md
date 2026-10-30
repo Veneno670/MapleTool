@@ -7,7 +7,7 @@
 
 > 由 Claude 验收后下发。在新分支 `m3-fix-narrow-climb` 上开发（从 `main` 分支出）。
 > **约束**：只改 `src/motion/` 中爬绳相关代码和 `config/default.yaml` 的 motion 配置；不改 `src/perception/`、`src/topology/`。
-> 每个新发现按格式追加 `docs/FINDINGS.md`，从 **F63** 起编号。
+> 每个新发现按格式追加 `docs/reports/FINDINGS.md`，从 **F63** 起编号。
 
 ## 0. 问题描述
 

@@ -1,6 +1,6 @@
 # M7 高清巡逻编辑器与标准路线预览
 
-后续已补齐 [离线路线演示](M7_ROUTE_DEMO.md)：编辑器与主界面共享播放、暂停、重置、单步、进度定位、倍速及循环功能。当前默认尺寸 1280 × 800，字体按 [用户字体规范](M7_TYPOGRAPHY.md)。
+后续已补齐 [离线路线演示](M7_ROUTE_DEMO.md)：编辑器与主界面共享播放、暂停、重置、单步、进度定位、倍速及循环功能。当前默认尺寸 1280 × 800，字体按 [用户字体规范](../specs/M7_TYPOGRAPHY.md)。
 
 2026-10-12。独立 PySide6 编辑器，按已确认的 Product Design 高清方案实施；只在 `codex/m7-console` 开发。
 
@@ -46,7 +46,7 @@
 
 ## 接口与隔离
 
-依据 `git show m6:docs/INTERFACES.md` §7/§10：复用 `src.topology.model`、`builder.build_graph`、`planner.find_path/landing_x` 与缓存的纯序列化接口；默认配置派生仅调用 `derive_physics`。构图完全在内存中，不调用会写正式 `topology.json` 的 `load_or_build`，不导入或构造 ConsoleCore、Navigator、输入桥接及战斗循环，不修改任何 `src/` 文件。
+依据 `git show m6:docs/specs/INTERFACES.md` §7/§10：复用 `src.topology.model`、`builder.build_graph`、`planner.find_path/landing_x` 与缓存的纯序列化接口；默认配置派生仅调用 `derive_physics`。构图完全在内存中，不调用会写正式 `topology.json` 的 `load_or_build`，不导入或构造 ConsoleCore、Navigator、输入桥接及战斗循环，不修改任何 `src/` 文件。
 
 当前 `src/combat/patrol/route.py` 预留接口尚未存在于本 M7 基线，平台巡逻拼接暂放 `src/ui/render/routes.py`。将来该接口就绪后替换适配器；本轮不导入其他分支代码、不接线实际执行。M7 保存的公共字段与 §7 预留格式一致，`preview` 是带 `offline=true` 的 M7 额外数据；当前签名是 M7 预览签名，正式上线须由真实路线接口重新校验/转换，不能直接复制草稿到正式目录使用。
 

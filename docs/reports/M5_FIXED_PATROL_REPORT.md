@@ -1,6 +1,6 @@
 # M5 增补：指定平台巡逻实施记录
 
-依据：`docs/M5_FIXED_PATROL_SPEC.md`。分支：`m5-fixed-patrol`，基于 `m5-combat` 的 `e3fa88e`（与规格写的 `41e8902` 只差三个文档提交，代码相同）。不推送、不合并。
+依据：`docs/specs/M5_FIXED_PATROL_SPEC.md`。分支：`m5-fixed-patrol`，基于 `m5-combat` 的 `e3fa88e`（与规格写的 `41e8902` 只差三个文档提交，代码相同）。不推送、不合并。
 
 ## 2026-10-13：P1 第一步——离线纯算法
 

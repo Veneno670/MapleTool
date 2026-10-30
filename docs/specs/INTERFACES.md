@@ -1,11 +1,11 @@
 # MapleTool 全项目接口说明（供 M7 最终界面接入）
 
-> **2026-10-14 真实接入补充：** 用户已授权主界面真实开发。`scripts/launchers/run_mapletool.cmd → src.ui.host → WorkspaceWindow` 使用进程内 ConsoleCore。新增公开 `start_combat_request(request_id, *, strategy=None, route=None)`、`cancel_start(request_id)`、`cancel_auto_resume()`；停止/急停与请求准备共享会话代次，取消旧编号不覆盖新会话。`status.anticheat.resume` 提供 pending/in_s/strategy/route；status 还提供 character/character_ready 和独立 timings。事件增加 Unix 墙钟 `wall_time`，测谎事件带原始单调 `monotonic` 与 transient。核心仍只消费启动配置。旧的 `start_combat(approved=...)` 和桥接入口保留。接口可用不代表实机验收完成，详见 [M7_LIVE.md](M7_LIVE.md)。下文早期缺口描述作为基线历史保留。
+> **2026-10-14 真实接入补充：** 用户已授权主界面真实开发。`scripts/launchers/run_mapletool.cmd → src.ui.host → WorkspaceWindow` 使用进程内 ConsoleCore。新增公开 `start_combat_request(request_id, *, strategy=None, route=None)`、`cancel_start(request_id)`、`cancel_auto_resume()`；停止/急停与请求准备共享会话代次，取消旧编号不覆盖新会话。`status.anticheat.resume` 提供 pending/in_s/strategy/route；status 还提供 character/character_ready 和独立 timings。事件增加 Unix 墙钟 `wall_time`，测谎事件带原始单调 `monotonic` 与 transient。核心仍只消费启动配置。旧的 `start_combat(approved=...)` 和桥接入口保留。接口可用不代表实机验收完成，详见 [M7_LIVE.md](../guides/M7_LIVE.md)。下文早期缺口描述作为基线历史保留。
 
-日期：2026-10-12。依据代码：`m6` 分支 `e4d55fe`（含 M0–M5 全部已实现功能 + M6 测谎）；`m5-combat` 分支上的巡逻模式开发文档 `docs/M5_FIXED_PATROL_SPEC.md`（6aec561）。
+日期：2026-10-12。依据代码：`m6` 分支 `e4d55fe`（含 M0–M5 全部已实现功能 + M6 测谎）；`m5-combat` 分支上的巡逻模式开发文档 `docs/specs/M5_FIXED_PATROL_SPEC.md`（6aec561）。
 读者：负责 M7 控制台的 Agent。目的：在最终 UI 中为每个功能预留按钮与页面，并知道每个按钮对应哪个接口、哪些接口尚未实现。
 
-**本文描述接口，具体修改范围以当前任务授权和专项规范为准。** [M7_SPEC](M7_SPEC.md) §0 中的模拟后端、不连接真实游戏要求继续用于独立预览；真实宿主已按页首补充接入核心，不能把早期隔离任务的范围用于否定当前真实入口。下文状态表、缺口及分支信息保留 2026-10-12 的基线含义；当前使用入口见 [M7_LIVE](M7_LIVE.md)，规范关系见[文档索引](README.md)。
+**本文描述接口，具体修改范围以当前任务授权和专项规范为准。** [M7_SPEC](../archive/2026-10-m7-preview/M7_SPEC.md) §0 中的模拟后端、不连接真实游戏要求继续用于独立预览；真实宿主已按页首补充接入核心，不能把早期隔离任务的范围用于否定当前真实入口。下文状态表、缺口及分支信息保留 2026-10-12 的基线含义；当前使用入口见 [M7_LIVE](../guides/M7_LIVE.md)，规范关系见[文档索引](../README.md)。
 
 ## 0. 状态标记
 
@@ -217,7 +217,7 @@
 
 ## 7. 巡逻模式（🟡 固定平台 / 多平台开发中）
 
-依据：`m5-combat` 分支 `docs/M5_FIXED_PATROL_SPEC.md`。以下为**预留接口**，以该文档和最终实现为准。
+依据：`m5-combat` 分支 `docs/specs/M5_FIXED_PATROL_SPEC.md`。以下为**预留接口**，以该文档和最终实现为准。
 
 | 模式 | `patrol_mode` | 平台选择 | 掉落后 |
 |---|---|---|---|
@@ -239,14 +239,14 @@ M7 地图页需要预留：巡逻模式单选（全图/固定平台/多平台）
 
 ## 8. M6 测谎（✅ 已实现，实机未验证）
 
-详细说明：`docs/M6_INTERFACE.md`（`m6` 分支）。要点：
+详细说明：`docs/specs/M6_INTERFACE.md`（`m6` 分支）。要点：
 
 - 状态：`core.status()["anticheat"]`：`state`（IDLE/COUNTDOWN/ACTIVE/COOLDOWN）、`active`、`sessions`、`dialog_bbox`、`arena_roi`、`target`（客户区像素，可直接叠加到画面）、`mouse{active, interrupted, moves, interrupt_key}`、`error`。
 - 事件：`lie_detector`（`from`、`state`、`message`）；`lie_detector_resume`（`ok`、`strategy` 或 `error`）。
 - 行为：出现预告弹窗即停止战斗（`stop_reason=lie_detector_countdown`）；小游戏中鼠标自动跟随图形（需允许控制+前台；F7 中断本轮）；结束 2 秒后按原策略自动恢复战斗，未就绪每秒重试，30 秒后放弃并发 `ok=false` 事件。
 - **与 M7_SPEC §4.6 的差异：** M7_SPEC 写的是"不自动恢复战斗"，但用户已在 2026-10-12 明确要求测谎结束后自动恢复寻路打怪，M6 已按此实现。M7 应**显示**自动恢复状态（"测谎结束，X 秒后恢复战斗"），并预留"本次不要自动恢复"按钮（接口待做，见下）。
 - 配置（启动时读取）：`anticheat.auto_solve`、`auto_resume`、`resume_delay_s`、`resume_timeout_s`、`interrupt_key`、`stop_combat`、`idle_fps`、`active_fps`、`dialog_sentinel`。
-- 待做接口（M7 先预留按钮，真实后端返回"未接入"）：运行时开关 `auto_solve` / `auto_resume`；`cancel_auto_resume()`；`status()["anticheat"]["resume"]`（是否待恢复、策略、剩余秒数）；每轮记录。详见 `docs/M6_INTERFACE.md` §7。
+- 待做接口（M7 先预留按钮，真实后端返回"未接入"）：运行时开关 `auto_solve` / `auto_resume`；`cancel_auto_resume()`；`status()["anticheat"]["resume"]`（是否待恢复、策略、剩余秒数）；每轮记录。详见 `docs/specs/M6_INTERFACE.md` §7。
 
 ## 9. M6 断线重连（⬜ 未开始）
 
@@ -330,18 +330,18 @@ UI 诊断页建议：显示 `.runtime` 占用、最近会话列表（可打开 J
 | 允许控制无桥接接口 | 外部进程不能打开允许控制 | 保持现状（安全设计），M7 进程内调用 `set_allowed` |
 | 战斗事件不推送 | UI 需轮询 `combat_status()` | 2Hz 轮询即可；如需实时，另加 sink 事件 |
 | `stats.total_kills` 为估算 | 可能包含其他玩家打死的怪 | UI 标注"估算" |
-| M6 运行时开关、取消自动恢复、恢复倒计时 | §8 | 见 `docs/M6_INTERFACE.md` §7 |
+| M6 运行时开关、取消自动恢复、恢复倒计时 | §8 | 见 `docs/specs/M6_INTERFACE.md` §7 |
 | 巡逻模式 | §7 | 等 `m5-fixed-patrol` 完成 |
 | 断线重连 | §9 | 未开始 |
 
 ## 15. 文档入口与历史分支
 
-当前入口：[项目 README](../README.md)、[文档索引](README.md)、[M7_LIVE](M7_LIVE.md)。下表分支名称仅用于追溯当时开发来源，不要求切换到旧分支。
+当前入口：[项目 README](../../README.md)、[文档索引](../README.md)、[M7_LIVE](../guides/M7_LIVE.md)。下表分支名称仅用于追溯当时开发来源，不要求切换到旧分支。
 
 | 内容 | 分支 | 文档 |
 |---|---|---|
 | M0–M5 已实现功能 | `m5-combat`（`m6` 包含其全部提交） | `docs/archive/2026-10-stages/M5_REPORT.md`、`docs/archive/2026-10-stages/M5_IMPLEMENTATION.md` |
-| 巡逻模式开发文档 | `m5-combat` | `docs/M5_FIXED_PATROL_SPEC.md` |
-| M6 测谎 | `m6` | `docs/M6_INTERFACE.md`、`src/anticheat/README.md` |
-| M7 独立控制台（历史阶段） | `codex/m7-console` | [独立版设计](M7_SPEC.md)、[历史接入清单](archive/2026-10-pre-06/docs/M7_INTEGRATION.md)、[UI 契约](../m7/contracts.py) |
-| 本文 | `m6` | `docs/INTERFACES.md` |
+| 巡逻模式开发文档 | `m5-combat` | `docs/specs/M5_FIXED_PATROL_SPEC.md` |
+| M6 测谎 | `m6` | `docs/specs/M6_INTERFACE.md`、`src/anticheat/README.md` |
+| M7 独立控制台（历史阶段） | `codex/m7-console` | [独立版设计](../archive/2026-10-m7-preview/M7_SPEC.md)、[历史接入清单](../archive/2026-10-pre-06/docs/M7_INTEGRATION.md)、[UI 契约](../../src/ui/contracts.py) |
+| 本文 | `m6` | `docs/specs/INTERFACES.md` |

@@ -15,6 +15,8 @@
 
 ## 文档索引
 
+2026-10-30 文档分区：现行文档按用途移入 `docs/guides/`、`specs/`、`reports/`、`plans/`，`M7_SPEC`、`M7_LIVE_INTEGRATION_SPEC` 移入旧预览归档，地图边缘风险预案移入旧版识别归档；过程见[代码结构整理记录](../plans/2026-10-29-code-structure-cleanup.md)。
+
 2026-10-29 补充整理：
 
 - [旧巡逻策略](2026-10-legacy-strategies/README.md)：dynamic、三锚点与静态巡逻的源码、测试和删除清单；只保留 sweep 执行的四种巡逻。

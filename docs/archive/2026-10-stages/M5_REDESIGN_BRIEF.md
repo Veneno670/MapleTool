@@ -207,7 +207,7 @@ class Travel:
 ## 8. 记录和报告
 
 - `docs/archive/2026-10-stages/M5_REPORT.md`：新增"第十二轮起：动态调度重构"一节，**不删改历史段落**。只更新文件开头的"当前结论"和验收表里有新证据的行。
-- `docs/FINDINGS.md`：从 **F120** 开始编号，按现有格式写"发现 / 处理"。
+- `docs/reports/FINDINGS.md`：从 **F120** 开始编号，按现有格式写"发现 / 处理"。
 - `docs/archive/2026-10-stages/M5_IMPLEMENTATION.md`：在验证记录里追加每个任务的提交号、RED→GREEN 用例和完整测试结果。
 - 设计和实际实现之间的任何偏离，都写进设计文档末尾新增的"实施偏离记录"，说明原因和证据。
 

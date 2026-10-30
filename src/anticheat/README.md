@@ -26,4 +26,4 @@ F7（`interrupt_key`）中断本轮，急停/关闭允许控制也会中断。�
 
 离线证据（`.runtime/m6/`）仍是旧版本记录，不代表 baseline-v2.6 的实机通过率；新算法需在游戏中确认。
 
-对外接口（状态字段、事件、控制入口、配置及 UI 待做项）见 `docs/M6_INTERFACE.md`。
+对外接口（状态字段、事件、控制入口、配置及 UI 待做项）见 `docs/specs/M6_INTERFACE.md`。

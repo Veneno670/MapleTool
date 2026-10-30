@@ -34,7 +34,7 @@ M4 Perception ──► M5 Combat：选目标 → 逼近 → 施法 → 等冷�
 | `docs/design/05_巡逻调度与平台覆盖.md` | §2 PlatformPatrolFSM、§3 覆盖策略、§4 清完判定 |
 | `docs/design/DECISIONS.md` | **D12** 巡逻路线静态预生成、**D13** 清完判定用"N 秒无新鲜怪" |
 | `docs/archive/2026-10-stages/M4_REPORT.md` | 已完成的感知接口、MOT 跟踪 ID、攻击新鲜度、判定框精度 |
-| `docs/FINDINGS.md` | **F48** 雷电术施法间隔 870ms、**F55** 死亡后约 0.5s 仍判 fresh |
+| `docs/reports/FINDINGS.md` | **F48** 雷电术施法间隔 870ms、**F55** 死亡后约 0.5s 仍判 fresh |
 | `config/default.yaml` | `skills.thunderbolt`：边界、mobCount=6、cast_interval_ms=870 |
 
 代码约定：中文注释、和周边代码同密度；所有门限进 `config/default.yaml`（带注释）；新模块放 `src/combat/`；状态机必须能用合成序列回放测试。
@@ -42,7 +42,7 @@ M4 Perception ──► M5 Combat：选目标 → 逼近 → 施法 → 等冷�
 ## 2. 工作方式
 
 - 在新分支 `m5-combat` 上开发，**不要推送 main**，不要改动 `src/perception/`、`src/motion/`、`src/topology/`（M3/M4 已通过验收）。
-- 每个实测发现按现有格式追加到 `docs/FINDINGS.md`，从 **F63** 起编号，写「发现 / 处理」。
+- 每个实测发现按现有格式追加到 `docs/reports/FINDINGS.md`，从 **F63** 起编号，写「发现 / 处理」。
 - 需要实机的步骤：游戏以管理员运行，用户启动 `run_console.cmd` 并勾选「允许控制」，游戏窗口保持前台。通过 `scripts/bridge.py` 访问（`status / pose / perception / actions`）。**改了 src 下的代码后，必须请用户重启控制台**才会生效。
 - 大数据（录制的帧、战斗日志）放 `.runtime/`（已被 git 忽略）；只把少量裁剪后的测试图放进 `tests/fixtures/`（每张 < 300KB，总计 < 5MB）。
 - 不新增依赖；如必须新增，写进 `requirements.txt` 并在报告中说明原因。

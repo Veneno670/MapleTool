@@ -74,7 +74,7 @@ audit['confirmed_cast'] = mp_confirmed or hit_confirmed
 **新增**：
 - `docs/archive/2026-10-stages/M4_A7_ACTIVE_PLAN.md`：第四轮主动巡逻采集计划（给Agent-2）
 - `docs/archive/2026-10-stages/M4_AGENT1_SUMMARY.md`：本文档
-- `docs/FINDINGS.md` 新增 F63-F65
+- `docs/reports/FINDINGS.md` 新增 F63-F65
 
 **修改**：
 - `config/default.yaml`：新增 `enable_opencl: false` 注释
@@ -114,7 +114,7 @@ scripts/analyze_skill_sweep.py # 新增MP施法确认
 config/default.yaml             # 新增enable_opencl配置
 docs/archive/2026-10-stages/M4_A7_ACTIVE_PLAN.md       # Agent-2完整计划
 docs/archive/2026-10-stages/M4_AGENT1_SUMMARY.md       # 本总结
-docs/FINDINGS.md                # F63-F65
+docs/reports/FINDINGS.md                # F63-F65
 .runtime/m4-work/opencl-timing-test.json   # OpenCL测试数据
 .runtime/m4-work/cpu-timing-test.json      # CPU基线数据
 .runtime/m4-work/test_opencl_timing.py     # 性能测试脚本

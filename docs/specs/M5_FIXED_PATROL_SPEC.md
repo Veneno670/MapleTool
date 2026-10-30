@@ -34,7 +34,7 @@
 4. 新增行为都要有配置开关或显式参数；新增阈值写入 `config/default.yaml` 并配中文注释。
 5. 测试：pytest，先写失败用例再实现；离线测试不能依赖游戏或桥接。
 6. 游戏操作只能通过管理员控制台 + 桥接执行；源码变更后需用户重启控制台才生效。
-7. 文档：实施记录写入 `docs/M5_FIXED_PATROL_REPORT.md`，新发现追加到 `docs/FINDINGS.md`（沿用 F 编号）。
+7. 文档：实施记录写入 `docs/reports/M5_FIXED_PATROL_REPORT.md`，新发现追加到 `docs/reports/FINDINGS.md`（沿用 F 编号）。
 
 ## 2. 关键事实（开发前已核实）
 
@@ -336,7 +336,7 @@ L5/L6 需要让角色离开平台：优先等待自然掉落；需要人为制�
 - `src/combat/loop.py`、`src/bridge/server.py`、`scripts/bridge.py` 的最小接入改动及测试
 - `config/default.yaml` 新增 `patrol_route:` 段（`pick_above_px: 20`、`pick_below_px: 80`、`routes_dir`、`optimize_max_exact: 8`、`off_route_confirm_s: 0.5`、`rejoin_nearest: true`——false 时掉落后回到原来的下一个目标点，作对照）
 - `tools/patrol_editor/`、`tools/patrol_editor.py`、`tools/启动巡逻路线编辑.cmd`
-- `docs/M5_FIXED_PATROL_REPORT.md`（实施记录、离线证据、实机结果、未通过项）
+- `docs/reports/M5_FIXED_PATROL_REPORT.md`（实施记录、离线证据、实机结果、未通过项）
 - 至少一条示例路线 `data/maps/103010000/patrol_routes/`（用户在 UI 中选择后保存）
 
 ## 8. 已知风险与需要用户确认的点

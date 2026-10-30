@@ -25,3 +25,7 @@
 ## 已知差异
 
 `tests/test_localization.py` 中三张早期小地图截图（R9 绳顶、黄点压在黄色涂鸦上 ×2）旧版能定位，新版找不到黄点；已标为 `xfail(strict=True)` 保留。
+
+## 2026-10-30 补充归档的文档
+
+- [M8_PLAYER_EDGE_RISK.md](M8_PLAYER_EDGE_RISK.md)：地图尽头时角色不在画面中心导致认错人的风险预案（原 `docs/backlog/M8_PLAYER_EDGE_RISK.md`，待开发编号 B02）。分析对象是旧版的"居中先验"，该实现已删除；新版识别如出现类似问题需另立方案。

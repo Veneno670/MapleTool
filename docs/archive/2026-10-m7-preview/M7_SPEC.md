@@ -5,16 +5,16 @@
 日期：2026-10-12。
 历史状态（2026-10-12）：详细设计已由用户确认；当时要求“独立开发，暂不接入主程序”，独立版已实施并通过离线验收，真实接入延期。
 
-> **适用范围更新（2026-10-20）：** 本文保留独立开发阶段的设计基线。“暂不接入”“未来接入”等表述属于当时状态；当前真实接入已实现，默认入口为 `scripts/launchers/run_mapletool.cmd → src.ui.host → WorkspaceWindow`，见 [M7_LIVE](M7_LIVE.md) 和[接入规格的实施更新](M7_LIVE_INTEGRATION_SPEC.md)。`src/ui/`、`tests/ui/` 分区及独立预览的模拟后端、输出目录、导入隔离约定继续适用，不扩展为禁止真实宿主连接核心。规范关系见[文档索引](README.md)。
+> **适用范围更新（2026-10-20）：** 本文保留独立开发阶段的设计基线。“暂不接入”“未来接入”等表述属于当时状态；当前真实接入已实现，默认入口为 `scripts/launchers/run_mapletool.cmd → src.ui.host → WorkspaceWindow`，见 [M7_LIVE](../../guides/M7_LIVE.md) 和[接入规格的实施更新](M7_LIVE_INTEGRATION_SPEC.md)。`src/ui/`、`tests/ui/` 分区及独立预览的模拟后端、输出目录、导入隔离约定继续适用，不扩展为禁止真实宿主连接核心。规范关系见[文档索引](../../README.md)。
 
-历史增量范围：当时要求先做完后续离线版，跳过 M5/M6 接口与线上实测。已增加离线数据/资源格式、回放模式、故障注入和验收入口，详见 [M7_OFFLINE](archive/2026-10-m7-preview/M7_OFFLINE.md)（已归档）；独立预览的隔离边界继续适用。
+历史增量范围：当时要求先做完后续离线版，跳过 M5/M6 接口与线上实测。已增加离线数据/资源格式、回放模式、故障注入和验收入口，详见 [M7_OFFLINE](M7_OFFLINE.md)（已归档）；独立预览的隔离边界继续适用。
 
 ## 0. 独立开发阶段的隔离要求（2026-10-12 基线）
 
 当时用户要求 M5 继续通过 `scripts/launchers/run_console.cmd` 运行，M7 暂不接入主要程序。以下“当前阶段”“未来接入”均指该历史阶段，当前真实模式按页首链接执行。
 
 - M7 新代码全部放在根目录 `src/ui/`，独立测试放在 `tests/ui/`。
-- 2026-10-12 用户授权高清 Render 标准路线预览复用现有拓扑/寻路接口：允许只读导入纯 `src.topology` 模型、内存构图、序列化与规划函数，以及配置物理派生函数；不调用写缓存函数或真实执行器、不改 `src/`。新增管理员入口 `scripts/launchers/run_m7_patrol_editor.cmd`，说明见 [M7_RENDER_EDITOR.md](M7_RENDER_EDITOR.md)。
+- 2026-10-12 用户授权高清 Render 标准路线预览复用现有拓扑/寻路接口：允许只读导入纯 `src.topology` 模型、内存构图、序列化与规划函数，以及配置物理派生函数；不调用写缓存函数或真实执行器、不改 `src/`。新增管理员入口 `scripts/launchers/run_m7_patrol_editor.cmd`，说明见 [M7_RENDER_EDITOR.md](../../guides/M7_RENDER_EDITOR.md)。
 - 独立入口为 `scripts/launchers/run_m7_preview.cmd`，执行 `python -m src.ui.launcher --demo`；按用户最新要求请求 Windows 管理员权限（UAC），拒绝授权则不启动 UI。仅增加启动提权，不连接桥接、不捕获游戏、不发送输入；离线测试和包校验不提权。
 - 窗口常驻显示“独立预览 · 模拟数据 · 未连接游戏”，启动/停止/急停仅操作模拟后端。
 - 不修改 `scripts/launchers/run_console.cmd`、`src/app.py`、`src/ui/` 或任何现有主程序源码，也不修改共享依赖、pytest 配置和正式配置。
@@ -116,7 +116,7 @@
 - 未提供重连接口时显示“重连状态未接入”，不模拟成功、不提供虚假的可用按钮。
 - 不读取 M6 私有状态来建立强依赖；通过可选事件适配预留后续接线点。
 - 按用户 2026-10-12 的新要求：仅被测谎暂停的战斗，由 M6 在结束后按原策略自动恢复；M7 显示“测谎结束，X 秒后恢复战斗”，预留“本次不要自动恢复”按钮。M7 不自行调用启动来代替 M6 恢复。
-- 依据 m6 分支 5af8917 的 docs/INTERFACES.md §8 和 docs/M6_INTERFACE.md §7：公开 resume 状态与 cancel_auto_resume() 尚待实现。离线 Demo 可模拟；真实字段缺失时显示“恢复状态未接入”，取消按钮禁用并注明“未接入”。不得读取私有恢复字段，不根据 IDLE 事件自行猜测倒计时。
+- 依据 m6 分支 5af8917 的 docs/specs/INTERFACES.md §8 和 docs/specs/M6_INTERFACE.md §7：公开 resume 状态与 cancel_auto_resume() 尚待实现。离线 Demo 可模拟；真实字段缺失时显示“恢复状态未接入”，取消按钮禁用并注明“未接入”。不得读取私有恢复字段，不根据 IDLE 事件自行猜测倒计时。
 
 ## 5. 线程、生命周期和修改边界
 

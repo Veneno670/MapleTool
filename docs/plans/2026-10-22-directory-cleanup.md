@@ -8,7 +8,7 @@
 
 **Tech Stack:** PowerShell 文件操作、Python 静态校验、Git diff。
 
-**Spec:** 用户 2026-10-22 确认的三项整理范围；项目 README、docs/README.md、docs/M7_SPEC.md。
+**Spec:** 用户 2026-10-22 确认的三项整理范围；项目 README、docs/README.md、docs/archive/2026-10-m7-preview/M7_SPEC.md。
 
 ## Global Constraints
 

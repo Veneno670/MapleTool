@@ -1,4 +1,4 @@
-"""单平台定点（docs/M8_ANCHOR_PATROL_SPEC.md §2）的纯状态机：不按键、不读画面，只决定下一步。
+"""单平台定点（docs/specs/M8_ANCHOR_PATROL_SPEC.md §2）的纯状态机：不按键、不读画面，只决定下一步。
 
 状态：
   hold      站在定点容差内，不移动，范围内有怪原地施法

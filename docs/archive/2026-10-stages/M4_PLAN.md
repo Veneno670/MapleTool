@@ -28,8 +28,8 @@ WGC 帧 ──► VisionLoop(30Hz)：小地图定位 Pose（已有，M2/M3）
 | `docs/design/02_主视口人物识别与朝向判定.md` | §3 名牌分区投票、§6 判定盒 |
 | `docs/design/03_多尺度怪物识别与时序追踪.md` | §3 模板与锚点、§4 金字塔匹配 + 屏蔽区 + NMS、§5 MOT、§6 攻击新鲜度 |
 | `docs/design/DECISIONS.md` | **D5** MOT 门限全进配置、**D8** 速度单位 px/s、**D9** 朝向 = 最后一次方向键（V1 不做视觉朝向）、**D10** 怪物检测 10~15 次/秒、纯 CPU（无 NVIDIA GPU） |
-| `docs/FINDINGS.md` | **F1** 宠物名牌会和「林皇」名牌重叠，整牌分数掉到 0.44；**F5** 推测屏幕:世界 ≈ 1:1（未证实）；**F19** 跳跃时镜头竖直跟随，屏幕 y 不能直接当世界位移 |
-| `docs/PRESTART_CHECKLIST.md` | M4 实测项：雷电术判定盒原点与施法间隔；名牌/勋章模板；怪物精灵与屏幕渲染比例 |
+| `docs/reports/FINDINGS.md` | **F1** 宠物名牌会和「林皇」名牌重叠，整牌分数掉到 0.44；**F5** 推测屏幕:世界 ≈ 1:1（未证实）；**F19** 跳跃时镜头竖直跟随，屏幕 y 不能直接当世界位移 |
+| `docs/guides/PRESTART_CHECKLIST.md` | M4 实测项：雷电术判定盒原点与施法间隔；名牌/勋章模板；怪物精灵与屏幕渲染比例 |
 | `config/default.yaml` | `skills.thunderbolt`：lt(-170,-70) rb(170,70)，`needs_facing: false` |
 
 代码约定：中文注释、和周边代码同密度；所有门限进 `config/default.yaml`（带注释）；新模块放 `src/perception/`；感知函数必须能用离线截图回放测试（PRESTART C 条）。
@@ -37,7 +37,7 @@ WGC 帧 ──► VisionLoop(30Hz)：小地图定位 Pose（已有，M2/M3）
 ## 2. 工作方式
 
 - 在新分支 `m4-perception` 上开发，**不要推送 main**，不要改动 `src/motion/`、`src/topology/`（M3 已通过回归）。
-- 每个实测发现按现有格式追加到 `docs/FINDINGS.md`，从 **F39** 起编号，写「发现 / 处理」。
+- 每个实测发现按现有格式追加到 `docs/reports/FINDINGS.md`，从 **F39** 起编号，写「发现 / 处理」。
 - 需要实机的步骤：游戏以管理员运行，用户启动 `run_console.cmd` 并勾选「允许控制」，游戏窗口保持前台。通过 `scripts/bridge.py` 访问（`status / pose / frame / actions / experiment`）。**改了 src 下的代码后，必须请用户重启控制台**才会生效。
 - 大数据（录制的帧、数据集）放 `.runtime/`（已被 git 忽略）；只把少量裁剪后的测试图放进 `tests/fixtures/`（每张 < 300KB，总计 < 5MB）。
 - 不新增依赖；如必须新增，写进 `requirements.txt` 并在报告中说明原因。

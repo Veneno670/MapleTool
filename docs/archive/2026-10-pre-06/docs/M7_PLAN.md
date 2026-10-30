@@ -10,7 +10,7 @@
 
 **Tech Stack:** Python >=3.12；复用现有 PySide6、OpenCV、NumPy、PyYAML、pytest，不安装或升级依赖。
 
-**Spec:** [M7_SPEC.md](../../../M7_SPEC.md)，尤其是 §0 最新隔离要求。
+**Spec:** [M7_SPEC.md](../../2026-10-m7-preview/M7_SPEC.md)，尤其是 §0 最新隔离要求。
 
 ## Global Constraints
 
@@ -179,4 +179,4 @@
 - [x] M7 全部 79 项测试及 100%、125%、150% 离屏界面检查。
 - [x] 修复长事件列表布局循环和高 DPI 图标裁切，补齐使用说明与接入边界。
 
-详见 [M7_OFFLINE.md](../../../M7_OFFLINE.md)。这些验证不代替真实宿主、输入驱动或 M5/M6 联调。
+详见 [M7_OFFLINE.md](../../2026-10-m7-preview/M7_OFFLINE.md)。这些验证不代替真实宿主、输入驱动或 M5/M6 联调。

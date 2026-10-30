@@ -348,7 +348,7 @@ if hit is None and longest_missing(...) < cfg['missing_frames']:
   ```
 - [ ] 更新 `docs/archive/2026-10-stages/M4_REPORT.md`：新增「A7 主动巡逻采样」一节
 - [ ] 更新 `docs/archive/2026-10-stages/M4_VALIDATION.json`：thunderbolt字段
-- [ ] 新增 `docs/FINDINGS.md`：F63-F65（记录新发现）
+- [ ] 新增 `docs/reports/FINDINGS.md`：F63-F65（记录新发现）
 
 ## 4. 失败应对
 

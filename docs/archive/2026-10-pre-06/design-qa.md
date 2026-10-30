@@ -231,7 +231,7 @@ final result: passed
 
 ## 2026-10-13 User-provided typography specification
 
-Source: docs/m7-design/typography-spec.png, supplied by the user. This replaces the earlier 28/24/18px heading recommendation. Both default windows remain 1280 × 800 logical pixels. Full specification and eight-step inspection: docs/M7_TYPOGRAPHY.md.
+Source: docs/m7-design/typography-spec.png, supplied by the user. This replaces the earlier 28/24/18px heading recommendation. Both default windows remain 1280 × 800 logical pixels. Full specification and eight-step inspection: docs/specs/M7_TYPOGRAPHY.md.
 
 Fonts: actual Segoe UI Latin and Microsoft YaHei UI Chinese glyph runs verified. Actual Qt sizes/weights: page 20/600, region 18/600, module 16/600, body 14/400, navigation and buttons 14/500, inputs 14/400, helpers 12/400, badges 12/500. Native table/list body uses 14px. The editor no longer overrides body size. Map captions use 14px screen-size text. QLabel fixed line spacing is implemented through Qt rich text, with escaped source text and original text getters; body 21px, headings 26–28px, helper/status 18px.
 
@@ -257,7 +257,7 @@ final result: passed (offline demonstration scope)
 
 ## 2026-10-14 Approved five-page native workspace
 
-Scope: implement the approved screen structure in PySide6 before the real host is connected. Sources: `docs/m7-design/approved-2026-10-14/`, with written overrides in `docs/M7_UI_APPROVED.md` (five navigation items, MAPLETOOL branding, overview-only controls). This is a native adaptation using existing typography/icons, not a pixel-identical reproduction of the generated mockups.
+Scope: implement the approved screen structure in PySide6 before the real host is connected. Sources: `docs/m7-design/approved-2026-10-14/`, with written overrides in `docs/specs/M7_UI_APPROVED.md` (five navigation items, MAPLETOOL branding, overview-only controls). This is a native adaptation using existing typography/icons, not a pixel-identical reproduction of the generated mockups.
 
 Evidence: `.runtime/m7/workspace-qa/` contains six source/implementation comparison sheets, full captures at 1440×1024 and compact captures at 1180×780. Inspected combined reference and native captures, plus full compact captures. Overview compared disconnected; map compared at 103010000 with P39/P50/P38 and generated route; settings compared same role/skill and enabled options; tools compared landing and selected-record states. Diagnostics and record screenshots use explicitly injected QA events, never startup data. Performance values remain missing until measured by the future host.
 
