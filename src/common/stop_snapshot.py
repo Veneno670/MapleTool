@@ -1,4 +1,10 @@
-"""Persist the last complete game frame without waiting on capture locks."""
+"""Persist the last complete game frame without waiting on capture locks.
+
+``save()`` only records metadata and queues the frame; PNG encoding, writing and
+pruning run on one background worker so the caller (often holding the combat
+lock) is never blocked by disk IO. ``flush()``/``close()`` wait for pending writes.
+"""
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 import json
 import logging
@@ -19,6 +25,8 @@ class StopSnapshot:
         self.limit_bytes = limit_bytes
         self._lock = threading.Lock()
         self._last = None
+        self._pool = None
+        self._pending = None
 
     def save(self, reason, *, followup=False, packet=None):
         now = time.perf_counter()
@@ -35,23 +43,53 @@ class StopSnapshot:
                         source=source, image_path=None)
             try:
                 self.directory.mkdir(parents=True, exist_ok=True)
+                image = None
                 if packet is None:
                     data['error'] = '停止前尚未取得游戏画面'
                 else:
                     data.update(frame_timestamp=packet.timestamp,
                                 frame_age_s=round(max(0., now-packet.timestamp), 3),
                                 frame_id=packet.frame_id, backend=packet.backend)
-                    path = self.directory/(name+'.png')
-                    save_png(path, packet.image)
-                    data['image_path'] = str(path)
-                (self.directory/(name+'.json')).write_text(
-                    json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-                self._prune()
-                log.info('停止截图：%s', json.dumps(data, ensure_ascii=False))
+                    # 帧像素在捕获端每帧新建、不再修改，后台编码时直接引用即可。
+                    image = packet.image
+                    data['image_path'] = str(self.directory/(name+'.png'))
+                if self._pool is None:
+                    self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='StopSnapshot')
+                self._pending = self._pool.submit(self._persist, name, image, dict(data))
             except Exception as exc:
                 data['error'] = str(exc)
                 log.exception('保存停止截图失败')
             return data
+
+    def _persist(self, name, image, data):
+        try:
+            if image is not None:
+                save_png(Path(data['image_path']), image)
+        except Exception as exc:
+            data['error'] = str(exc)
+            log.exception('保存停止截图失败')
+        try:
+            (self.directory/(name+'.json')).write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+            self._prune()
+            log.info('停止截图：%s', json.dumps(data, ensure_ascii=False))
+        except Exception:
+            log.exception('保存停止截图失败')
+
+    def flush(self, timeout=5.):
+        """等待已排队的截图写完；返回是否全部完成。"""
+        pending = self._pending
+        if pending is None:
+            return True
+        return not wait([pending], timeout).not_done
+
+    def close(self, timeout=5.):
+        done = self.flush(timeout)
+        with self._lock:
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.shutdown(wait=False)
+        return done
 
     def _prune(self):
         # Only this feature's PNG/JSON pairs, oldest first; never touch other recordings.

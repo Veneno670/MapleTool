@@ -300,13 +300,19 @@ class PerceptionLoop(threading.Thread):
             self._latest = snapshot
         self.last_error = snapshot.error
         diagnostics = getattr(self, 'diagnostics', None)
-        if diagnostics is not None:
+        me = snapshot.self_obs if diagnostics is not None else None
+        state = None if me is None else (me.identity, me.position, me.evidence, snapshot.error)
+        if me is not None and diagnostics.due('perception', state):
+            self_brief = me.brief()
+            # 人物识别明细（名牌各阶段）占每行大半体积，单独按更低频率保留；状态变化时照记。
+            if not diagnostics.due('perception.diag', state, detail=True):
+                self_brief.pop('diag', None)
             diagnostics.offer('perception', {
                 'frame_id': observation.packet.frame_id, 'timestamp': packet_ts,
                 'capture_backend': observation.packet.backend,
                 'context': observation.context.brief(), 'keys': sorted(observation.keys),
                 'facing': observation.facing, 'pose': observation.pose.brief(),
-                'self': snapshot.self_obs.brief(), 'processing_ms': snapshot.processing_ms,
+                'self': self_brief, 'processing_ms': snapshot.processing_ms,
                 'age_s': max(0., time.perf_counter()-packet_ts),
                 'detect_mobs': detect_mobs, 'projection_source': snapshot.projection_source,
                 'error': snapshot.error, 'warnings': list(snapshot.warnings)})

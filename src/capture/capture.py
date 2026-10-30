@@ -23,7 +23,10 @@ class FramePacket:
 
 
 class WgcBackend:
-    """windows-capture 回调线程只做拷贝；裁剪在取帧时进行。"""
+    """windows-capture 回调线程只做拷贝；裁剪在取帧时进行。
+
+    ``min_copy_s`` 限制整帧拷贝频率：距上一帧不足该时长的推帧直接丢弃，不做整帧内存复制。
+    """
 
     name = "wgc"
 
@@ -35,6 +38,7 @@ class WgcBackend:
         self._ts = 0.0
         self._id = 0
         self.closed = False
+        self.min_copy_s = 0.
         capture = WindowsCapture(
             cursor_capture=False,
             draw_border=False,
@@ -44,6 +48,8 @@ class WgcBackend:
 
         @capture.event
         def on_frame_arrived(frame, control):
+            if time.perf_counter() - self._ts < self.min_copy_s:
+                return
             buf = frame.frame_buffer[:, :, :3].copy()
             with self._lock:
                 self._raw = buf
@@ -98,6 +104,9 @@ class CaptureManager:
         self.preferred = ccfg.get("backend", "wgc")
         self.fallback = ccfg.get("fallback", "screen")
         self.min_interval_ms = int(ccfg.get("wgc_min_interval_ms", 16))
+        # 待机（无测谎）时消费者最多 30fps，多余的推帧不拷贝（间隔留余量，免得帧抖动隔两帧才拷）；set_fast(True) 恢复全速
+        self.idle_copy_s = max(0., float(ccfg.get("wgc_idle_interval_ms", 0)) / 1000.0)
+        self._fast = False
         self.window_refresh_s = ccfg.get("window_refresh_ms", 250) / 1000.0
         self._lock = threading.Lock()
         self._wgc: WgcBackend | None = None
@@ -128,11 +137,28 @@ class CaptureManager:
             try:
                 self._wgc = WgcBackend(info.hwnd, self.min_interval_ms)
                 self._wgc_hwnd = info.hwnd
+                self._wgc.min_copy_s = self._copy_interval()
+                log.info("WGC 启动：拷贝间隔 %s", "全速" if self._fast or not self.idle_copy_s
+                         else f"待机 ≥{self.idle_copy_s*1000:.0f}ms/帧")
             except Exception as exc:
                 self.last_error = f"WGC 启动失败: {exc}"
                 log.error(self.last_error)
                 return None
         return self._wgc
+
+    def _copy_interval(self) -> float:
+        return 0. if self._fast else self.idle_copy_s
+
+    def set_fast(self, fast: bool) -> None:
+        """测谎预告/小游戏期间需要全速帧；只改一个属性，不取捕获锁。"""
+        fast = bool(fast)
+        if fast == self._fast:
+            return
+        self._fast = fast
+        wgc = self._wgc
+        if wgc is not None:
+            wgc.min_copy_s = self._copy_interval()
+        log.info("WGC 拷贝帧率：%s", "全速" if fast else f"待机 ≥{self.idle_copy_s*1000:.0f}ms/帧")
 
     def _from_wgc(self, info: WindowInfo) -> FramePacket | None:
         wgc = self._ensure_wgc(info)

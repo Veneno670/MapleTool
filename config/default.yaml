@@ -5,6 +5,8 @@ diagnostics:
   storage_limit_gb: 12         # run_logs/logs/combat 日志总预算，超限清理最旧记录
   min_free_disk_gb: 5          # 至少预留磁盘空间；不足时提前清理旧日志
   cleanup_interval_s: 30       # 后台定期清理，活动分段与当前日志受保护
+  frame_sample_hz: 5           # 逐帧识别记录（定位/感知）每秒最多条数；识别状态变化的帧总会记录；0=每帧都记
+  detail_sample_hz: 1          # 人物识别明细 self.diag 每秒最多保留条数；状态变化时总会保留；0=每条都带
 
 character:
   name: 林皇                   # config/characters/<角色名>.yaml；模板按角色隔离
@@ -20,6 +22,7 @@ capture:
   backend: wgc                 # wgc（主）/ screen（屏幕 BitBlt 回退）
   fallback: screen
   wgc_min_interval_ms: 16      # WGC 最小推帧间隔
+  wgc_idle_interval_ms: 20     # 无测谎时整帧拷贝最小间隔（60Hz 下隔帧拷≈30fps；设 30 会因帧抖动掉到 25fps）；测谎预告/小游戏期间全速；0=不限
   stale_after_ms: 1500         # WGC 超过该时长无新帧且窗口内容在变 → 切回退（静止画面不会推帧）
   window_refresh_ms: 250       # 重新读取窗口几何的间隔
 

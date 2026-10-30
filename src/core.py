@@ -632,9 +632,12 @@ class ConsoleCore:
         if self.cfg.get('diagnostics', {}).get('enabled', True):
             from src.common.logging_setup import current_run_directory, retention_status
             from src.common.run_diagnostics import RunDiagnostics, run_metadata
+            diagnostics_cfg = self.cfg.get('diagnostics', {})
             self.run_diagnostics = RunDiagnostics(current_run_directory(self.runtime), run_metadata(self),
                                                   heartbeat=self._diagnostic_health,
-                                                  storage_status=retention_status)
+                                                  storage_status=retention_status,
+                                                  frame_sample_hz=float(diagnostics_cfg.get('frame_sample_hz', 0)),
+                                                  detail_sample_hz=float(diagnostics_cfg.get('detail_sample_hz', 0)))
             self.perception.diagnostics = self.run_diagnostics
         self.bark_notifier.start()
         self.guard.start()
@@ -694,6 +697,9 @@ class ConsoleCore:
         snapshots = getattr(self, 'stop_snapshots', None)
         if snapshots is not None:
             snapshots.save('core_shutdown', followup=True)
+        for saver in (snapshots, getattr(self, 'connection_snapshots', None)):
+            if saver is not None and not saver.close():
+                log.error('停止截图后台写入未在时限内完成')
         media = getattr(self, 'detector_media', None)
         if media is not None:
             media.close()
@@ -735,7 +741,8 @@ class VisionLoop(threading.Thread):
                         self.core.timings.add('localization', localization_ms)
                         combat = self.core.combat
                         diagnostics = getattr(self.core, 'run_diagnostics', None)
-                        if diagnostics is not None:
+                        if diagnostics is not None and diagnostics.due(
+                                'localization', (pose.ok, pose.reason, pose.platform_id, pose.rope_id)):
                             diagnostics.offer('localization', {
                                 'frame_id': pkt.frame_id, 'timestamp': pkt.timestamp,
                                 'capture_backend': pkt.backend, 'shape': list(pkt.image.shape),

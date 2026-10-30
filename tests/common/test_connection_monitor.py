@@ -170,6 +170,7 @@ def test_confirmed_disconnect_stops_saves_exact_frame_and_pushes_once(tmp_path, 
         assert combat.stop_reason == 'game_disconnected'
         stops = [e for e in core.events if e.get('kind') == 'session_stop']
         assert len(stops) == 1
+        assert core.connection_snapshots.flush()
         data = json.loads(next((tmp_path/'evidence').glob('*.json')).read_text(encoding='utf-8'))
         assert data['frame_id'] == 12 and data['source'] == 'observed_game_frame'
         saved = cv2.imdecode(np.fromfile(data['image_path'], np.uint8), 1)

@@ -2,6 +2,8 @@
 
 Producers only enqueue small JSON-compatible observations (never image arrays).
 The bounded queue protects recognition latency; any loss is explicitly counted.
+Per-frame streams are rate-limited by ``due()`` before the row is even built;
+rows whose recognition state changed are always kept.
 """
 from __future__ import annotations
 
@@ -63,7 +65,8 @@ def run_metadata(core):
 
 class RunDiagnostics:
     def __init__(self, directory, metadata, *, heartbeat=None, queue_size=8192,
-                 segment_bytes=64 * 2**20, storage_status=None):
+                 segment_bytes=64 * 2**20, storage_status=None,
+                 frame_sample_hz=0., detail_sample_hz=0.):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         (self.directory / 'manifest.json').write_text(
@@ -72,6 +75,10 @@ class RunDiagnostics:
         self.heartbeat = heartbeat
         self.storage_status = storage_status
         self.segment_bytes = segment_bytes
+        self.frame_period = 1. / frame_sample_hz if frame_sample_hz > 0 else 0.
+        self.detail_period = 1. / detail_sample_hz if detail_sample_hz > 0 else 0.
+        self._samples = {}
+        self.sampled_out = 0
         self._lock = threading.Lock()
         self._closing = threading.Event()
         self.accepted = self.written = self.dropped = self.write_errors = 0
@@ -82,6 +89,21 @@ class RunDiagnostics:
         self._bytes = 0
         self._thread = threading.Thread(target=self._run, name='RunDiagnostics', daemon=True)
         self._thread.start()
+
+    def due(self, stream, key=None, *, detail=False):
+        """限频采样：距该流上次记录满一个周期，或 key（识别状态）变化时返回 True。
+
+        每个 stream 只由一个生产线程调用，无需加锁；周期为 0 时每次都记录。
+        """
+        period = self.detail_period if detail else self.frame_period
+        now = time.perf_counter()
+        last = self._samples.get(stream)
+        if last is not None and now - last[0] < period and key == last[1]:
+            if not detail:
+                self.sampled_out += 1
+            return False
+        self._samples[stream] = (now, key)
+        return True
 
     def offer(self, kind, data):
         with self._lock:
@@ -108,7 +130,7 @@ class RunDiagnostics:
         return {'directory': str(self.directory), 'accepted': self.accepted,
                 'written': self.written, 'dropped': self.dropped,
                 'write_errors': self.write_errors, 'last_error': self.last_error,
-                'storage_dropped': self.storage_dropped,
+                'storage_dropped': self.storage_dropped, 'sampled_out': self.sampled_out,
                 'queued': self.queue.qsize(), 'writer_alive': self._thread.is_alive()}
 
     def _write(self, row):

@@ -148,3 +148,31 @@ def test_native_recognizer_diagnostics_can_be_archived(tmp_path):
         recorder.close()
     assert recorder.status()['write_errors'] == 0
     assert len([r for r in records(tmp_path / 'run') if r['kind'] == 'perception']) == index
+
+
+def test_frame_streams_are_rate_limited_but_state_changes_always_recorded(tmp_path, monkeypatch):
+    import src.common.run_diagnostics as module
+    clock = [0.]
+    monkeypatch.setattr(module.time, 'perf_counter', lambda: clock[0])
+    recorder = RunDiagnostics(tmp_path, {}, frame_sample_hz=4, detail_sample_hz=1)
+    try:
+        kept = []
+        for i in range(32):   # 1 秒 32 帧（时间取二进制精确值），第 10 帧起识别状态变化
+            clock[0] = i / 32
+            if recorder.due('perception', ('locked',) if i < 10 else ('lost',)):
+                kept.append(i)
+        assert kept == [0, 8, 10, 18, 26]
+        assert recorder.status()['sampled_out'] == 27
+        assert recorder.due('perception.diag', 'a', detail=True)
+        assert not recorder.due('perception.diag', 'a', detail=True)
+        assert recorder.due('perception.diag', 'b', detail=True)
+    finally:
+        recorder.close()
+
+
+def test_zero_rate_keeps_every_frame(tmp_path):
+    recorder = RunDiagnostics(tmp_path, {})
+    try:
+        assert all(recorder.due('localization', 'same') for _ in range(50))
+    finally:
+        recorder.close()

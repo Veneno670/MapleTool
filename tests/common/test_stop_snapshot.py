@@ -17,6 +17,7 @@ def test_stop_saves_full_frame_with_age_and_reason(tmp_path):
     capture = NS(latest=packet())
     saver = StopSnapshot(tmp_path, capture)
     result = saver.save('frame_stale')
+    assert saver.flush()
     image = cv2.imdecode(np.fromfile(result['image_path'], dtype=np.uint8), cv2.IMREAD_COLOR)
     assert np.array_equal(image, capture.latest.image)
     assert result['frame_age_s'] >= 6
@@ -24,6 +25,7 @@ def test_stop_saves_full_frame_with_age_and_reason(tmp_path):
     assert data['reason'] == 'frame_stale'
     assert saver.save('emergency', followup=True) is None
     saver.save('next_session_stop')
+    assert saver.close()
     assert len(list(tmp_path.glob('*.png'))) == 2
 
 
@@ -57,4 +59,27 @@ def test_core_stop_events_attach_evidence(tmp_path):
     core.emit({'type': 'combat', 'kind': 'session_stop', 'reason': 'user_stop'})
     core.emit({'type': 'stop', 'reason': 'emergency'})
     assert events[0]['stop_snapshot']['image_path']
+    assert core.stop_snapshots.flush()
     assert len(list(tmp_path.glob('*.png'))) == 1
+
+
+def test_save_returns_before_disk_write_finishes(tmp_path, monkeypatch):
+    import threading
+    import src.common.stop_snapshot as module
+    entered, release = threading.Event(), threading.Event()
+    original = module.save_png
+    def slow(path, image):
+        entered.set()
+        assert release.wait(3)
+        original(path, image)
+    monkeypatch.setattr(module, 'save_png', slow)
+    saver = StopSnapshot(tmp_path, NS(latest=packet()))
+    try:
+        result = saver.save('user_stop')
+        assert entered.wait(1)
+        assert result['image_path'] and not saver.flush(.01)
+    finally:
+        release.set()
+    assert saver.close()
+    assert (tmp_path/result['image_path']).exists()
+    assert json.loads(next(tmp_path.glob('*.json')).read_text(encoding='utf-8'))['reason'] == 'user_stop'

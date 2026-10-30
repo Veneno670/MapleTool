@@ -144,21 +144,16 @@ logging.shutdown()
     assert sum(p.stat().st_size for p in run.glob('stdio.log*')) <= 600
 
 
-def test_combat_log_rolls_over_in_same_session(tmp_path, monkeypatch):
+def test_combat_log_rolls_over_in_same_session(tmp_path):
     from contextlib import nullcontext
     from types import SimpleNamespace
     from src.combat.loop import CombatLoop
     base = tmp_path / 'session-events.jsonl'
     base.write_text('old\n')
-    stat = Path.stat
-    def oversized(path, *args, **kwargs):
-        value = stat(path, *args, **kwargs)
-        if path == base:
-            return SimpleNamespace(st_size=64 * 2**20)
-        return value
-    monkeypatch.setattr(Path, 'stat', oversized)
     from src.common.async_event_log import AsyncEventLog
-    loop = SimpleNamespace(sweep_hazards=None, events=[], _log_path=base, _event_log=AsyncEventLog(),
+    # 已有文件恰好达到分段上限：本条必须写入下一分段
+    loop = SimpleNamespace(sweep_hazards=None, events=[], _log_path=base,
+                           _event_log=AsyncEventLog(max_bytes=base.stat().st_size),
                            _measure_tick=lambda _: nullcontext(), core=SimpleNamespace(emit=lambda _: None))
     CombatLoop._record(loop, {'kind': 'probe'})
     assert loop._event_log.close(2.)

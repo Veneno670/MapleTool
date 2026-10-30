@@ -147,6 +147,9 @@ class AntiCheatLoop(threading.Thread):
                 if pkt is not None and (pkt.backend, pkt.frame_id) != last_id:
                     last_id = (pkt.backend, pkt.frame_id)
                     self.monitor.check_frame(pkt.image, pkt.timestamp)
+                set_fast = getattr(self.capture, 'set_fast', None)
+                if set_fast is not None:
+                    set_fast(self.monitor.state != DetectorState.IDLE)
                 if self.on_tick is not None:
                     self.on_tick()
                 self.last_error = ""
