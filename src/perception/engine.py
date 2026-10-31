@@ -191,10 +191,15 @@ class PerceptionEngine:
                               (('roi_half_width', 350), ('roi_above', 260), ('roi_below', 60)))
         bars = find_hp_bars(packet.image, (fx-half, fy-above, 2*half, above+below))
         killed, links = set(), {}
-        max_dx = float(cfg.get('max_dx', 16))
-        gap_lo, gap_hi = (float(v) for v in cfg.get('gap', (10, 32)))
+        max_dx = float(cfg.get('max_dx', 24))
+        gap_lo, gap_hi = (float(v) for v in cfg.get('gap', (10, 48)))
+        # 10-31 长测：独角狮尾巴、移动滞后让框中心偏 16–25px、框顶偏低到 48px，3/4 随后 0.1–0.45s 被死亡动作判死
+        # （是同一只怪）。放宽后，超出原核心范围的只在窗口里唯一一只怪时才认，避免把挨着的活怪判死。
+        core_dx = float(cfg.get('core_dx', 16))
+        core_lo, core_hi = (float(v) for v in cfg.get('core_gap', (10, 32)))
         for index, bar in enumerate(bars):
             best = nearest = None
+            candidates = 0
             for mob in mobs:
                 if mob.bbox is None:
                     continue
@@ -203,8 +208,12 @@ class PerceptionEngine:
                 cost = dx + abs(gap-21)
                 if nearest is None or cost < nearest[0]:
                     nearest = (cost, mob, dx, gap)
-                if dx <= max_dx and gap_lo <= gap <= gap_hi and (best is None or cost < best[0]):
-                    best = (cost, mob, dx, gap)
+                if dx <= max_dx and gap_lo <= gap <= gap_hi:
+                    candidates += 1
+                    if best is None or cost < best[0]:
+                        best = (cost, mob, dx, gap)
+            if best is not None and candidates > 1 and not (best[2] <= core_dx and core_lo <= best[3] <= core_hi):
+                best = None
             chosen = best or nearest
             if chosen is None:
                 continue

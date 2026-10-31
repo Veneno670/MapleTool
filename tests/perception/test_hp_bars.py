@@ -26,9 +26,9 @@ def test_roi_returns_frame_coordinates():
     assert [(b.x, b.y) for b in bars] == [(267, 31)]
 
 
-def test_other_players_full_bar_is_not_an_empty_mob_bar():
-    bars = find_hp_bars(read('player_full_bar.png'))
-    assert bars and not any(b.empty for b in bars)
+def test_other_players_bar_is_not_a_mob_bar():
+    # 玩家头顶红蓝条外框高 11（怪物血条恒为 10）：直接不当成怪物血条
+    assert find_hp_bars(read('player_full_bar.png')) == []
 
 
 def test_damage_numbers_names_and_other_bars_are_not_detected():
@@ -61,7 +61,8 @@ def test_tracker_keeps_hp_killed_mob_dead_until_hold_expires():
 
 
 def _engine(tracker, evidence=None):
-    cfg = {'hp_bars': {'enabled': True, 'max_dx': 16, 'gap': [10, 32], 'kill_hold_s': 1.5,
+    cfg = {'hp_bars': {'enabled': True, 'max_dx': 24, 'gap': [10, 48], 'core_dx': 16, 'core_gap': [10, 32],
+                       'kill_hold_s': 1.5,
                        'roi_half_width': 350, 'roi_above': 260, 'roi_below': 60}}
     return SimpleNamespace(cfg=cfg, tracker=tracker, timings=None, hp_evidence=evidence)
 
@@ -110,26 +111,27 @@ def test_ice_glow_over_an_empty_bar_still_reads_empty():
 
 
 def test_red_player_bar_is_never_empty_even_without_green():
-    (bar,) = [b for b in find_hp_bars(read('player_full_bar.png'))]
-    assert bar.fill < .5 and bar.dark < .2 and not bar.empty
+    # 万一高度判断放过了玩家条（红色、没有绿色），黑色占比也不让它算清空
+    from src.perception.hp_bars import HpBar
+    assert not HpBar(0, 0, 52, 10, fill=0., border=.9, dark=.092).empty
 
 
 def test_unlinked_bar_records_nearest_mob_and_linked_empties_are_sampled(tmp_path):
     import json
     image = read('two_empty_mob_bars.png')
     tracker = MobTracker({})
-    # 左边怪对齐（关联判死）；右边血条下的怪横向偏 25px（超出 16，不关联，只记最近）
-    mobs = tracker.update([_det(55, 60, 1.), _det(292, 61, 1.)], 1.)
+    # 左边怪对齐（关联判死）；右边血条下的怪横向偏 30px（超出 24，不关联，只记最近）
+    mobs = tracker.update([_det(55, 60, 1.), _det(297, 61, 1.)], 1.)
     evidence = HpBarEvidence(tmp_path, linked_empty_every=5)
     observation = SimpleNamespace(packet=SimpleNamespace(image=image, timestamp=1., frame_id=7),
                                   context=SimpleNamespace(mode='stationary'))
     me = SimpleNamespace(position='visual', feet_screen=(190., 110.))
     result = PerceptionEngine._apply_hp_bars(_engine(tracker, evidence), observation, me, mobs)
-    assert {round(m.bbox[0]): m.action for m in result} == {55: HP_KILLED_ACTION, 292: 'move'}
+    assert {round(m.bbox[0]): m.action for m in result} == {55: HP_KILLED_ACTION, 297: 'move'}
     assert evidence.close()
     metas = [json.loads(p.read_text(encoding='utf-8')) for p in sorted(tmp_path.glob('*.json'))]
     unlinked = [m for m in metas if m['mob'] is None]
-    assert len(unlinked) == 1 and unlinked[0]['nearest']['linked'] is False and unlinked[0]['nearest']['dx'] == 25.0
+    assert len(unlinked) == 1 and unlinked[0]['nearest']['linked'] is False and unlinked[0]['nearest']['dx'] == 30.0
     # 已关联的空血条按 1/5 抽样：第一个存
     assert sum(1 for m in metas if m['mob']) == 1
     bars = find_hp_bars(image)
@@ -137,3 +139,28 @@ def test_unlinked_bar_records_nearest_mob_and_linked_empties_are_sampled(tmp_pat
     saved = [evidence.observe(image, bars[:1], 2.+i, mode='patrol', links=links) for i in range(10)]
     assert sum(saved) == 2       # 累计第 6、11 个已关联空血条（每 5 个存 1 个）
 
+def _apply(mobs, tracker):
+    observation = SimpleNamespace(packet=SimpleNamespace(image=read('two_empty_mob_bars.png'), timestamp=1., frame_id=7),
+                                  context=SimpleNamespace(mode='stationary'))
+    me = SimpleNamespace(position='visual', feet_screen=(190., 110.))
+    result = PerceptionEngine._apply_hp_bars(_engine(tracker), observation, me, mobs)
+    return {round(m.bbox[0]): m.action for m in result}
+
+
+def test_widened_window_links_a_lone_offset_mob():
+    """10-31 长测：尾巴/移动滞后让框中心偏 16–25px、框顶偏低到 48px，其实就是血条下的那只。"""
+    tracker = MobTracker({})
+    # 左边血条 (55,30)：框横向偏 21px；右边血条 (267,31)：框顶在血条底下 42px
+    mobs = tracker.update([_det(76, 60, 1.), _det(267, 83, 1.)], 1.)
+    assert _apply(mobs, tracker) == {76: HP_KILLED_ACTION, 267: HP_KILLED_ACTION}
+
+
+def test_widened_window_does_not_guess_between_two_mobs():
+    tracker = MobTracker({})
+    # 两只怪都在放宽窗口里、都不在核心范围：分不清是谁死了，都不判
+    mobs = tracker.update([_det(35, 60, 1.), _det(76, 60, 1.)], 1.)
+    assert _apply(mobs, tracker) == {35: 'move', 76: 'move'}
+    # 有一只在核心范围里：照常判它，旁边那只不动
+    tracker = MobTracker({})
+    mobs = tracker.update([_det(57, 60, 1.), _det(78, 60, 1.)], 1.)
+    assert _apply(mobs, tracker) == {57: HP_KILLED_ACTION, 78: 'move'}
