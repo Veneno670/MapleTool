@@ -160,6 +160,10 @@ class SessionMixin:
             from src.combat.patrol.anchor import AnchorPatrol
             self._anchor = AnchorPatrol(anchor_plan, self.cfg, self._session_started)
             self.sweep.precise_arrival = True
+        # 选路避开有怪的平台只用于定点巡逻（掉台回定点）；单平台、多平台、全图巡逻本来就要去有怪的地方打
+        navigator = getattr(self.core, 'navigator', None)
+        if navigator is not None:
+            navigator.avoid_mobs = self._anchor is not None
         if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive' and not self._custom_route:
             self._enable_sweep_adaptive(bool(self.costs and not self.costs.cache_loaded))
         if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
@@ -220,6 +224,9 @@ class SessionMixin:
             self.paused = self._paused_at = None
             self.state = 'emergency' if emergency else 'stopped'
             self.recovery.reset(reason)
+            navigator = getattr(self.core, 'navigator', None)
+            if navigator is not None:
+                navigator.avoid_mobs = False
             if self._owns_control:
                 self._action_cancel.set()
                 self.core.executor.cancel.set()

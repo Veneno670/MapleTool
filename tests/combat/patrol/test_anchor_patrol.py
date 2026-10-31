@@ -250,6 +250,19 @@ def anchor_scene(tmp_path, anchor=None, **kw):
     return scene(tmp_path, route=anchor_route(anchor), **kw)
 
 
+def test_only_anchor_sessions_route_around_mobs(tmp_path):
+    """10-31 用户：选路避开有怪的平台只用于定点巡逻；单平台、多平台、全图巡逻要去有怪的地方打。"""
+    loop, core = anchor_scene(tmp_path)
+    assert core.navigator.avoid_mobs is True
+    loop.stop_session()
+    assert core.navigator.avoid_mobs is False
+    loop, core = scene(tmp_path)
+    try:
+        assert core.navigator.avoid_mobs is False
+    finally:
+        loop.stop_session()
+
+
 def test_loop_holds_at_midpoint_without_sweeping(tmp_path):
     loop, core = anchor_scene(tmp_path, start_x=100.)
     try:

@@ -34,8 +34,14 @@ class Navigator:
         self.penalty_steps = self.PENALTY_STEPS if failure_penalty is None else (float(failure_penalty),)
         self.max_failures = max_failures
         self.max_steps = max_steps
-        # 路上的怪与动作实测额外耗时（src/motion/route_risk.py）；None = 只按拓扑的理想耗时规划
+        # 路上的怪与动作实测额外耗时（src/motion/route_risk.py）；None = 只按拓扑的理想耗时规划。
+        # 只在 avoid_mobs 时生效：定点巡逻会话打开（掉台回定点要避开有怪的窄平台），其他巡逻模式要去有怪的地方
         self.risk = None
+        self.avoid_mobs = False
+
+    def route_risk(self):
+        """本次规划要加的额外代价（edge → 秒）；不避怪时为 None。"""
+        return self.risk.snapshot() if self.avoid_mobs and self.risk is not None else None
 
     def _penalize(self, edge_id: int) -> None:
         count = self._failed.get(edge_id, (0, 0.))[0] + 1
@@ -90,7 +96,7 @@ class Navigator:
                         m.walk_to_x(goal_x, bounds=(p.x_min, p.x_max))
                     return NavResult(True, "", cur, steps)
                 x = m._pose().x
-                risk = self.risk.snapshot() if self.risk is not None else (lambda e: 0.0)
+                risk = self.route_risk() or (lambda e: 0.0)
                 plan = find_path(m.graph, cur, x, goal, m.walk_speed,
                                  penalty=lambda e: self.penalty.get(e.id, 0.0) + risk(e))
                 if plan is None or not plan.steps:

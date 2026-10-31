@@ -74,10 +74,18 @@ def test_navigator_adds_risk_and_tells_motion_the_goal():
     motion.execute = execute
     nav = Navigator(motion)
     nav.risk = RouteRisk(GRAPH, DOC, PARAMS)
+    nav.avoid_mobs = True
     with pytest.raises(SystemExit):
         nav.navigate(18, -82.5)
     assert seen == {'edge': (17, 15), 'goal': (18, -82.5)}
     assert motion.goal_platform is None and motion.goal_x is None
+    # 不是定点巡逻：有风险模型也按理想耗时走 P20
+    motion.platform = 17
+    nav.avoid_mobs = False
+    assert nav.route_risk() is None
+    with pytest.raises(SystemExit):
+        nav.navigate(18, -82.5)
+    assert seen['edge'] == (17, 20)
 
 
 def test_aim_x_picks_the_down_jump_point_without_walking_there():
@@ -103,9 +111,9 @@ def test_recovery_timeout_follows_the_route_navigation_will_take():
     risk = RouteRisk(GRAPH, DOC, PARAMS)
     pose = NS(ok=True, platform_id=28, x=-88., rope_id=None)
     loop = NS(cfg=load_config(), _get_pose=lambda: pose,
-              core=NS(motion=NS(graph=GRAPH, walk_speed=131.25), navigator=NS(risk=None)))
+              core=NS(motion=NS(graph=GRAPH, walk_speed=131.25), navigator=NS(route_risk=lambda: None)))
     plain = RecoveryMixin._route_timeout(loop, 18, -82.5)
-    loop.core.navigator.risk = risk
+    loop.core.navigator.route_risk = risk.snapshot
     detour = RecoveryMixin._route_timeout(loop, 18, -82.5)
     # 绕 P15/P11 的路线本身更长：时限跟着放宽，但不把风险代价也算成要等的时间
     assert plain < detour < plain + 20
