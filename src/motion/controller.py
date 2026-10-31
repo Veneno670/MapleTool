@@ -91,6 +91,15 @@ class EdgeResult:
     knocked_back: bool = False      # 已稳定站上目标平台、随后被打回（不是这条边跳不上）
 
 
+JUMP_CONFIRM_S = .35     # 按下跳跃键后这么久内纵向读数要升高一格（或离开源平台）：输入延迟 50ms + 定位滞后 ≈100ms
+JUMP_RETRIES = 2         # 跳跃键被吞后停稳重跳的次数
+JUMP_RETRY_WAIT_S = .15  # 重跳前多等一会儿（放技能硬直 / 被撞僵直还没结束）
+
+
+class JumpSwallowed(Exception):
+    """按了跳跃键人却没离地：10-31 两次在 P20 墙边按着左键 1.9s 没跳起来（刚放完技能的硬直里按键被游戏忽略）。"""
+
+
 ROPE_GRAB_SETTLE_S = .4  # 斜跳抓绳后最多等这么久读到绳（定位滞后 ≈100ms + 抛物线经过绳 x）
 ROPE_STALL_S = 1.5       # 绳上按着↑/↓这么久纵向读数没前进一个量化格：卡住（爬速 ≈100px/s，一格 16px 只要 0.16s）
 ROPE_PROGRESS_PX = 12.   # 算作前进的纵向位移（小于量化步长 16，大于抖动）
@@ -428,11 +437,19 @@ class MotionController:
         if wall is not None:
             if self._pose().platform_id != edge.source:
                 return None, "起跳源平台已改变"
-            self.activity.swap('wall_takeoff')
-            reason = self._wall_takeoff(edge, wall)
-            if reason:
-                return None, reason
-            landed = self._takeoff_and_land(edge, running=True, release_x=self._wall_land_x(edge))
+            for attempt in range(JUMP_RETRIES + 1):
+                self.activity.swap('wall_takeoff')
+                reason = self._wall_takeoff(edge, wall)
+                if reason:
+                    return None, reason
+                try:
+                    landed = self._takeoff_and_land(edge, running=True, release_x=self._wall_land_x(edge))
+                    break
+                except JumpSwallowed:
+                    if attempt == JUMP_RETRIES:
+                        return edge.source, "跳跃键没生效"
+                    self._wait_still()               # 顶在墙边停稳，再从墙边重跳
+                    self.sleep(JUMP_RETRY_WAIT_S)
             # 可能被怪打断；失败 2 次才改用区间起跳。上去了又被击退不算贴墙起跳失败
             if landed != edge.target and not reached_then_lost(self.samples, edge.target):
                 key = (id(self.graph), edge.id)
@@ -488,7 +505,22 @@ class MotionController:
             else:
                 if not a <= self._wait_still() <= b:
                     return None, "走不到起跳点"
-        return self._takeoff_and_land(edge, running), ""
+        for attempt in range(JUMP_RETRIES + 1):
+            try:
+                return self._takeoff_and_land(edge, running), ""
+            except JumpSwallowed:
+                if attempt == JUMP_RETRIES:
+                    return edge.source, "跳跃键没生效"
+                # 停稳后回到区间里原地重跳（硬直期间人也走不动，通常还在区间内）
+                x = self._wait_still()
+                if not a <= x <= b:
+                    self.walk_to_x((a + b) / 2, tolerance=self.p.min_tolerance)
+                    x = self._wait_still()
+                    if not a <= x <= b:
+                        return edge.source, "跳跃键没生效，重跳时回不到起跳区间"
+                self.sleep(JUMP_RETRY_WAIT_S)
+                running = False
+        return edge.source, "跳跃键没生效"
 
     def _wall_land_x(self, edge: Edge) -> float | None:
         """贴墙起跳落在目标平台紧挨墙的一端（10-31：P19→P18 落在 106–116，离 P18 右端 14–24px，
@@ -506,18 +538,34 @@ class MotionController:
         self.driver.key_down(key)
         if not running:
             self.sleep(self.p.pre_run_ms / 1000)
+        base = self._pose()
         jumped = self.clock()
         self._tap("jump", 0.08)
-        self._hold_until_over(key, edge, timeout=edge.cost + 1.5, after=self.p.leave_ms / 1000,
-                              release_x=release_x)
+        if not self._left_ground(edge, base, jumped):
+            self._release(key)
+            raise JumpSwallowed()
         # 跳跃键生效后过了顶点：之后的帧读到目标平台就是在下落着陆
         apex = (jumped + self.p.input_latency_ms / 1000 + self.phys.jump_apex_time + .05
                 if self.phys is not None else None)
+        back = self._hold_until_over(key, edge, timeout=edge.cost + 1.5, after=self.p.leave_ms / 1000,
+                                     release_x=release_x, back_after=apex, base_raw_y=base.raw_y)
         landed = self.wait_landing(timeout=1.5, exclude=None, expect=edge.target, descending_after=apex)
-        # 起跳后最初几帧仍可能读到源平台：确认真正离开再落地
-        if landed == edge.source and edge.target != edge.source:
+        # 起跳后最初几帧仍可能读到源平台：确认真正离开再落地。已确认是跳起后又落回源平台的不再空等
+        if landed == edge.source and edge.target != edge.source and not back:
             landed = self.wait_landing(timeout=1.0, exclude=edge.source) or landed
         return landed
+
+    def _left_ground(self, edge: Edge, base, since: float) -> bool:
+        """按下跳跃键后 JUMP_CONFIRM_S 内纵向读数升高一格，或读到已离开源平台 / 上了绳：跳起来了。"""
+        while True:
+            pose = self._pose()
+            if (pose.rope_id is not None or pose.platform_id != edge.source
+                    or (pose.raw_y is not None and base.raw_y is not None
+                        and base.raw_y - pose.raw_y >= ROPE_PROGRESS_PX)):
+                return True
+            if self.clock() - since >= JUMP_CONFIRM_S:
+                return False
+            self._tick()
 
     def _running_takeoff(self, edge: Edge, a: float, b: float) -> str:
         """宽起跳区间：从后方按住方向跑过去，按地面加速模型预测「此刻按跳跃键、生效时人在哪」，
@@ -644,12 +692,15 @@ class MotionController:
         return '窄窗口助跑受阻'
 
     def _hold_until_over(self, key: str, edge: Edge, timeout: float, after: float,
-                         release_x: float | None = None) -> None:
+                         release_x: float | None = None, back_after: float | None = None,
+                         base_raw_y: float | None = None) -> bool:
         """沿规划方向飞行，在下降接近目标表面时释放方向输入。
 
         客户端空中松键仍保留惯性：不能仅凭横坐标就假定会竖直落下。
         此处只结束方向输入，不保证刹停；实际着陆仍由 wait_landing 验证。
         ``release_x``：指定松键位置（贴墙起跳落地后继续往平台里走），默认按规划落点。
+        ``back_after`` / ``base_raw_y``：过了跳跃顶点又读回起跳时的高度、站在源平台上 = 没跳上去落回来了，
+        立刻松键返回 True（10-31：P20→P19 落回 P20 后还按着左键顶墙 1s，直到超时）。
         """
         tgt = self.graph.platforms[edge.target]
         if release_x is None:
@@ -663,6 +714,10 @@ class MotionController:
         try:
             while self.clock() - t0 < timeout:
                 pose = self._pose()
+                if (back_after is not None and base_raw_y is not None and self.clock() >= back_after
+                        and pose.platform_id == edge.source and pose.rope_id is None
+                        and pose.raw_y is not None and abs(pose.raw_y - base_raw_y) <= ROPE_PROGRESS_PX / 2):
+                    return True
                 sy = tgt.surface_y_at(pose.x)
                 descending = last_y is not None and pose.raw_y >= last_y
                 vertical_margin = pose.step[1] / 2 if pose.step else 0.0
@@ -673,9 +728,10 @@ class MotionController:
                 if (self.clock() - t0 >= after and pose.platform_id != edge.source
                         and (near_surface or passed_target)
                         and sign * (pose.x + sign * lead - release_x) >= 0):
-                    return
+                    return False
                 last_y = pose.raw_y
                 self._tick()
+            return False
         finally:
             self._release(key)
 

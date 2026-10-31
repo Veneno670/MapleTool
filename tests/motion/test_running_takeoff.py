@@ -218,6 +218,88 @@ def test_running_takeoff_hands_back_to_still_alignment_when_landing_has_mobs(mon
     assert len(threats) == 1
 
 
+def _swallow_jumps(world, count):
+    """前 count 次跳跃键按下被游戏忽略（放技能硬直里按键无效）。"""
+    send, left = world.send, [count]
+    jump_code = __import__('tests.motion.test_motion', fromlist=['KEYS']).KEYS['jump']
+
+    def send_filtered(physical, down):
+        if physical == jump_code and left[0] > 0:
+            if not down:
+                left[0] -= 1
+            return
+        send(physical, down)
+    world.send = send_filtered
+
+
+def _wall(world, motion, edge):
+    """仿真世界没有墙：站在源平台上时不许越过起跳方向那一端（实际游戏里墙会挡住）。"""
+    src = motion.graph.platforms[edge.source]
+    end = src.x_min if edge.direction == 'left' else src.x_max
+    step = world.step
+
+    def walled(dt):
+        step(dt)
+        on_ground = world.platform is not None and world.platform.id == edge.source
+        if (on_ground or world.y >= src.surface_y_at(end) - 1) and (world.x - end) * (1 if edge.direction == 'right' else -1) > 0:
+            world.x, world.vx = end, 0.
+            if world.platform is None and world.vy >= 0:
+                world.platform, world.y, world.vy = src, src.surface_y_at(end), 0.
+    world.step = walled
+
+
+@pytest.mark.parametrize('source,target,x', [(20, 19, 250.), (24, 23, 160.)])
+def test_swallowed_wall_jump_is_retried_from_the_wall(monkeypatch, source, target, x):
+    world, motion, edge, events = wall_scene(monkeypatch, source, target, x)
+    _wall(world, motion, edge)
+    _swallow_jumps(world, 1)
+    result = motion.execute(edge)
+    assert result.ok and result.landed == target
+    assert len([e for e in events if e[0] == 'jump' and e[1]]) == 2
+    assert not motion.driver.active
+    # 没跳起来不算贴墙起跳失败
+    assert motion._wall_takeoff_failed.get((id(motion.graph), edge.id), 0) == 0
+
+
+def test_swallowed_window_jump_is_retried_in_place():
+    world, motion, edge, events = scene(150.)
+    _swallow_jumps(world, 1)
+    assert motion.execute(edge).ok
+    assert len([e for e in events if e[0] == 'jump' and e[1]]) == 2
+
+
+def test_gives_up_after_repeated_swallowed_jumps(monkeypatch):
+    from src.motion.controller import JUMP_RETRIES
+    world, motion, edge, events = wall_scene(monkeypatch, 20, 19, 250.)
+    _wall(world, motion, edge)
+    _swallow_jumps(world, JUMP_RETRIES + 1)
+    result = motion.execute(edge)
+    assert not result.ok and result.reason == '跳跃键没生效' and result.landed == 20
+    assert len([e for e in events if e[0] == 'jump' and e[1]]) == JUMP_RETRIES + 1
+    assert not motion.driver.active
+
+
+def test_failed_jump_releases_direction_once_back_on_source(monkeypatch):
+    """跳起来但被挡回源平台（10-31：P20→P19 被撞回 P20 后还按着左键顶墙 1s 直到超时）。"""
+    world, motion, edge, events = wall_scene(monkeypatch, 20, 19, 250.)
+    step = world.step
+
+    def blocked(dt):
+        step(dt)
+        if world.platform is not None and world.platform.id == 19:   # 一上 P19 就被推回 P20
+            world.platform, world.x, world.y = motion.graph.platforms[20], 240., motion.graph.platforms[20].surface_y_at(240.)
+            world.vx = world.vy = 0.
+    world.step = blocked
+    started = world.t
+    result = motion.execute(edge)
+    assert not result.ok and result.landed == 20
+    jump = next(e for e in events if e[0] == 'jump' and e[1])
+    release = next(e for e in events if e[0] == 'left' and not e[1] and e[2] > jump[2])
+    # 过顶点、读回原高度就松键：不再按满 edge.cost+1.5s，也不再多等 1s 排除源平台
+    assert release[2] - jump[2] < .9
+    assert world.t - started < 3.
+
+
 def test_wall_takeoff_falls_back_to_window_after_two_failures(monkeypatch):
     _, motion, edge, _ = wall_scene(monkeypatch, 24, 23, 160.)
     monkeypatch.setattr(motion, '_takeoff_and_land', lambda e, running, release_x=None: 28)     # 被打下去
