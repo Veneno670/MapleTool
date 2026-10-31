@@ -90,10 +90,11 @@ class SnapshotPoller(QObject):
 
 class FramePoller(SnapshotPoller):
     """Separate worker and generation: no status reads, events, or shared cancellation."""
-    def __init__(self, read_frame, fps=30):
+    def __init__(self, read_frame, fps=15):
         from types import SimpleNamespace
-        if fps not in (30, 60):
-            raise ValueError('预览帧率须为 30 或 60')
+        # 预览只用于看画面，不影响识别和控制；10-31 默认降到 15 省 CPU
+        if fps not in (15, 30, 60):
+            raise ValueError('预览帧率须为 15、30 或 60')
         super().__init__(SimpleNamespace(snapshot=read_frame, drain_events=lambda limit: []),
                          timeout_s=.5, daemon=True)
         self.active = False

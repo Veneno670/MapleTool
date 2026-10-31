@@ -7,7 +7,7 @@ import math
 import threading
 import time
 
-from src.combat.cast import CastController
+from src.combat.cast import CastController, release_latency
 from src.combat.approach import cast_reposition_x
 from src.combat.grounding import GroundMonitor
 from src.combat.return_metrics import ReturnMeter
@@ -22,6 +22,7 @@ from src.combat.control.session import SessionMixin
 from src.combat.control.sweep import SweepMixin
 
 log = logging.getLogger(__name__)
+RECOVERY_CHECK_TICK_S = .05   # 脱困核验期间的决策间隔（平时 combat.fps=5 → 0.2s）
 
 
 class MotionCancellation:
@@ -44,6 +45,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self.period = 1/fps
         self._halt = threading.Event()
         self._wake = threading.Event()
+        self._perception_changes = 0
         self._lock = threading.RLock()
         self._action_cancel = threading.Event()
         self._motion_cancel = MotionCancellation(core.executor.cancel, self._action_cancel)
@@ -402,10 +404,15 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         if self._get_pose:
             grounded = self._tick_grounded if self._tick_grounded is not None else self._grounded()
             perception = dict(perception, pose=dict(perception['pose'], grounded=grounded))
+        held_since = self.caster.last_cast_time if self.caster.holding else None
         self.caster.maintain(perception, allowed=(
             not bool({'jump', 'up', 'down'} & self.core.driver.active)
             and (self.worker is None or self._action_kind == 'walk')
             and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)))
+        if held_since is not None and not self.caster.holding:
+            # 出手提速度量：怪全没了到松键（继续走）用了多久
+            self._record({'timestamp': now, 'kind': 'cast_release', 'held_s': round(now-held_since, 3),
+                          'release_delay_s': release_latency(perception, now)})
         # 此父区间包含事件输出子区间；诊断时不能把两层耗时直接相加。
         with self._measure_tick('kill_observation'):
             for m in perception.get('mobs', []):
@@ -440,15 +447,28 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
                           'duration_ms': round(self.last_tick_ms, 3), 'phases_ms': phases,
                           'profile': self.last_tick_profile})
 
+    def wake(self):
+        """感知线程通知：技能框内活怪有变化（新怪进框 / 全部离开）。立刻再跑一拍，不等 5 次/秒的下一拍。"""
+        self._perception_changes += 1
+        self._wake.set()
+
     def run(self):
         while not self._halt.is_set():
             started = time.perf_counter()
             deadline = started+self.period
+            changes = self._perception_changes
             self.tick()
             # Clear before reading the latest keydown: a later worker callback
             # then wakes wait(), including skills faster than the base tick.
             self._wake.clear()
+            if self._perception_changes != changes:
+                continue      # 本拍运行期间感知又有变化：clear 会吞掉那次唤醒，直接再跑一拍
             with self._lock:
+                if (self.running and not self.paused
+                        and getattr(self.recovery, '_phase', None) in ('settle', 'check')):
+                    # 脱困动作结束后的核验只要一两帧新画面（定点回位约 0.05s+0.05s），按 5 次/秒检查要多等
+                    # 两拍：11-01 实测回到 P18、身边有怪，导航结束到交还战斗等了 0.47s
+                    deadline = min(deadline, started+RECOVERY_CHECK_TICK_S)
                 if (self.running and not self.paused and not self.caster.hold_mode
                         and self.caster.last_cast_time is not None):
                     ready_at = self.caster.last_cast_time+self.caster.interval_s

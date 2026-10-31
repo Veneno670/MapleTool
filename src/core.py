@@ -95,6 +95,7 @@ class ConsoleCore:
                                         cfg.get("perception", {}).get("fps", 12),
                                         cfg.get("perception", {}).get("tracking_fps", 24))
         self.combat = CombatLoop(self, self.map_doc)
+        self.perception.add_listener(self.combat.wake)
 
         ac = cfg.get("anticheat", {})
         from src.anticheat.media import DetectorMedia

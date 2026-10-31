@@ -265,6 +265,8 @@ class SessionMixin:
             self.paused = self._paused_at = None
             self.state = 'running'
             self._progress = now
+            # 出手延迟从恢复时刻算起：暂停期间怪进框不算反应慢（11-01 实测失焦暂停被记成 6.3s）
+            self._cast_allowed_since = now
             self._patrol_off_since = None
             self.recovery.thaw(now)
             return True

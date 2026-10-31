@@ -25,11 +25,12 @@ def test_overview_route_popup_stays_inside_design_view(app, paths, tmp_path, siz
         w.routes.hidePopup(); w.close()
 
 
-def test_live_preview_polling_has_30fps_budget(app, paths, tmp_path):
+def test_live_preview_polling_defaults_to_15fps(app, paths, tmp_path):
+    # 10-31 用户：预览 30 帧没有任何作用，只用于看画面，改成 15 帧
     backend=CoreBackend(LiveCore(),commands_enabled=True,clock=lambda:100.1)
     w=WorkspaceWindow(paths,root=tmp_path,backend=backend,startup={})
     try:
-        assert w.live_binding.frame_poller.timer.interval() <= 33
+        assert w.live_binding.frame_poller.timer.interval() == 67
         assert w.live_binding.frame_poller.collect_timer.interval() <= 8
     finally:
         w.close(); backend.close()

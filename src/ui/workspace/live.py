@@ -29,7 +29,7 @@ class WorkspaceLive(QObject):
         self.poller.failed.connect(self.failed)
         self.frame_poller = None
         if callable(getattr(backend, 'preview_frame', None)):
-            fps = window.settings.startup.get('preview', {}).get('fps', 30)
+            fps = window.settings.startup.get('preview', {}).get('fps', 15)
             self.frame_poller = FramePoller(self.read_preview, fps=fps)
             self.frame_poller.updated.connect(self.observe_frame)
             self.frame_poller.failed.connect(self.frame_failed)

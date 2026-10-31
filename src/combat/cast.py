@@ -6,6 +6,33 @@ from src.common.skills import cast_interval_s
 from src.combat.targeting import live_mobs, can_attack
 
 
+def cast_latency(perception, cast_time, track_ids, released_at=None):
+    """出手延迟：目标里最早进技能框的那一帧 → 按下技能键；以及按键时所用感知帧已经过去多久。
+
+    怪一直在框里、中途因为被撞开/离地松了键，或会话暂停后才恢复（``released_at``），从那一刻重新算：
+    10-31 实测 184 次里慢的 7 次全是站着施法被怪撞开 80–95px、落地后重新出手，不是看到怪后反应慢。"""
+    attack = (perception or {}).get('attack') or {}
+    since = attack.get('in_range_since') or {}
+    first = [since[t] for t in track_ids if t in since]
+    out = {}
+    if first:
+        start = min(first)
+        if released_at is not None and released_at > start:
+            out['since_first_s'] = round(cast_time - start, 3)
+            start = released_at
+        out['reaction_s'] = round(cast_time - start, 3)
+    stamp = (perception or {}).get('timestamp')
+    if isinstance(stamp, (int, float)):
+        out['frame_age_s'] = round(cast_time - stamp, 3)
+    return out
+
+
+def release_latency(perception, release_time):
+    """松键延迟：技能框里最后一只活怪消失的那一帧 → 松开技能键（框里还有怪就松键时为 None）。"""
+    empty = ((perception or {}).get('attack') or {}).get('empty_since')
+    return None if empty is None else round(release_time - empty, 3)
+
+
 class CastController:
     def __init__(self, driver, cfg, clock=time.perf_counter, wait=time.sleep, ground_guard=None,
                  skill_name=None, on_cast=None):
@@ -16,6 +43,7 @@ class CastController:
         self.skill_name = skill_name
         self.interval_s = cast_interval_s(cfg, skill_name)
         self.last_cast_time = None
+        self.released_at = None         # 最近一次松开按住的技能键（出手延迟度量用）
         self._held_key = None
         self._held_skill = None
         self._lock = threading.RLock()
@@ -32,6 +60,7 @@ class CastController:
         with self._lock:
             if self._held_key is not None:
                 self.driver.key_up(self._held_key)
+                self.released_at = self.clock()
             self._held_key = self._held_skill = None
 
     def maintain(self, perception, allowed=True):

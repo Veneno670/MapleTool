@@ -4,6 +4,7 @@ import threading
 
 from src.combat.action_result import action_cancelled
 from src.combat.approach import cast_reposition_x
+from src.combat.cast import cast_latency
 from src.combat.costs import CostModel
 from src.combat.memory import MobMemory
 from src.combat.patrol.progress import PatrolPoint
@@ -211,7 +212,11 @@ class SweepMixin:
         self._sweep_counts[f'{mode}_casts'] += 1
         self._record({'timestamp': now, 'kind': 'cast', 'mode': mode, 'cast_time': result['cast_time'],
                       'track_ids': result['track_ids'], 'input_mode': result.get('input_mode', 'tap'),
-                      'action_kind': self._action_kind if self.worker else None})
+                      'action_kind': self._action_kind if self.worker else None,
+                      **cast_latency(perception, result['cast_time'], result['track_ids'],
+                                     max((t for t in (getattr(self.caster, 'released_at', None),
+                                                      getattr(self, '_cast_allowed_since', None))
+                                          if t is not None), default=None))})
         return True
 
     def _sweep_unstick(self, now):

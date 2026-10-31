@@ -51,6 +51,9 @@ class PerceptionSnapshot:
     stale_s: float
     warnings: tuple[str, ...] = ()
     projection_source: str | None = None   # visual / estimated：本帧攻击几何的来源；不可用时 None
+    # 出手延迟度量：技能框内每只活怪第一次进框的帧时刻；框内从有怪变成没怪的帧时刻（PerceptionLoop 填写）
+    in_range_since: tuple = ()
+    in_range_empty_since: float | None = None
 
     def brief(self, now=None):
         now = time.perf_counter() if now is None else now
@@ -79,6 +82,8 @@ class PerceptionSnapshot:
                         and mob.world_bbox[2] > 0 and mob.world_bbox[3] > 0):
                     outside.append((math.dist(feet, mob.world), mob.track_id))
         attack["nearest_outside"] = min(outside)[1] if outside else None
+        attack["in_range_since"] = dict(self.in_range_since)
+        attack["empty_since"] = self.in_range_empty_since
         if stale:
             attack.update(box_world=None, box_screen=None)
         return {"frame_id": self.observation.packet.frame_id,
@@ -351,11 +356,35 @@ class PerceptionLoop(threading.Thread):
         self._last_detection_clock = None
         self._detection_due = None
         self._detection_count = self._tracking_count = 0
+        self._listeners = []
+        self._in_range_since: dict = {}
+        self._live_in_range: frozenset = frozenset()
+        self._empty_since = None
 
     @property
     def latest(self):
         with self._lock:
             return self._latest
+
+    def add_listener(self, callback):
+        """技能框内活怪有变化时调用（感知线程里调用，回调必须很快返回）。"""
+        self._listeners.append(callback)
+
+    def _track_in_range(self, snapshot, ts):
+        """记下框内每只活怪第一次进框、框内变空的帧时刻；返回 (带时刻的快照, 框内是否有变化)。"""
+        if not isinstance(snapshot, PerceptionSnapshot):
+            return snapshot, False
+        live = frozenset(m.track_id for m in snapshot.mobs if m.track_id in snapshot.attack.in_range
+                         and not str(m.action).lower().startswith('die'))
+        since = {tid: self._in_range_since.get(tid, ts) for tid in live}
+        if live:
+            self._empty_since = None
+        elif self._live_in_range:
+            self._empty_since = ts
+        changed = bool(live - self._live_in_range) or (bool(self._live_in_range) and not live)
+        self._in_range_since, self._live_in_range = since, live
+        return replace(snapshot, in_range_since=tuple(since.items()),
+                       in_range_empty_since=self._empty_since), changed
 
     def _process_latest(self, clock_now):
         observation = self.observations.latest
@@ -371,10 +400,18 @@ class PerceptionLoop(threading.Thread):
             self._last_detection_ts, self._last_detection_clock = packet_ts, clock_now
             due = clock_now if self._detection_due is None else self._detection_due
             self._detection_due = due + (math.floor(max(0., clock_now-due)/self.detection_period)+1)*self.detection_period
-        snapshot = self.engine.process(observation, detect_mobs=detect_mobs)
+        snapshot, changed = self._track_in_range(self.engine.process(observation, detect_mobs=detect_mobs),
+                                                 packet_ts)
         with self._lock:
             self._latest = snapshot
         self.last_error = snapshot.error
+        if changed:
+            # 技能框里的活怪从无到有、多了新的、或全没了：立刻叫醒战斗循环出手/松键，不等它下一拍（5 次/秒）
+            for listener in list(self._listeners):
+                try:
+                    listener()
+                except Exception:
+                    log.exception('感知变化通知失败')
         diagnostics = getattr(self, 'diagnostics', None)
         me = snapshot.self_obs if diagnostics is not None else None
         state = None if me is None else (me.identity, me.position, me.evidence, snapshot.error)
