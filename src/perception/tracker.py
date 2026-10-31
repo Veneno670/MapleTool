@@ -66,6 +66,7 @@ class TrackedMob:
     fresh: bool = False
     first_seen: float | None = None
     attack_ready: bool = True
+    killed_by_hp: bool = False      # 头顶出现清空血条判死（比死亡动作识别早）
 
     def brief(self):
         result = asdict(self)
@@ -88,6 +89,10 @@ class _Track:
     last_seen: float
     velocity: tuple = (0.0, 0.0)
     first_seen: float | None = None
+    killed_until: float | None = None   # 血条判死后保持死亡到此刻：本体还在放活体动作，不能当成新刷的怪
+
+
+HP_KILLED_ACTION = 'die_hp'   # 以 die 开头：live_mobs 排除、击杀统计计入
 
 
 class MobTracker:
@@ -163,8 +168,17 @@ class MobTracker:
                 ts, track.last_seen, track.velocity,
                 anchor if track.projected else None,
                 box if track.projected and projection is not None else None,
-                ts - track.last_seen <= self.cfg["fresh_s"], track.first_seen))
+                ts - track.last_seen <= self.cfg["fresh_s"], track.first_seen,
+                killed_by_hp=track.killed_until is not None and track.action == HP_KILLED_ACTION))
         return tuple(result)
+
+    def mark_killed(self, track_ids, ts: float, hold_s: float) -> None:
+        """头顶清空血条 → 判死。hold_s 内即使本体仍识别为活体动作也保持死亡。"""
+        for key in track_ids:
+            track = self._tracks.get(key)
+            if track is not None:
+                track.action = HP_KILLED_ACTION
+                track.killed_until = float(ts) + float(hold_s)
 
     def update(self, detections, ts: float, projection: Projection | None = None) -> tuple[TrackedMob, ...]:
         ts = self._check_time(ts)
@@ -204,6 +218,13 @@ class MobTracker:
             used_detections.add(index)
             track = self._tracks[key]
             detection, seen, screen, box, anchor, score = observations[index]
+            if track.killed_until is not None and seen < track.killed_until:
+                # 血条已判死：继续占住这次检测并跟随位置，但不恢复活体动作
+                track.box = _blend(track.box, box, self.cfg["ema_alpha"])
+                track.anchor = _blend(track.anchor, anchor, self.cfg["ema_alpha"])
+                track.raw_anchor, track.screen_box, track.last_seen = anchor, screen, seen
+                continue
+            track.killed_until = None
             if str(track.action).lower().startswith('die') and not str(detection.action).lower().startswith('die'):
                 track.first_seen = seen
             track.score, track.action = score, detection.action

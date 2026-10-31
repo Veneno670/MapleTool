@@ -16,7 +16,8 @@ from src.perception.attack import AttackView, evaluate_attack
 from src.perception.mobs import MobDetector
 from src.perception.observation import FrameObservation
 from src.perception.projection import WorldProjection
-from src.perception.tracker import MobTracker, TrackedMob
+from src.perception.hp_bars import find_hp_bars
+from src.perception.tracker import HP_KILLED_ACTION, MobTracker, TrackedMob
 from src.player.contract import SelfObservation
 from src.player.standalone.tracker import StandaloneSelfTracker
 from src.perception import client_mobs
@@ -176,6 +177,54 @@ class PerceptionEngine:
             self.self_tracker.map_id = str(self.runtime_cfg.get('bot', {}).get('map_id', ''))
             self.self_tracker.reset('map_changed')
 
+    def _apply_hp_bars(self, observation, self_obs, mobs):
+        """一击必杀时怪物头顶会短暂出现清空血条（52×10 黑框白线），比死亡动作识别早得多：
+        10-31 实测 16 个空血条里 14 个同帧本体仍识别为 move/stand。找到就把下方的怪判死。
+        只扫人物附近区域（约 1.3ms）；没有人物位置时不整屏扫。有填充的血条只留证据，不改状态。"""
+        cfg = self.cfg.get('hp_bars', {})
+        if not cfg.get('enabled', True) or self_obs.position == 'unusable' or not self_obs.feet_screen:
+            return mobs
+        packet = observation.packet
+        started = time.perf_counter()
+        fx, fy = self_obs.feet_screen
+        half, above, below = (float(cfg.get(k, d)) for k, d in
+                              (('roi_half_width', 350), ('roi_above', 260), ('roi_below', 60)))
+        bars = find_hp_bars(packet.image, (fx-half, fy-above, 2*half, above+below))
+        killed, links = set(), {}
+        max_dx = float(cfg.get('max_dx', 16))
+        gap_lo, gap_hi = (float(v) for v in cfg.get('gap', (10, 32)))
+        for index, bar in enumerate(bars):
+            best = None
+            for mob in mobs:
+                if mob.bbox is None:
+                    continue
+                x, y, w, h = mob.bbox
+                dx, gap = abs(x+w/2-bar.center_x), y-bar.bottom     # 实测 ±1px、18–24px
+                if dx <= max_dx and gap_lo <= gap <= gap_hi:
+                    cost = dx + abs(gap-21)
+                    if best is None or cost < best[0]:
+                        best = (cost, mob, dx, gap)
+            if best is None:
+                continue
+            _, mob, dx, gap = best
+            links[index] = {'track_id': mob.track_id, 'mob_id': mob.mob_id, 'action': mob.action,
+                            'fresh': mob.fresh, 'dx': round(dx, 1), 'gap': round(gap, 1)}
+            if bar.empty and mob.fresh and not str(mob.action).lower().startswith('die'):
+                killed.add(mob.track_id)
+        timings = getattr(self, 'timings', None)
+        if timings is not None:
+            timings.add('hp_bars', (time.perf_counter()-started)*1000)
+        evidence = getattr(self, 'hp_evidence', None)
+        if evidence is not None and bars:
+            evidence.observe(packet.image, bars, packet.timestamp, mode=observation.context.mode, links=links,
+                             extra={'frame_id': packet.frame_id, 'killed': sorted(killed),
+                                    'feet_screen': [round(fx, 1), round(fy, 1)]})
+        if not killed:
+            return mobs
+        self.tracker.mark_killed(killed, packet.timestamp, float(cfg.get('kill_hold_s', 1.5)))
+        return tuple(replace(m, action=HP_KILLED_ACTION, killed_by_hp=True) if m.track_id in killed else m
+                     for m in mobs)
+
     def _detect_mobs(self, packet):
         started = time.perf_counter()
         detections = self.mobs.detect(packet.image, packet.timestamp)
@@ -228,6 +277,7 @@ class PerceptionEngine:
             mobs = self.tracker.update(detections, pkt.timestamp, projection)
         else:
             mobs = self.tracker.predict(pkt.timestamp, projection)
+        mobs = self._apply_hp_bars(observation, self_obs, mobs)
         self._last_mobs = mobs
         delays = self.cfg.get('spawn_wait_ms', {}).get(str(self.runtime_cfg.get('bot', {}).get('map_id', '')), {})
         if self.cfg.get('spawn_wait_client'):   # 手写的 spawn_wait_ms 优先，其余取客户端 regen 动画时长

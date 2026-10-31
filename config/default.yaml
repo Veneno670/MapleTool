@@ -12,6 +12,11 @@ diagnostics:
     min_interval_s: 1.0        # 同一原因最短间隔
     max_per_run: 400           # 单次启动最多份数
     limit_mb: 50               # 目录总量上限，超出删最旧
+  hp_bar_evidence:             # 会话中人物附近检测到怪物血条时存裁图到 .runtime/shots/hp_bars，供离线分析
+    enabled: true
+    min_interval_s: 0.25       # 同一位置最短间隔
+    max_per_run: 600
+    limit_mb: 80
 
 character:
   name: 林皇                   # config/characters/<角色名>.yaml；模板按角色隔离
@@ -329,6 +334,14 @@ perception:
     anchor_energy_floor: 1   # 锚点最低梯度能量
     search_box: [0, 0, 1366, 690] # 整个主视口；顶部非 UI 区也会出现怪物
     include_death: true      # 死亡模板只更新动作，不刷新攻击新鲜度
+  hp_bars:                   # 一击必杀时怪物头顶短暂出现的清空血条 → 立即判死（比死亡动作识别早）
+    enabled: true
+    roi_half_width: 350      # 只扫人物脚底左右这么宽
+    roi_above: 260           # 脚底以上这么高（血条在怪物框顶上方约 20px）
+    roi_below: 60
+    max_dx: 16               # 血条中心与怪物框中心横向最大偏差（实测 ±1px）
+    gap: [10, 32]            # 怪物框顶 - 血条底 的范围（实测 18–24px）
+    kill_hold_s: 1.5         # 判死后保持死亡这么久：本体还在放活体动作，不能当成新刷的怪
   tracker:
     fresh_s: 0.5             # 唯一攻击新鲜度判据：最近真实非死亡命中
     drop_s: 0.6              # 无真实非死亡命中后的删除时限

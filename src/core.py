@@ -88,6 +88,8 @@ class ConsoleCore:
         engine = PerceptionEngine(ROOT / "data/templates", self._mob_ids(self.map_doc), cfg)
         self.character_ready = bool(engine.self_tracker.ready)
         engine.timings = self.timings
+        from src.common.hp_bar_evidence import from_config as hp_bar_evidence
+        engine.hp_evidence = self.hp_bar_evidence = hp_bar_evidence(self.runtime, cfg)
         self.perception = PerceptionLoop(self.observations, engine,
                                         cfg.get("perception", {}).get("fps", 12),
                                         cfg.get("perception", {}).get("tracking_fps", 24))
@@ -719,7 +721,7 @@ class ConsoleCore:
         if snapshots is not None:
             snapshots.save('core_shutdown', followup=True)
         for saver in (snapshots, getattr(self, 'connection_snapshots', None),
-                      getattr(self, 'minimap_evidence', None)):
+                      getattr(self, 'minimap_evidence', None), getattr(self, 'hp_bar_evidence', None)):
             if saver is not None and not saver.close():
                 log.error('截图后台写入未在时限内完成')
         media = getattr(self, 'detector_media', None)
