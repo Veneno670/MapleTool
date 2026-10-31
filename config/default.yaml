@@ -15,8 +15,9 @@ diagnostics:
   hp_bar_evidence:             # 会话中人物附近检测到怪物血条时存裁图到 .runtime/shots/hp_bars，供离线分析
     enabled: true
     min_interval_s: 0.25       # 同一位置最短间隔
-    max_per_run: 600
-    limit_mb: 80
+    max_per_run: 2000
+    limit_mb: 150
+    linked_empty_every: 5      # 已关联上的空血条（判死成功）每 N 个存 1 个；未关联、有填充的全存
 
 character:
   name: 林皇                   # config/characters/<角色名>.yaml；模板按角色隔离

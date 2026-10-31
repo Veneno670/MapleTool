@@ -18,10 +18,14 @@ IDLE_MODES = ('idle', 'paused')
 
 
 class HpBarEvidence:
-    def __init__(self, directory, *, min_interval_s=.25, max_per_run=600, limit_bytes=80*2**20,
-                 pad=(40, 16, 110)):
+    def __init__(self, directory, *, min_interval_s=.25, max_per_run=2000, limit_bytes=150*2**20,
+                 pad=(40, 16, 110), linked_empty_every=5):
         self.directory = Path(directory)
         self.min_interval_s = float(min_interval_s)
+        # 已关联上的空血条（判死成功，10-31 长测已核实）只抽样存，免得 7 分钟就把名额用光；
+        # 未关联、有填充的照常全存
+        self.linked_empty_every = max(1, int(linked_empty_every))
+        self._linked_empty_seen = 0
         self.max_per_run = int(max_per_run)
         self.limit_bytes = int(limit_bytes)
         self.pad_x, self.pad_up, self.pad_down = pad   # 左右各、血条上方、血条下方（含怪物本体）
@@ -42,6 +46,11 @@ class HpBarEvidence:
             for index, bar in enumerate(bars):
                 if any(abs(bar.x-x) <= 8 and abs(bar.y-y) <= 8 for _, x, y in self._last):
                     continue
+                link = links.get(index)
+                if bar.empty and link and link.get('linked', True):
+                    self._linked_empty_seen += 1
+                    if (self._linked_empty_seen - 1) % self.linked_empty_every:
+                        continue
                 if self.saved >= self.max_per_run:
                     self.suppressed += 1
                     continue
@@ -51,11 +60,12 @@ class HpBarEvidence:
                 x1 = min(image.shape[1], bar.x+bar.w+self.pad_x)
                 y1 = min(image.shape[0], bar.bottom+self.pad_down)
                 crop = image[y0:y1, x0:x1].copy()
+                linked = bool(link and link.get('linked', True))
                 meta = {'saved_at': datetime.now().isoformat(timespec='milliseconds'), 'timestamp': timestamp,
                         'mode': mode, 'crop_origin': [x0, y0],
                         'bar': {'x': bar.x, 'y': bar.y, 'w': bar.w, 'h': bar.h, 'fill': bar.fill,
-                                'border': bar.border, 'empty': bar.empty},
-                        'mob': links.get(index), **(extra or {})}
+                                'border': bar.border, 'dark': bar.dark, 'empty': bar.empty},
+                        'mob': link if linked else None, 'nearest': None if linked else link, **(extra or {})}
                 kind = 'empty' if bar.empty else f'fill{int(round(bar.fill*100)):03d}'
                 name = f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}-{self.saved:04d}-{kind}"
                 try:
@@ -108,5 +118,6 @@ def from_config(runtime, cfg):
         return None
     return HpBarEvidence(Path(runtime)/'shots'/'hp_bars',
                          min_interval_s=section.get('min_interval_s', .25),
-                         max_per_run=section.get('max_per_run', 600),
-                         limit_bytes=int(float(section.get('limit_mb', 80))*2**20))
+                         max_per_run=section.get('max_per_run', 2000),
+                         limit_bytes=int(float(section.get('limit_mb', 150))*2**20),
+                         linked_empty_every=section.get('linked_empty_every', 5))

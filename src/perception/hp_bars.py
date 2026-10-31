@@ -17,6 +17,9 @@ import numpy as np
 WHITE_MIN = 225        # 近白：三通道都 ≥ 此值
 WHITE_SPREAD = 16      # 且通道差 ≤ 此值（排除浅黄/浅粉文字）
 BLACK_MAX = 24         # 黑框/空填充：三通道最大值 ≤ 此值
+GREEN_MIN = 150        # 血量填充：绿通道 ≥ 此值
+GREEN_MARGIN = 100     # 且比红/蓝通道都高出这么多（光效偏白/偏蓝，不满足）
+EMPTY_DARK_MIN = .6    # 「清空」还要求填充区大部分是黑的（实测光效盖住左端时仍 ≈0.9）
 MOB_INNER_W = (46, 56)  # 内圈白框宽（实测 50）；玩家血条白框 65+
 MOB_INNER_H = (7, 10)   # 内圈白框高（实测 8）
 
@@ -29,6 +32,7 @@ class HpBar:
     h: int
     fill: float             # 填充比例：0=清空（一击必杀的死亡信号），1=满
     border: float           # 外圈黑框像素占比，越接近 1 越可信
+    dark: float = 1.        # 填充区黑色像素占比：清空的怪物血条≈1（光效只盖住一角），玩家红色血条很低
 
     @property
     def center_x(self) -> float:
@@ -40,7 +44,7 @@ class HpBar:
 
     @property
     def empty(self) -> bool:
-        return self.fill <= .05
+        return self.fill <= .05 and self.dark >= EMPTY_DARK_MIN
 
 
 def find_hp_bars(frame: np.ndarray, roi: tuple[int, int, int, int] | None = None,
@@ -77,10 +81,16 @@ def find_hp_bars(frame: np.ndarray, roi: tuple[int, int, int, int] | None = None
         border = float((ring <= BLACK_MAX).mean())
         if border < min_border:
             continue
-        inner = hi[2:-2, 2:-2]
+        inner = patch[2:-2, 2:-2].astype(np.int16)
         if inner.size == 0:
             continue
-        # 填充从左往右：按列判断「非黑」，取列占比
-        fill = float(((inner > BLACK_MAX).mean(axis=0) >= .5).mean())
-        bars.append(HpBar(int(x-1+ox), int(y-1+oy), int(w+2), int(h+2), round(fill, 3), round(border, 3)))
+        # 填充从左往右，只认血条的亮绿（实测 RGB 0,243,0）：10-31 冰咆哮的冰蓝/白色光效盖住空血条左端，
+        # 按「非黑」算会读成 0.06 而漏判。按列判断绿色占比，取列占比。
+        b, g, r = inner[..., 0], inner[..., 1], inner[..., 2]
+        green = (g >= GREEN_MIN) & (g - np.maximum(r, b) >= GREEN_MARGIN)
+        fill = float((green.mean(axis=0) >= .4).mean())
+        # 其他玩家头顶血条是红色填充：不是绿色也不是黑色，不能当成「清空」
+        dark = float((inner.max(axis=2) <= BLACK_MAX).mean())
+        bars.append(HpBar(int(x-1+ox), int(y-1+oy), int(w+2), int(h+2), round(fill, 3), round(border, 3),
+                          round(dark, 3)))
     return bars

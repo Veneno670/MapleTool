@@ -71,7 +71,7 @@ def test_empty_bar_kills_only_the_mob_right_below_it(tmp_path):
     tracker = MobTracker({})
     # 怪物框中心对齐、框顶在血条底下 20px；第三只偏开 60px
     mobs = tracker.update([_det(55, 60, 1.), _det(267, 61, 1.), _det(130, 60, 1.)], 1.)
-    evidence = HpBarEvidence(tmp_path)
+    evidence = HpBarEvidence(tmp_path, linked_empty_every=1)
     observation = SimpleNamespace(packet=SimpleNamespace(image=image, timestamp=1., frame_id=7),
                                   context=SimpleNamespace(mode='stationary'))
     me = SimpleNamespace(position='visual', feet_screen=(190., 110.))
@@ -101,3 +101,39 @@ def test_evidence_rate_limits_per_position_and_skips_idle(tmp_path):
     assert evidence.observe(image, bars, 2., mode='idle') == 0
     assert evidence.close()
     assert len(list(tmp_path.glob('*.png'))) == 4
+
+
+def test_ice_glow_over_an_empty_bar_still_reads_empty():
+    """10-31 长测：冰咆哮的冰蓝光效盖住空血条左端，按「非黑」算读成 0.06 → 漏判 track 295。"""
+    (bar,) = find_hp_bars(read('glow_over_empty_bar.png'))
+    assert bar.fill == 0. and bar.dark > .9 and bar.empty
+
+
+def test_red_player_bar_is_never_empty_even_without_green():
+    (bar,) = [b for b in find_hp_bars(read('player_full_bar.png'))]
+    assert bar.fill < .5 and bar.dark < .2 and not bar.empty
+
+
+def test_unlinked_bar_records_nearest_mob_and_linked_empties_are_sampled(tmp_path):
+    import json
+    image = read('two_empty_mob_bars.png')
+    tracker = MobTracker({})
+    # 左边怪对齐（关联判死）；右边血条下的怪横向偏 25px（超出 16，不关联，只记最近）
+    mobs = tracker.update([_det(55, 60, 1.), _det(292, 61, 1.)], 1.)
+    evidence = HpBarEvidence(tmp_path, linked_empty_every=5)
+    observation = SimpleNamespace(packet=SimpleNamespace(image=image, timestamp=1., frame_id=7),
+                                  context=SimpleNamespace(mode='stationary'))
+    me = SimpleNamespace(position='visual', feet_screen=(190., 110.))
+    result = PerceptionEngine._apply_hp_bars(_engine(tracker, evidence), observation, me, mobs)
+    assert {round(m.bbox[0]): m.action for m in result} == {55: HP_KILLED_ACTION, 292: 'move'}
+    assert evidence.close()
+    metas = [json.loads(p.read_text(encoding='utf-8')) for p in sorted(tmp_path.glob('*.json'))]
+    unlinked = [m for m in metas if m['mob'] is None]
+    assert len(unlinked) == 1 and unlinked[0]['nearest']['linked'] is False and unlinked[0]['nearest']['dx'] == 25.0
+    # 已关联的空血条按 1/5 抽样：第一个存
+    assert sum(1 for m in metas if m['mob']) == 1
+    bars = find_hp_bars(image)
+    links = {0: {'track_id': 1, 'linked': True}}
+    saved = [evidence.observe(image, bars[:1], 2.+i, mode='patrol', links=links) for i in range(10)]
+    assert sum(saved) == 2       # 累计第 6、11 个已关联空血条（每 5 个存 1 个）
+

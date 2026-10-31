@@ -194,22 +194,25 @@ class PerceptionEngine:
         max_dx = float(cfg.get('max_dx', 16))
         gap_lo, gap_hi = (float(v) for v in cfg.get('gap', (10, 32)))
         for index, bar in enumerate(bars):
-            best = None
+            best = nearest = None
             for mob in mobs:
                 if mob.bbox is None:
                     continue
                 x, y, w, h = mob.bbox
                 dx, gap = abs(x+w/2-bar.center_x), y-bar.bottom     # 实测 ±1px、18–24px
-                if dx <= max_dx and gap_lo <= gap <= gap_hi:
-                    cost = dx + abs(gap-21)
-                    if best is None or cost < best[0]:
-                        best = (cost, mob, dx, gap)
-            if best is None:
+                cost = dx + abs(gap-21)
+                if nearest is None or cost < nearest[0]:
+                    nearest = (cost, mob, dx, gap)
+                if dx <= max_dx and gap_lo <= gap <= gap_hi and (best is None or cost < best[0]):
+                    best = (cost, mob, dx, gap)
+            chosen = best or nearest
+            if chosen is None:
                 continue
-            _, mob, dx, gap = best
+            _, mob, dx, gap = chosen
+            # 没关联上的也记最近的怪（linked=False），用来判断对应范围该不该放宽
             links[index] = {'track_id': mob.track_id, 'mob_id': mob.mob_id, 'action': mob.action,
-                            'fresh': mob.fresh, 'dx': round(dx, 1), 'gap': round(gap, 1)}
-            if bar.empty and mob.fresh and not str(mob.action).lower().startswith('die'):
+                            'fresh': mob.fresh, 'dx': round(dx, 1), 'gap': round(gap, 1), 'linked': best is not None}
+            if best is not None and bar.empty and mob.fresh and not str(mob.action).lower().startswith('die'):
                 killed.add(mob.track_id)
         timings = getattr(self, 'timings', None)
         if timings is not None:
