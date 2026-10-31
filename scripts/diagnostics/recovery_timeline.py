@@ -131,6 +131,11 @@ def describe(event):
                 + (f"\n            跳跃：{hops}" if hops else ''))
     if kind == 'action_timing':
         return None
+    if kind == 'return_episode':
+        top = sorted((event.get('time_by') or {}).items(), key=lambda kv: -sum(kv[1].values()))[:4]
+        return (f"回位记录：{'回位' if event.get('returned') else '未回位'} 用时 {event.get('duration_s')}s"
+                f"（规划 {event.get('planned_s')}s，没按键 {event.get('idle_s')}s）；耗时最多："
+                + '，'.join(f"{label} {v['active']+v['idle']:.1f}s" for label, v in top))
     if kind == 'anchor_state':
         return f"定点状态 {event['from']}→{event['to']}（{event.get('reason')}）"
     if kind == 'patrol_off_route':

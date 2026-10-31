@@ -4,7 +4,8 @@ import time
 
 from src.combat.cast import CastController
 from src.combat.grounding import GroundMonitor
-from src.combat.targeting import can_attack, live_mobs
+from src.combat.targeting import can_attack, live_mobs, mob_platform
+from src.common.activity import doing, swap
 from src.common.skills import hit_bounds, intersects, perception_inset, selected_skill
 from src.motion.controller import MotionAborted
 
@@ -68,19 +69,35 @@ class RecoveryClear:
         mobs = live_mobs(view)
         return [m for m in mobs if m.get('track_id') not in self._presumed_dead]
 
-    def _targets(self, view):
+    def _targets(self, view, mobs=None):
         inset = perception_inset(view)
         pose = view['pose']
         if inset is None:
             return False
         skill = selected_skill(self.cfg)
+        mobs = self._alive(view) if mobs is None else mobs
         for direction in (('left', 'right') if skill.get('needs_facing') else ('right',)):
             bounds = hit_bounds(skill, direction, inset)
             if bounds is not None and any(intersects(
                     mob.get('world_bbox'), bounds, pose['x'], pose['feet_y'],
-                    mob.get('min_overlap_area', 0)) for mob in self._alive(view)):
+                    mob.get('min_overlap_area', 0)) for mob in mobs):
                 return True
         return False
+
+    def landing_threat(self, source, zone):
+        """就要起跳时调用，不按键：落点区间里有没有站在目标平台上、且此刻技能框够得着的活怪。
+        10-31：贴墙起跳落在 P18 边缘，0.5s 内被怪推回 P19；起跳前清怪原来只在走向墙边之前做一次。"""
+        target, lo, hi = zone
+        self.source = source
+        value = self._view()
+        if value is None:
+            return False
+        view = value[0]
+        graph = self.core.motion.graph
+        tolerance = self.cfg['combat']['platform_tolerance_px']
+        near = [m for m in self._alive(view)
+                if lo <= m['world'][0] <= hi and mob_platform(m, graph, tolerance) == target]
+        return bool(near) and self._targets(view, near)
 
     def _skill_duration(self):
         skill = selected_skill(self.cfg)
@@ -88,6 +105,11 @@ class RecoveryClear:
         return duration + self.cfg['motion'].get('input_latency_ms', 0)/1000
 
     def __call__(self, source):
+        activity = getattr(self.core.motion, 'activity', None)
+        with doing(activity, 'clear_ground'):
+            return self._clear(source, activity)
+
+    def _clear(self, source, activity):
         self._check_cancel()
         if not isinstance(source, int):
             return False
@@ -111,6 +133,7 @@ class RecoveryClear:
             self.wait(.05)
 
         started, casts, reason = self.clock(), 0, 'time_limit'
+        swap(activity, 'clear_cast')
         self._busy_since = started
         self.core.driver.release_all()
         self.events.append(dict(timestamp=started, kind='recovery_clear_start', platform=source))
@@ -147,6 +170,7 @@ class RecoveryClear:
             released = self.clock()
             self.caster.release()
             if casts:
+                swap(activity, 'clear_recover')
                 # 收招：从最后一次按键算起等完整动作时长。持续按住超过一个施法间隔时
                 # 可能在松键前刚开始新一轮施法，那就从松键起再等完整时长。
                 duration = self._skill_duration()
@@ -158,6 +182,7 @@ class RecoveryClear:
                 # 攻击用的严格条件（人物识别锁定、黄点置信度≥阈值、连续落地确认）：10-31 P20 放完技能后
                 # 人物识别短暂「估计/不确定」、置信度 0.69，报「清怪后未取得可靠落地定位」，被算成
                 # 这一跳失败加惩罚，导航改走 P22→P21→P17 绕回去。拿不到就照常交还，由动作层自己的定位检查处理。
+                swap(activity, 'clear_handback')
                 fresh_until = self.clock()+float(self.cfg['recovery'].get('clear_handback_s', 1.))
                 pose = None
                 while self.clock() < fresh_until:

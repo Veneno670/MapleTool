@@ -25,6 +25,20 @@ from src.perception import client_mobs
 log = logging.getLogger(__name__)
 
 
+def _mob_rows(snapshot, now):
+    """掉台回位期间每条感知记录附带的怪物：[轨迹, 怪物, 世界 x, 世界脚底 y, 动作, 新鲜, 在技能框内]。
+    10-31：P19→P18 落地后被推回，日志里只有心跳的怪物数（0），查不出是哪只怪、为什么没识别到。"""
+    in_range = set(snapshot.attack.in_range)
+    rows = []
+    for mob in snapshot.mobs:
+        world = mob.world
+        rows.append([mob.track_id, mob.mob_id,
+                     None if world is None else round(world[0], 1),
+                     None if world is None else round(world[1], 1),
+                     mob.action, now - mob.last_seen <= snapshot.fresh_s, mob.track_id in in_range])
+    return rows
+
+
 @dataclass(frozen=True)
 class PerceptionSnapshot:
     observation: FrameObservation
@@ -377,7 +391,9 @@ class PerceptionLoop(threading.Thread):
                 'self': self_brief, 'processing_ms': snapshot.processing_ms,
                 'age_s': max(0., time.perf_counter()-packet_ts),
                 'detect_mobs': detect_mobs, 'projection_source': snapshot.projection_source,
-                'error': snapshot.error, 'warnings': list(snapshot.warnings)})
+                'error': snapshot.error, 'warnings': list(snapshot.warnings),
+                **({'mobs': _mob_rows(snapshot, clock_now)}
+                   if observation.context.mode == 'recovering' else {})})
         self._tracking_count += 1
         self._detection_count += int(detect_mobs)
 

@@ -19,6 +19,7 @@ from src.common.storage import StorageManager
 from src.input.input_driver import FocusGuard, InputDriver, SendInputBackend
 from src.motion.controller import MotionController, MotionParams
 from src.motion.navigator import Navigator
+from src.motion.route_risk import RouteRisk, RouteRiskParams
 from src.topology.builder import BuildParams, Physics
 from src.topology.cache import load_or_build
 from src.window import win32
@@ -169,6 +170,10 @@ class ConsoleCore:
             self.motion.phys = Physics.from_cfg(cfg["physics"], loaded["doc"])
             self.motion.reset_narrow_retries()
             self.navigator.penalty.clear()
+            self.navigator._failed.clear()
+        self.navigator.risk = RouteRisk(loaded["graph"], loaded["doc"],
+                                        RouteRiskParams.from_cfg(cfg.get("route_risk")),
+                                        live_mobs=lambda: self._route_live_mobs())
         self.map_error = ""
 
     def _maybe_switch_map(self, frame) -> None:
@@ -511,6 +516,11 @@ class ConsoleCore:
             "diagnostics": self.run_diagnostics.status() if getattr(self, 'run_diagnostics', None) else None,
             "log_storage": retention_status(),
         }
+
+    def _route_live_mobs(self) -> list:
+        """导航规划那一刻画面里的活怪（只用来估计路上有没有怪）。"""
+        from src.combat.targeting import live_mobs
+        return live_mobs(self.perception_status())
 
     def perception_status(self) -> dict:
         latest = self.perception.latest

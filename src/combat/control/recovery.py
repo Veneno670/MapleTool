@@ -112,12 +112,17 @@ class RecoveryMixin:
                 or pose is None or not pose.ok or not isinstance(pose.platform_id, int)):
             return 0.
         from src.topology.planner import find_path
+        # 按导航实际会选的路线算（带路上怪物的代价）：10-31 改走 P17→P15→P11 后，按最短路线算的时限
+        # 在 P17→P15 爬到一半就把动作砍断。时限只用路线本身的耗时，不含风险代价。
+        risk = getattr(getattr(self.core, 'navigator', None), 'risk', None)
+        extra = risk.snapshot() if risk is not None else None
         plan = find_path(motion.graph, pose.platform_id, float(pose.x), int(platform_id), motion.walk_speed,
-                         goal_x=None if x is None else float(x))
+                         goal_x=None if x is None else float(x), penalty=extra)
         if plan is None:
             return 0.
         r = self.cfg['recovery']
-        return plan.total_time*float(r.get('navigate_time_factor', 2.5)) + float(r.get('navigate_time_margin_s', 5.))
+        route_s = plan.total_time - (sum(extra(s.edge) for s in plan.steps) if extra is not None else 0.)
+        return route_s*float(r.get('navigate_time_factor', 2.5)) + float(r.get('navigate_time_margin_s', 5.))
 
     def _defer_timeout_on_rope(self, now) -> bool:
         """在绳上取消动作会松开方向键挂在半空（10-31 第二次爬绳 3 离顶 30px 被超时取消）：

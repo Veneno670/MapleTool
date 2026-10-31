@@ -53,13 +53,18 @@ def test_audio_and_recording_fail_independently_and_shutdown_cancels_sound(tmp_p
         sound_entered.set()
         if stop.wait(2): cancelled.set()
     events = []
+    capture_called = threading.Event()
     # Capture errors must never escape into the detector callback or stop sound.
-    def broken_capture(): raise OSError('capture failed')
+    def broken_capture():
+        capture_called.set()
+        raise OSError('capture failed')
     media = DetectorMedia(SimpleNamespace(get_frame=broken_capture), tmp_path,
                           dict(record_video=True, alert_sound_enabled=True, alert_sound_path='test.wav'),
                           events.append, player=player)
     media.on_state('ACTIVE', 10.)
     assert sound_entered.wait(2)
+    # 录像线程真的截过一次图再切 IDLE：否则停止信号先到，按设计记为「没有画面」而不是截图失败（偶发失败的原因）
+    assert capture_called.wait(2)
     media.on_state('ACTIVE', 11.)
     media.on_state('IDLE', 12.)
     media.close()

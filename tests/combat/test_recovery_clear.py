@@ -77,6 +77,20 @@ def test_unreliable_or_airborne_observations_never_attack(problem):
     assert not s.clear(1) and 'attack' not in s.driver.downs
 
 
+def test_landing_threat_only_counts_reachable_mobs_on_the_landing_platform():
+    s = Scene()
+    s.core.motion.graph = NS(platforms={1: None, 2: None})
+    landing = mob(2, x=150, pid=2)
+    landing.update(world=(150, 100), world_bbox=(140, 70, 20, 30))
+    s.view['mobs'] = [mob(1, x=120, pid=1), landing]
+    assert s.clear.landing_threat(1, (2, 100, 200))
+    assert not s.clear.landing_threat(1, (2, 300, 400))        # 不在落点区间
+    assert not s.clear.landing_threat(1, (3, 100, 200))        # 不在目标平台
+    landing.update(world=(1000, 100), world_bbox=(990, 70, 20, 30))
+    assert not s.clear.landing_threat(1, (2, 900, 1100))       # 在落点但技能够不着
+    assert s.t == 10. and s.driver.downs == []                 # 只判断，不按键、不等待
+
+
 def test_duplicate_frames_never_satisfy_landing_confirmation():
     s = Scene()
     s.update_frames = False
@@ -245,7 +259,7 @@ def test_combat_worker_installs_clear_only_for_recovery_and_publishes_events(tmp
             self.events.append(dict(kind='recovery_clear_end', timestamp=cast_time, platform=platform))
             return False
     monkeypatch.setattr('src.combat.recovery_clear.RecoveryClear', Clear)
-    def navigate(pid):
+    def navigate(pid, *_):
         before_ground_move(1)
         before_ground_move(2)
         return NS(ok=True, reason='', steps=[])

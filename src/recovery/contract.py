@@ -159,6 +159,12 @@ class RecoveryParams:
     clear_mobs_s: float
     # 动作已报失败、新鲜观测也不满足成功条件时，只等这么久就进入下一次尝试（不再空等 verify_timeout_s）
     verify_fail_fast_s: float = 1.0
+    # 定点掉台：导航已报成功、新鲜定位就在定点平台上时只核验这么久（0=沿用 verify_hold_s）。
+    # 10-31 实测：回到 P18 边缘后原地不攻击核验 2s，被身边的怪打飞又掉回 P20
+    verify_hold_return_s: float = 0.
+    # 同一情形下动作结束后等画面稳定的时长（0=沿用 verify_settle_s）。导航自己已确认落地站稳 0.3s，
+    # 10-31 实测 P11 下跳落在 5 只怪中间，settle 0.3s + 核验 0.3s 站着不出手，被推到离 P18 右端 42px
+    verify_settle_return_s: float = 0.
 
     @classmethod
     def from_cfg(cls, cfg: dict) -> 'RecoveryParams':

@@ -239,7 +239,10 @@ class RecoverySupervisor:
                 if self._level == 0:
                     self._level = 1
         if self._phase == 'settle':
-            if now-self._result_ts >= p.verify_settle_s:
+            settle = p.verify_settle_s
+            if p.verify_settle_return_s > 0 and self._quick_return(inputs):
+                settle = min(settle, p.verify_settle_return_s)
+            if now-self._result_ts >= settle:
                 self._begin_check(now, '动作结束，核验中', after_action=True)
             else:
                 return
@@ -268,7 +271,7 @@ class RecoverySupervisor:
         if fresh and self._success(inputs):
             if self._check_since is None:
                 self._check_since = stamp
-            elif stamp-self._check_since >= self.p.verify_hold_s:
+            elif stamp-self._check_since >= self._hold_s(inputs):
                 self._verified(now)
                 return
         elif not fresh and self._primary != 'frame_stale' and inputs.nav_pose is not None:
@@ -283,6 +286,18 @@ class RecoverySupervisor:
             self._attempts += 1
             self._escalate_if_needed()
             self._enter_wait(f'{NAMES[self._primary]}：核验未通过，准备下一次尝试')
+
+    def _hold_s(self, inputs):
+        """定点掉台且导航已报成功：回到定点平台就尽快交还战斗（站着核验期间不攻击）。"""
+        quick = self.p.verify_hold_return_s
+        if quick > 0 and self._quick_return(inputs):
+            return min(quick, self.p.verify_hold_s)
+        return self.p.verify_hold_s
+
+    def _quick_return(self, inputs) -> bool:
+        """定点掉台、导航已报成功：成功条件（站在定点平台上）仍要新鲜画面确认，只是不再多等。"""
+        return bool(self._primary == 'off_route' and inputs.anchor
+                    and self._result is not None and self._result.get('ok'))
 
     def _escalate_if_needed(self):
         if self._primary in DATA_ONLY:

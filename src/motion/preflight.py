@@ -17,3 +17,9 @@ def ground_preflight(check):
 def before_ground_move(platform):
     check = _ground_check.get()
     return bool(check is not None and check(platform))
+
+
+def landing_threat(platform, zone):
+    """只判断不动手：站在 ``platform`` 上，落点区间 ``zone``（目标平台, x_lo, x_hi）里有没有技能够得着的怪。"""
+    check = getattr(_ground_check.get(), 'landing_threat', None)
+    return bool(check is not None and check(platform, zone))

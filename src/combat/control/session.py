@@ -189,6 +189,7 @@ class SessionMixin:
         self.core.executor.cancel.clear()
         self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
         self.recovery.reset('session_start')
+        self._return_meter.reset()
 
     def _record_session_start(self):
         self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
@@ -224,6 +225,8 @@ class SessionMixin:
                 self.core.executor.cancel.set()
                 self.core.driver.release_all()
             if was_running:
+                for episode in self._return_meter.finish(time.perf_counter(), reason):
+                    self._record(episode)
                 self._record({'timestamp': time.perf_counter(), 'kind': 'session_stop', 'reason': reason})
             self._release_control()
             return self.status()

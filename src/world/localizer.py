@@ -148,6 +148,25 @@ class Localizer:
             return p.surface_y_at(p.x_max)
         return None
 
+    def _near_rope(self, raw_x: float, feet: float):
+        near = [r for r in self.graph.ropes
+                if abs(r.x - raw_x) <= self.rope_tolerance and r.y1 - 20 <= feet <= r.y2 + 20]
+        return min(near, key=lambda r: abs(r.x - raw_x)) if near else None
+
+    def _sticky(self, last, x: float, raw_x: float, feet: float):
+        """粘滞：上一帧所在平台在容差内则保持（斜坡上纵向量化抖动，F13）。
+
+        脚底比表面高出超过 platform_tolerance、又正对一条绳时不保持：10-31 基线两次挂在梯子 3 底部
+        （脚底比 P21 高约 30px，在粘滞容差 32 以内）被当成站在 P21，导航按方向键走路卡死。"""
+        sy = last.surface_y_at(x)
+        if sy is None:
+            sy = self._end_surface(last, x)   # 贴墙端点外的读数也能保持在原平台
+        if sy is None or abs(sy - feet) > self.sticky_tolerance:
+            return None
+        if sy - feet > self.platform_tolerance and self._near_rope(raw_x, feet) is not None:
+            return None
+        return last
+
     def update(self, frame: np.ndarray, t: float) -> Pose:
         mres = self.tracker.update(frame, t)
         if not mres.ok:
@@ -161,25 +180,16 @@ class Localizer:
             platform = self.graph.locate(x, feet, self.platform_tolerance)
             if platform is None:
                 platform = self._locate_near_end(x, feet)
-            last = self._last_platform
-            if platform is None and last is not None:
-                # 粘滞：上一帧所在平台在容差内则保持（斜坡上纵向量化抖动，F13）
-                sy = last.surface_y_at(x)
-                if sy is None:
-                    sy = self._end_surface(last, x)   # 贴墙端点外的读数也能保持在原平台
-                if sy is not None and abs(sy - feet) <= self.sticky_tolerance:
-                    platform = last
+            if platform is None and self._last_platform is not None:
+                platform = self._sticky(self._last_platform, x, raw_x, feet)
             self._last_platform = platform
             rope = None
             if platform is not None:
                 feet = platform.surface_y_at(min(max(x, platform.x_min), platform.x_max))
             else:
                 # 横向容差必须大于小地图量化步长（≈16 世界 px），否则抓不住绳（F10）
-                near = [r for r in self.graph.ropes
-                        if abs(r.x - raw_x) <= self.rope_tolerance
-                        and r.y1 - 20 <= feet <= r.y2 + 20]
-                if near:
-                    rope = min(near, key=lambda r: abs(r.x - raw_x))
+                rope = self._near_rope(raw_x, feet)
+                if rope is not None:
                     x = float(rope.x)
                     with self._lock:
                         self.kalman.x, self.kalman.v = x, 0.0

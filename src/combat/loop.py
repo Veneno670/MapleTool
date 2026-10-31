@@ -10,6 +10,7 @@ import time
 from src.combat.cast import CastController
 from src.combat.approach import cast_reposition_x
 from src.combat.grounding import GroundMonitor
+from src.combat.return_metrics import ReturnMeter
 from src.combat.sweep.adaptive import attributed_death
 from src.combat.targeting import live_mobs, finite_position
 from src.recovery.supervisor import RecoverySupervisor
@@ -125,6 +126,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._stall_carry = None          # (goal, move_progress, failed_at)
         self._sweep_attack_at = None      # 最近一次按住/按下攻击键的时刻，解卡判定用
         self._heartbeat_at = None
+        self._return_meter = ReturnMeter()   # 定点掉台回位度量（只记录，不参与决策）
 
     def _initial_coast_px(self):
         """flow_coast_px>0 为显式覆盖；0 时 = 走速×(定位滞后+输入延迟) + 客户端 walkDrag 滑行距离。"""
@@ -174,6 +176,9 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         if self._log_path:
             with self._measure_tick('event_log_enqueue'):
                 self._event_log.submit(self._log_path, event)
+        meter = getattr(self, '_return_meter', None)
+        if meter is not None and event.get('kind') != 'return_episode':
+            meter.observe_event(event)
 
     def attach_motion(self, motion):
         """启动时地图不可用、识别到地图后才创建 M3 运动控制器时补接。"""
@@ -207,6 +212,33 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             'action': self._action_kind if self.worker else None,
             'move_stall_s': round(now-self._move_progress, 2) if self.worker else None,
             'recovery': getattr(self.recovery, 'state', None)})
+
+    def _return_tick(self, navigation, now):
+        """定点模式：掉台到回位的时间构成（跌落回位重做 阶段 0 度量）。"""
+        if self._anchor is None:
+            return
+        nav = (navigation or {}).get('pose') or {}
+        if self.worker is not None:
+            activity = getattr(getattr(self.core, 'motion', None), 'activity', None)
+            label = (activity.current() if activity is not None else None) or f'{self._owner}:{self._action_kind}'
+        elif self.recovery.state == 'active':
+            label = f"recovery_{getattr(self.recovery, '_phase', None) or 'idle'}"
+        else:
+            label = 'combat'
+        event = self._return_meter.update(
+            now, anchor_platform=self._anchor.plan.point.platform_id, platform=nav.get('platform'),
+            x=nav.get('x'), keys=bool(self.core.driver.active), label=label, plan=self._return_plan)
+        if event is not None:
+            self._record(event)
+
+    def _return_plan(self, platform, x):
+        motion = getattr(self.core, 'motion', None)
+        if getattr(motion, 'graph', None) is None or self._anchor is None:
+            return None
+        from src.topology.planner import find_path
+        plan = find_path(motion.graph, int(platform), float(x), self._anchor.plan.point.platform_id,
+                         motion.walk_speed, goal_x=float(self._anchor.anchor_x))
+        return None if plan is None else plan.total_time
 
     # ---- 指定路线掉落回归（规格§4.6） ----
 
@@ -242,6 +274,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             self._tick_profile = profile
             try:
                 perception, frame_fresh, valid, navigation = self._tick_observe(now)
+                self._return_tick(navigation, now)
                 checkpoint('perception_and_health')
                 if not self._tick_recovery(perception, frame_fresh, navigation, now):
                     return

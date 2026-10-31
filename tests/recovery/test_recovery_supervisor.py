@@ -351,3 +351,39 @@ def test_ok_action_keeps_full_verify_timeout():
     s = RecoverySupervisor(cfg())
     waited = _steps_after_result(s, Clock(s), True, platform=5, on_route=False)
     assert waited >= 5.
+
+
+@pytest.mark.parametrize('ok,quick', [(True, True), (False, False)])
+def test_anchor_return_hands_back_quickly_after_successful_navigation(ok, quick):
+    """10-31：回到 P18 边缘后原地不攻击核验 2s，被身边的怪打飞。导航已报成功、已站在定点平台：只核验 0.3s。"""
+    s = RecoverySupervisor(cfg())
+    clock = Clock(s)
+    s.report(Clue('off_route', 0., {'target': {'platform_id': 1, 'x': 100.}}))
+    clock.run(.5, mode='stationary', anchor=(1, 100., 8.), platform=5)
+    assert clock.act(ok=ok).kind == 'navigate'
+    clock.run(1., mode='stationary', anchor=(1, 100., 8.), platform=1)
+    assert (s.state != 'active') is quick           # 已交还（定点掉台没有观察期，直接 idle）
+    clock.run(2., mode='stationary', anchor=(1, 100., 8.), platform=1)
+    assert s.state != 'active'
+
+
+def test_anchor_return_hands_back_within_a_few_frames():
+    """10-31：P11 下跳落在 5 只怪中间，settle 0.3s + 核验 0.3s 站着不出手，被推到离 P18 右端 42px。
+    导航自己已确认落地站稳：只要两三帧新画面确认站在定点平台上就交还。"""
+    s = RecoverySupervisor(cfg())
+    clock = Clock(s, dt=.04)                      # 定位约 25 帧/秒
+    s.report(Clue('off_route', 0., {'target': {'platform_id': 1, 'x': 100.}}))
+    clock.run(.5, mode='stationary', anchor=(1, 100., 8.), platform=5)
+    assert clock.act(ok=True).kind == 'navigate'
+    started = clock.t
+    while s.state == 'active' and clock.t - started < 2:
+        clock.run(.04, mode='stationary', anchor=(1, 100., 8.), platform=1)
+    assert s.state != 'active' and clock.t - started <= .2
+    # 还在别的平台上（导航报成功但读数不对）仍不交还
+    s2 = RecoverySupervisor(cfg())
+    clock2 = Clock(s2, dt=.04)
+    s2.report(Clue('off_route', 0., {'target': {'platform_id': 1, 'x': 100.}}))
+    clock2.run(.5, mode='stationary', anchor=(1, 100., 8.), platform=5)
+    clock2.act(ok=True)
+    clock2.run(1., mode='stationary', anchor=(1, 100., 8.), platform=5)
+    assert s2.state == 'active'

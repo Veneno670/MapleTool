@@ -130,7 +130,8 @@ class ActionMixin:
                                         ok=step.ok, landed=step.landed, reason=step.reason, elapsed=step.elapsed)]
                                     nav = step
                                 else:
-                                    nav = self.core.navigator.navigate(action.platform_id)
+                                    # 只到平台；定点 x 只用来选下跳点（10-31：P11 下跳没带 x，落在 P18 的 56 而不是定点 −82.5）
+                                    nav = self.core.navigator.navigate(action.platform_id, None, action.x)
                             finally:
                                 stages['navigate_end'] = time.perf_counter()
                             if action.edge_id is None or owner != 'sweep':

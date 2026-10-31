@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
+from src.common.activity import doing
 from src.motion.controller import MotionAborted, MotionController
 from src.topology.planner import find_path
 
@@ -20,15 +21,40 @@ class NavResult:
 
 
 class Navigator:
-    def __init__(self, motion: MotionController, failure_penalty: float = 30.0,
+    # 同一条边第 n 次失败加的惩罚（秒），之后每次加最后一档。10-31：P19→P18（1.3s）失败一次就加 30s，
+    # 比绕 P20→P22→…→P11 下跳到 P18（约 20s）还贵，于是从 P19 往下走去绕路。
+    PENALTY_STEPS = (5.0, 15.0, 30.0)
+    PENALTY_TTL_S = 120.0     # 最后一次失败后这么久没再失败就清掉（不清的话整个会话都绕开这条边）
+
+    def __init__(self, motion: MotionController, failure_penalty: float | None = None,
                  max_failures: int = 4, max_steps: int = 30):
         self.motion = motion
         self.penalty: dict[int, float] = {}
-        self.failure_penalty = failure_penalty
+        self._failed: dict[int, tuple[int, float]] = {}     # 边 → (失败次数, 最后一次失败时刻)
+        self.penalty_steps = self.PENALTY_STEPS if failure_penalty is None else (float(failure_penalty),)
         self.max_failures = max_failures
         self.max_steps = max_steps
+        # 路上的怪与动作实测额外耗时（src/motion/route_risk.py）；None = 只按拓扑的理想耗时规划
+        self.risk = None
+
+    def _penalize(self, edge_id: int) -> None:
+        count = self._failed.get(edge_id, (0, 0.))[0] + 1
+        self._failed[edge_id] = (count, self.motion.clock())
+        steps = self.penalty_steps
+        self.penalty[edge_id] = self.penalty.get(edge_id, 0.0) + steps[min(count, len(steps)) - 1]
+
+    def _expire_penalties(self) -> None:
+        now = self.motion.clock()
+        for edge_id, (_, last) in list(self._failed.items()):
+            if now - last >= self.PENALTY_TTL_S:
+                del self._failed[edge_id]
+                self.penalty.pop(edge_id, None)
 
     def _current_platform(self) -> int | None:
+        with doing(getattr(self.motion, 'activity', None), 'find_platform'):
+            return self._find_platform()
+
+    def _find_platform(self) -> int | None:
         m = self.motion
         pose = m._pose()
         if pose.platform_id is not None:
@@ -41,10 +67,18 @@ class Navigator:
                 m.driver.key_up("up")
         return m.wait_landing()
 
-    def navigate(self, goal: int, goal_x: float | None = None) -> NavResult:
+    def navigate(self, goal: int, goal_x: float | None = None, aim_x: float | None = None) -> NavResult:
+        """``goal_x``：到平台后再走到这个 x。``aim_x``：只到平台、不走过去，但最后一跳是下跳时
+        直接在这个 x 上方跳（脱困导航只到平台，定点 x 由随后单独的 walk 完成）。"""
+        with doing(getattr(self.motion, 'activity', None), 'navigate'):
+            return self._navigate(goal, goal_x, aim_x)
+
+    def _navigate(self, goal: int, goal_x: float | None = None, aim_x: float | None = None) -> NavResult:
         m = self.motion
         steps, failures = [], 0
         m.reset_narrow_retries()
+        self._expire_penalties()
+        m.goal_platform, m.goal_x = goal, goal_x if goal_x is not None else aim_x
         try:
             for _ in range(self.max_steps):
                 cur = self._current_platform()
@@ -56,8 +90,9 @@ class Navigator:
                         m.walk_to_x(goal_x, bounds=(p.x_min, p.x_max))
                     return NavResult(True, "", cur, steps)
                 x = m._pose().x
+                risk = self.risk.snapshot() if self.risk is not None else (lambda e: 0.0)
                 plan = find_path(m.graph, cur, x, goal, m.walk_speed,
-                                 penalty=lambda e: self.penalty.get(e.id, 0.0))
+                                 penalty=lambda e: self.penalty.get(e.id, 0.0) + risk(e))
                 if plan is None or not plan.steps:
                     return NavResult(False, f"P{cur} 到 P{goal} 无路径", cur, steps)
                 edge = plan.steps[0].edge
@@ -76,10 +111,12 @@ class Navigator:
                     # 只为明确的抓绳落地失败保留重试；恢复失败仍受原4次/30步上限约束。
                     if (remaining is not None and remaining > 0
                             and res.reason == "抓绳失败并落到其他平台"):
-                        self.penalty[edge.id] = self.penalty.get(edge.id, 0.0) + self.failure_penalty
+                        self._penalize(edge.id)
                         continue
                     failures += 1
-                    self.penalty[edge.id] = self.penalty.get(edge.id, 0.0) + self.failure_penalty
+                    # 上去了又被怪打回：这条边本身没问题，不加惩罚，原地再来（仍计入失败上限）
+                    if not getattr(res, "knocked_back", False):
+                        self._penalize(edge.id)
                     if failures >= self.max_failures:
                         return NavResult(False, f"连续失败 {failures} 次", res.landed, steps)
             return NavResult(False, "超过最大步数", None, steps)
@@ -88,3 +125,4 @@ class Navigator:
         finally:
             m.driver.release_all()
             m.reset_narrow_retries()
+            m.goal_platform = m.goal_x = None
