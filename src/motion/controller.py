@@ -55,6 +55,10 @@ class MotionParams:
     rope_short_run_ms: float = 150
     rope_walk_probe_ms: float = 200
     input_latency_ms: float = 0  # 发键到游戏内生效的延迟；与定位滞后 release_lead_ms 叠加做前瞻
+    # 按住左/右却不动（撞墙、卡台阶）超过 stall_s 即中止本边，交给导航给该边加惩罚重新规划；0=不检测
+    stall_s: float = 0
+    stall_px: float = 6
+    stall_cast_s: float = 0.8    # 施法定身：攻击键松开后这么久内不计卡住（技能动作约 0.6s + 输入延迟）
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
@@ -92,6 +96,7 @@ class MotionController:
         self.sleep = sleep
         self.narrow_jump_runup = narrow_jump_runup
         self.samples: list = []
+        self._stall = None      # (按住的方向键, 起点 x, 起始时刻)
         self._narrow_retries: dict[int, int] = {}
         self._narrow_retry_limits: dict[int, int] = {}
 
@@ -124,10 +129,36 @@ class MotionController:
                     self.samples.append((round(self.clock(), 3), round(pose.x, 1),
                                          round(pose.raw_y, 1), pose.platform_id, pose.rope_id,
                                          ",".join(sorted(self.driver.active))))
+                self._check_stall(pose)
                 return pose
             if self.clock() - t0 > self.p.pose_timeout:
                 raise MotionAborted("定位丢失")
             self._tick()
+
+    def _pose_if_fresh(self):
+        """本拍有可用定位就返回（并照常记录轨迹），没有就返回 None，不等待、不中止。"""
+        pose = self.get_pose()
+        if pose is None or not pose.ok or self.clock() - pose.t > self.p.pose_timeout:
+            return None
+        return self._pose()
+
+    def _check_stall(self, pose) -> None:
+        """10-31：跳 P22 撞上 P23 右端的墙，按右 6.5s 不动。绳上按方向是正常操作，不算。"""
+        held = tuple(sorted({"left", "right"} & self.driver.active))
+        now = self.clock()
+        # 10-31 长测：扫荡边走边打，施法动作期间人物定身但方向键仍按着，被误判 30 次。
+        # 按着方向/跳跃以外的键（攻击/技能）及松开后一个施法动作时长内都不计时。
+        if self.driver.active - {"left", "right", "up", "down", "jump"}:
+            self._casting_until = now + self.p.stall_cast_s
+        if (not self.p.stall_s or not held or pose.rope_id is not None
+                or now < getattr(self, "_casting_until", 0.)):
+            self._stall = None
+            return
+        if self._stall is None or self._stall[0] != held or abs(pose.x - self._stall[1]) > self.p.stall_px:
+            self._stall = (held, pose.x, now)
+        elif now - self._stall[2] >= self.p.stall_s:
+            self._stall = None
+            raise MotionAborted(f"按住{'/'.join(held)} {self.p.stall_s:.1f}s 不动（撞墙或卡住）")
 
     def _tap(self, key: str, hold_s: float) -> None:
         self.driver.key_down(key)
@@ -427,8 +458,10 @@ class MotionController:
         length = abs(rope.y2 - rope.y1)
         t0 = self.clock()
         while self.clock() - t0 < length / self.climb_speed + self.p.climb_timeout:
-            pose = self._pose()
-            if pose.rope_id is None and pose.platform_id is not None:
+            # 10-31：爬绳 3 时黄点叠在梯子贴图上认不出，0.5s 后「定位丢失」松开↑，人物挂在梯子上卡死。
+            # 已经在绳上，继续按住方向只会到顶出绳/到底落地，所以暂时没有定位也照爬，直到读到平台或超时。
+            pose = self._pose_if_fresh()
+            if pose is not None and pose.rope_id is None and pose.platform_id is not None:
                 break
             self._tick()
         if key == "up":

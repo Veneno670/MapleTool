@@ -80,6 +80,7 @@ class ActionMixin:
                  if owner == 'unstuck' else None)
         if clear is not None:
             clear.caster.last_cast_time = self.caster.last_cast_time
+        self._action_clear = clear
 
         def execute_action():
             result = {'ok': False, 'reason': 'cancelled'}
@@ -133,10 +134,11 @@ class ActionMixin:
                             finally:
                                 stages['navigate_end'] = time.perf_counter()
                             if action.edge_id is None or owner != 'sweep':
-                                motion_steps = [{k:v for k,v in step.items() if k!='samples'}
+                                # 每步保留最后 8 秒定位轨迹（10Hz：时刻, x, raw_y, 平台, 绳, 按键），卡住/撞墙可回放
+                                motion_steps = [{k:(v[-80:] if k == 'samples' else v) for k,v in step.items()}
                                                 for step in getattr(nav,'steps',[])]
                             ok, reason = nav.ok, nav.reason
-                        remaining = action.timeout_s-(time.perf_counter()-started)
+                        remaining = action.timeout_s-(time.perf_counter()-started)+(clear.busy_s() if clear else 0.)
                         if ok and not self._motion_cancel.is_set() and remaining > 0:
                             # 巡逻/脱困导航只到平台；工作坐标由随后单独的 walk 完成。
                             if action.kind != 'navigate' or owner not in ('sweep', 'unstuck'):
@@ -204,6 +206,11 @@ class ActionMixin:
         self._action_cancel.clear()
         if not self.running:
             self._release_control()
+            if result is not None and 'motion_steps' in result:
+                # 会话已停止：不再计入任何状态，但被打断动作的过程仍是排查卡住的关键证据
+                result.pop('recovery_clear_events', None)
+                self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner,
+                              'after_stop': True, **result})
             return
         result = result or {'ok': False, 'reason': 'worker_no_result'}
         for event in result.pop('recovery_clear_events', []):
@@ -232,6 +239,11 @@ class ActionMixin:
         elif not action_cancelled(result):
             # 真实移动失败/超时：保留无进展起点，紧接着重派同一目标时继承
             self._stall_carry = ((owner, self._action_platform, self._action_x), self._move_progress, now)
+
+    def _action_elapsed(self, now):
+        """动作已用时间，扣除途中清怪；清怪本身有 clear_mobs_s 上限，整段脱困另有总预算兜底。"""
+        clear = getattr(self, '_action_clear', None)
+        return now-self._action_started-(clear.busy_s() if clear is not None else 0.)
 
     def _stuck_elapsed(self, now):
         # 等待刷怪/感知恢复的时间不能算作刚派发动作的无进展时间。

@@ -19,6 +19,18 @@ class RecoveryClear:
                                      ground_guard=self._grounded)
         self.source = None
         self._last_clear = None
+        # 清怪占用的时间（含放完技能后的收招与重新定位）；不计入动作超时，否则长路线清几次怪就被砍断
+        self.spent_s = 0.
+        self._busy_since = None
+        # 放完技能就把框中的怪当作已死（track_id → 失效时刻），不等死亡动作识别（约 1~1.5s）；
+        # 过了收招+宽限仍被识别为活怪的会重新成为目标。本图一次技能即清完（10-31 实测 4/4）。
+        self._presumed_dead = {}
+
+    def busy_s(self, now=None):
+        """累计清怪时间；战斗线程读取，正在清怪时算到 now 为止。"""
+        since = self._busy_since
+        now = self.clock() if now is None else now
+        return self.spent_s + (max(0., now-since) if since is not None else 0.)
 
     def _check_cancel(self):
         if self.cancelled() or not self.core._gate():
@@ -50,6 +62,12 @@ class RecoveryClear:
         value = self._view()
         return value is not None and self.ground.update(value[1], self.clock())
 
+    def _alive(self, view):
+        now = self.clock()
+        self._presumed_dead = {k: v for k, v in self._presumed_dead.items() if v > now}
+        mobs = live_mobs(view)
+        return [m for m in mobs if m.get('track_id') not in self._presumed_dead]
+
     def _targets(self, view):
         inset = perception_inset(view)
         pose = view['pose']
@@ -60,9 +78,14 @@ class RecoveryClear:
             bounds = hit_bounds(skill, direction, inset)
             if bounds is not None and any(intersects(
                     mob.get('world_bbox'), bounds, pose['x'], pose['feet_y'],
-                    mob.get('min_overlap_area', 0)) for mob in live_mobs(view)):
+                    mob.get('min_overlap_area', 0)) for mob in self._alive(view)):
                 return True
         return False
+
+    def _skill_duration(self):
+        skill = selected_skill(self.cfg)
+        duration = float(skill.get('action_duration_ms') or self.caster.interval_s*1000)/1000
+        return duration + self.cfg['motion'].get('input_latency_ms', 0)/1000
 
     def __call__(self, source):
         self._check_cancel()
@@ -88,6 +111,7 @@ class RecoveryClear:
             self.wait(.05)
 
         started, casts, reason = self.clock(), 0, 'time_limit'
+        self._busy_since = started
         self.core.driver.release_all()
         self.events.append(dict(timestamp=started, kind='recovery_clear_start', platform=source))
         try:
@@ -112,34 +136,72 @@ class RecoveryClear:
                         casts += 1
                         self.events.append(dict(timestamp=self.clock(), kind='recovery_clear_cast',
                                                 platform=source, **result))
+                        if self.cfg['recovery'].get('clear_assume_kill', True):
+                            until = (result['cast_time'] + self._skill_duration()
+                                     + float(self.cfg['recovery'].get('clear_kill_grace_s', .8)))
+                            self._presumed_dead.update({tid: until for tid in result.get('track_ids', ())})
+                            # 按住模式也至少按满一次攻击键时长，保证这一发真的放出去
+                            self.wait(max(0., result['cast_time']+self.cfg['combat']['attack_ms']/1000-self.clock()))
+                            continue
                 self.wait(min(.05, max(0., started+self.cfg['recovery']['clear_mobs_s']-self.clock())))
             released = self.clock()
             self.caster.release()
             if casts:
-                # 持续按键可能在松键前刚开始新一轮施法，按完整动作时长留出恢复时间。
-                skill = selected_skill(self.cfg)
-                duration = float(skill.get('action_duration_ms') or self.caster.interval_s*1000)/1000
-                duration += self.cfg['motion'].get('input_latency_ms', 0)/1000
-                self.wait(max(0., duration if self.caster.hold_mode else
-                              (self.caster.last_cast_time or released)+duration-self.clock()))
+                # 收招：从最后一次按键算起等完整动作时长。持续按住超过一个施法间隔时
+                # 可能在松键前刚开始新一轮施法，那就从松键起再等完整时长。
+                duration = self._skill_duration()
+                last = self.caster.last_cast_time or released
+                repeated = self.caster.hold_mode and released-last >= self.caster.interval_s
+                self.wait(max(0., (released if repeated else last)+duration-self.clock()))
                 self._check_cancel()
-                # 至少取得松攻击键之后的新定位与感知，再把控制交还导航。
-                fresh_until = self.clock()+self.ground.stale_s
-                while True:
-                    value = self._view()
-                    if (value is not None and value[1].t > released
-                            and value[0]['timestamp'] > released and self._grounded()):
+                # 交还导航前至少拿到一帧松攻击键之后的小地图定位。这里只为移动服务，不再要求
+                # 攻击用的严格条件（人物识别锁定、黄点置信度≥阈值、连续落地确认）：10-31 P20 放完技能后
+                # 人物识别短暂「估计/不确定」、置信度 0.69，报「清怪后未取得可靠落地定位」，被算成
+                # 这一跳失败加惩罚，导航改走 P22→P21→P17 绕回去。拿不到就照常交还，由动作层自己的定位检查处理。
+                fresh_until = self.clock()+float(self.cfg['recovery'].get('clear_handback_s', 1.))
+                pose = None
+                while self.clock() < fresh_until:
+                    pose = self.core.motion.get_pose()
+                    if pose is not None and pose.ok and pose.t > released:
                         break
-                    if self.clock() >= fresh_until:
-                        raise MotionAborted('清怪后未取得可靠落地定位')
                     self._check_cancel()
                     self.wait(.05)
-                self._last_clear = (source, self.clock(), value[1].x)
+                fresh = pose is not None and pose.ok and pose.t > released
+                if fresh and (pose.platform_id != source or pose.rope_id is not None):
+                    raise MotionAborted('清怪中位置改变')   # 被击退离开平台/上绳：这一跳确实走不了
+                x = pose.x if fresh else (value[1].x if value is not None else math.nan)
+                self._last_clear = (source, self.clock(), x)
             return bool(casts)
         except BaseException:
             reason = 'interrupted'
             raise
         finally:
             self.caster.release()
+            self.spent_s += max(0., self.clock()-started)
+            self._busy_since = None
             self.events.append(dict(timestamp=self.clock(), kind='recovery_clear_end', platform=source,
-                                    reason=reason, casts=casts, elapsed_s=round(self.clock()-started, 3)))
+                                    reason=reason, casts=casts, elapsed_s=round(self.clock()-started, 3),
+                                    mobs=self._nearby()))
+
+    def _nearby(self, radius=(300., 150.)):
+        """清怪结束时人物附近的怪（排查「清完怪还被击飞」）：是否在技能框内、是否被当作已死、动作。"""
+        try:
+            view = self.core.perception_status()
+            pose = view.get('pose') or {}
+            px, py = float(pose['x']), float(pose['feet_y'])
+            inset = perception_inset(view)
+            skill = selected_skill(self.cfg)
+            boxes = [] if inset is None else [b for b in (hit_bounds(skill, d, inset) for d in ('left', 'right')) if b]
+        except (KeyError, TypeError, ValueError):
+            return None
+        now, result = self.clock(), []
+        for mob in view.get('mobs', []):
+            world = mob.get('world')
+            if not world or abs(world[0]-px) > radius[0] or abs(world[1]-py) > radius[1]:
+                continue
+            tid = mob.get('track_id')
+            result.append(dict(id=tid, dx=round(world[0]-px), dy=round(world[1]-py), action=mob.get('action'),
+                               fresh=mob.get('fresh'), presumed=self._presumed_dead.get(tid, 0) > now,
+                               in_box=any(intersects(mob.get('world_bbox'), b, px, py, mob.get('min_overlap_area', 0))
+                                          for b in boxes)))
+        return result

@@ -52,6 +52,7 @@ class RecoverySupervisor:
         self._result_ts = None
         self._check_since = self._check_pose_t = None
         self._check_deadline = None
+        self._fail_fast_at = None
         self._origin = None           # 本次脱困起点的世界坐标（观察期“原地复发”判定）
         self._probation_until = None
         self._steps: list[dict] = []
@@ -239,7 +240,7 @@ class RecoverySupervisor:
                     self._level = 1
         if self._phase == 'settle':
             if now-self._result_ts >= p.verify_settle_s:
-                self._begin_check(now, '动作结束，核验中')
+                self._begin_check(now, '动作结束，核验中', after_action=True)
             else:
                 return
         if self._phase == 'check':
@@ -250,10 +251,13 @@ class RecoverySupervisor:
             return '正在等待截图与感知恢复'
         return '正在等待小地图定位恢复'
 
-    def _begin_check(self, now, text):
+    def _begin_check(self, now, text, *, after_action=False):
         self._phase = 'check'
         self._check_since = self._check_pose_t = None
         self._check_deadline = now+self.p.verify_timeout_s
+        # 刚结束的动作自己已报失败：新鲜观测迟迟不满足成功条件时，不必等满 verify_timeout_s
+        failed = after_action and self._result is not None and not self._result.get('ok')
+        self._fail_fast_at = now+self.p.verify_fail_fast_s if failed else None
         self.step_text = text
 
     def _check(self, inputs):
@@ -271,7 +275,9 @@ class RecoverySupervisor:
             pass       # 同一帧重复：既不推进也不打断
         else:
             self._check_since = None
-        if now >= self._check_deadline:
+        fail_fast = (self._fail_fast_at is not None and now >= self._fail_fast_at
+                     and self._check_since is None)
+        if now >= self._check_deadline or fail_fast:
             self._record_step({'verified': False})
             self._event('recovery_step_result', now, verified=False)
             self._attempts += 1

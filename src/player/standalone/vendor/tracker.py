@@ -180,11 +180,14 @@ class MinimapTracker:
         return best
 
     @staticmethod
-    def _outlined_yellow_candidate(inner_map, hsv, labels, stats, centroids, foreground_mask=None):
+    def _outlined_yellow_candidate(inner_map, hsv, labels, stats, centroids, foreground_mask=None,
+                                   foreground_min_dark=.875):
         """Confirm yellow cores by visible dark-ring and brightness-recovery rays.
 
         Radial distances scale with the core. No cropped patches or historical
         position gate: a teleport must be measurable in the very next frame.
+        ``foreground_min_dark`` is the dark-ring share required by the
+        canvas-subtraction exception (MapleTool: lowered only by its fallback).
         """
         candidates = []
         height, width = inner_map.shape[:2]
@@ -260,7 +263,7 @@ class MinimapTracker:
             # a compact symmetric core absent from the aligned map artwork.
             foreground_core = (foreground_mask is not None and not edge_clipped
                 and 4 <= min(w, h) <= max(w, h) <= 8 and symmetry >= .9
-                and dark_ratio >= .875
+                and dark_ratio >= foreground_min_dark
                 and float(foreground_mask[y:y+h, x:x+w][component].mean()) >= .85)
             if (valid.sum() < math.ceil(.625 * visible_count)
                     or recovery.sum() < math.ceil(.25 * recovery_count)

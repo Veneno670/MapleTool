@@ -317,3 +317,37 @@ def test_config_validation(key, value):
     del c['recovery']['hop_ms']
     with pytest.raises(ValueError, match='缺少配置项 recovery.hop_ms'):
         RecoveryParams.from_cfg(c)
+
+
+def _steps_after_result(s, clock, ok, **kw):
+    s.report(Clue('off_route', 0., {'target': {'platform_id': 2, 'x': 300.}}))
+    clock.run(.5, platform=5, on_route=False)
+    command = s.next_command(clock.t)
+    assert command.kind == 'navigate'
+    s.on_action_result({'ok': ok, 'reason': '' if ok else 'action_timeout'}, clock.t)
+    started = clock.t
+    while clock.t-started < 6 and s.next_command(clock.t) is None:
+        clock.run(.1, **kw)
+    return clock.t-started
+
+
+def test_failed_action_off_target_retries_after_fail_fast_not_full_timeout():
+    # 10-31：导航超时停在 P22，原地空等 5.4s 才重试
+    s = RecoverySupervisor(cfg())
+    waited = _steps_after_result(s, Clock(s), False, platform=5, on_route=False)
+    assert waited <= .3+1.+.3     # verify_settle_s + verify_fail_fast_s + 余量
+    failed = [e for e in s.events if e['kind'] == 'recovery_step_result' and e.get('verified') is False]
+    assert failed
+
+
+def test_failed_action_that_landed_on_target_still_gets_full_verification():
+    s = RecoverySupervisor(cfg())
+    clock = Clock(s)
+    _steps_after_result(s, clock, False, platform=2, on_route=True)
+    assert s.state == 'idle' and 'recovery_succeeded' in kinds(s)
+
+
+def test_ok_action_keeps_full_verify_timeout():
+    s = RecoverySupervisor(cfg())
+    waited = _steps_after_result(s, Clock(s), True, platform=5, on_route=False)
+    assert waited >= 5.

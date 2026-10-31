@@ -292,3 +292,101 @@ def test_climb_wide_platform_uses_diagonal_jump():
     assert res.ok, f"应该成功到达，实际: {res}"
     assert w.platform is not None and w.platform.id == target.id
     assert w.keys == set()
+
+
+def test_holding_direction_without_moving_aborts_the_edge():
+    # 10-31：跳 P22 撞上 P23 右端的墙，按右 6.5s 不动
+    from types import SimpleNamespace
+    from src.motion.controller import MotionAborted, MotionController, MotionParams
+    from src.common.config import load_config
+    clock = [0.]
+    driver = SimpleNamespace(active={'right'})
+    pose = SimpleNamespace(ok=True, t=0., x=314., raw_y=-37., platform_id=23, rope_id=None)
+    def get_pose():
+        pose.t = clock[0]
+        return pose
+    params = MotionParams.from_cfg(load_config()['motion'])
+    assert params.stall_s == 1.2
+    m = MotionController(driver, get_pose, None, 100., params, None, clock=lambda: clock[0])
+    while clock[0] < 1.1:
+        m._pose()
+        clock[0] += .1
+    try:
+        while clock[0] < 1.4:
+            m._pose()
+            clock[0] += .1
+    except MotionAborted as exc:
+        assert '不动' in str(exc)
+    else:
+        raise AssertionError('按住方向键 1.2s 不动应中止')
+    # 正常走动、松键、在绳上按方向都不算
+    m._stall = None
+    for i in range(30):
+        pose.x = 314.+i*10
+        clock[0] += .1
+        m._pose()
+    driver.active = set()
+    pose.x = 600.
+    for _ in range(30):
+        clock[0] += .1
+        m._pose()
+    driver.active, pose.rope_id = {'left'}, 2
+    for _ in range(30):
+        clock[0] += .1
+        m._pose()
+
+
+def test_climb_keeps_going_up_while_minimap_dot_is_lost_mid_rope():
+    """10-31：爬绳 3 时黄点叠在梯子贴图上认不出，0.5s 后松开↑挂在梯子上卡死。"""
+    g, w, mc, _ = setup(100, 500)
+    edge = next(e for e in g.edges if e.action == "climb_up")
+    rope = next(r for r in g.ropes if r.id == edge.rope_id)
+    original_pose = w.pose
+    middle = (rope.y1 + rope.y2) / 2
+    blind = []
+
+    def pose():
+        p = original_pose()
+        # 爬过绳中点后一直到离开绳子都识别不到黄点（远超 pose_timeout）
+        if w.rope is rope and w.y <= middle:
+            blind.append(w.t)
+            return replace(p, ok=False, platform_id=None, rope_id=None)
+        return p
+
+    mc.get_pose = pose
+    result = mc.execute(edge)
+    assert blind and blind[-1] - blind[0] > MP.pose_timeout, "必须真的经历一段超过 pose_timeout 的丢失"
+    assert result.ok and result.landed == edge.target
+    assert w.rope is None and w.platform.id == edge.target
+    assert w.keys == set()
+
+
+def test_casting_while_walking_is_not_a_stall():
+    """10-31 长测：扫荡边走边打，施法定身期间方向键仍按着，卡住检测误判 30 次。"""
+    from types import SimpleNamespace
+    from src.motion.controller import MotionController, MotionParams
+    from src.common.config import load_config
+    clock = [0.]
+    driver = SimpleNamespace(active={'left'})
+    pose = SimpleNamespace(ok=True, t=0., x=-168., raw_y=-429., platform_id=18, rope_id=None)
+    def get_pose():
+        pose.t = clock[0]
+        return pose
+    m = MotionController(driver, get_pose, None, 100., MotionParams.from_cfg(load_config()['motion']), None,
+                         clock=lambda: clock[0])
+    # 实测序列：按住←，中间间歇按攻击，x 停在 -168 约 1.5s
+    for i in range(16):
+        driver.active = {'left', 'attack'} if i % 5 == 0 else {'left'}
+        m._pose()
+        clock[0] += .1
+    # 攻击键松开超过施法时长后仍不动，才算卡住
+    driver.active = {'left'}
+    from src.motion.controller import MotionAborted
+    try:
+        for _ in range(30):
+            m._pose()
+            clock[0] += .1
+    except MotionAborted:
+        pass
+    else:
+        raise AssertionError('不再施法后按住方向不动仍应判卡住')

@@ -82,19 +82,50 @@ class RecoveryMixin:
             self.caster.release()
             self.core.driver.release_all()
         if self.worker is not None:
-            if self._owner == 'unstuck' and now-self._action_started >= self._action_timeout:
+            if self._owner == 'unstuck' and self._action_elapsed(now) >= self._action_timeout \
+                    and not self._defer_timeout_on_rope(now):
                 self._cancel_action('action_timeout')
             return
         command = self.recovery.next_command(now)
         if command is None:
             return      # 第 0 级等待或核验等待：本拍不提交任何动作
         if command.kind in ('navigate', 'walk'):
+            timeout = command.timeout_s
+            if command.kind == 'navigate':
+                timeout = max(timeout, self._route_timeout(command.platform_id, command.x))
             self._submit(CombatAction(command.kind, command.platform_id, command.x,
-                                      timeout_s=command.timeout_s), 'unstuck', now)
+                                      timeout_s=timeout), 'unstuck', now)
         else:
+            timeout = command.timeout_s
+            if command.kind == 'descend':
+                # 下跳后要从下层整段爬回（10-31：P19 下跳到 P28 再爬，20s 爬到 P22 被砍断，随即判恢复失败）
+                timeout = max(timeout, float(self.cfg['recovery'].get('descend_timeout_s', 45.)))
             self._submit(CombatAction('unstuck', command.platform_id, command.x,
-                                      timeout_s=command.timeout_s, params=(command,)),
+                                      timeout_s=timeout, params=(command,)),
                          'unstuck', now)
+
+    def _route_timeout(self, platform_id, x) -> float:
+        """导航时限按路线规划时间放大（10-31：P28→P18 预计 12.4s，实测净用时 20s+，固定 20s 在 P17 被砍断）。"""
+        motion = getattr(self.core, 'motion', None)
+        pose = self._get_pose() if self._get_pose else None
+        if (getattr(motion, 'graph', None) is None or getattr(motion, 'walk_speed', None) is None
+                or pose is None or not pose.ok or not isinstance(pose.platform_id, int)):
+            return 0.
+        from src.topology.planner import find_path
+        plan = find_path(motion.graph, pose.platform_id, float(pose.x), int(platform_id), motion.walk_speed,
+                         goal_x=None if x is None else float(x))
+        if plan is None:
+            return 0.
+        r = self.cfg['recovery']
+        return plan.total_time*float(r.get('navigate_time_factor', 2.5)) + float(r.get('navigate_time_margin_s', 5.))
+
+    def _defer_timeout_on_rope(self, now) -> bool:
+        """在绳上取消动作会松开方向键挂在半空（10-31 第二次爬绳 3 离顶 30px 被超时取消）：
+        让这一段爬完，最多再宽限 motion.climb_timeout。"""
+        pose = self._get_pose() if self._get_pose else None
+        on_rope = (pose is not None and getattr(pose, 'rope_id', None) is not None) or 'up' in self.core.driver.active
+        grace = float(self.cfg['motion'].get('climb_timeout', 8.))
+        return on_rope and self._action_elapsed(now) < self._action_timeout + grace
 
     def _on_recovered(self, kind, now) -> None:
         """脱困成功收尾：补上原回归完成时该做的收尾（06B §9.6）。"""

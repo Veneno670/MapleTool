@@ -7,6 +7,11 @@ diagnostics:
   cleanup_interval_s: 30       # 后台定期清理，活动分段与当前日志受保护
   frame_sample_hz: 5           # 逐帧识别记录（定位/感知）每秒最多条数；识别状态变化的帧总会记录；0=每帧都记
   detail_sample_hz: 1          # 人物识别明细 self.diag 每秒最多保留条数；状态变化时总会保留；0=每条都带
+  minimap_evidence:            # 会话中黄点丢失/纵向跳动时存小地图裁图到 .runtime/shots/minimap，供离线复现
+    enabled: true
+    min_interval_s: 1.0        # 同一原因最短间隔
+    max_per_run: 400           # 单次启动最多份数
+    limit_mb: 50               # 目录总量上限，超出删最旧
 
 character:
   name: 林皇                   # config/characters/<角色名>.yaml；模板按角色隔离
@@ -442,6 +447,7 @@ localization:
   platform_tolerance: 20       # 平台吸附容差（小地图纵向量化 ≈16）
   sticky_tolerance: 32         # 已在某平台上时，保持该平台的容差
   end_slack: 10                # 横向读数越过平台端点仍算站在该平台的距离（量化 ±8，F37）
+  wall_end_slack: 24           # 端点外侧有向上的墙（该高度越不过去）时的端点容差：量化 ±8 + Kalman 滞后（10-31 P20 左端读到 -20）
   rope_tolerance: 20           # 须大于小地图量化步长 16（F10）
 
 kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
@@ -489,15 +495,24 @@ motion:                        # MotionController；起步/滑行由客户端 wa
   leave_ms: 150                # 起跳后至少过这么久才允许松键（起跳时目标可能与源平台 x 重叠，F35）
   land_timeout: 2.5
   pose_timeout: 0.5            # 超过该时间无有效定位即中止
+  stall_s: 1.2                 # 按住左/右超过此时长 x 变化不到 stall_px（撞墙/卡台阶）：中止本边，导航换路；0=关闭
+  stall_px: 6
+  stall_cast_s: 0.8            # 施法定身（方向键按着但放技能时不移动）：攻击键松开后这么久内不计卡住
 
 # ---- 统一脱困（06B）。所有阈值在这里；每一轮都必须经预算检查。----
 recovery:
   clear_mobs_s: 2.0         # 恢复途中落地后原地清怪上限；技能收招后重新定位，再继续移动
+  clear_assume_kill: true   # 放完技能即把框中的怪当作已死、收招后就走，不等死亡动作识别（约省 1~1.5s/次）
+  clear_kill_grace_s: 0.8   # 收招后再过这么久仍被识别为活怪，重新当作目标
+  clear_handback_s: 1.0     # 收招后最多等这么久拿一帧新的小地图定位再交还导航；拿不到也照常交还，不算这一跳失败
   episode_budget_s: 300.0   # 一次脱困的总预算（秒）
   wait_cap_s: 180.0         # 连等待类动作也算进等待预算，避免无限等
   level_attempts: 3         # 同一级动作最多尝试次数
   max_actions: 12           # 一轮脱困最多动作数
-  action_timeout_s: 20.0    # 单个动作超时
+  action_timeout_s: 20.0    # 单个动作超时（导航取它与「路线规划时间×navigate_time_factor+margin」的较大者）
+  navigate_time_factor: 2.5 # 10-31 实测 P28→P18 预计 12.4s，扣除清怪后实际 20s+
+  navigate_time_margin_s: 5.0
+  descend_timeout_s: 45.0   # 「下跳再导航」要从下层整段爬回，当前位置算出的路线时间会偏少
   step_back_ms: 400         # 后退按键时长
   hop_ms: 80                # 小跳按键时长
   frame_stale_s: 5.0        # 画面多久没更新算过期线索
@@ -508,5 +523,6 @@ recovery:
   verify_settle_s: 0.3      # 动作后等待稳定
   verify_hold_s: 2.0        # 验证期内要维持多久
   verify_timeout_s: 5.0     # 验证超时
+  verify_fail_fast_s: 1.0   # 动作已报失败且新鲜观测不满足成功条件：只等这么久就下一次尝试，不空等 5 秒
   probation_s: 60.0         # 脱困成功后的观察期
   same_place_px: 200.0      # 判定“还是原地”的距离

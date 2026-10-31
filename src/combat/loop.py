@@ -106,6 +106,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self.state, self.stop_reason = 'stopped', ''
         self.worker = None
         self._result = self._owner = None
+        self._action_clear = None         # 本次脱困动作的途中清怪；其用时不计入动作超时
         self._owns_control = False
         self._cancel_reason = ''
         self.events = deque(maxlen=int(self.cfg['combat']['event_buffer']))

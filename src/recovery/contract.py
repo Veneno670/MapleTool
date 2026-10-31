@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field, fields
+from dataclasses import MISSING, dataclass, field, fields
 
 # 线索优先级从高到低（06B §3.1）：数据都不可靠时一切动作都是盲动，所以断流/丢定位最高
 CLUE_PRIORITY = ('frame_stale', 'pose_lost', 'unexpected_rope', 'off_route', 'navigation_failed',
@@ -157,6 +157,8 @@ class RecoveryParams:
     hop_ms: float
     action_timeout_s: float
     clear_mobs_s: float
+    # 动作已报失败、新鲜观测也不满足成功条件时，只等这么久就进入下一次尝试（不再空等 verify_timeout_s）
+    verify_fail_fast_s: float = 1.0
 
     @classmethod
     def from_cfg(cls, cfg: dict) -> 'RecoveryParams':
@@ -166,6 +168,8 @@ class RecoveryParams:
         values = {}
         for f in fields(cls):
             if f.name not in section:
+                if f.default is not MISSING:
+                    continue
                 raise ValueError(f'缺少配置项 recovery.{f.name}')
             raw = section[f.name]
             if isinstance(raw, bool) or not finite(raw) or raw <= 0:

@@ -42,6 +42,7 @@ class Scene:
 @pytest.mark.parametrize('mode', ['hold', 'tap'])
 def test_clear_is_bounded_releases_attack_and_waits_for_skill(mode):
     s = Scene(mode)
+    s.cfg['recovery']['clear_assume_kill'] = False   # 旧行为：一直等到怪死或打满上限
     assert s.clear(1)
     events = s.clear.events
     start = next(e for e in events if e['kind'] == 'recovery_clear_start')
@@ -94,7 +95,7 @@ def test_targets_disappearing_end_clear_early():
     assert not s.driver.active
 
 
-@pytest.mark.parametrize('problem', ['stop', 'focus', 'rope', 'stale'])
+@pytest.mark.parametrize('problem', ['stop', 'focus', 'rope'])
 def test_interruption_or_knockback_releases_and_prevents_navigation(problem):
     s = Scene()
     def interrupt():
@@ -103,20 +104,34 @@ def test_interruption_or_knockback_releases_and_prevents_navigation(problem):
         if problem == 'stop': s.cancelled = True
         elif problem == 'focus': s.foreground = False
         elif problem == 'rope': s.pose.rope_id = 2
-        elif problem == 'stale': s.view['stale'] = True
     s.on_wait = interrupt
     with pytest.raises(MotionAborted): s.clear(1)
     assert not s.driver.active and s.clear.events[-1]['reason'] == 'interrupted'
 
 
-def test_fresh_frame_after_release_is_required():
+def test_stale_perception_after_cast_hands_back_without_failing_the_edge():
+    """10-31：P20 放完技能后人物识别短暂不可用，报「清怪后未取得可靠落地定位」被算成跳跃失败，
+    导航加惩罚改走 P22→P21→P17 绕回。感知只影响攻击，移动交给动作层自己的定位检查。"""
+    s = Scene()
+    def degrade():
+        if 'attack' in s.driver.active:
+            s.view['stale'] = True
+    s.on_wait = degrade
+    assert s.clear(1)
+    assert not s.driver.active
+
+
+def test_waits_briefly_for_a_fresh_pose_then_hands_back():
     s = Scene()
     def freeze_after_attack():
         if s.clear.caster.holding:
-            # 时间戳落在松键之前，不能用作清怪结束后的定位。
+            # 时间戳落在松键之前，不能用作清怪结束后的定位：等满 clear_handback_s 后照常交还
             s.update_frames = False
     s.on_wait = freeze_after_attack
-    with pytest.raises(MotionAborted): s.clear(1)
+    assert s.clear(1)
+    end = s.clear.events[-1]
+    cast = next(e for e in s.clear.events if e['kind'] == 'recovery_clear_cast')
+    assert end['timestamp']-cast['cast_time'] >= .6+s.cfg['recovery']['clear_handback_s']-.06
     assert not s.driver.active
 
 
@@ -186,7 +201,7 @@ def test_recent_clear_is_not_repeated_at_the_same_stop():
     s.pose.platform_id = s.view['pose']['platform'] = 2
     s.pose.raw_y = 152.
     s.pose.feet_y = s.view['pose']['feet_y'] = 200.
-    s.view['mobs'] = [mob(pid=2)]
+    s.view['mobs'] = [mob(i=99, pid=2)]   # 另一只怪；同一只会被当作刚打死
     assert s.clear(2)
 
 
@@ -251,3 +266,45 @@ def test_combat_worker_installs_clear_only_for_recovery_and_publishes_events(tmp
         assert not before_ground_move(3)
     finally:
         combat.stop_session()
+
+
+@pytest.mark.parametrize('mode', ['hold', 'tap'])
+def test_assume_kill_leaves_right_after_the_skill_animation(mode):
+    # 10-31：放一次技能后还要等约 1.5s 认出怪死，回位节奏太慢
+    s = Scene(mode)
+    assert s.clear(1)
+    events = s.clear.events
+    started = events[0]['timestamp']   # 清怪开始（之前的落地确认不算）
+    casts = [e for e in events if e['kind'] == 'recovery_clear_cast']
+    assert len(casts) == 1 and events[-1]['reason'] == 'no_targets'
+    # 收招（动作 0.6s + 输入延迟）后就走，不再等死亡识别或打满 2s 上限
+    assert s.t >= casts[0]['cast_time']+.6
+    assert s.t-started < 1.
+    assert not s.driver.active and s.driver.downs.count('attack') == 1
+
+
+def test_presumed_kill_expires_and_a_survivor_is_attacked_again():
+    s = Scene()
+    assert s.clear(1)
+    # 收招刚结束：同一只怪仍在宽限期内，不重复清
+    s.clear._last_clear = None
+    assert not s.clear(1)
+    # 宽限期过后它仍被识别为活怪：重新当作目标
+    s.wait(1.)
+    assert s.clear(1)
+    assert len([e for e in s.clear.events if e['kind'] == 'recovery_clear_cast']) == 2
+
+
+def test_clear_end_records_nearby_mobs_for_knockback_diagnosis():
+    # 10-31：P20 清完怪 0.3s 后被击飞，记录里没有怪物信息无法判断原因
+    s = Scene()
+    far = mob(i=7, x=100000)
+    s.view['mobs'] = s.view['mobs'] + [far]
+    assert s.clear(1)
+    end = s.clear.events[-1]
+    assert end['kind'] == 'recovery_clear_end'
+    by_id = {m['id']: m for m in end['mobs']}
+    assert 7 not in by_id                      # 太远的不记
+    target = by_id[1]
+    assert target['presumed'] is True and target['in_box'] is True
+    assert set(target) == {'id', 'dx', 'dy', 'action', 'fresh', 'presumed', 'in_box'}

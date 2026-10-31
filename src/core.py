@@ -121,6 +121,8 @@ class ConsoleCore:
                                       on_frame=self.detector_media.offer_frame)
         from src.common.connection_monitor import ConnectionMonitor
         self.connection_snapshots = StopSnapshot(self.runtime/'shots'/'connection', self.capture)
+        from src.common.minimap_evidence import from_config as minimap_evidence
+        self.minimap_evidence = minimap_evidence(self.runtime, cfg)
         self.connection_monitor = ConnectionMonitor(
             self.capture, self.windows, self._connection_session, self._on_game_disconnected,
             ROOT/'data/templates/connection/server_connection_error.png', cfg.get('connection_monitor'))
@@ -671,10 +673,29 @@ class ConsoleCore:
                 'timings': self.timings.summary(),
                 'log_storage': retention_status(),
                 'process': {'cpu_percent': process.cpu_percent(),
-                            'rss_bytes': process.memory_info().rss,
+                            **self._diagnostic_memory(process.memory_info()),
                             'threads': process.num_threads(), 'handles': process.num_handles()},
                 'combat': self.combat.status(),
                 'disk_free_bytes': shutil.disk_usage(self.runtime).free}
+
+    @staticmethod
+    def _diagnostic_memory(info):
+        """长跑内存分析用：RSS 会被系统修剪工作集，提交量（private）才反映真实占用；
+        Python 分配块数单独上涨说明是 Python 对象泄漏，否则多在 OpenCV/torch 原生内存。均为 O(1)。"""
+        import gc
+        import sys
+        memory = {'rss_bytes': info.rss,
+                  'private_bytes': getattr(info, 'private', getattr(info, 'vms', None)),
+                  'peak_wset_bytes': getattr(info, 'peak_wset', None),
+                  'py_blocks': sys.getallocatedblocks(), 'gc_counts': list(gc.get_count())}
+        torch = sys.modules.get('torch')   # 只在测谎 YOLO 已加载时读取，不为采样导入 torch
+        try:
+            if torch is not None and getattr(torch, 'xpu', None) and torch.xpu.is_available():
+                memory['xpu_allocated_bytes'] = torch.xpu.memory_allocated()
+                memory['xpu_reserved_bytes'] = torch.xpu.memory_reserved()
+        except Exception:
+            pass
+        return memory
 
     def localization_summary(self) -> str:
         """Report the recognizers actually constructed, not just the configured choice."""
@@ -697,9 +718,10 @@ class ConsoleCore:
         snapshots = getattr(self, 'stop_snapshots', None)
         if snapshots is not None:
             snapshots.save('core_shutdown', followup=True)
-        for saver in (snapshots, getattr(self, 'connection_snapshots', None)):
+        for saver in (snapshots, getattr(self, 'connection_snapshots', None),
+                      getattr(self, 'minimap_evidence', None)):
             if saver is not None and not saver.close():
-                log.error('停止截图后台写入未在时限内完成')
+                log.error('截图后台写入未在时限内完成')
         media = getattr(self, 'detector_media', None)
         if media is not None:
             media.close()
@@ -740,6 +762,13 @@ class VisionLoop(threading.Thread):
                         localization_ms = (time.perf_counter()-locate_started)*1000
                         self.core.timings.add('localization', localization_ms)
                         combat = self.core.combat
+                        context = combat.tracking_context()
+                        evidence = getattr(self.core, 'minimap_evidence', None)
+                        if evidence is not None:
+                            evidence.observe(pkt.image, pose, pkt.timestamp, mode=context.mode,
+                                             extra={'frame_id': pkt.frame_id,
+                                                    'map_id': self.core.cfg.get('bot', {}).get('map_id'),
+                                                    'keys': sorted(self.core.driver.active)})
                         diagnostics = getattr(self.core, 'run_diagnostics', None)
                         if diagnostics is not None and diagnostics.due(
                                 'localization', (pose.ok, pose.reason, pose.platform_id, pose.rope_id)):
@@ -750,10 +779,9 @@ class VisionLoop(threading.Thread):
                                 'processing_ms': localization_ms,
                                 'age_s': max(0., time.perf_counter()-pkt.timestamp),
                                 'pose': pose.brief(), 'keys': sorted(self.core.driver.active),
-                                'context': combat.tracking_context().brief()})
+                                'context': context.brief()})
                         self.core.observations.publish(
-                            pkt, pose, self.core.driver.active, self.core.driver.facing,
-                            combat.tracking_context())
+                            pkt, pose, self.core.driver.active, self.core.driver.facing, context)
                     except Exception:
                         log.exception("localization failed")
                 # 小地图与当前地图对不上（换图/配置地图不符）时，约每秒识别一次实际所在地图

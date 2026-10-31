@@ -98,6 +98,18 @@ class Localizer:
         self.rope_tolerance = float(lcfg["rope_tolerance"])
         self.sticky_tolerance = float(lcfg["sticky_tolerance"])
         self.end_slack = float(lcfg["end_slack"])
+        # 端点外侧被向上的墙挡住时，人物在该高度不可能越过端点，读到端点外只能是量化/滤波误差：
+        # 10-31 贴着 P20 左端的墙站立，x 读成 200（端点 220），被判为空中，导航反复「无法确定当前平台」。
+        wall_slack = float(lcfg.get("wall_end_slack", self.end_slack))
+        self._slack = {}
+        for p in graph.platforms.values():
+            for side, end in (('min', p.x_min), ('max', p.x_max)):
+                sy = p.surface_y_at(end)
+                blocked = sy is not None and any(
+                    abs(w.x1 - end) <= 2 and abs(w.x2 - end) <= 2
+                    and min(w.y1, w.y2) <= sy - 20 and max(w.y1, w.y2) >= sy - 2
+                    for w in getattr(graph, 'walls', ()))
+                self._slack[(p.id, side)] = max(self.end_slack, wall_slack) if blocked else self.end_slack
         # 红/橙点位检测运行在这里：只读像素，不影响黄点、Kalman 与平台吸附。
         self.others = StandaloneOthers(self.tracker, self.geo, self.dot_feet_offset,
                                        cfg['minimap'].get('others', {}),
@@ -123,15 +135,18 @@ class Localizer:
         正下方又没有容差内的平台 → 判为空中，导航「无法确定当前平台」。允许 x 越过端点 end_slack。"""
         best, best_d = None, self.platform_tolerance
         for p in self.graph.platforms.values():
-            if p.x_min - self.end_slack <= x < p.x_min:
-                sy = p.surface_y_at(p.x_min)
-            elif p.x_max < x <= p.x_max + self.end_slack:
-                sy = p.surface_y_at(p.x_max)
-            else:
-                continue
+            sy = self._end_surface(p, x)
             if sy is not None and abs(sy - feet) <= best_d:
                 best, best_d = p, abs(sy - feet)
         return best
+
+    def _end_surface(self, p, x: float):
+        """x 越过端点但在该端点的容差内（接墙端点更宽）时，返回端点处平台表面高度。"""
+        if p.x_min - self._slack.get((p.id, 'min'), self.end_slack) <= x < p.x_min:
+            return p.surface_y_at(p.x_min)
+        if p.x_max < x <= p.x_max + self._slack.get((p.id, 'max'), self.end_slack):
+            return p.surface_y_at(p.x_max)
+        return None
 
     def update(self, frame: np.ndarray, t: float) -> Pose:
         mres = self.tracker.update(frame, t)
@@ -150,6 +165,8 @@ class Localizer:
             if platform is None and last is not None:
                 # 粘滞：上一帧所在平台在容差内则保持（斜坡上纵向量化抖动，F13）
                 sy = last.surface_y_at(x)
+                if sy is None:
+                    sy = self._end_surface(last, x)   # 贴墙端点外的读数也能保持在原平台
                 if sy is not None and abs(sy - feet) <= self.sticky_tolerance:
                     platform = last
             self._last_platform = platform
