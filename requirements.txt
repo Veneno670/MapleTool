@@ -13,6 +13,3 @@ torchvision
 ultralytics>=8.3.0
 scipy>=1.10
 psutil
-
-# Local Chinese chat OCR (bundled models)
-rapidocr-onnxruntime>=1.4.4,<2

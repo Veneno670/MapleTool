@@ -191,14 +191,7 @@ class WorkspaceTools(QWidget):
         tool_row.addLayout(tool_text,1); cl.addLayout(tool_row); cl.addStretch()
         cl.addSpacing(20); row=QHBoxLayout(); row.addWidget(label('北京时间（UTC+8）','muted'),1)
         self.open_btn=button('打开工具',self.open_records,'arrow-right'); self.open_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft); self.open_btn.setMinimumWidth(156); self.open_btn.setObjectName('outline'); row.addWidget(self.open_btn); cl.addLayout(row)
-        hl.addWidget(card)
-        chat_card, chat_layout = surface(ToolCard)
-        chat_card.setFixedSize(510, 160)
-        chat_layout.addWidget(label('聊天监控', 'section'))
-        chat_layout.addWidget(label('框选屏幕区域，只识别白色文字，实时显示并自动保存。', 'muted'))
-        chat_layout.addWidget(button('打开工具', self.open_chat, 'arrow-right'))
-        chat_card.activated.connect(self.open_chat)
-        hl.addWidget(chat_card); hl.addStretch(); self.stack.addWidget(home)
+        hl.addWidget(card); hl.addStretch(); self.stack.addWidget(home)
         detail=QWidget(); dl=QVBoxLayout(detail); dl.setContentsMargins(0,0,0,0); dl.setSpacing(16)
         row=heading('测谎识别记录','查看触发过程与巡逻恢复情况')
         row.addWidget(button('返回工具记录',lambda:self.stack.setCurrentIndex(0))); dl.addLayout(row)
@@ -241,15 +234,6 @@ class WorkspaceTools(QWidget):
         self.date.currentTextChanged.connect(self.render); self.kind.currentTextChanged.connect(self.render); self.search.textChanged.connect(self.render)
         self.records_table.itemSelectionChanged.connect(self.select)
         self.refresh()
-
-    def open_chat(self):
-        if not hasattr(self, 'chat_monitor'):
-            from src.ui.chat_monitor_ui import ChatMonitor
-            self.chat_monitor = ChatMonitor(self.paths, lambda: self.stack.setCurrentIndex(0))
-            self.stack.addWidget(self.chat_monitor)
-        else:
-            self.chat_monitor.reload()
-        self.stack.setCurrentWidget(self.chat_monitor)
 
     def open_records(self): self.stack.setCurrentIndex(1); self.refresh()
 
