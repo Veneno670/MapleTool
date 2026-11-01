@@ -391,6 +391,7 @@ anticheat:                     # M6 测谎小游戏检测（baseline-v2.6，用�
   stop_combat: true            # 预告或小游戏出现即暂停/停止战斗；无论是否巡逻都先释放全部按键
   pause_session: true          # true：测谎期间暂停会话，结束后从暂停处继续原路线；false：停止后重启
   pause_until_confirmed: true  # 无预告直接出现小游戏时先暂停（松键）；几帧瞬时误触发则原会话继续，false=立即停止
+  pause_mob_detection: true    # 预告/小游戏/通过弹窗期间暂停怪物检测（战斗已暂停，免得和 YOLO 抢显卡）；回到待机即恢复，人物识别与定位照常
   auto_solve: true             # 小游戏中鼠标自动跟随图形中心（需允许控制+游戏前台）
   interrupt_key: F7            # 小游戏中按下立即停止本轮鼠标跟随，交回手动
   auto_resume: true            # 小游戏结束回到待机后，按被打断时的strategy自动重启战斗

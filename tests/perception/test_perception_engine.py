@@ -340,3 +340,26 @@ def test_detection_schedule_keeps_twelve_hz_with_quantized_frames(source_fps):
         store.latest = SimpleNamespace(packet=SimpleNamespace(timestamp=ts))
         loop._process_latest(now)
     assert 11.5 <= loop._detection_count/now <= 12.2
+
+
+def test_suspended_mob_detection_keeps_tracking_and_detects_right_after_resume():
+    calls = []
+
+    class FakeEngine:
+        def process(self, observation, detect_mobs=True):
+            calls.append(detect_mobs)
+            return SimpleNamespace(error="")
+    store = SimpleNamespace(latest=None)
+    loop = PerceptionLoop(store, FakeEngine(), fps=12, tracking_fps=24)
+
+    def frame(now):
+        store.latest = SimpleNamespace(packet=SimpleNamespace(timestamp=now))
+        loop._process_latest(now)
+    frame(0.)
+    loop.suspend_mobs(True)
+    for tick in range(1, 49):          # 2 秒：只跟踪不检测
+        frame(tick / 24)
+    assert calls[0] is True and not any(calls[1:]) and len(calls) == 49
+    loop.suspend_mobs(False)
+    frame(2.01)                        # 恢复后的第一帧立即检测，不等原检测栅格
+    assert calls[-1] is True and not loop.mobs_suspended

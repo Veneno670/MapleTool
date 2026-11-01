@@ -530,3 +530,26 @@ def test_transient_pulse_in_pause_mode_continues_without_waiting():
     core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
     core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE, transient=True))
     assert core.combat.resumes == 1 and not core.confirm.watching and clicks == []
+
+
+def test_mob_detection_paused_from_countdown_until_back_to_idle():
+    core = _fake_core(_FakeCombat(), pause_session=True)
+    states = []
+    core.perception = SimpleNamespace(suspend_mobs=states.append)
+    for event in (_ev(DetectorState.COUNTDOWN), _ev(DetectorState.ACTIVE, DetectorState.COUNTDOWN),
+                  _ev(DetectorState.COOLDOWN, DetectorState.ACTIVE), _ev(DetectorState.IDLE, DetectorState.COOLDOWN)):
+        core._on_lie_detector_event(event)
+    assert states == [True, True, True, False]
+    # 瞬时误触发也随状态立即恢复
+    states.clear()
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.ACTIVE, transient=True))
+    assert states == [True, False]
+
+
+def test_mob_detection_pause_can_be_disabled():
+    core = _fake_core(_FakeCombat(), pause_session=True, pause_mob_detection=False)
+    states = []
+    core.perception = SimpleNamespace(suspend_mobs=states.append)
+    core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
+    assert states == []

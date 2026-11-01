@@ -355,6 +355,7 @@ class PerceptionLoop(threading.Thread):
         self._last_detection_ts = None
         self._last_detection_clock = None
         self._detection_due = None
+        self._mobs_suspended = False
         self._detection_count = self._tracking_count = 0
         self._listeners = []
         self._in_range_since: dict = {}
@@ -365,6 +366,20 @@ class PerceptionLoop(threading.Thread):
     def latest(self):
         with self._lock:
             return self._latest
+
+    @property
+    def mobs_suspended(self):
+        return self._mobs_suspended
+
+    def suspend_mobs(self, suspended):
+        """测谎期间战斗已暂停，怪物检测白算还和 YOLO 抢显卡：暂停期间只外推已有轨迹（约 0.5s 后过期）。
+        恢复后下一帧立即检测，不等原来的检测栅格。人物识别与定位照常，免得测谎后重新锁定。"""
+        suspended = bool(suspended)
+        if suspended != self._mobs_suspended:
+            self._mobs_suspended = suspended
+            if not suspended:
+                self._detection_due = None
+            log.info('怪物检测%s', '暂停（测谎）' if suspended else '恢复')
 
     def add_listener(self, callback):
         """技能框内活怪有变化时调用（感知线程里调用，回调必须很快返回）。"""
@@ -395,7 +410,7 @@ class PerceptionLoop(threading.Thread):
             return
         self._last_ts = packet_ts
         # 固定时间栅格避免帧量化把12Hz降成8Hz；只处理最新新帧，错过的栅格不补跑。
-        detect_mobs = self._detection_due is None or clock_now >= self._detection_due
+        detect_mobs = not self._mobs_suspended and (self._detection_due is None or clock_now >= self._detection_due)
         if detect_mobs:
             self._last_detection_ts, self._last_detection_clock = packet_ts, clock_now
             due = clock_now if self._detection_due is None else self._detection_due

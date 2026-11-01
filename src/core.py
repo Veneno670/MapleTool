@@ -276,6 +276,10 @@ class ConsoleCore:
                 media.on_state(event.state.value, event.timestamp)
             except Exception:
                 log.exception('测谎录像/提示音启动失败')
+        perception = getattr(self, 'perception', None)
+        if perception is not None and ac.get("pause_mob_detection", True):
+            # 预告→小游戏→通过弹窗期间战斗暂停，怪物检测白算；回到待机即恢复（离继续战斗还有 resume_delay_s）
+            perception.suspend_mobs(event.state.value != "IDLE")
         if event.state.value == "ACTIVE":
             self.mouse.begin()
         elif event.old_state.value == "ACTIVE":
