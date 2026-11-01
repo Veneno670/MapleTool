@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.mapimport.worker import import_in_progress
 from src.minimap.tracker import MinimapParams, MinimapTracker, find_canvas_boxes
 
 
@@ -34,7 +35,7 @@ class MapIdentifier:
         seen = set()
         for path in sorted(self.root.glob('*/minimap.png')):
             map_id = path.parent.name
-            if not (path.parent / 'map.json').is_file():
+            if not (path.parent / 'map.json').is_file() or import_in_progress(path.parent):
                 continue
             seen.add(map_id)
             stat = path.stat()

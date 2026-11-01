@@ -25,3 +25,4 @@ reference/
 data/maps/*/scene.png
 data/maps/*/topology*.png
 data/maps/*/topology.json
+data/maps/*/.importing

@@ -10,6 +10,32 @@ import tempfile
 import time
 
 MEMORY_LIMIT = 2 * 1024 ** 3
+# 导入期间放在地图目录里，内容是导入锁路径；控制台据此不切到半成品地图（怪物模板最后才写）
+IMPORT_MARKER = ".importing"
+
+
+def import_in_progress(map_dir) -> bool:
+    """标记存在且导入锁仍被持有才算导入中；导入进程被杀后锁自动释放，残留标记不再挡识别。"""
+    marker = Path(map_dir) / IMPORT_MARKER
+    try:
+        lock_path = Path(marker.read_text(encoding="utf-8").strip())
+    except OSError:
+        return False
+    if os.name != "nt":
+        return True
+    import msvcrt
+    try:
+        with lock_path.open("a+b") as lock:
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                return True
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        return False
+    return False
 
 
 def constrain_process():
@@ -80,7 +106,7 @@ def main():
     started = time.monotonic()
     try:
         usage = constrain_process()
-        from src.mapimport.importer import ROOT, ensure_map
+        from src.mapimport.importer import ROOT
         lock_path = ROOT / ".runtime" / "map-import.lock"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         with lock_path.open("a+b") as lock:
@@ -92,18 +118,20 @@ def main():
                 except OSError as exc:
                     raise RuntimeError("已有地图正在导入，请等待完成后重试") from exc
             maps_root = Path(args.maps_root)
-            if args.force:
-                with tempfile.TemporaryDirectory(prefix="map-reimport-", dir=ROOT / ".runtime") as stage:
-                    path, done, mobs = ensure_map(args.map_id, Path(args.source), Path(stage))
-                    target = maps_root / path.parent.name
-                    target.mkdir(parents=True, exist_ok=True)
-                    for item in path.parent.iterdir():
-                        if item.name != "map.json":
-                            shutil.copy2(item, target / item.name)
-                    shutil.copy2(path, target / "map.json")
-                    path = target / "map.json"
-            else:
-                path, done, mobs = ensure_map(args.map_id, Path(args.source), maps_root)
+            map_id = str(args.map_id).strip()
+            marker = maps_root / map_id.zfill(9) / IMPORT_MARKER if map_id.isdigit() and len(map_id) <= 9 else None
+            if marker is not None:
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(str(lock_path.resolve()), encoding="utf-8")
+            try:
+                path, done, mobs = _run_import(args, maps_root)
+            finally:
+                if marker is not None:
+                    marker.unlink(missing_ok=True)
+                    try:
+                        marker.parent.rmdir()   # 失败的新导入不留空目录；非空时保留
+                    except OSError:
+                        pass
             result.write_text(json.dumps({"path": str(path), "done": done, "mobs": mobs,
                                           "elapsed": time.monotonic() - started,
                                           "resources": usage()}, ensure_ascii=False), encoding="utf-8")
@@ -111,6 +139,21 @@ def main():
     except Exception as exc:
         result.write_text(json.dumps({"error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False), encoding="utf-8")
         return 1
+
+
+def _run_import(args, maps_root):
+    from src.mapimport.importer import ROOT, ensure_map
+    if not args.force:
+        return ensure_map(args.map_id, Path(args.source), maps_root)
+    with tempfile.TemporaryDirectory(prefix="map-reimport-", dir=ROOT / ".runtime") as stage:
+        path, done, mobs = ensure_map(args.map_id, Path(args.source), Path(stage))
+        target = maps_root / path.parent.name
+        target.mkdir(parents=True, exist_ok=True)
+        for item in path.parent.iterdir():
+            if item.name != "map.json":
+                shutil.copy2(item, target / item.name)
+        shutil.copy2(path, target / "map.json")
+        return target / "map.json", done, mobs
 
 
 if __name__ == "__main__":

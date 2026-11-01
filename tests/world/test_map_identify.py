@@ -99,3 +99,26 @@ def test_switch_map_reloads_core_map_state():
     assert core.map_dir == MAPS / "107000400" and core.map_error == ""
     assert events[-1]["type"] == "map_changed" and "error" not in events[-1]
     assert core._map_switching is False
+
+
+def test_map_being_imported_is_not_a_candidate(tmp_path):
+    import msvcrt
+    import shutil
+    from src.mapimport.worker import IMPORT_MARKER
+    target = tmp_path / "107000400"
+    target.mkdir()
+    for name in ("minimap.png", "map.json"):
+        shutil.copy2(MAPS / "107000400" / name, target / name)
+    lock_path = tmp_path / "map-import.lock"
+    (target / IMPORT_MARKER).write_text(str(lock_path), encoding="utf-8")
+    identifier = MapIdentifier(tmp_path, params())
+    frame = frame_with_minimap("107000400")
+    with lock_path.open("a+b") as lock:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        assert identifier.identify(frame).map_id is None
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    # 导入进程已退出（锁已释放）时残留标记不再挡识别
+    assert identifier.identify(frame).map_id == "107000400"
+    (target / IMPORT_MARKER).unlink()
+    assert identifier.identify(frame).map_id == "107000400"
