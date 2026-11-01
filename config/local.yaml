@@ -14,3 +14,6 @@ sweep:
   calibration_laps: 0
 character:
   name: 林皇
+perception:
+  mobs:
+    accelerator: xpu

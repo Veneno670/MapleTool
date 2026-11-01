@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import time
 from typing import Iterable
+import warnings
 
 import cv2
 import numpy as np
@@ -41,6 +42,94 @@ def nms(detections, threshold=0.35) -> list[MobDetection]:
         if all(iou(detection.bbox, old.bbox) <= threshold for old in kept):
             kept.append(detection)
     return kept
+
+
+class _ColorIndex:
+    """整帧颜色索引：搜索区内（扣掉 UI 排除区）调色板命中的像素，按颜色码稳定排序。
+
+    这是 sparse_parts 每帧最贵的一步（逐像素编码 + 查表 + 排序，约占怪物检测 2/3），整帧并行，
+    适合放显卡；之后按种子颜色核验少量候选仍在 CPU。CPU 与 torch 设备两种实现输出逐位相同。"""
+
+    def __init__(self, palette, cfg):
+        # cfg 是检测器自己的配置字典；搜索框/排除区每帧现读，改了配置缓存自动失效
+        self.palette, self.cfg = palette, cfg
+        self._static = {}
+
+    def static_mask(self, shape):
+        """搜索框内、UI 排除区外为 True；按画面尺寸与当前配置缓存。"""
+        excluded = tuple(tuple(int(v) for v in box) for box in self.cfg.get("exclude", []))
+        key = (shape, self.bounds(shape), excluded)
+        mask = self._static.get(key)
+        if mask is None:
+            height, width = shape
+            sx, sy, ex, ey = key[1]
+            mask = np.zeros((height, width), bool)
+            mask[sy:ey, sx:ex] = True
+            for x, y, w, h in excluded:
+                mask[max(0, y):min(height, y+h), max(0, x):min(width, x+w)] = False
+            if len(self._static) > 8:
+                self._static.clear()
+            self._static[key] = mask = self._store(mask)
+        return mask
+
+    def bounds(self, shape):
+        height, width = shape
+        sx, sy, sw, sh = map(int, self.cfg.get("search_box", [0, 0, width, height]))
+        return max(0, sx), max(0, sy), min(width, sx+sw), min(height, sy+sh)
+
+    def _store(self, mask):
+        return mask
+
+    def build(self, frame):
+        """返回 (flat, values)：命中像素的展平下标与颜色码，按颜色码升序、同色按下标升序。"""
+        codes = MobDetector._color_codes(frame)
+        usable = self.palette[codes] & self.static_mask(frame.shape[:2])
+        flat = np.flatnonzero(usable)
+        values = codes.ravel()[flat]
+        order = np.argsort(values, kind='stable')
+        return flat[order], values[order]
+
+
+class _TorchColorIndex(_ColorIndex):
+    """同 _ColorIndex，在 torch 设备（cuda / xpu）上算，只把命中像素的下标与颜色码传回 CPU。"""
+
+    def __init__(self, palette, cfg, device):
+        import torch
+        super().__init__(palette, cfg)
+        self.torch, self.device = torch, torch.device(device)
+        self.palette_t = torch.from_numpy(palette).to(self.device)
+
+    def _store(self, mask):
+        return self.torch.from_numpy(mask).to(self.device)
+
+    def build(self, frame):
+        torch = self.torch
+        with warnings.catch_warnings():     # WGC 帧是只读视图；这里只读不写
+            warnings.simplefilter('ignore', UserWarning)
+            pixels = torch.from_numpy(frame).to(self.device, non_blocking=True)
+        colors = pixels.to(torch.int32) >> 2
+        codes = colors[..., 0] + (colors[..., 1] << 6) + (colors[..., 2] << 12)
+        usable = self.palette_t[codes] & self.static_mask(frame.shape[:2])
+        flat = torch.nonzero(usable.reshape(-1)).squeeze(1)
+        values, order = torch.sort(codes.reshape(-1)[flat], stable=True)
+        return flat[order].cpu().numpy(), values.cpu().numpy()
+
+
+def _torch_device(requested):
+    """accelerator 配置 → torch 设备名；auto 只在有 CUDA 时用显卡。不可用时返回 (None, 原因)。"""
+    requested = str(requested or 'cpu').lower()
+    if requested == 'cpu':
+        return None, ''
+    try:
+        import torch
+    except ImportError:
+        return None, '未安装 torch'
+    if requested in ('auto', 'cuda') and torch.cuda.is_available():
+        return 'cuda', ''
+    xpu = getattr(torch, 'xpu', None)
+    if requested == 'xpu' and xpu is not None and xpu.is_available():
+        return 'xpu', ''
+    return None, '' if requested == 'auto' else f'{requested} 不可用'
 
 
 @dataclass
@@ -117,8 +206,25 @@ class MobDetector:
         self._coarse_templates = list(representatives.values())
         self._parts = []
         self._palette = np.zeros(1 << 18, bool)
+        self._index = None
+        self.accelerator = 'cpu'
         if self.cfg.get("proposal_mode") == "sparse_parts":
             self._build_parts()
+            self._index = self._make_index()
+
+    def _make_index(self):
+        device, problem = _torch_device(self.cfg.get("accelerator", "cpu"))
+        if device is not None:
+            try:
+                index = _TorchColorIndex(self._palette, self.cfg, device)
+                index.build(np.zeros((8, 8, 3), np.uint8))      # 首次调用含内核编译，放到加载时
+                self.accelerator = device
+                return index
+            except Exception as exc:     # 显卡初始化失败不影响识别，退回 CPU
+                problem = f'{device} 初始化失败：{exc}'
+        if problem:
+            self.asset_warnings.append(f'怪物检测显卡加速未启用（{problem}），使用 CPU')
+        return _ColorIndex(self._palette, self.cfg)
 
     @cached_property
     def attack_overlap_area(self):
@@ -200,20 +306,9 @@ class MobDetector:
         frame = np.ascontiguousarray(frame[:, :, :3])
         flat_pixels = frame.reshape(-1, 3)
         height, width = frame.shape[:2]
-        sx, sy, sw, sh = map(int, self.cfg.get("search_box", [0, 0, width, height]))
-        ex, ey = min(width, sx+sw), min(height, sy+sh)
-        sx, sy = max(0, sx), max(0, sy)
-        codes = self._color_codes(frame[:, :, :3])
-        usable = np.zeros((height, width), bool)
-        usable[sy:ey, sx:ex] = self._palette[codes[sy:ey, sx:ex]]
+        sx, sy, ex, ey = self._index.bounds((height, width))
         excluded = self.cfg.get("exclude", [])
-        for x, y, w, h in excluded:
-            usable[max(0, int(y)):min(height, int(y+h)), max(0, int(x)):min(width, int(x+w))] = False
-        flat = np.flatnonzero(usable)
-        values = codes.ravel()[flat]
-        order = np.argsort(values)
-        flat, values = flat[order], values[order]
-        starts = np.searchsorted(values, np.arange(len(self._palette)+1))
+        flat, values = self._index.build(frame)
         radius = int(self.cfg.get("part_probe_radius", 2))
         seed_tolerance = int(self.cfg.get("part_seed_tolerance", 2))
         tolerance = int(self.cfg.get("part_pixel_tolerance", 12))
@@ -227,7 +322,9 @@ class MobDetector:
                     color = template.bgr[y, x]
                     color_key = color.tobytes()
                     if color_key not in colors:
-                        ids = np.concatenate([flat[starts[k]:starts[k+1]] for k in keys])
+                        # 只为种子用到的颜色码二分查找区间，不再对全部 2^18 个码做 searchsorted
+                        lo, hi = np.searchsorted(values, keys), np.searchsorted(values, keys+1)
+                        ids = np.concatenate([flat[a:b] for a, b in zip(lo, hi)])
                         pixels = flat_pixels[ids]
                         target = color.astype(int)
                         good = np.all((pixels >= np.maximum(0, target-seed_tolerance)) &
@@ -251,7 +348,8 @@ class MobDetector:
                     patches[signature] = xx, yy
                 xx, yy = patches[signature]
                 candidates.update(zip((xx-x).tolist(), (yy-y).tolist()))
-            for bx, by in candidates:
+            # 排序后遍历：检测顺序（以及 NMS 同分时的取舍）不随集合插入顺序变化
+            for bx, by in sorted(candidates):
                 # UI 策略仍检查完整反推框；负坐标不是截掉标签或缩小输出框。
                 if any(bx < x+ew and bx+tw > x and by < y+eh and by+th > y for x, y, ew, eh in excluded):
                     continue
