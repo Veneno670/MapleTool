@@ -194,6 +194,7 @@ class SessionMixin:
         self._log_path = directory/f'{datetime.now():%Y%m%d-%H%M%S-%f}-events.jsonl'
         self.recovery.reset('session_start')
         self._return_meter.reset()
+        self._anchor_stalls, self._anchor_walk_retry_at = 0, 0.
 
     def _record_session_start(self):
         self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})

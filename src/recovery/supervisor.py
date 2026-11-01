@@ -295,8 +295,13 @@ class RecoverySupervisor:
         return self.p.verify_hold_s
 
     def _quick_return(self, inputs) -> bool:
-        """定点掉台、导航已报成功：成功条件（站在定点平台上）仍要新鲜画面确认，只是不再多等。"""
-        return bool(self._primary == 'off_route' and inputs.anchor
+        """定点模式、导航已报成功、新鲜定位就在定点平台上：成功条件仍要新鲜画面确认，只是不再多等。
+
+        掉台回位（off_route）和导航失败（navigation_failed）都适用：11-01 长跑 4 次在 P18 上走不动
+        被判导航失败，人本来就在定点平台上，却要连续站稳 2s 才交还，被怪围着推、每轮核验 5s 不打怪。"""
+        pose = inputs.nav_pose or {}
+        return bool(self._primary in ('off_route', 'navigation_failed') and inputs.anchor
+                    and pose.get('platform') == inputs.anchor[0]
                     and self._result is not None and self._result.get('ok'))
 
     def _escalate_if_needed(self):

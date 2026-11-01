@@ -367,6 +367,20 @@ def test_anchor_return_hands_back_quickly_after_successful_navigation(ok, quick)
     assert s.state != 'active'
 
 
+@pytest.mark.parametrize('platform,quick', [(1, True), (5, False)])
+def test_navigation_failed_on_the_anchor_platform_hands_back_quickly(platform, quick):
+    """11-01：在定点平台上走不动被判导航失败，导航立刻报成功，却要连续站稳 2s 才交还（被怪推、每轮 5s）。"""
+    s = RecoverySupervisor(cfg())
+    clock = Clock(s, dt=.04)
+    s.report(Clue('navigation_failed', 0., {'platform_id': 1, 'x': 100.}))
+    clock.run(.2, mode='stationary', anchor=(1, 100., 8.), platform=platform)
+    assert clock.act(ok=True).kind == 'navigate'
+    started = clock.t
+    while s.state == 'active' and clock.t - started < 2.5:
+        clock.run(.04, mode='stationary', anchor=(1, 100., 8.), platform=platform)
+    assert (clock.t - started <= .2) is quick
+
+
 def test_anchor_return_hands_back_within_a_few_frames():
     """10-31：P11 下跳落在 5 只怪中间，settle 0.3s + 核验 0.3s 站着不出手，被推到离 P18 右端 42px。
     导航自己已确认落地站稳：只要两三帧新画面确认站在定点平台上就交还。"""

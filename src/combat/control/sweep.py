@@ -17,6 +17,8 @@ from src.recovery.contract import Clue
 
 # 与 CombatLoop 共用记录器名，控制台日志的来源显示不变。
 log = logging.getLogger('src.combat.loop')
+ANCHOR_STALL_PAUSE_S = 1.5   # 定点平台上走不动：停下这么久（照常打怪）再走
+ANCHOR_STALL_LIMIT = 5       # 连续这么多次走不动才当导航失败交给脱困
 
 
 class SweepMixin:
@@ -187,6 +189,9 @@ class SweepMixin:
         if self._sweep_kind in ('navigate', 'walk'):
             if result.get('ok'):
                 self._sweep_failures = 0
+                self._anchor_stalls = 0
+            elif self._anchor_walk_stalled(result, now):
+                pass
             else:
                 self._sweep_failures += 1
                 if (self._sweep_failures >= self.cfg['sweep']['max_nav_failures']
@@ -197,6 +202,23 @@ class SweepMixin:
                         'platform_id': self._action_platform, 'x': self._action_x,
                         'kind': self._action_kind, 'failures': self._sweep_failures}))
                     self._sweep_failures = 0
+        return True
+
+    def _anchor_walk_stalled(self, result, now):
+        """定点平台上走回定点时按住方向不动：先停下打怪、过一会儿再走，不当导航失败。
+
+        11-01 定点长跑 12.7h 里 4 次被怪推开后走不动（小地图确认按着方向 4s 没动），连续 3 次
+        判为导航失败进入脱困：人本来就在定点平台上，脱困期间不打怪，每次耽误 10–14s。
+        连续 ANCHOR_STALL_LIMIT 次都走不动才交给原来的导航失败处理。"""
+        if (self._anchor is None or self._sweep_kind != 'walk' or '不动' not in str(result.get('reason', ''))
+                or self._action_platform != self._anchor.plan.point.platform_id):
+            return False
+        self._anchor_stalls = getattr(self, '_anchor_stalls', 0) + 1
+        if self._anchor_stalls > ANCHOR_STALL_LIMIT:
+            return False     # 一直走不动：之后每次都按导航失败计数，直到有一次走到（成功时清零）
+        self._anchor_walk_retry_at = now + ANCHOR_STALL_PAUSE_S
+        self._record({'timestamp': now, 'kind': 'anchor_walk_stalled', 'stalls': self._anchor_stalls,
+                      'reason': result.get('reason', ''), 'x': self._action_x})
         return True
 
     def _sweep_cast(self, perception, now, mode):
@@ -338,6 +360,8 @@ class SweepMixin:
                 self._sweep_no_stop_until = now+cfg['max_stop_s']
             self._sweep_hold_until = None
         moves = self._anchor_tick(perception, now, in_range) if self._anchor else True
+        if moves and now < getattr(self, '_anchor_walk_retry_at', 0.):
+            moves = False      # 刚在定点平台上走不动：先站着打怪，稍后再走
         if self.worker is None and self._sweep_hold_until is None and moves:
             # 动作线程已经回收，再取M3改道惩罚快照；预走和预算须对应同一路径。
             self.sweep.navigation_penalties = dict(getattr(self.core.navigator, 'penalty', {}))

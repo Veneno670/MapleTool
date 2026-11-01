@@ -250,6 +250,36 @@ def anchor_scene(tmp_path, anchor=None, **kw):
     return scene(tmp_path, route=anchor_route(anchor), **kw)
 
 
+def test_walk_stall_on_anchor_platform_pauses_instead_of_navigation_failure(tmp_path):
+    """11-01 长跑：被怪推开后在定点平台上走不动，连续 3 次判导航失败进脱困，10–14s 不打怪。"""
+    from src.combat.control.sweep import ANCHOR_STALL_LIMIT, ANCHOR_STALL_PAUSE_S
+    loop, core = anchor_scene(tmp_path, start_x=100.)
+    try:
+        t = time.perf_counter()
+        stalls = 0
+        for k in range(ANCHOR_STALL_LIMIT):
+            frame(core, t, x=100.); loop.tick(t)
+            assert loop.dispatched[-1][0].kind == 'walk'
+            finish(loop, False, '按住left 1.2s 不动（撞墙或卡住）')
+            frame(core, t+.1, x=100.); loop.tick(t+.1)
+            stalls += 1
+            assert loop.recovery.state == 'idle'
+            assert 'anchor_walk_stalled' in kinds(loop)
+            count = len(loop.dispatched)
+            frame(core, t+.2, x=100.); loop.tick(t+.2)
+            assert len(loop.dispatched) == count          # 先站着（打怪），不马上再走
+            t += ANCHOR_STALL_PAUSE_S + .5
+        # 连续走不动太多次：仍交给原来的导航失败处理（max_nav_failures 次后进脱困）
+        for _ in range(loop.cfg['sweep']['max_nav_failures']):
+            frame(core, t, x=100.); loop.tick(t)
+            finish(loop, False, '按住left 1.2s 不动（撞墙或卡住）')
+            frame(core, t+.1, x=100.); loop.tick(t+.1)
+            t += ANCHOR_STALL_PAUSE_S + .5
+        assert 'navigation_failed' in loop.recovery.status().clues or loop.recovery.state == 'active'
+    finally:
+        loop.stop_session()
+
+
 def test_only_anchor_sessions_route_around_mobs(tmp_path):
     """10-31 用户：选路避开有怪的平台只用于定点巡逻；单平台、多平台、全图巡逻要去有怪的地方打。"""
     loop, core = anchor_scene(tmp_path)
