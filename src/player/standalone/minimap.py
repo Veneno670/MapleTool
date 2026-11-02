@@ -1,5 +1,6 @@
 """Adapt the supplied outlined-dot detector to MapleTool's canvas-pixel contract."""
 import math
+import time
 
 import cv2
 import numpy as np
@@ -23,9 +24,22 @@ class StandaloneMinimap:
         self.native.set_expected_canvas_image(self.gray, identity=str(canvas_path), opaque_mask=self.opaque)
         self.last_native = None
         self.params = params
+        self.timings = None     # ConsoleCore 挂上 Timings 后记 minimap_dot（界面「链路性能 · 小地图黄点识别」）
+        self._dot_ms = 0.
 
     def update(self, frame, timestamp):
+        # minimap_dot 只算黄点本身：原生检测 + 认不出时的贴图回退；与地图贴图的对齐另算（含在 localization 里）
+        self._dot_ms = 0.
+        try:
+            return self._update(frame, timestamp)
+        finally:
+            if self.timings is not None and self._dot_ms > 0:
+                self.timings.add('minimap_dot', self._dot_ms)
+
+    def _update(self, frame, timestamp):
+        started = time.perf_counter()
         result = self.native.detect(frame)
+        self._dot_ms += (time.perf_counter()-started)*1000
         self.last_native = result
         box = result.inner_box
         missing = dict(timestamp=timestamp, inner_box=box)
@@ -48,7 +62,9 @@ class StandaloneMinimap:
             background = self.canvas[oy:oy+h, ox:ox+w]
             candidate = None
             if background.shape == crop.shape and score >= .9:
+                started = time.perf_counter()
                 candidate = self._fallback_candidate(crop, background)
+                self._dot_ms += (time.perf_counter()-started)*1000
             if candidate is None:
                 return MinimapResult(False, 'standalone_yellow_missing', **missing)
             result.is_detected = True

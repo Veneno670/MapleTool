@@ -70,3 +70,16 @@ def test_without_the_player_dot_other_markers_are_not_taken_for_it(image):
             frame[by+yy, bx+xx] = tracker.canvas[oy+yy, ox+xx]
     result = _tracker().update(frame, 0.)
     assert not result.ok, f'把别的标记认成了黄点：{result.dot_local}'
+
+
+def test_dot_timing_feeds_the_performance_panel():
+    """界面「链路性能 · 小地图黄点识别」读 minimap_dot；10-29 只留新版识别器后一直没人写。"""
+    from src.common.timings import Timings
+    tracker = _tracker()
+    tracker.update(_frame(CASES[0]), 0.)          # 没挂 Timings 时照常识别、不报错
+    tracker.timings = timings = Timings()
+    found = tracker.update(_frame(CASES[0]), 0.)
+    missing = tracker.update(np.zeros((768, 1366, 3), np.uint8), 0.)
+    assert found.ok and not missing.ok
+    summary = timings.summary()['minimap_dot']
+    assert summary['count'] == 2 and summary['p95'] > 0
