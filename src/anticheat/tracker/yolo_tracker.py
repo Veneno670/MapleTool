@@ -40,6 +40,25 @@ REGISTER_MAX_WIDTH = 1100
 # 残差参考帧至少早于当前帧这么久，使残差强度与采集帧率无关
 RESIDUAL_MIN_DT = 0.028
 
+_cpu_nms_installed = False
+
+
+def _install_cpu_nms_for_xpu() -> None:
+    """torchvision 在 Intel XPU 上没有 NMS 内核，ultralytics 会退回 TorchNMS.nms：逐框 Python 循环、
+    每步都与显卡同步，一次约 7–8ms，占整个 YOLO 推理将近一半（11-02 测谎录像回放：17.1ms → 9.3ms）。
+    这里把它换成 CPU 上的 torchvision.ops.nms——每帧只有十几个候选框，拷回 CPU 几乎不花时间；
+    TorchNMS.nms 本身就是按 torchvision 的结果实现的，回放 300 帧检测框逐帧一致。CUDA 不走这条路径，不受影响。"""
+    global _cpu_nms_installed
+    if _cpu_nms_installed:
+        return
+    import torchvision
+    from ultralytics.utils import nms
+
+    def cpu_nms(boxes, scores, iou_threshold):
+        return torchvision.ops.nms(boxes.float().cpu(), scores.float().cpu(), iou_threshold).to(boxes.device)
+    nms.TorchNMS.nms = staticmethod(cpu_nms)
+    _cpu_nms_installed = True
+
 
 @dataclass(frozen=True)
 class YoloConfig:
@@ -100,6 +119,8 @@ class YoloShapeDetector:
             torch.set_num_threads(1)
         cv_threads = os.environ.get("LIE_OPENCV_THREADS")
         cv2.setNumThreads(int(cv_threads) if cv_threads is not None else application_cv_threads)
+        if device.startswith("xpu"):
+            _install_cpu_nms_for_xpu()
         self.device = device
         self.cpu_threads = torch.get_num_threads()
         self.opencv_threads = cv2.getNumThreads()
