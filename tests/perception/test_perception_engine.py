@@ -356,10 +356,56 @@ def test_suspended_mob_detection_keeps_tracking_and_detects_right_after_resume()
         store.latest = SimpleNamespace(packet=SimpleNamespace(timestamp=now))
         loop._process_latest(now)
     frame(0.)
-    loop.suspend_mobs(True)
+    loop.set_lie_detector(True)
     for tick in range(1, 49):          # 2 秒：只跟踪不检测
         frame(tick / 24)
     assert calls[0] is True and not any(calls[1:]) and len(calls) == 49
-    loop.suspend_mobs(False)
+    assert not loop.throttled          # 没给 tracking_fps 就不降频
+    loop.set_lie_detector(False)
     frame(2.01)                        # 恢复后的第一帧立即检测，不等原检测栅格
     assert calls[-1] is True and not loop.mobs_suspended
+
+
+def test_lie_detector_throttles_tracking_and_wakes_immediately_on_exit():
+    import time
+    stamps = []
+
+    class FakeEngine:
+        def process(self, observation, detect_mobs=True):
+            stamps.append((time.perf_counter(), detect_mobs))
+            return SimpleNamespace(error="")
+
+        def close(self):
+            pass
+
+    class Store:
+        @property
+        def latest(self):   # 每次取都是新帧：循环频率完全由周期决定
+            return SimpleNamespace(packet=SimpleNamespace(timestamp=time.perf_counter()))
+    loop = PerceptionLoop(Store(), FakeEngine(), fps=12, tracking_fps=30)
+    loop.set_lie_detector(True, tracking_fps=5)
+    assert loop.throttled and loop.mobs_suspended
+    loop.start()
+    try:
+        time.sleep(1.05)
+        slow = len(stamps)
+        assert 4 <= slow <= 7 and not any(d for _, d in stamps)
+        exited = time.perf_counter()
+        loop.set_lie_detector(False)
+        deadline = exited + 1.
+        while len(stamps) == slow and time.perf_counter() < deadline:
+            time.sleep(.005)
+        assert stamps[slow][0] - exited < .1 and stamps[slow][1] is True   # 不等完 0.2s 周期
+        time.sleep(.5)
+        assert len(stamps) - slow >= 10 and not loop.throttled             # 回到 30 次/秒
+    finally:
+        loop.stop()
+    assert not loop.is_alive()
+
+
+def test_lie_detector_tracking_fps_never_speeds_the_loop_up():
+    loop = PerceptionLoop(None, None, fps=12, tracking_fps=24)
+    loop.set_lie_detector(True, tracking_fps=100)
+    assert loop._slow_period == loop.period
+    loop.set_lie_detector(True, pause_mobs=False, tracking_fps=5)
+    assert not loop.mobs_suspended and loop.throttled

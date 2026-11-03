@@ -276,10 +276,16 @@ class ConsoleCore:
                 media.on_state(event.state.value, event.timestamp)
             except Exception:
                 log.exception('测谎录像/提示音启动失败')
+        # 预告→小游戏→通过弹窗期间战斗暂停，倒计时起人物无敌、按键已松开，位置不会变：
+        # 暂停怪物检测、人物识别与小地图定位降频，省下的 CPU 给 YOLO；回到待机即恢复（离继续战斗还有 resume_delay_s）
+        testing = event.state.value != "IDLE"
         perception = getattr(self, 'perception', None)
-        if perception is not None and ac.get("pause_mob_detection", True):
-            # 预告→小游戏→通过弹窗期间战斗暂停，怪物检测白算；回到待机即恢复（离继续战斗还有 resume_delay_s）
-            perception.suspend_mobs(event.state.value != "IDLE")
+        if perception is not None:
+            perception.set_lie_detector(testing, pause_mobs=ac.get("pause_mob_detection", True),
+                                        tracking_fps=float(ac.get("tracking_fps_during_test", 0)))
+        vision = getattr(self, 'vision', None)
+        if vision is not None:
+            vision.set_lie_detector(testing, float(ac.get("localization_fps_during_test", 0)))
         if event.state.value == "ACTIVE":
             self.mouse.begin()
         elif event.old_state.value == "ACTIVE":
@@ -758,15 +764,34 @@ class VisionLoop(threading.Thread):
         super().__init__(daemon=True, name="VisionLoop")
         self.core = core
         self.period = 1.0 / fps
+        self._slow_period = None          # 测谎期间降频后的周期；None = 正常频率
         self._halt = threading.Event()
+        self._wake = threading.Event()    # 退出测谎或停止时立即叫醒
         self.fps = 0.0
         self.identify_period = float(core.cfg.get("minimap", {}).get("identify_period_s", 1.0))
+
+    @property
+    def throttled(self) -> bool:
+        return self._slow_period is not None
+
+    def set_lie_detector(self, active: bool, fps: float = 0.) -> None:
+        """测谎期间人物无敌、按键已松开，位置不变：小地图定位降到 fps 次/秒（0 = 不降）。
+        要比人物识别的降频高，免得感知拿到超过 0.25s 的定位而清空人物跟踪。退出后立即叫醒。"""
+        slow = 1.0 / float(fps) if active and fps and float(fps) > 0 else None
+        if slow is not None:
+            slow = max(slow, self.period)
+        if slow != self._slow_period:
+            self._slow_period = slow
+            log.info('小地图定位%s', f'降到 {1 / slow:g} 次/秒（测谎）' if slow else '恢复原频率')
+        if not active:
+            self._wake.set()
 
     def run(self) -> None:
         last_id, count, t0 = None, 0, time.perf_counter()
         identify_at = 0.0
         while not self._halt.is_set():
-            t_next = time.perf_counter() + self.period
+            self._wake.clear()     # 先清再处理：处理期间来的叫醒不会丢
+            t_next = time.perf_counter() + (self._slow_period or self.period)
             loc = self.core.localizer
             pkt = self.core.capture.get_frame()
             if pkt is not None and (pkt.backend, pkt.frame_id) != last_id:
@@ -813,9 +838,10 @@ class VisionLoop(threading.Thread):
             now = time.perf_counter()
             if now - t0 >= 1.0:
                 self.fps, count, t0 = count / (now - t0), 0, now
-            self._halt.wait(max(0.0, t_next - time.perf_counter()))
+            self._wake.wait(max(0.0, t_next - time.perf_counter()))
 
     def stop(self) -> None:
         self._halt.set()
+        self._wake.set()
         if self.is_alive() and self is not threading.current_thread():
             self.join(timeout=2.)

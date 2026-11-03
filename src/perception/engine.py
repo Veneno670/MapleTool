@@ -356,6 +356,8 @@ class PerceptionLoop(threading.Thread):
         self._last_detection_clock = None
         self._detection_due = None
         self._mobs_suspended = False
+        self._slow_period = None          # 测谎期间人物识别降频后的循环周期；None = 正常频率
+        self._wake = threading.Event()    # 退出测谎或停止时立即叫醒，不等完降频后的长周期
         self._detection_count = self._tracking_count = 0
         self._listeners = []
         self._in_range_since: dict = {}
@@ -371,15 +373,30 @@ class PerceptionLoop(threading.Thread):
     def mobs_suspended(self):
         return self._mobs_suspended
 
-    def suspend_mobs(self, suspended):
-        """测谎期间战斗已暂停，怪物检测白算还和 YOLO 抢显卡：暂停期间只外推已有轨迹（约 0.5s 后过期）。
-        恢复后下一帧立即检测，不等原来的检测栅格。人物识别与定位照常，免得测谎后重新锁定。"""
-        suspended = bool(suspended)
+    @property
+    def throttled(self):
+        return self._slow_period is not None
+
+    def set_lie_detector(self, active, *, pause_mobs=True, tracking_fps=0.):
+        """测谎期间战斗已暂停；倒计时起人物无敌、按键已松开，位置不会变。
+        pause_mobs：怪物检测白算还和 YOLO 抢显卡，暂停期间只外推已有轨迹（约 0.5s 后过期）。
+        tracking_fps>0：人物识别降到这个频率而不是全关——保留身份连续，测谎结束马上接上，不用冷启动重新锁定。
+        退出后立即叫醒循环，下一帧就检测并回到原频率，不等原来的检测栅格。"""
+        active = bool(active)
+        suspended = active and bool(pause_mobs)
+        slow = 1. / float(tracking_fps) if active and tracking_fps and float(tracking_fps) > 0 else None
+        if slow is not None:
+            slow = max(slow, self.period)
         if suspended != self._mobs_suspended:
             self._mobs_suspended = suspended
             if not suspended:
                 self._detection_due = None
             log.info('怪物检测%s', '暂停（测谎）' if suspended else '恢复')
+        if slow != self._slow_period:
+            self._slow_period = slow
+            log.info('人物识别%s', f'降到 {1 / slow:g} 次/秒（测谎）' if slow else '恢复原频率')
+        if not active:
+            self._wake.set()
 
     def add_listener(self, callback):
         """技能框内活怪有变化时调用（感知线程里调用，回调必须很快返回）。"""
@@ -458,7 +475,8 @@ class PerceptionLoop(threading.Thread):
     def _run(self):
         t0 = time.perf_counter()
         while not self._halt.is_set():
-            due = time.perf_counter()+self.period
+            self._wake.clear()     # 先清再处理：处理期间来的叫醒不会丢
+            due = time.perf_counter()+(self._slow_period or self.period)
             try:
                 self._process_latest(time.perf_counter())
             except Exception as exc:
@@ -470,10 +488,11 @@ class PerceptionLoop(threading.Thread):
                 self.tracking_fps = self._tracking_count / (now-t0)
                 self._detection_count = self._tracking_count = 0
                 t0 = now
-            self._halt.wait(max(0., due-time.perf_counter()))
+            self._wake.wait(max(0., due-time.perf_counter()))
 
     def stop(self):
         self._halt.set()
+        self._wake.set()
         if self.is_alive():
             self.join(timeout=2.)
         elif self.ident is None:

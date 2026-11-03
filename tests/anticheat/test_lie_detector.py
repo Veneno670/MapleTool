@@ -532,24 +532,35 @@ def test_transient_pulse_in_pause_mode_continues_without_waiting():
     assert core.combat.resumes == 1 and not core.confirm.watching and clicks == []
 
 
-def test_mob_detection_paused_from_countdown_until_back_to_idle():
-    core = _fake_core(_FakeCombat(), pause_session=True)
-    states = []
-    core.perception = SimpleNamespace(suspend_mobs=states.append)
+def _recording_loops(core):
+    calls = []
+    core.perception = SimpleNamespace(set_lie_detector=lambda active, **kw: calls.append(('perception', active, kw)))
+    core.vision = SimpleNamespace(set_lie_detector=lambda active, fps: calls.append(('vision', active, fps)))
+    return calls
+
+
+def test_recognition_throttled_from_countdown_until_back_to_idle():
+    core = _fake_core(_FakeCombat(), pause_session=True, tracking_fps_during_test=5,
+                      localization_fps_during_test=10)
+    calls = _recording_loops(core)
     for event in (_ev(DetectorState.COUNTDOWN), _ev(DetectorState.ACTIVE, DetectorState.COUNTDOWN),
                   _ev(DetectorState.COOLDOWN, DetectorState.ACTIVE), _ev(DetectorState.IDLE, DetectorState.COOLDOWN)):
         core._on_lie_detector_event(event)
-    assert states == [True, True, True, False]
+    perception = [(active, kw) for name, active, kw in calls if name == 'perception']
+    vision = [(active, fps) for name, active, fps in calls if name == 'vision']
+    assert [a for a, _ in perception] == [True, True, True, False]
+    assert all(kw == {'pause_mobs': True, 'tracking_fps': 5.} for _, kw in perception)
+    assert vision == [(True, 10.), (True, 10.), (True, 10.), (False, 10.)]
     # 瞬时误触发也随状态立即恢复
-    states.clear()
+    calls.clear()
     core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
     core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.ACTIVE, transient=True))
-    assert states == [True, False]
+    assert [(name, active) for name, active, _ in calls] == [('perception', True), ('vision', True),
+                                                             ('perception', False), ('vision', False)]
 
 
-def test_mob_detection_pause_can_be_disabled():
+def test_lie_detector_recognition_options_can_be_disabled():
     core = _fake_core(_FakeCombat(), pause_session=True, pause_mob_detection=False)
-    states = []
-    core.perception = SimpleNamespace(suspend_mobs=states.append)
+    calls = _recording_loops(core)
     core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
-    assert states == []
+    assert calls == [('perception', True, {'pause_mobs': False, 'tracking_fps': 0.}), ('vision', True, 0.)]
