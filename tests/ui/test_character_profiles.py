@@ -24,16 +24,17 @@ def base_root(tmp_path):
 def test_named_capture_profile_and_restart_are_isolated(tmp_path):
     from src.ui.character_profiles import CharacterProfiles
     root=base_root(tmp_path); store=CharacterProfiles(root)
-    image=np.zeros((80,120,3),np.uint8)
-    image[30:40,40:80]=[20,40,200]; image[45:55,30:90]=[180,40,20]
-    store.capture('另一个角色',image,(40,30,40,10),(30,45,60,10),feet=(58,22))
+    from tests.ui.fakes.templates import _plate
+    image=np.zeros((80,200,3),np.uint8); image[30:56,20:170]=_plate()
+    store.capture('另一个角色',image,(20,30,150,26),name_text=(8,2,130,22),feet=(90,36))
     profile=store.read('另一个角色')
     directory=root/profile['character']['template_dir']
-    assert np.array_equal(cv2.imdecode(np.frombuffer((directory/'nametag.png').read_bytes(),np.uint8),1),image[30:40,40:80])
+    assert np.array_equal(cv2.imdecode(np.frombuffer((directory/'nametag.png').read_bytes(),np.uint8),1),image[30:56,20:170])
     meta=json.loads((directory/'meta.json').read_text(encoding='utf-8'))
     # 偏移量只保存在 meta.json：角色档案不再写 perception.player 段
-    assert meta['medal_offset']==[0.,15.]
-    assert meta['feet_offset']==[-2.,-13.]
+    assert meta['name_text_box']==[8,2,130,22] and 'medal_offset' not in meta
+    assert not (directory/'medal.png').exists()
+    assert meta['feet_offset']==[-5.,-7.]
     assert 'perception' not in profile
     store.save('另一个角色',{'physics':{'speed_percent':120},'character':{'job':'测试职业'}})
     assert store.read('另一个角色')['character']['template_dir']==profile['character']['template_dir']
@@ -50,8 +51,9 @@ def test_invalid_capture_and_names_do_not_create_profile(tmp_path):
     from src.ui.character_profiles import CharacterProfiles
     store=CharacterProfiles(base_root(tmp_path)); image=np.zeros((40,60,3),np.uint8)
     for name in ('../other','CON','林皇.','bad/name'):
-        with pytest.raises(ValueError):store.capture(name,image,(1,1,8,8),(1,15,8,8))
-    with pytest.raises(ValueError):store.capture('角色',image,(55,1,20,8),(1,15,8,8))
+        with pytest.raises(ValueError):store.capture(name,image,(1,1,8,8))
+    with pytest.raises(ValueError):store.capture('角色',image,(55,1,20,8))
+    with pytest.raises(ValueError,match='名字文字框'):store.capture('角色',image,(1,1,20,8),name_text=(10,0,12,8))
     assert store.list()==[]
 
 
@@ -143,8 +145,8 @@ def test_capture_saves_full_body_template_and_offset(tmp_path):
     from src.common.config import ROOT
     root=base_root(tmp_path);store=CharacterProfiles(root)
     image=cv2.imread(str(ROOT/'tests/fixtures/m8-body-walk0.png'))
-    # 名牌中心 (159.5,150.5)：名牌 45x15、整身 64x78 从帽子到名牌下沿
-    profile=store.capture('林皇',image,(137,143,45,15),(107,161,106,15),feet=(155,136),body=(127,65,64,93))
+    # 名牌中心 (159.5,150.5)：名牌 49x15、整身 64x78 从帽子到名牌下沿
+    profile=store.capture('林皇',image,(135,143,49,15),feet=(155,136),body=(127,65,64,93))
     directory=root/profile['character']['template_dir']
     assert (directory/'body.png').is_file() and (directory/'body_mask.png').is_file()
     meta=json.loads((directory/'meta.json').read_text(encoding='utf-8'))
@@ -157,11 +159,30 @@ def test_capture_rejects_body_box_without_character(tmp_path):
     import numpy as np
     from src.ui.character_profiles import CharacterProfiles
     store=CharacterProfiles(base_root(tmp_path))
+    from tests.ui.fakes.templates import _plate
+    image=np.full((100,200,3),90,np.uint8); image[60:86,20:170]=_plate()
     with pytest.raises(ValueError,match='整身'):
-        store.capture('林皇',np.full((60,80,3),90,np.uint8),(2,40,20,8),(2,50,24,8),body=(0,0,40,50))
+        store.capture('林皇',image,(20,60,150,26),body=(0,0,40,50))
 
 
-def test_capture_dialog_walks_nametag_medal_body_feet(app, tmp_path):
+def test_capture_rejects_unreadable_nameplate_and_plain_hat(tmp_path):
+    from src.ui.character_profiles import CharacterProfiles
+    from src.common.config import ROOT
+    from tests.ui.fakes.templates import _plate
+    store=CharacterProfiles(base_root(tmp_path))
+    image=np.full((100,200,3),90,np.uint8); image[60:86,20:170]=_plate()
+    with pytest.raises(ValueError,match='48'):store.capture('林皇',image,(20,60,40,26))
+    with pytest.raises(ValueError,match='字形'):store.capture('林皇',image,(20,60,150,26),name_text=(140,2,8,8))
+    with pytest.raises(ValueError,match='太高'):store.capture('林皇',np.full((100,200,3),90,np.uint8),(0,0,100,60))
+    real=cv2.imread(str(ROOT/'tests/fixtures/m8-body-walk0.png'))
+    real[65:96,137:180]=(120,140,160)                  # 帽子区域抹成一块纯色
+    with pytest.raises(ValueError,match='纹理'):
+        store.capture('林皇',real,(135,143,49,15),feet=(155,136),body=(127,65,64,93),
+                      feature_polygon=[(12,3),(50,3),(50,28),(12,28)],feature_facing='right')
+    assert store.list()==[] and not (tmp_path/'data/templates/players').exists()
+
+
+def test_capture_dialog_walks_nametag_text_body_feet(app, tmp_path):
     from src.ui.character_profiles import CharacterProfiles
     from src.ui.template_capture import TemplateCapture
     from src.common.config import ROOT
@@ -169,10 +190,15 @@ def test_capture_dialog_walks_nametag_medal_body_feet(app, tmp_path):
     store=CharacterProfiles(base_root(tmp_path))
     dialog=TemplateCapture(None,store,'林皇',image)
     save=dialog.buttons.buttons()[0]
-    dialog.selected((137,143,45,15)); dialog.selected((107,161,106,15))
-    assert '整个人物' in dialog.prompt.text()
+    dialog.selected((135,143,49,15))
+    assert '名字文字' in dialog.prompt.text() and dialog.text_view.isVisibleTo(dialog)
+    dialog.selected((107,161,106,15))                  # 未框名字文字前不接受其他框
+    assert dialog.body is None and '名字文字' in dialog.message.text()
+    dialog.text_selected((3,3,2,2)); assert dialog.name_text is None   # 过小
+    dialog.text_selected((10,2,28,11))
+    assert '整个人物' in dialog.prompt.text() and not dialog.text_view.isVisibleTo(dialog)
     dialog.selected((140,10,20,20))                    # 不含名牌的整身框被拒绝
-    assert '包含名牌' in dialog.message.text() and len(dialog.boxes)==2
+    assert '包含名牌' in dialog.message.text() and dialog.body is None
     dialog.selected((127,65,64,93)); assert dialog.view.point_mode
     dialog.selected((155.0,136.0)); assert not save.isEnabled()
     dialog.polygon.points=[(12,3),(50,3),(50,28),(12,28)]
@@ -182,6 +208,6 @@ def test_capture_dialog_walks_nametag_medal_body_feet(app, tmp_path):
     assert dialog.result()==dialog.DialogCode.Accepted
     directory=store.template_dir('林皇')
     meta=json.loads((directory/'meta.json').read_text(encoding='utf-8'))
-    assert meta['feature']['facing']=='right'
+    assert meta['feature']['facing']=='right' and meta['name_text_box']==[10,2,28,11]
     assert meta['feature']['polygon']==[[12,3],[50,3],[50,28],[12,28]]
     assert (directory/'feature_mask.png').is_file()

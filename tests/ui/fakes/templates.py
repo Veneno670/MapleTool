@@ -12,7 +12,7 @@ def _plate():
 
 
 def write_templates(directory):
-    """直接写入模板目录（nametag/medal/meta.json）。"""
+    """直接写入模板目录（nametag/meta.json）；旧模板的 medal.png 仍可存在但不再使用。"""
     directory.mkdir(parents=True, exist_ok=True)
     encoded = cv2.imencode('.png', _plate())[1].tobytes()
     (directory/'nametag.png').write_bytes(encoded)
@@ -27,4 +27,4 @@ def readable_capture(store, name='林皇', shade=20):
     image = np.full((300, 400, 3), shade, np.uint8)
     image[10:36, 20:170] = _plate()
     image[45:60, 20:170] = (125, 90, 35)
-    return store.capture(name, image, (20, 10, 150, 26), (20, 45, 150, 15), feet=(90, 30))
+    return store.capture(name, image, (20, 10, 150, 26), feet=(90, 30))

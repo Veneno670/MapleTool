@@ -18,7 +18,7 @@ def project(tmp_path):
     frame[460:486, 600:750] = (125, 90, 35)
     cv2.putText(frame, 'PLAYER', (612, 480), cv2.FONT_HERSHEY_SIMPLEX, .7, (255,255,255), 2)
     profiles = CharacterProfiles(tmp_path)
-    profiles.capture('Tester', frame, (600,460,150,26), (600,490,150,20), feet=(670,453))
+    profiles.capture('Tester', frame, (600,460,150,26), feet=(670,453))
     return tmp_path
 
 

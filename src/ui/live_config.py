@@ -49,8 +49,8 @@ class LiveConfigStore:
     def save(self, values, previous):
         name=character_name(values['character'])
         directory=self.profiles.template_dir(name)
-        if not all((directory/file).is_file() for file in ('nametag.png','medal.png')):
-            raise ValueError('该角色缺少名牌或称号截图，请先截取角色模板')
+        if not (directory/'nametag.png').is_file():
+            raise ValueError('该角色缺少名牌截图，请先截取角色模板')
         from src.player.standalone.tracker import StandaloneSelfTracker
         tracker = StandaloneSelfTracker(directory, {}, 1., [])
         try:

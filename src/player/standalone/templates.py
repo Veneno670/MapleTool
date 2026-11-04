@@ -8,7 +8,35 @@ import cv2
 import numpy as np
 
 from .vendor.player_localizer import PlayerLocalizer
+from .vendor.player_name_identity import NameplateIdentity
 from .vendor.template_resolution import record_sources
+
+
+def nametag_problem(plate, text_box=None):
+    """Capture-time nameplate check (reference lab: glyphs must extract on save)."""
+    h, w = plate.shape[:2]
+    if w < 48 or h < 8:
+        return f'名牌框 {w}×{h}px 太小：至少 48×8px，左右多框一些名牌底色'
+    if h > 55 or w < h*2:
+        return '名牌框太高：只框名牌那一条，不要带上勋章/称号、公会或人物身体'
+    try:
+        identity = NameplateIdentity(plate, text_box)
+    except ValueError as exc:
+        return str(exc)
+    if identity.gray is None:
+        return ('提取不到名字字形：确认名字清晰、没有被遮挡，'
+                + ('名字文字框只框住名字文字' if text_box else '名牌框只含名字这一条'))
+    return None
+
+
+def feature_problem(patch, mask):
+    """Capture-time hat check (reference lab): enough masked pixels and texture."""
+    if int(np.count_nonzero(mask)) < 80:
+        return '帽子圈选太小：至少需要 80 个有效像素'
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    if float(cv2.meanStdDev(gray, mask=(mask > 0).astype(np.uint8))[1][0, 0]) < 4:
+        return '圈选的部位没有足够纹理：不要只圈一块纯色，请圈清晰、稳定、较独特的帽子或人物特征'
+    return None
 
 
 class TemplateBridge:
@@ -55,6 +83,16 @@ class TemplateBridge:
                 or any(isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v) for v in feet)):
             raise ValueError('缺少有效脚底标定，请重新截取角色模板')
         self.name_to_feet = (float(feet[0]), name.shape[0]/2+float(feet[1]))
+        self.nametag_shape = name.shape[:2]
+        text = self.meta.get('name_text_box')
+        if text is not None:
+            if (not isinstance(text, list) or len(text) != 4
+                    or any(isinstance(v, bool) or not isinstance(v, int) for v in text)
+                    or min(text[:2]) < 0 or min(text[2:]) < 4
+                    or text[0]+text[2] > name.shape[1] or text[1]+text[3] > name.shape[0]):
+                raise ValueError('名字文字框无效，请重新截取角色模板')
+            text = tuple(text)
+        self.name_text_box = text
         self._write('player_nametag.png', name)
         body = self._read('body.png')
         feature = self._read('feature.png')
@@ -114,3 +152,12 @@ class CalibratedLocalizer(PlayerLocalizer):
         # UI's explicit feet calibration in every name-part vote and glyph scan.
         self.player_parts = [(name, bgr, gray, ox-dx*scale, oy+dy*scale)
                              for name, bgr, gray, ox, oy in self.player_parts]
+        box = self.bridge.name_text_box
+        if box is not None:
+            # Glyph identity only from the user-marked text, never plate decoration.
+            plate = self._template_sources.read('player_nametag.png', getattr(self, '_template_frame_shape', None))
+            if plate is not None:
+                (h0, w0), (h, w) = self.bridge.nametag_shape, plate.shape[:2]
+                sx, sy = w/w0, h/h0
+                self.nameplate_identity = NameplateIdentity(
+                    plate, (box[0]*sx, box[1]*sy, box[2]*sx, box[3]*sy))

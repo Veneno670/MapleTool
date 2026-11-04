@@ -48,7 +48,8 @@ class CharacterProfiles:
         if not path.is_relative_to(expected.resolve()):raise ValueError('角色模板路径越界')
         return path
 
-    def capture(self,name,image,nametag,medal,*,feet=None,body=None,feature_polygon=None,feature_facing=None):
+    def capture(self,name,image,nametag,*,name_text=None,feet=None,body=None,feature_polygon=None,feature_facing=None):
+        """name_text：名牌截图内只含名字文字的框（相对名牌左上角）；字形只从这里提取，避开名牌装饰。"""
         import cv2
         import numpy as np
         name=character_name(name)
@@ -58,28 +59,38 @@ class CharacterProfiles:
             x,y,w,h=value
             if min(x,y)<0 or min(w,h)<2 or x+w>image.shape[1] or y+h>image.shape[0]:raise ValueError('截图框超出游戏画面')
             return x,y,w,h
-        n=box(nametag); m=box(medal); whole=box(body) if body is not None else None
+        n=box(nametag); whole=box(body) if body is not None else None
+        text=None
+        if name_text is not None:
+            if len(name_text)!=4 or any(type(v) is not int for v in name_text):raise ValueError('名字文字框必须是整数坐标')
+            tx,ty,tw,th=name_text
+            if min(tx,ty)<0 or min(tw,th)<4 or tx+tw>n[2] or ty+th>n[3]:raise ValueError('名字文字框必须在名牌内')
+            text=[tx,ty,tw,th]
+        from src.player.standalone.templates import nametag_problem, feature_problem
+        problem=nametag_problem(image[n[1]:n[1]+n[3],n[0]:n[0]+n[2]],text)
+        if problem:raise ValueError(problem)
         feature_mask=None
         if feature_polygon is not None:
             from src.player.templates import polygon_mask
             if whole is None or feature_facing not in ('left','right'):
                 raise ValueError('请先选择全身照片和角色朝向')
             feature_mask=polygon_mask(feature_polygon,whole[2],whole[3])
-        nc=(n[0]+n[2]/2,n[1]+n[3]/2); mc=(m[0]+m[2]/2,m[1]+m[3]/2)
+            fx,fy,fw,fh=cv2.boundingRect(feature_mask);wx,wy=whole[:2]
+            problem=feature_problem(image[wy+fy:wy+fy+fh,wx+fx:wx+fx+fw],feature_mask[fy:fy+fh,fx:fx+fw])
+            if problem:raise ValueError(problem)
+        nc=(n[0]+n[2]/2,n[1]+n[3]/2)
         relative=Path('data/templates/players')/name/uuid.uuid4().hex
         directory=(self.root/relative).resolve()
         if not directory.is_relative_to(self.root/'data/templates/players'):raise ValueError('角色模板路径越界')
         directory.mkdir(parents=True)
         try:
-            for title,b in (('nametag',n),('medal',m)):
-                x,y,w,h=b; ok,pixels=cv2.imencode('.png',image[y:y+h,x:x+w])
-                if not ok:raise ValueError('模板 PNG 编码失败')
-                (directory/(title+'.png')).write_bytes(pixels.tobytes())
-            offset=[mc[0]-nc[0],mc[1]-nc[1]]
-            player={'medal_offset':offset}
+            x,y,w,h=n; ok,pixels=cv2.imencode('.png',image[y:y+h,x:x+w])
+            if not ok:raise ValueError('模板 PNG 编码失败')
+            (directory/'nametag.png').write_bytes(pixels.tobytes())
+            player={'name_text_box':text} if text else {}
             body_meta={}
             if whole is not None:
-                # 帽子至名牌的整身外观：GrabCut 抠出角色前景作为掩码，名牌/勋章被遮挡时兜底识别
+                # 帽子至名牌的整身外观：GrabCut 抠出角色前景作为掩码，名牌被遮挡时兜底识别
                 from src.player.templates import foreground_mask
                 x,y,w,h=whole
                 mask=foreground_mask(image,whole)
@@ -104,7 +115,7 @@ class CharacterProfiles:
                 if len(feet)!=2 or any(not isinstance(v,(int,float)) or not np.isfinite(v) for v in feet):raise ValueError('脚底坐标无效')
                 player['feet_offset']=[feet[0]-nc[0],feet[1]-nc[1]]
             meta={'character':name,'captured_at':datetime.now(timezone.utc).isoformat(),
-                  'client_size':[image.shape[1],image.shape[0]],'nametag_box':list(n),'medal_box':list(m),**player,**body_meta}
+                  'client_size':[image.shape[1],image.shape[0]],'nametag_box':list(n),**player,**body_meta}
             (directory/'meta.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8')
             # 偏移量只写进 meta.json：角色档案不再保存 perception.player 段（06A §5.1）
             return self.save(name,{'character':{'template_dir':relative.as_posix()}})

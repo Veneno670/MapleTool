@@ -4,7 +4,12 @@ import numpy as np
 
 
 class NameplateIdentity:
-    def __init__(self, template):
+    def __init__(self, template, text_box=None):
+        """text_box: user-marked name text (x, y, w, h) inside the plate.
+
+        Plate decoration (white clouds, frames) otherwise passes the white-ink
+        test and becomes part of the glyph identity.
+        """
         self.gray = None
         self.polarity = 'bright'
         self.template_shape = template.shape[:2]
@@ -12,11 +17,16 @@ class NameplateIdentity:
         # Do not reinterpret old whole-body/medal calibrations as text.
         if template.ndim != 3 or h > 55 or w < 48 or w < h * 2:
             return
+        region = self._text_region(text_box, w, h)
+        span = w if text_box is None else int(region.any(axis=0).sum())
         hsv = cv2.cvtColor(template, cv2.COLOR_BGR2HSV)
         white = ((hsv[:, :, 1] < 80) & (hsv[:, :, 2] > 160)).astype(np.uint8)
         border_x, border_y = max(2, w // 10), max(1, h // 8)
-        white[:, :border_x] = white[:, -border_x:] = 0
-        white[:border_y] = white[-border_y:] = 0
+        if text_box is None:
+            white[:, :border_x] = white[:, -border_x:] = 0
+            white[:border_y] = white[-border_y:] = 0
+        else:
+            white[~region] = 0
         count, labels, stats, _ = cv2.connectedComponentsWithStats(white, 8)
         keep = np.zeros(count, dtype=bool)
         for i in range(1, count):
@@ -24,8 +34,8 @@ class NameplateIdentity:
             keep[i] = area >= 3 and ch >= 3 and cw <= ch * 2.5
         pixels = keep[labels]
         ys, xs = np.where(pixels)
-        valid_bright = keep.sum() >= 4 and len(xs) >= 25 and xs.max() - xs.min() >= w * .40
-        dark_pixels = self.dark_glyph_row(template)
+        valid_bright = keep.sum() >= 4 and len(xs) >= 25 and xs.max() - xs.min() >= span * .40
+        dark_pixels = self.dark_glyph_row(template, None if text_box is None else region)
         # Prefer the actual upper dark name over a lower WHITE medal/title.
         # Keep the established bright-name path unchanged otherwise.
         use_dark = dark_pixels is not None and (not valid_bright or
@@ -44,15 +54,33 @@ class NameplateIdentity:
         self.strokes = self.stroke_image(self.gray)
 
     @staticmethod
-    def dark_glyph_row(template):
+    def _text_region(text_box, w, h):
+        region = np.ones((h, w), bool)
+        if text_box is None:
+            return region
+        x, y, bw, bh = (int(round(v)) for v in text_box)
+        x1, y1, x2, y2 = max(0, x), max(0, y), min(w, x+bw), min(h, y+bh)
+        if x2-x1 < 4 or y2-y1 < 4:
+            raise ValueError('名字文字框超出名牌截图')
+        region[:] = False
+        region[y1:y2, x1:x2] = True
+        return region
+
+    @staticmethod
+    def dark_glyph_row(template, region=None):
         h,w = template.shape[:2]
         gray = cv2.cvtColor(template,cv2.COLOR_BGR2GRAY)
         hsv = cv2.cvtColor(template,cv2.COLOR_BGR2HSV)
         background = cv2.GaussianBlur(gray,(11,7),0).astype(np.float32)
         dark = ((gray<110)&(background-gray>12)).astype(np.uint8)
         bx,by = max(2,w//10),max(1,min(3,h//8))
-        dark[:,:bx]=dark[:,-bx:]=0
-        dark[:by]=dark[-by:]=0
+        span = w
+        if region is None:
+            dark[:,:bx]=dark[:,-bx:]=0
+            dark[:by]=dark[-by:]=0
+        else:
+            dark[~region]=0
+            span = int(region.any(axis=0).sum())
         count,labels,stats,_ = cv2.connectedComponentsWithStats(dark,8)
         candidates = []
         for i in range(1,count):
@@ -81,7 +109,7 @@ class NameplateIdentity:
                 continue
             mask = np.isin(labels,[c[0] for c in row])
             yy,xx = np.where(mask)
-            if len(xx)<25 or xx.max()-xx.min()<w*.40 or yy.max()-yy.min()>24:
+            if len(xx)<25 or xx.max()-xx.min()<span*.40 or yy.max()-yy.min()>24:
                 continue
             rows.append((int(yy.min()),-len(xx),mask))
         if not rows:
