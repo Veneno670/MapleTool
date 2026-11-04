@@ -352,7 +352,8 @@ class PerceptionEngine:
             # 人物用上一帧怪物框排除自身区域，不等待本帧怪物检测（06A §10.2）。
             mob_boxes = tuple(mob.bbox for mob in self._last_mobs if mob.bbox is not None)
             self_obs = self.self_tracker.update(pkt.image, pose, observation.context,
-                                                pkt.timestamp, pkt.frame_id, mob_boxes)
+                                                pkt.timestamp, pkt.frame_id, mob_boxes,
+                                                keys=observation.keys)
         except BaseException:
             # 不留下仍在使用检测器/本帧的任务；下一帧和换图都须等其退出。
             if future is not None:

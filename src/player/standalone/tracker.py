@@ -1,23 +1,46 @@
 """Bridge native player identity to the host's same-frame SelfObservation."""
+import json
 import math
+from pathlib import Path
 import time
 from types import SimpleNamespace
 
 from src.player.contract import SelfObservation, OtherRegion
 from .templates import TemplateBridge, CalibratedLocalizer
 
+MAPS_ROOT = Path(__file__).resolve().parents[3]/'data'/'maps'
+
+
+def camera_bounds(map_id, maps_root=MAPS_ROOT):
+    """Client camera limits (WZ VRLeft/Right/Top/Bottom) in world coordinates.
+
+    Same source as the reference lab's vrBounds. Maps without VR fields keep
+    {} there too: platform extents are deliberately NOT camera bounds.
+    """
+    try:
+        info = json.loads((Path(maps_root)/str(map_id)/'map.json').read_text(encoding='utf-8')).get('info') or {}
+        left, right, top, bottom = (float(info[k]) for k in ('VRLeft', 'VRRight', 'VRTop', 'VRBottom'))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    if not all(math.isfinite(v) for v in (left, right, top, bottom)) or right <= left or bottom <= top:
+        return {}
+    return dict(left=left, right=right, top=top, bottom=bottom)
+
 
 class StandaloneSelfTracker:
-    def __init__(self, directory, cfg, scale, exclude, *, map_id=''):
+    def __init__(self, directory, cfg, scale, exclude, *, map_id='', maps_root=MAPS_ROOT):
         self.cfg, self.scale, self.exclude = cfg, float(scale), tuple(exclude or ())
         if not math.isfinite(self.scale) or self.scale <= 0:
             raise ValueError('screen_to_world 必须为正数')
         self.map_id = str(map_id)
+        self.maps_root = Path(maps_root)
+        self._bounds_map, self._bounds = None, {}
         self.bridge = self.native = None
         self.missing = []
         self._context = None
         self._session = self._shape = None
         self._last_seen = self._last_strong = None
+        self._stale_since = None
         try:
             self.bridge = TemplateBridge(directory)
             self.native = CalibratedLocalizer(self.bridge, config={
@@ -33,7 +56,7 @@ class StandaloneSelfTracker:
                 width = identity.template_shape[1] if identity is not None else 0
                 self.missing.append(
                     f'名牌截图宽 {width}px，新版名字识别至少需要 48px：请重新截取角色模板，名牌框左右多框一些底色'
-                    if width < 48 else '新版无法从名牌截图提取名字字形，请重新截取清晰、只含名字的名牌')
+                    if width < 48 else '新版无法从名牌截图提取名字字形，请重新截取清晰的名牌，并只框住名字文字')
         except (ValueError, OSError) as exc:
             self.missing.append(str(exc))
             self.close()
@@ -55,8 +78,14 @@ class StandaloneSelfTracker:
             self.native.reset_player_tracking()
         self._context = None
         self._last_seen = self._last_strong = None
+        self._stale_since = None
 
-    def update(self, frame, pose, context, timestamp, frame_id, mob_boxes=()):
+    def _camera_bounds(self):
+        if self._bounds_map != self.map_id:  # map_id is reassigned on map change
+            self._bounds_map, self._bounds = self.map_id, camera_bounds(self.map_id, self.maps_root)
+        return self._bounds
+
+    def update(self, frame, pose, context, timestamp, frame_id, mob_boxes=(), keys=()):
         def unusable(reason, identity='unknown', diag=None):
             return SelfObservation(timestamp, frame_id, identity, False, 'none', 'unusable',
                                    last_seen_ts=self._last_seen, last_strong_ts=self._last_strong,
@@ -75,14 +104,27 @@ class StandaloneSelfTracker:
                      and all(isinstance(v, (int, float)) and math.isfinite(v)
                              for v in (pose.raw_x, pose.x, pose.feet_y)))
         if not fresh:
-            # No stale camera/identity may reappear after a minimap outage.
-            self.reset('minimap_unreliable')
+            # Reference lab: a stale/unreliable frame only withholds the world
+            # context; the native camera, guard and identity gates expire on
+            # their own (camera prior resets after a 0.5 s gap). One slow frame
+            # must not wipe a locked identity. A real outage still clears it,
+            # so no stale camera/identity reappears afterwards.
+            if self._stale_since is None:
+                self._stale_since = timestamp
+            if timestamp-self._stale_since > float(self.cfg.get('stale_reset_s', .5)):
+                self.reset('minimap_unreliable')
             return unusable('minimap_unreliable')
+        self._stale_since = None
+        # Reference lab: horizontal_moving comes from the held direction input.
+        # Camera prior and feature motion checks use it to tell walking from
+        # rest before the coarse minimap cell changes.
+        keys = frozenset(keys or ())
         self._context = dict(fresh=True, world=(pose.raw_x, pose.feet_y),
                              filtered_world=(pose.x, pose.feet_y), observed_at=timestamp,
                              frame_at=timestamp, map_id=self.map_id,
                              world_basis=(self.map_id, self._session), steps=pose.step or (1., 1.),
-                             world_screen_scale=1/self.scale, camera_bounds={}, same_frame=True,
+                             world_screen_scale=1/self.scale, camera_bounds=self._camera_bounds(),
+                             horizontal_moving=('left' in keys) != ('right' in keys), same_frame=True,
                              alignment_age_ms=0., input_frame_seq=frame_id, world_frame_seq=frame_id)
         boxes = list(self.exclude) + ([mm.inner_box] if mm.inner_box else [])
         self.native.set_exclusion_regions([dict(zip(('x', 'y', 'w', 'h'), box), player=True)
