@@ -2,7 +2,7 @@
   "version": 1,
   "map_id": "200010111",
   "name": "150",
-  "patrol_mode": "anchor",
+  "patrol_mode": "single",
   "topology_signature": "64e23b1c8d5f695d9ab8044fd2e168bb576ebb3a95fdc0452b9dc80245867375",
   "platforms": [
     {
@@ -26,7 +26,7 @@
     "walk_speed": 131.25,
     "endpoint_margin": 20,
     "closed": true,
-    "seconds": 5.0285714285714285,
+    "seconds": 3.8095238095238093,
     "actions": [
       {
         "leg": 1,
@@ -35,11 +35,7 @@
         "target": 18,
         "points": [
           [
-            -390.0,
-            -397.0
-          ],
-          [
-            -360,
+            -310.0,
             -397.0
           ],
           [
@@ -59,13 +55,13 @@
             -397.0
           ]
         ],
-        "seconds": 2.5142857142857142,
+        "seconds": 1.9047619047619047,
         "edge_id": null,
-        "closure": false
+        "closure": true
       },
       {
         "leg": 1,
-        "kind": "sweep",
+        "kind": "walk",
         "source": 18,
         "target": 18,
         "points": [
@@ -86,26 +82,21 @@
             -397.0
           ],
           [
-            -360,
-            -397.0
-          ],
-          [
-            -390.0,
+            -310.0,
             -397.0
           ]
         ],
-        "seconds": 2.5142857142857142,
+        "seconds": 1.9047619047619047,
         "edge_id": null,
         "closure": true
       }
     ]
   },
-  "anchor": {
-    "offset_px": 150,
-    "interval_factor": 10,
-    "interval_s": 600,
-    "sweep_laps": 1,
-    "tolerance_px": 15,
-    "chase_on_platform": false
+  "chase_on_platform": true,
+  "flower": {
+    "enabled": true,
+    "lead_s": 15,
+    "x": -102.0,
+    "tolerance_px": 25
   }
 }
