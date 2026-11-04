@@ -130,6 +130,22 @@ def test_editor_single_panel_range_flower_point_save_and_reload(app, paths):
         w.close()
 
 
+def test_default_route_name_follows_mode_until_user_renames(app, paths):
+    from src.ui.render.editor import RenderEditor
+    w = RenderEditor(paths)
+    try:
+        assert w.name.text() == "多平台路线"
+        w.group.button(0).setChecked(True); w.mode_changed()
+        assert w.name.text() == "单平台路线"
+        w.group.button(1).setChecked(True); w.mode_changed()
+        assert w.name.text() == "多平台路线"
+        w.name.setText("P18 守点")
+        w.group.button(0).setChecked(True); w.mode_changed()
+        assert w.name.text() == "P18 守点"                   # 自己起的名字不跟着换
+    finally:
+        w.close()
+
+
 def test_workspace_editor_shows_single_panel(app, paths):
     from src.ui.workspace.routes import WorkspaceRouteEditor
     w = WorkspaceRouteEditor(paths, ROOT/"data/maps/107000400/map.json")

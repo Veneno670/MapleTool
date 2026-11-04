@@ -21,6 +21,7 @@ from src.ui.render.route_demo import RouteDemo
 from src.ui.single_settings import SingleSettings
 
 MODES = ("single", "multi")        # 按钮顺序；单平台一律存为 single（旧 anchor 路线照常读入）
+DEFAULT_NAMES = {"single": "单平台路线", "multi": "多平台路线"}   # 新路线的默认名，切换模式时跟着换
 
 
 class RenderCanvas(QGraphicsView):
@@ -445,7 +446,7 @@ class RenderEditor(QMainWindow):
         self.name_label = label("路线名称", "muted")
         right.addWidget(self.inspector_title)
         right.addWidget(self.name_label)
-        self.name = QLineEdit("工地平台巡逻")
+        self.name = QLineEdit(DEFAULT_NAMES["multi"])      # 启动时默认选中多平台闭环
         self.name.setMaxLength(64)
         self.name.textChanged.connect(self.invalidate)
         right.addWidget(self.name)
@@ -779,6 +780,9 @@ class RenderEditor(QMainWindow):
         if self.single_like():
             while self.selection.count() > 1:
                 self.selection.takeItem(self.selection.count()-1)
+        # 名称还是默认名（或空）时跟着模式换；用户自己起的名字不动
+        if self.name.text().strip() in ("", *DEFAULT_NAMES.values()):
+            self.name.setText(DEFAULT_NAMES["single" if self.single_like() else "multi"])
         self.apply_mode_ui()
         self.invalidate()
 
