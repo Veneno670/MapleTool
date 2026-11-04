@@ -31,6 +31,22 @@ class ActionMixin:
             self._owns_control = False
             self.core.executor._busy.release()
 
+    # 动作线程只看到通用的 MotionAborted('急停')；日志按真实来源区分。
+    _CANCEL_LABELS = {
+        'chase_engage': '追到怪物，停步出手', 'single_switch': '单平台改换目标',
+        'sweep_stop_cast': '停步施法', 'patrol_off_route': '偏离路线',
+        'recovery_takeover': '脱困接管', 'action_timeout': '动作超时',
+        'focus_lost': '游戏失焦暂停', 'lie_detector_pause': '测谎暂停', 'user_pause': '用户暂停',
+    }
+
+    def _cancel_log_text(self, exc):
+        if self.core.executor.cancel.is_set():
+            return f'战斗动作取消: 急停（{exc}）' if str(exc) != '急停' else '战斗动作取消: 急停'
+        reason = self._cancel_reason
+        if reason:
+            return f'战斗动作中断: {self._CANCEL_LABELS.get(reason, reason)}'
+        return f'战斗动作取消: {exc}'
+
     def _cancel_action(self, reason):
         if self.worker and self.worker.is_alive():
             self._cancel_reason = reason
@@ -168,7 +184,7 @@ class ActionMixin:
             except Exception as exc:
                 if isinstance(exc, (MotionAborted, InputBlocked)) or self._action_cancel.is_set():
                     # 施法停步、改道、测谎、失焦等预期取消，不是程序错误
-                    log.info('战斗动作取消: %s', exc)
+                    log.info('%s', self._cancel_log_text(exc))
                 else:
                     log.exception('战斗动作失败')
                 result = {'ok': False, 'reason': str(exc), 'cancelled': isinstance(exc, InputBlocked)}
