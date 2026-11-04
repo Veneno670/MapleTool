@@ -41,12 +41,17 @@ class StandaloneSelfTracker:
         self._session = self._shape = None
         self._last_seen = self._last_strong = None
         self._stale_since = None
+        self.policy = str(self.cfg.get('identity_policy', 'strict'))
         try:
+            if self.policy not in ('balanced', 'strict'):
+                raise ValueError(f'perception.self_tracking.identity_policy 只能是 balanced 或 strict，当前为 {self.policy}')
             self.bridge = TemplateBridge(directory)
+            # Reference lab strategies: strict = 严格·独立身份确认 (body parts /
+            # static / trajectory proof; default here), balanced = 折中·单特征可定位.
             self.native = CalibratedLocalizer(self.bridge, config={
                 'player_localization_mode': 'world_camera',
                 'player_name_matching_enabled': True, 'player_feature_matching_enabled': True,
-                'enable_two_stage_feature': True, 'player_feature_identity_policy': 'balanced'})
+                'enable_two_stage_feature': True, 'player_feature_identity_policy': self.policy})
             self.native.player_location_context_getter = lambda: self._context
             # With a fresh minimap context the native locator accepts nameplate
             # votes only through glyph identity; body/feature calibration alone
@@ -133,9 +138,17 @@ class StandaloneSelfTracker:
         found, feet, bbox = self.native.detect_player(frame)
         source = self.native.last_player_source
         prior = self.native._player_camera_prior.packet or {}
-        diag = dict(source=source, nameplate=self.native.last_nameplate_diagnostics,
-                    feature=self.native.last_feature_identity, timings=self.native.last_player_timings_ms)
-        if self.native.player_localization_conflicted or self.native.feature_identity_blocked:
+        blocked = bool(self.native.feature_identity_blocked)
+        diag = dict(source=source, nameplate=self.native.last_nameplate_diagnostics, policy=self.policy,
+                    feature=self.native.last_feature_identity, feature_blocked=blocked,
+                    timings=self.native.last_player_timings_ms)
+        if self.native.player_localization_conflicted:
+            return unusable('identity_conflict', 'ambiguous', diag)
+        # The core treats a blocked/pending hat as "not visually fresh" and
+        # still publishes its camera estimate (player_localization_is_fresh);
+        # only the unconfirmed hat is withheld. Map it the same way instead of
+        # discarding the independent minimap+camera estimate.
+        if blocked and not (found and source == 'world_camera_estimate' and prior.get('estimated')):
             return unusable('identity_conflict', 'ambiguous', diag)
         if not found or feet is None or not all(math.isfinite(float(v)) for v in feet):
             return unusable('not_found', 'lost' if self._last_seen is not None else 'acquiring', diag)

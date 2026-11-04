@@ -267,3 +267,51 @@ def test_empty_template_is_reported_as_missing(tmp_path):
         assert not tracker.ready and tracker.missing
     finally:
         tracker.close()
+
+
+def blocked_native(item, monkeypatch, *, source, found=True, estimated=True):
+    item._session, item._shape = 1, (768, 1366)
+    native = item.native
+    def detect(frame):
+        native.last_player_matched_this_frame = False
+        native.last_player_source = source
+        native.last_player_timings_ms = {}
+        native._player_camera_prior.packet = dict(estimated=estimated, screen=(670., 453.), sigma=(2., 3.))
+        native._player_camera_prior.conflicted = False
+        native.feature_identity_blocked = True            # pending / motion-vetoed hat
+        return (True, (670., 453.), (640, 398, 60, 55)) if found else (False, None, None)
+    monkeypatch.setattr(native, 'detect_player', detect)
+
+
+def test_blocked_hat_keeps_the_cores_camera_estimate(tracker, monkeypatch):
+    """The core only marks a blocked hat as not visually fresh; its estimate stays."""
+    item, frame = tracker
+    item._last_strong = time.perf_counter()-.1
+    blocked_native(item, monkeypatch, source='world_camera_estimate')
+    ts = time.perf_counter()
+    result = item.update(frame, pose_at(ts), TrackingContext('patrol', 1), ts, 1)
+    assert result.position == 'estimated' and not result.seen and result.identity == 'locked'
+    assert result.diag['feature_blocked'] is True
+
+
+@pytest.mark.parametrize('found, estimated', [(False, True), (True, False)])
+def test_blocked_hat_without_estimate_is_ambiguous(tracker, monkeypatch, found, estimated):
+    item, frame = tracker
+    item._last_strong = time.perf_counter()-.1
+    blocked_native(item, monkeypatch, source='world_camera_estimate', found=found, estimated=estimated)
+    ts = time.perf_counter()
+    result = item.update(frame, pose_at(ts), TrackingContext('patrol', 1), ts, 1)
+    assert result.identity == 'ambiguous' and result.position == 'unusable'
+
+
+def test_identity_policy_switch_reaches_the_core(tmp_path):
+    capture(tmp_path)
+    for cfg, policy in (({}, 'strict'), ({'identity_policy': 'balanced'}, 'balanced')):
+        item = StandaloneSelfTracker(tmp_path, cfg, 1., [])
+        try:
+            assert item.ready and item.policy == policy and item.native.feature_identity.policy == policy
+        finally:
+            item.close()
+    assert load_config()['perception']['self_tracking']['identity_policy'] == 'strict'
+    wrong = StandaloneSelfTracker(tmp_path, {'identity_policy': 'loose'}, 1., [])
+    assert not wrong.ready and 'identity_policy' in wrong.missing[0]

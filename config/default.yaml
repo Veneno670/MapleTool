@@ -316,6 +316,7 @@ perception:
     - [1330, 0, 36, 36]       # 右上图标
   # ---- 人物识别（src/player/standalone）。其余阈值在识别实现内部。----
   self_tracking:
+    identity_policy: strict      # 帽子身份策略（参考实验端）：strict 严格·独立身份确认（身体部件/静止/轨迹证据，11-04 P18 实测更稳）；balanced 折中·单特征可定位
     min_dot_confidence: 0.6      # 黄点置信度下限：低于此值不发布攻击坐标；战斗/脱困也按它判断小地图是否可信
     anchor_error_weak_px: 6.0    # 弱证据（估计位置）时的锚点误差（屏幕 px），决定他人排除半径
   mobs:
