@@ -260,6 +260,16 @@ class FeatureIdentity:
             return any(abs(sample['feet'][i]-expected[i])>max(24.*scale,steps[i]*1.5*scale) for i in (0,1))
         return False  # Uncertain/parallax flow is not a hard veto.
 
+    @staticmethod
+    def _camera_consistent(feet,prior,at,scale):
+        """Candidate lies on the current, unconflicted camera estimate."""
+        screen,sigma=prior.get('screen'),prior.get('sigma')
+        if not (prior.get('anchored') and prior.get('estimated') and not prior.get('conflicted')
+                and screen and sigma and prior.get('frame_at') is not None
+                and 0<=at-prior['frame_at']<=.25):
+            return False
+        return all(abs(feet[i]-screen[i])<=min(24.*scale,max(8.*scale,3.*float(sigma[i]))) for i in (0,1))
+
     def _evaluate_balanced(self,candidates,context,at,threshold,exclusions,prior,result,shape):
         prior=prior or {};scale=context.get('world_screen_scale',1.)
         trusted=bool(prior.get('identity_trusted') and prior.get('anchored') and prior.get('estimated') and not prior.get('conflicted')
@@ -284,6 +294,13 @@ class FeatureIdentity:
         if not valid:
             if motion_rejected:
                 self.pending=None
+                if all(self._camera_consistent(c['feet'],prior,at,scale) for c in motion_rejected):
+                    # The anchor/flow chain from an old name sighting can drift
+                    # over a long walk. A hat sitting on the camera estimate must
+                    # not downgrade that estimate to "ambiguous"; it still grants
+                    # no identity, confirmation or anchor refresh of its own.
+                    return dict(result,policy='balanced',reason='feature_motion_conflict_camera_consistent',
+                        rejected_motion_candidates=len(motion_rejected))
                 return dict(result,state='pending',candidate=motion_rejected[0],policy='balanced',
                     reason='feature_yellow_motion_conflict',rejected_motion_candidates=len(motion_rejected))
             if self.pending and at-self.pending['sample']['at']>.35:self.pending=None
