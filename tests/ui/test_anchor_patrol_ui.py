@@ -1,4 +1,5 @@
-"""M7 单平台定点（M8）：预览、参数面板、保存/载入与运行状态展示；离线，不控制游戏。"""
+"""M7 合并后的单平台（定点开 / 关、追怪、吃花，docs/backlog/MOB_CHASE.md §4.0、§4.6）：预览、参数面板、
+点选定点、保存/载入与运行状态展示；离线，不控制游戏。"""
 from pathlib import Path
 import time
 
@@ -23,124 +24,140 @@ def wait(app, w, seconds=3):
     assert w.plan is not None
 
 
-def test_generate_anchor_reports_midpoint_and_interval():
-    plan = generate(graph(), [1], 100, "anchor", anchor={"interval_factor": 5})
-    assert plan.closed and not plan.error and len(plan.actions) == 2
-    assert plan.anchor["x"] == 500. and plan.anchor["interval_s"] == pytest.approx(5*13.6)
-    fixed = generate(graph(), [1], 100, "anchor", anchor={"interval_s": 30, "sweep_laps": 3, "chase_on_platform": True})
-    assert fixed.anchor["interval_s"] == 30. and fixed.anchor["sweep_laps"] == 3 and fixed.anchor["chase_on_platform"]
-    bad = generate(graph(), [1], 100, "anchor", anchor={"tolerance_px": 190})
+def test_generate_single_reports_station_range_and_switches():
+    plan = generate(graph(), [1], 100, "single")
+    assert plan.closed and not plan.error
+    a = plan.anchor
+    assert a["x"] == 500. and a["point_source"] == "spawn_center" and a["chase_on_platform"]
+    assert a["endpoints"] == [160., 840.] and a["bounds"] == [0., 1000.]
+    ranged = generate(graph(), [1], 100, "single", x_range=(100, 900))
+    assert ranged.anchor["bounds"] == [100., 900.] and ranged.anchor["endpoints"] == [260., 740.]
+    assert not generate(graph(), [1], 100, "single", chase=False).anchor["chase_on_platform"]
+    flower = generate(graph(), [1], 100, "single", flower={"enabled": True, "x": 300})
+    assert flower.anchor["x"] == 500. and flower.anchor["flower_x"] == 300.      # 吃花位与站点分开
+    assert flower.anchor["flower"]["lead_s"] == 15
+    station = generate(graph(), [1], 100, "single", anchor={"x": 420})
+    assert station.anchor["x"] == 420. and station.anchor["point_source"] == "manual"
+    bad = generate(graph(), [1], 100, "single", flower={"enabled": True, "x": 500, "tolerance_px": 190})
     assert not bad.closed and "容差" in bad.error
-    assert generate(graph(), [1], 100, "single").anchor is None
+    missing = generate(graph(), [1], 100, "single", flower={"enabled": True})
+    assert not missing.closed and "选择位置" in missing.error
+    wide = generate(graph(3000), [1], 100, "single", x_range=(0, 2000))
+    assert not wide.closed and "超过上限" in wide.error
 
 
-def test_real_map_107000400_p34():
+def test_real_map_107000400_p34_old_anchor_route_holds_spawn_center():
     bundle = load_bundle(ROOT/"data/maps/107000400/map.json")
     plan = generate(bundle.graph, [34], bundle.walk_speed, "anchor", cfg=bundle.cfg, guard=bundle.guard)
     assert plan.closed and not plan.error
     a = plan.anchor
     lo, hi = a["bounds"]
-    assert lo <= a["x"] <= hi and abs(a["x"]-(lo+hi)/2) <= 40
-    assert a["interval_s"] == pytest.approx(10*a["loop_seconds"], abs=.01)
+    assert lo <= a["x"] <= hi and a["point_source"] == "spawn_center"
     assert 20 <= a["tolerance_px"] <= 139
 
 
-def test_real_map_200060000_p5_stationary_plan_can_save(app, paths):
-    from src.ui.render.editor import RenderEditor
-    w = RenderEditor(paths)
-    try:
-        w.bundle = w.canvas.bundle = load_bundle(ROOT/'data/maps/200060000/map.json')
-        w.group.button(2).setChecked(True)
-        w.mode_changed()
-        w.pick(5)
-        wait(app, w)
-        assert w.plan.closed and not w.plan.error and len(w.plan.actions) == 2
-        assert w.save_btn.isEnabled()
-        assert w.demo.play_btn.isEnabled()
-        assert [p['x'] for p in w.plan.anchor['sweep_points']] == [225., 245.]
-        w.name.setText('P5定点测试')
-        wait(app, w)
-        w.save()
-        saved = w.store.load('200060000', 'P5定点测试')
-        assert saved['patrol_mode'] == 'anchor'
-        assert saved['platforms'][0]['platform_id'] == 5
-    finally:
-        w.close()
-
-
-def test_store_checks_anchor_fields(paths):
+def test_store_checks_single_fields(paths):
     from src.ui.patrol_store import check
     base = {"version": 1, "map_id": "1", "name": "a", "topology_signature": "s", "patrol_mode": "anchor",
             "platforms": [{"platform_id": 1, "pick": [0, 0], "x_range": None}]}
-    check(dict(base, anchor={"sweep_laps": 2, "interval_s": 40, "chase_on_platform": False}))
-    for bad in ({"sweep_laps": 0}, {"interval_s": -1}, {"chase_on_platform": 1}, {"unknown": 1}):
+    check(dict(base, anchor={"sweep_laps": 2, "interval_s": 40, "chase_on_platform": False}))   # 旧字段照读
+    check(dict(base, anchor={"x": 300}, chase_on_platform=False, flower={"enabled": True, "lead_s": 12}))
+    for bad in ({"anchor": {"x": "a"}}, {"anchor": {"unknown": 1}}, {"chase_on_platform": 1},
+                {"flower": {"enabled": 1}}, {"flower": {"bogus": 1}}):
         with pytest.raises(ValueError):
-            check(dict(base, anchor=bad))
+            check(dict(base, **bad))
+    check(dict(base, patrol_mode="single", anchor={"x": 300}))      # 单平台的 anchor 是站点
     with pytest.raises(ValueError):
-        check(dict(base, patrol_mode="single", anchor={}))
+        check(dict(base, patrol_mode="multi", anchor={}))
+    with pytest.raises(ValueError, match="选择位置"):
+        check(dict(base, patrol_mode="single", flower={"enabled": True}))
 
 
-def test_editor_anchor_mode_preview_save_and_reload(app, paths):
+def test_editor_single_panel_range_flower_point_save_and_reload(app, paths):
     from src.ui.render.editor import RenderEditor
     from src.ui.render.routes import MapBundle
     w = RenderEditor(paths)
     try:
         w.bundle = w.canvas.bundle = MapBundle(Path("not-read"), graph(), 100, "anchor-test")
         w.show()
-        w.group.button(2).setChecked(True)
+        w.group.button(0).setChecked(True)
         w.mode_changed()
-        assert w.mode() == "anchor" and w.anchor_panel.isVisible() and w.single_scroll.isVisible()
+        panel = w.anchor_panel
+        assert w.mode() == "single" and panel.isVisible() and panel.chase.isChecked()
+        assert not panel.rows[panel.point].isVisible()              # 不勾吃花：不显示吃花位
         w.pick(1)
         wait(app, w)
-        assert w.plan.anchor["x"] == 500. and w.canvas.anchor["x"] == 500.
-        assert "每 136.0 秒巡逻 1 圈" in w.single_note.text()
-        assert "定点 X 500" in w.anchor_panel.summary.text()
-        # 手动固定秒数、圈数和小步追开关都会让预览失效并重算。
-        w.anchor_panel.interval_mode.setCurrentIndex(1)
-        w.anchor_panel.seconds.setValue(45)
-        w.anchor_panel.laps.setValue(2)
-        w.anchor_panel.chase.setChecked(True)
-        w.anchor_panel.offset.setValue(40)
-        assert w.plan is None
+        assert w.plan.anchor["x"] == 500. and w.plan.anchor["point_source"] == "spawn_center"
+        assert (panel.range_left.value(), panel.range_right.value()) == (0, 1000) and panel.x_range is None
+        panel.range_left.setValue(100)                              # 改工作范围
+        panel.range_right.setValue(900)
         wait(app, w)
-        assert w.plan.anchor["interval_s"] == 45. and w.plan.anchor["sweep_laps"] == 2
-        assert w.plan.anchor['x'] == 540. and w.canvas.anchor['x'] == 540.
-        w.name.setText("定点预设")
+        assert w.plan.anchor["bounds"] == [100., 900.] and panel.x_range == [100., 900.]
+        assert panel.pick_target == "station" and not panel.pick_flower.isVisible()
+        w.pick_point(1, 450.2)                                      # 不勾吃花：地图点选设站点，偏移 -50
+        wait(app, w)
+        assert w.plan.anchor["x"] == 450. and w.plan.anchor["point_source"] == "manual"
+        assert panel.station.value() == -50
+        panel.flower.setChecked(True)                               # 勾吃花：吃花位默认在站点，点选切到吃花位
+        wait(app, w)
+        assert panel.rows[panel.point].isVisible() and panel.pick_target == "flower"
+        assert w.plan.anchor["flower_x"] == 450. and panel.point.value() == -50
+        w.pick_point(1, 612.4)                                      # 地图上点选吃花位：偏移 +112，站点不动
+        wait(app, w)
+        assert w.plan.anchor["x"] == 450. and w.plan.anchor["flower_x"] == 612.
+        assert w.canvas.anchor["flower_x"] == 612.
+        assert panel.point.value() == 112 and "吃花位 X 612（偏移 +112）" in panel.summary.text()
+        panel.chase.setChecked(False)
+        w.name.setText("单平台预设")
         wait(app, w)
         w.save()
-        saved = w.store.load("test", "定点预设")
-        assert saved["patrol_mode"] == "anchor"
-        assert saved["anchor"] == {"interval_factor": 10, "interval_s": 45, "sweep_laps": 2, "chase_on_platform": True, 'offset_px': 40}
-        w.group.button(0).setChecked(True); w.mode_changed()
-        assert not w.anchor_panel.isVisible()
-        w.anchor_panel.set_values(None)
+        saved = w.store.load("test", "单平台预设")
+        assert saved["patrol_mode"] == "single" and saved["anchor"] == {"x": 450.}
+        assert saved["chase_on_platform"] is False and saved["flower"] == {"enabled": True, "lead_s": 15, "x": 612.}
+        assert saved["platforms"][0]["x_range"] == [100., 900.]
+        w.group.button(1).setChecked(True); w.mode_changed()
+        assert not panel.isVisible()
+        panel.set_route("single", None, None, None)
         w.load_saved()
         wait(app, w)
-        assert w.mode() == "anchor" and w.anchor_panel.laps.value() == 2 and w.anchor_panel.chase.isChecked()
-        assert w.anchor_panel.interval_mode.currentData() == "fixed" and w.anchor_panel.seconds.value() == 45
-        assert w.anchor_panel.offset.value() == 40 and w.plan.anchor['x'] == 540.
+        assert w.mode() == "single" and panel.flower.isChecked() and not panel.chase.isChecked()
+        assert panel.station_x == 450. and panel.flower_x == 612. and panel.x_range == [100., 900.]
+        assert w.plan.anchor["x"] == 450. and w.plan.anchor["flower_x"] == 612.
+        panel.station.setValue(0)                                   # 站点偏移 0：回到自动（刷新点中点）
+        wait(app, w)
+        assert w.plan.anchor["point_source"] == "spawn_center" and panel.route_fields()[1] is None
     finally:
         w.close()
 
 
-def test_workspace_editor_shows_anchor_panel(app, paths):
+def test_workspace_editor_shows_single_panel(app, paths):
     from src.ui.workspace.routes import WorkspaceRouteEditor
     w = WorkspaceRouteEditor(paths, ROOT/"data/maps/107000400/map.json")
     try:
         w.show()
+        w.group.button(1).setChecked(True); w.mode_changed()
         assert not w.anchor_panel.isVisible()
-        w.group.button(2).setChecked(True); w.mode_changed()
+        w.group.button(0).setChecked(True); w.mode_changed()
         w.pick(34)
         wait(app, w, 8)
-        assert w.anchor_panel.isVisible() and w.direction.text().startswith("定点 · P34")
-        assert "每" in w.duration.text() and "秒巡逻" in w.duration.text()
+        assert w.anchor_panel.isVisible() and w.direction.text().startswith("单平台 · P34")
+        assert "追怪" in w.duration.text() and w.duration_key.text() == "追怪范围" and "↔" in w.duration.text()
+        # 单平台不再往返：逐段动作、防击落信息、每圈时间说明都不显示
+        assert not w.actions_fold.isVisible() and not w.guard_fold.isVisible() and not w.duration_note.isVisible()
+        w.group.button(1).setChecked(True); w.mode_changed()
+        assert w.actions_fold.isVisible() and w.guard_fold.isVisible() and w.duration_key.text() == "预计时间"
     finally:
         w.close()
 
 
-def test_runtime_anchor_line():
+def test_runtime_single_line():
     from src.ui.map_panel import anchor_line
-    text = anchor_line({"state": "sweep", "sweep_progress": [1, 2], "next_sweep_in_s": 0., "sweeps": 3,
-                        "recenter_count": 7})
-    assert text.startswith("定点：定时巡逻（1/2 端）") and "已巡逻 3 次" in text
-    assert "不定时巡逻" in anchor_line({"state": "hold", "next_sweep_in_s": None})
+    text = anchor_line({"state": "chase", "anchor_on": True, "chase_count": 4, "recenter_count": 7,
+                        "flower_status": {"remaining_s": 42.3, "got": 3, "missed": 1}})
+    assert text.startswith("单平台：追怪") and "回站点 7 次" in text and "神圣祈祷剩 42 秒" in text
+    assert anchor_line({"state": "patrol", "anchor_on": False}).startswith("单平台：巡逻")
+
+
+def test_editor_summary_lists_merged_step():
+    plan = generate(load_bundle(ROOT/"data/maps/200010111/map.json").graph, [18], 131.25, "anchor", anchor={"x": -115})
+    assert [s["platform_id"] for s in plan.anchor["merged_steps"]] == [19]

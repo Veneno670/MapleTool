@@ -11,7 +11,7 @@ import pytest
 from src.combat.grounding import GroundMonitor
 from src.combat.loop import CombatLoop
 from src.combat.models import CombatAction
-from tests.combat.patrol.test_anchor_patrol import anchor_scene
+from tests.combat.patrol.test_single_patrol import anchor_scene
 from tests.combat.patrol.test_patrol_route_loop import frame, finish, kinds, scene, route_obj, three_platforms
 from src.topology.model import Edge, Foothold, Platform
 
@@ -64,7 +64,7 @@ def test_fall_reports_clue_and_survives_long_occlusion(tmp_path, mode):
         loop.stop_session()
 
 
-@pytest.mark.parametrize('state', ['hold', 'recenter', 'chase', 'sweep'])
+@pytest.mark.parametrize('state', ['hold', 'recenter', 'chase', 'flower'])
 @pytest.mark.parametrize('problem', ['occluded', 'deferred', 'stale', 'error'])
 def test_anchor_all_phases_keep_session_with_trusted_navigation(tmp_path, state, problem):
     loop, core = setup_return(tmp_path)
@@ -134,25 +134,6 @@ def test_planned_transit_is_not_a_fall_when_player_is_occluded(tmp_path):
         loop.stop_session()
 
 
-def test_anchor_sweep_fall_aborts_lap_and_returns_to_anchor_point(tmp_path):
-    loop, core = setup_return(tmp_path, anchor={'interval_s': 10})
-    clues = []
-    loop.recovery.report = lambda clue: clues.append(clue)
-    try:
-        t = time.perf_counter()
-        for i in range(5): tick(loop, core, t+i*.1)
-        tick(loop, core, t+10.5)
-        assert loop._anchor.state == 'sweep'
-        for i in range(1, 10):
-            tick(loop, core, t+10.5+i*.1, pid=1, x=50., found=False)
-        assert loop.sweep.current == loop._anchor.plan.point
-        assert 'anchor_sweep_aborted' in kinds(loop)
-        assert loop._anchor.sweeps == 0
-        assert [clue.kind for clue in clues] == ['off_route']
-    finally:
-        loop.stop_session()
-
-
 def test_patrol_modes_keep_running_without_player_evidence(tmp_path):
     """三种巡逻模式都不再因为"看不到自己"而停止：valid 只看帧新鲜度与定位（06B §9.3）。"""
     for mode in ('full', 'single', 'multi'):
@@ -166,7 +147,7 @@ def test_patrol_modes_keep_running_without_player_evidence(tmp_path):
             t = time.perf_counter()
             frame(core, t+5.1)
             core.snapshot['self'].update(position='unusable', seen=False)
-            assert loop._anchor is None
+            assert (loop._anchor is None) == (mode != 'single')      # 单平台都守站点
             loop.tick(t+5.1)
             assert loop.running and not loop.stop_reason
         finally:

@@ -88,7 +88,14 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._action_chain = False
         self.routes_dir = None
         self._custom_route = None
-        self._anchor = None               # 单平台定点状态机（M8）；其他模式为None
+        self._single = None               # 单平台状态机（定点开 / 关，MOB_CHASE §4.0）；其他模式为None
+        self._anchor = None               # 定点开时同 _single，供脱困回定点等原定点逻辑使用
+        self._flower = None               # 吃花计时（MOB_CHASE §4.9）；未开时为None
+        self._buff_reader = None
+        self._buff_read_at = None
+        self._chase_zone = None           # 总览标注的追怪范围（世界坐标），见 _chase_zone_view
+        self._step_drop = None            # 掉到合并小台阶的 (平台, 时刻)，见 _merged_step_watch
+        self._dead_tracks = {}            # 单平台：见过死亡的怪轨迹 → 时刻，见 _anchor_tick
         self.route_source = None
         self._patrol_leg = self._patrol_off_since = None
         self._patrol_off_count, self._patrol_last_off = 0, None
@@ -204,7 +211,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         me = perception.get('self') if isinstance(perception.get('self'), dict) else {}
         nav = (navigation or {}).get('pose') or {}
         self._record({'timestamp': now, 'kind': 'heartbeat',
-            'anchor': self._anchor.state if self._anchor is not None else None,
+            'anchor': self._single.state if self._single is not None else None,
             'platform': nav.get('platform'), 'x': nav.get('x'),
             'self': {k: me.get(k) for k in ('identity', 'position', 'reason')},
             'grounded': perception.get('pose', {}).get('grounded'),
@@ -227,8 +234,11 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             label = f"recovery_{getattr(self.recovery, '_phase', None) or 'idle'}"
         else:
             label = 'combat'
+        platform = nav.get('platform')
+        if platform in self._anchor.plan.platform_ids:
+            platform = self._anchor.plan.platform_id     # 合并的小台阶不算掉台（MOB_CHASE §4.10）
         event = self._return_meter.update(
-            now, anchor_platform=self._anchor.plan.point.platform_id, platform=nav.get('platform'),
+            now, anchor_platform=self._anchor.plan.point.platform_id, platform=platform,
             x=nav.get('x'), keys=bool(self.core.driver.active), label=label, plan=self._return_plan)
         if event is not None:
             self._record(event)
@@ -419,8 +429,8 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
                 if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
                     self._kills.add(m['track_id'])
                     self.fsm.stats.total_kills += 1
-                    if self._anchor:
-                        self._anchor.note_kill()
+                    if self._single:
+                        self._single.note_kill()
                     if self.caster.holding or attributed_death(now, self.caster.last_cast_time):
                         self._sweep_attributed_kills += 1
                     self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})

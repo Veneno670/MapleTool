@@ -183,8 +183,8 @@ def test_single_auto_preview_replacement_rename_and_reload(app, paths):
     # 生产端点留距为20px：宽1000的平台往返 (20→980) 共 19.2 秒。
     assert w.plan.seconds == pytest.approx(13.6)
     assert w.save_btn.isEnabled() and w.generate_btn.isHidden()
-    w.details_btn.setChecked(True)
-    assert w.single_actions.count() == 2
+    assert "追怪范围" in w.single_note.text() and w.details_btn.isHidden()      # 单平台不再往返（§4.11）
+    assert w.demo.timeline is None
     w.pick(2)
     w.name.setText("单平台预设")
     assert w.plan is None and not w.save_btn.isEnabled()

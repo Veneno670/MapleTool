@@ -9,7 +9,7 @@ import pytest
 from src.combat.models import CombatAction
 from src.recovery.contract import Clue
 from tests.combat.patrol.test_patrol_occluded_return import fall, setup_return, tick
-from tests.combat.patrol.test_patrol_route_loop import finish, frame, kinds
+from tests.combat.patrol.test_patrol_route_loop import finish, frame, kinds, route_obj
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -69,7 +69,8 @@ def test_no_progress_does_not_stop(tmp_path):
 
 
 def test_sweep_navigation_failures_do_not_stop(tmp_path):
-    loop, core = setup_return(tmp_path, mode='single')
+    # 单平台已改为守站点（MOB_CHASE §4.11），用多平台路线制造扫荡导航失败
+    loop, core = setup_return(tmp_path, mode='single', route=route_obj((1, 2), 'multi'))
     try:
         t = time.perf_counter()
         for k in range(12):
@@ -228,7 +229,7 @@ def test_tracking_context_modes(tmp_path):
         assert loop.tracking_context().mode == 'idle' and loop.tracking_context().session != session
     finally:
         loop.stop_session()
-    loop, core = setup_return(tmp_path/'p', mode='single')
+    loop, core = setup_return(tmp_path/'p', mode='single', route=route_obj((1, 2), 'multi'))
     try:
         tick(loop, core, time.perf_counter())
         assert loop.tracking_context().mode == 'patrol'

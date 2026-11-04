@@ -109,7 +109,7 @@ def test_motion_controller_labels_landing_wait():
 
 
 def test_anchor_loop_records_fall_and_return(tmp_path):
-    from tests.combat.patrol.test_anchor_patrol import anchor_scene
+    from tests.combat.patrol.test_single_patrol import anchor_scene
     from tests.combat.patrol.test_patrol_route_loop import fall_to_p1, finish, frame
     loop, core = anchor_scene(tmp_path)
     try:

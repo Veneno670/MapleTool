@@ -125,25 +125,15 @@ def fall_from_right_end(loop, core, frame, t):
     loop._patrol_watch(core.snapshot, t+1)
 
 
-def test_repeated_falls_at_one_end_add_one_bounded_inset(tmp_path, monkeypatch, cfg):
+def test_single_platform_station_is_not_moved_by_runtime_guard(tmp_path, monkeypatch, cfg):
+    """单平台守站点（MOB_CHASE §4.11）：被击落不改站点和追怪范围；运行时加收只用于多平台。"""
     loop, core, frame = live(tmp_path, monkeypatch)
     try:
-        before = [p.x for p in loop.sweep.main]
-        assert max(before) == 1000-160-80        # 规划时已内缩 80
+        main, ends = list(loop.sweep.main), list(loop._single.plan.endpoints)
         t = time.perf_counter()
-        fall_from_right_end(loop, core, frame, t)
-        assert [p.x for p in loop.sweep.main] == before          # 第一次不加收
-        fall_from_right_end(loop, core, frame, t+2)
-        after = [p.x for p in loop.sweep.main]
-        assert max(after) == pytest.approx(max(before)-40)        # 第二次加收 40
-        assert min(after) == min(before)                           # 另一端不动
-        assert loop._custom_route['edge_guard'][0]['right']['inset'] == 120
-        adjust = [e for e in loop.events if e.get('kind') == 'edge_guard_adjust']
-        assert len(adjust) == 1 and adjust[0]['side'] == 'right'
-        for k in range(6):                                        # 继续掉也不再加收（总上限 40）
-            fall_from_right_end(loop, core, frame, t+4+2*k)
-        assert [p.x for p in loop.sweep.main] == after
-        assert len([e for e in loop.events if e.get('kind') == 'edge_guard_adjust']) == 1
+        for k in range(4):
+            fall_from_right_end(loop, core, frame, t+2*k)
+        assert loop.sweep.main == main and loop._single.plan.endpoints == ends
     finally:
         loop.stop_session()
 

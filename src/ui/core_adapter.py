@@ -185,13 +185,28 @@ class CoreBackend:
             if brief.get('stale', True) or brief.get('error') or not 0 <= now - packet.timestamp <= 1.5:
                 return None
             if sample is not self._annotated_sample:
-                pixels = getattr(sample, 'workspace_overlay', sample.overlay)(now)
+                pixels = self._overlay(sample, now)
                 self._annotated_frame = self._packet_frame(packet, pixels)
                 self._annotated_sample = sample
             with self._lock:
                 if self._closed:
                     raise RuntimeError('真实接口适配器已关闭')
             return self._annotated_frame
+
+    def _overlay(self, sample, now):
+        """同帧标注；战斗循环给出的追怪范围等附加框一起画（没有 workspace_overlay 的旧快照照旧）。"""
+        draw = getattr(sample, 'workspace_overlay', None)
+        if draw is None:
+            return sample.overlay(now)
+        extras = None
+        combat = getattr(self.core, 'combat', None)
+        provider = getattr(combat, 'overlay_extras', None)
+        if callable(provider):
+            try:
+                extras = provider()
+            except Exception:
+                extras = None
+        return draw(now, extras) if extras else draw(now)
 
     def cancel_sample(self):
         with self._lock:
@@ -230,7 +245,7 @@ class CoreBackend:
             overlay = None
             if not perception["stale"]:
                 try:
-                    overlay = getattr(latest,'workspace_overlay',latest.overlay)(now)
+                    overlay = self._overlay(latest, now)
                 except Exception as exc:
                     perception["overlay_error"] = str(exc)
             frame = self._packet_frame(packet,overlay)

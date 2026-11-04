@@ -234,7 +234,7 @@ class ActionMixin:
         elif owner == 'unstuck':
             # 脱困动作的成败只交给 supervisor 核验，不计入任何原任务的成败统计（06B §9.7）
             self.recovery.on_action_result(result, now)
-        # anchor_chase：小步追只是同平台走位，不计路线到达或导航失败
+        # anchor_chase / flower：追怪、吃花只是同平台走位，不计路线到达或导航失败
         if result.get('ok'):
             self._progress = now
         elif not action_cancelled(result):

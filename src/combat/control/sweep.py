@@ -153,8 +153,6 @@ class SweepMixin:
 
     def _sweep_arrived(self, now, source):
         point = self.sweep.last_point
-        if self._anchor:
-            self._anchor.on_arrival(point)
         if self._sweep_tower_returning and point == self.sweep.main[0]:
             self._sweep_tower_returning = False
             self._sweep_adaptive.end_tower(now, self._sweep_attributed_kills)
@@ -284,7 +282,7 @@ class SweepMixin:
 
     def _sweep_walking(self, perception):
         """连续下降的源平台接近段仍可行走施法；离开源平台后按导航门控。"""
-        if not self.worker or self._owner not in ('sweep', 'anchor_chase'):
+        if not self.worker or self._owner not in ('sweep', 'anchor_chase', 'flower'):
             return False
         if self._action_kind == 'walk':
             return True
@@ -359,7 +357,7 @@ class SweepMixin:
             if now >= self._sweep_hold_until:
                 self._sweep_no_stop_until = now+cfg['max_stop_s']
             self._sweep_hold_until = None
-        moves = self._anchor_tick(perception, now, in_range) if self._anchor else True
+        moves = self._anchor_tick(perception, now, in_range) if self._single else True
         if moves and now < getattr(self, '_anchor_walk_retry_at', 0.):
             moves = False      # 刚在定点平台上走不动：先站着打怪，稍后再走
         if self.worker is None and self._sweep_hold_until is None and moves:
@@ -372,9 +370,6 @@ class SweepMixin:
                 if kind not in ('arrived', 'passed'):
                     break
                 self._sweep_arrived(now, 'pose' if kind == 'arrived' else 'pass_through')
-                if self._anchor and self._anchor.sweep_complete:
-                    action, kind = None, 'anchor_sweep_done'   # 下一 tick 切回定点，不再派发去另一端
-                    break
                 action, kind = self.sweep.next_action(pose)
             if action:
                 self._sweep_kind = kind

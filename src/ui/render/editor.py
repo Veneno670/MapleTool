@@ -18,13 +18,14 @@ from src.ui.render.routes import load_bundle, generate, ACTION_NAMES
 from src.ui.theme import STYLE, UI_FONT_FAMILIES, label
 from src.ui.icons import icon
 from src.ui.render.route_demo import RouteDemo
-from src.ui.anchor_settings import AnchorSettings
+from src.ui.single_settings import SingleSettings
 
-MODES = ("single", "multi", "anchor")
+MODES = ("single", "multi")        # 按钮顺序；单平台一律存为 single（旧 anchor 路线照常读入）
 
 
 class RenderCanvas(QGraphicsView):
     picked = Signal(int)
+    point_picked = Signal(int, float)   # 点击平台的世界 x：单平台设站点 / 吃花位
 
     def __init__(self):
         super().__init__()
@@ -44,7 +45,7 @@ class RenderCanvas(QGraphicsView):
         self.active = None
         self.hover = None
         self.single_mode = False
-        self.anchor = None          # 定点模式：AnchorPlan.summary()，画站位点与容差带
+        self.anchor = None          # 单平台：SinglePlan.summary()，画站点、吃花位与容差带
         self.world_rect = QRectF()
         self.demo_frame = None
         self.demo_marker = None
@@ -183,31 +184,18 @@ class RenderCanvas(QGraphicsView):
                 if hover or (self.selected and p.id == self.selected[0]):
                     self.caption(f"x={p.x_min:g}", *points[0])
                     self.caption(f"x={p.x_max:g}", *points[-1], align_right=True)
-        if self.plan:
+        if self.plan and self.single_mode:
+            # 单平台不再两端往返（MOB_CHASE §4.11）：只画追怪落点能站的范围，与控制台 chase_bounds 一致
+            self.draw_chase_range()
+        elif self.plan:
             for index, action in enumerate(self.plan.actions):
-                if self.single_mode:
-                    # Two screen-space lanes distinguish overlapping out/return sweeps.
-                    scale = max(self.transform().m11(), .01)
-                    outgoing = index == 0
-                    offset = (-11 if outgoing else 11)/scale
-                    points = tuple((x,y+offset) for x,y in action.points)
-                    color = "#ffca55" if outgoing else "#68b8ff"
-                    self.directed_line(points, color, 5 if index == self.active else 3, not outgoing)
-                    middle = self.route_position(points, .5)
-                    anchor = self.route_position(points, .35 if middle and middle[4]*scale > 300 else .5)
-                    if anchor:
-                        x,y,dx,_,_ = anchor
-                        arrow = "→" if dx >= 0 else "←"
-                        text = f"{index+1} · 去程 {arrow}" if outgoing else f"{index+1} · {arrow} 回程"
-                        self.caption(text, x, y+(-30 if outgoing else 9)/scale, color, centered=True)
-                else:
-                    points = action.points
-                    if action.kind in ("walk", "sweep"):
-                        # Separate opposite walks on one platform so their arrowheads do not merge.
-                        lane = -8 if points[-1][0] > points[0][0] else 8
-                        points = tuple((x,y+lane/max(self.transform().m11(), .01)) for x,y in points)
-                    self.directed_line(points, "#ffeac1" if index == self.active else "#ffca55",
-                                       5 if index == self.active else 2, action.kind not in ("walk", "sweep"))
+                points = action.points
+                if action.kind in ("walk", "sweep"):
+                    # Separate opposite walks on one platform so their arrowheads do not merge.
+                    lane = -8 if points[-1][0] > points[0][0] else 8
+                    points = tuple((x,y+lane/max(self.transform().m11(), .01)) for x,y in points)
+                self.directed_line(points, "#ffeac1" if index == self.active else "#ffca55",
+                                   5 if index == self.active else 2, action.kind not in ("walk", "sweep"))
             if not self.single_mode and self.active is not None and self.active < len(self.plan.actions):
                 a = self.plan.actions[self.active]
                 self.caption(f"{self.active+1} · {ACTION_NAMES[a.kind]}", *a.points[0], "#fff1ca")
@@ -215,23 +203,46 @@ class RenderCanvas(QGraphicsView):
         self.scene().setSceneRect(self.world_rect)
         self.draw_demo_marker()
 
-    def draw_anchor(self):
+    def draw_chase_range(self):
         anchor = self.anchor
-        if not anchor or not self.bundle or anchor["platform_id"] not in self.bundle.graph.platforms:
+        if (not anchor or not anchor.get("endpoints") or not self.bundle
+                or anchor["platform_id"] not in self.bundle.graph.platforms):
             return
         p = self.bundle.graph.platforms[anchor["platform_id"]]
-        x, tol = anchor["x"], anchor["tolerance_px"]
-        lo, hi = max(p.x_min, x-tol), min(p.x_max, x+tol)
-        band = [(lo, p.surface_y_at(lo)), (hi, p.surface_y_at(hi))]
-        self.line(band, "#a0ff6fd1", 16)
-        y = p.surface_y_at(x)
+        left, right = anchor["endpoints"][0], anchor["endpoints"][-1]
         scale = max(self.transform().m11(), .01)
-        self.line([(x, y-40/scale), (x, y+8/scale)], "#ff6fd1", 3)
-        dot = self.scene().addEllipse(-7, -7, 14, 14, self.pen("#ffffff", 2), QBrush(QColor("#ff6fd1")))
-        dot.setFlag(dot.GraphicsItemFlag.ItemIgnoresTransformations)
-        dot.setPos(x, y-40/scale)
-        dot.setZValue(15)
-        self.caption(f"定点 X {x:g} · ±{tol:g}px", x, y-70/scale, "#ffb4ea", centered=True)
+        points = [(left, p.surface_y_at(left)), (right, p.surface_y_at(right))]
+        self.line(points, "#38d6e8", 5)
+        for x, y in points:
+            self.line([(x, y-12/scale), (x, y+12/scale)], "#38d6e8", 3)
+        title = "追怪范围" if anchor.get("chase_on_platform") else "追怪范围（追怪关）"
+        self.caption(f"{title} {left:g} ↔ {right:g} · {right-left:g} px", (left+right)/2,
+                     p.surface_y_at((left+right)/2)+14/scale, "#9eeff8", centered=True)
+
+    def draw_anchor(self):
+        anchor = self.anchor
+        if (not anchor or anchor.get("x") is None or not self.bundle
+                or anchor["platform_id"] not in self.bundle.graph.platforms):
+            return
+        p = self.bundle.graph.platforms[anchor["platform_id"]]
+        marks = [("站点", anchor["x"], anchor["tolerance_px"], "#ff6fd1", "#ffb4ea", 70)]
+        if anchor.get("flower_x") is not None:
+            # 吃花位与站点分开（用户 11-04）；重合时标签往上错开
+            same = abs(anchor["flower_x"]-anchor["x"]) < 1
+            marks.append(("吃花位", anchor["flower_x"], anchor.get("flower_tolerance_px") or anchor["tolerance_px"],
+                          "#6fe08a", "#b8f5c6", 100 if same else 70))
+        scale = max(self.transform().m11(), .01)
+        for title, x, tol, color, text, lift in marks:
+            lo, hi = max(p.x_min, x-tol), min(p.x_max, x+tol)
+            band = [(lo, p.surface_y_at(lo)), (hi, p.surface_y_at(hi))]
+            self.line(band, "#a0" + color[1:], 16)
+            y = p.surface_y_at(x)
+            self.line([(x, y-40/scale), (x, y+8/scale)], color, 3)
+            dot = self.scene().addEllipse(-7, -7, 14, 14, self.pen("#ffffff", 2), QBrush(QColor(color)))
+            dot.setFlag(dot.GraphicsItemFlag.ItemIgnoresTransformations)
+            dot.setPos(x, y-40/scale)
+            dot.setZValue(15)
+            self.caption(f"{title} X {x:g} · ±{tol:g}px", x, y-lift/scale, text, centered=True)
 
     def draw_demo_marker(self):
         if self.demo_frame is None:
@@ -295,6 +306,7 @@ class RenderCanvas(QGraphicsView):
             pid = self.hit(point)
             if pid is not None:
                 self.picked.emit(pid)
+                self.point_picked.emit(pid, float(self.mapToScene(point).x()))
         super().mouseReleaseEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -398,7 +410,7 @@ class RenderEditor(QMainWindow):
         modes.setSpacing(8)
         modes.addWidget(label("巡逻模式", "section"))
         self.group = QButtonGroup(self)
-        for i, text in enumerate(("单平台", "多平台闭环", "单平台定点")):
+        for i, text in enumerate(("单平台", "多平台闭环")):
             b = self.button(modes, text, self.mode_changed)
             b.setCheckable(True)
             self.group.addButton(b, i)
@@ -410,6 +422,7 @@ class RenderEditor(QMainWindow):
         left.addLayout(modes)
         self.canvas = RenderCanvas()
         self.canvas.picked.connect(self.pick)
+        self.canvas.point_picked.connect(self.pick_point)
         left.addWidget(self.canvas, 1)
         controls = QHBoxLayout()
         controls.setSpacing(8)
@@ -459,11 +472,12 @@ class RenderEditor(QMainWindow):
         self.clear_single_btn = self.button(platform_buttons, "清除选择", self.clear)
         platform_info.addLayout(platform_buttons)
         single.addWidget(platform_card)
-        self.anchor_panel = AnchorSettings()
+        self.anchor_panel = SingleSettings()
+        self.anchor_panel.changed.connect(self.apply_mode_ui)
         self.anchor_panel.changed.connect(self.invalidate)
         single.addWidget(self.anchor_panel)
         self.single_note = label("选择平台后自动预览", "module")
-        self.single_note.setToolTip("按默认物理参数估算，不含战斗停留时间")
+        self.single_note.setToolTip("追怪落点能站的范围：工作范围两端各收「技能单侧 − 10」，含合并的小台阶")
         single.addWidget(self.single_note)
         single.addWidget(label("掉落回归 · 待实测", "muted"))
         self.details_btn = QPushButton("查看巡逻详情")
@@ -476,6 +490,8 @@ class RenderEditor(QMainWindow):
         self.single_actions.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.single_actions.currentRowChanged.connect(self.preview_action)
         single.addWidget(self.single_actions)
+        # 单平台不再往返，没有逐段巡逻详情（MOB_CHASE §4.11）；控件保留给共用逻辑，不显示
+        self.details_btn.hide()
         single.addStretch(1)
         self.single_scroll = QScrollArea()
         self.single_scroll.setWidgetResizable(True)
@@ -583,7 +599,6 @@ class RenderEditor(QMainWindow):
     def button(self, layout, text, fn):
         b = QPushButton(text)
         names = {"导入地图": "download", "打开地图": "map", "打开 Render": "folder-open", "单平台": "square", "多平台闭环": "repeat",
-                 "单平台定点": "map-pin",
                  "生成路线": "check", "保存路线": "device-floppy", "启动巡逻 · 未接入": "player-play"}
         if text in names:
             b.setIcon(icon(names[text]))
@@ -592,11 +607,13 @@ class RenderEditor(QMainWindow):
         return b
 
     def mode(self):
-        return MODES[max(0, self.group.checkedId())]
+        """路线文件里的模式：单平台一律为 single。"""
+        mode = MODES[max(0, self.group.checkedId())]
+        return self.anchor_panel.mode() if mode == "single" else mode
 
     def single_like(self):
-        """单平台往返与单平台定点共用单平台的选择与预览界面。"""
-        return self.mode() in ("single", "anchor")
+        """单平台的选择与预览界面。"""
+        return MODES[max(0, self.group.checkedId())] == "single"
 
     def ids(self):
         return [self.selection.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.selection.count())]
@@ -718,6 +735,7 @@ class RenderEditor(QMainWindow):
             return
         if self.single_like():
             self.selection.clear()
+            self.anchor_panel.reset_point()
         if self.selection.count() >= 32:
             self.status.setText("最多选择 32 个平台")
             return
@@ -726,6 +744,36 @@ class RenderEditor(QMainWindow):
         item.setData(Qt.ItemDataRole.UserRole, pid)
         self.selection.addItem(item)
         self.invalidate()
+
+    def pick_point(self, pid, x):
+        """点击已选平台上的位置设站点或吃花位（按面板「地图点选」，限制在工作范围内）。"""
+        if not self.single_like() or pid not in self.ids():
+            return
+        lo, hi = self.work_range(pid)
+        self.anchor_panel.set_point(min(max(x, lo), hi))
+
+    def _spawns(self, pid):
+        guard = getattr(self.bundle, "guard", None)
+        return guard.spawn_xs.get(pid, []) if guard else []
+
+    def auto_range(self, pid):
+        """自动工作范围，与控制台 patrol_route.working_range 同一算法。"""
+        from src.combat.patrol.route import working_range
+        cfg = self.bundle.cfg or __import__("src.common.config", fromlist=["load_config"]).load_config()
+        lo, hi, _ = working_range(self.bundle.graph.platforms[pid], None, self._spawns(pid), cfg)
+        return lo, hi
+
+    def work_range(self, pid):
+        return tuple(self.anchor_panel.x_range or self.auto_range(pid))
+
+    def spawn_center(self, pid):
+        """站点 / 吃花位偏移的 0 点：工作范围内刷新点最左与最右的中点（含合并小台阶），与控制台 station_center 同一算法。"""
+        from src.combat.patrol.route import merged_steps, station_center
+        work = self.work_range(pid)
+        cfg = self.bundle.cfg or __import__("src.common.config", fromlist=["load_config"]).load_config()
+        guard = getattr(self.bundle, "guard", None)
+        steps = merged_steps(self.bundle.graph, pid, cfg, work)
+        return station_center(work, self._spawns(pid), steps, guard.spawn_xs if guard else None)
 
     def mode_changed(self):
         if self.single_like():
@@ -736,8 +784,7 @@ class RenderEditor(QMainWindow):
 
     def apply_mode_ui(self):
         single = self.single_like()
-        anchor = self.mode() == "anchor"
-        self.anchor_panel.setVisible(anchor)
+        self.anchor_panel.setVisible(single)
         self.single_scroll.setVisible(single)
         self.single_panel.setVisible(single)
         for widget in (self.tabs, self.order_label, self.result, self.parameters, self.generate_btn):
@@ -745,12 +792,11 @@ class RenderEditor(QMainWindow):
         self.inspector_title.setText("巡逻平台" if single else "巡逻路线")
         self.name_label.setText("预设名称" if single else "路线名称")
         self.save_btn.setText("保存并返回" if self.return_to_main else ("保存平台" if single else "保存路线"))
-        self.helper.setText("点击切换平台 · 自动定点，可调整偏移" if anchor else
-                            "点击切换平台 · 仅在平台内巡逻" if single else "点击选择整个平台 · 悬停预览范围")
+        self.helper.setText("点击切换平台 · 再点平台上的位置设站点 / 吃花位" if single else
+                            "点击选择整个平台 · 悬停预览范围")
         self.selection.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop if single else QAbstractItemView.DragDropMode.InternalMove)
         self.canvas.single_mode = single
-        self.canvas_hint.setText(("粉色：定点与容差 · 橙/蓝：定时巡逻往返\n滚轮缩放 · 拖动画布" if anchor else
-                                  "橙色实线：去程 → · 蓝色虚线：← 回程\n滚轮缩放 · 拖动画布") if single
+        self.canvas_hint.setText("粉色：站点 · 绿色：吃花位 · 青色：追怪范围\n滚轮缩放 · 拖动画布" if single
                                  else "滚轮缩放 · 拖动画布 · 动作连线为示意")
 
     def locate_single(self):
@@ -804,6 +850,12 @@ class RenderEditor(QMainWindow):
         self.result.setText("可达性：待生成\n末段闭环：待生成\n掉落回归：待实测\n预计每圈：暂无")
         self.anchor_panel.show_plan(None)
         if self.single_like():
+            if ids and self.bundle:
+                self.anchor_panel.set_auto_range(self.auto_range(ids[0]))
+                self.anchor_panel.set_center(self.spawn_center(ids[0]))
+            else:
+                self.anchor_panel.set_auto_range(None)
+                self.anchor_panel.set_center(None)
             self.locate_single_btn.setEnabled(bool(ids))
             self.clear_single_btn.setEnabled(bool(ids))
             self.single_platform.setText(f"P{ids[0]}" if ids else "尚未选择")
@@ -815,7 +867,7 @@ class RenderEditor(QMainWindow):
             else:
                 self.single_bounds.setText("在地图上点击一个平台")
                 self.single_sweep.setText("平台内往返巡逻")
-            self.single_note.setText("正在预览平台内巡逻…" if ids else "选择平台后自动预览")
+            self.single_note.setText("正在预览单平台…" if ids else "选择平台后自动预览")
             self.status.setText(f"P{ids[0]} · 未保存" if ids else "请选择一个巡逻平台")
         else:
             self.status.setText(f"已选择 {len(ids)} 个平台 · 未保存")
@@ -834,9 +886,14 @@ class RenderEditor(QMainWindow):
             return
         ids, mode = self.ids(), self.mode()
         self.job_revision = self.revision
-        anchor = self.anchor_panel.values() if mode == "anchor" else None
+        anchor = flower = None
+        chase = True
+        if self.single_like():
+            mode, anchor, chase, flower = self.anchor_panel.route_fields()
+        x_range = self.anchor_panel.x_range if self.single_like() else None
         self.future = self.pool.submit(generate, self.bundle.graph, ids, self.bundle.walk_speed, mode,
-                                       cfg=self.bundle.cfg, guard=self.bundle.guard, anchor=anchor)
+                                       cfg=self.bundle.cfg, guard=self.bundle.guard, anchor=anchor,
+                                       flower=flower, chase=chase, x_range=x_range)
         self.generate_btn.setEnabled(False)
         self.status.setText("正在预览平台内巡逻…" if self.single_like() else "正在生成路线…")
 
@@ -868,29 +925,25 @@ class RenderEditor(QMainWindow):
         self.single_timer.stop()
         self.plan = plan
         self.canvas.plan = plan
-        self.canvas.anchor = plan.anchor if self.mode() == "anchor" else None
-        if self.mode() == "anchor":
+        single = self.single_like() and plan.anchor
+        self.canvas.anchor = plan.anchor if single else None
+        if self.single_like():
             self.anchor_panel.show_plan(plan.anchor, plan.error)
-        self.demo.set_plan(plan)
+        # 单平台没有往返路线可演示
+        self.demo.set_plan(None if self.single_like() else plan)
         self.canvas.redraw()
         self.actions.clear()
         for i, action in enumerate(plan.actions):
             self.actions.addItem(f"{i+1:02d}  {ACTION_NAMES[action.kind]}  · {action.seconds:.2f}s\nP{action.source} → P{action.target}  x {action.points[0][0]:.1f} → {action.points[-1][0]:.1f}" + (" · 闭环末段" if action.closure else ""))
         self.single_actions.clear()
-        if self.single_like():
-            for index, action in enumerate(plan.actions):
-                direction = "从左到右" if action.points[-1][0] > action.points[0][0] else "从右到左"
-                phase = "去程 →" if index == 0 else "← 回程"
-                self.single_actions.addItem(f"{index+1} · {phase} · {action.seconds:.1f} 秒\n{direction} · X: {action.points[0][0]:g} → {action.points[-1][0]:g}")
         valid = plan.closed and not plan.error
         self.save_btn.setEnabled(valid)
         self._saved_name = None
         self.start_btn.setEnabled(False)
         self.result.setText(f"可达性：{'拓扑通过' if valid else '未通过'}\n末段闭环：{'通过' if plan.closed else '未通过'}\n掉落回归：待实测\n预计每圈：{plan.seconds:.1f} 秒" + ("（部分路线）" if not valid else "") + guard_lines(plan))
         if self.single_like():
-            note = f"预计往返 {plan.seconds:.1f} 秒"
-            if valid and plan.anchor and plan.anchor.get("interval_s") is not None:
-                note += f" · 每 {plan.anchor['interval_s']:.1f} 秒巡逻 {plan.anchor['sweep_laps']} 圈"
+            ends = (plan.anchor or {}).get("endpoints") or ()
+            note = f"追怪范围 {ends[0]:g} ↔ {ends[-1]:g}（{ends[-1]-ends[0]:g} px）" if ends else "预览就绪"
             self.single_note.setText(note if valid else f"预览未通过：{plan.error}")
             self.details_btn.setEnabled(valid)
             self.status.setText(plan.error or f"P{plan.platforms[0]} · 预览就绪 · 未保存")
@@ -946,14 +999,23 @@ class RenderEditor(QMainWindow):
                 raise ValueError("地图或物理参数已变化，请重新打开地图并校验")
             route = {"version": 1, "map_id": self.bundle.graph.map_id, "name": self.name.text(),
                 "patrol_mode": self.mode(), "topology_signature": self.bundle.signature,
-                "platforms": [{"platform_id": pid, "pick": [(p.x_min+p.x_max)/2, p.surface_y_at((p.x_min+p.x_max)/2)], "x_range": None}
+                "platforms": [{"platform_id": pid, "pick": [(p.x_min+p.x_max)/2, p.surface_y_at((p.x_min+p.x_max)/2)],
+                               "x_range": self.anchor_panel.x_range if self.single_like() else None}
                     for pid in self.ids() for p in [self.bundle.graph.platforms[pid]]],
                 "editor_source": {"version":1, "map_path":str(self.bundle.path), "render_path":self.render_source},
                 "preview": {"version": 1, "offline": True, "physics_source": "config/default.yaml",
                     "walk_speed": self.bundle.walk_speed, "endpoint_margin": 20, "closed": True,
                     "seconds": self.plan.seconds, "actions": [asdict(a) for a in self.plan.actions]}}
-            if self.mode() == "anchor":
-                route["anchor"] = {k: v for k, v in self.anchor_panel.values().items() if v is not None}
+            if self.single_like():
+                mode, anchor, chase, flower = self.anchor_panel.route_fields()
+                if self.anchor_panel.needs_point and self.anchor_panel.point_x is None:
+                    raise ValueError("请先选择平台并设定吃花位")
+                route["patrol_mode"] = mode
+                if anchor is not None:
+                    route["anchor"] = anchor
+                route["chase_on_platform"] = chase
+                if flower is not None:
+                    route["flower"] = flower
             import json
             if len(json.dumps(route, ensure_ascii=False, indent=2).encode("utf-8")) > 2**20:
                 raise ValueError("草稿超过 1 MiB，请减少平台数量")
@@ -1023,13 +1085,18 @@ class RenderEditor(QMainWindow):
         route, remapped = remap_route(route, self.bundle)
         if len(route["platforms"]) > 32 or any(p["platform_id"] not in self.bundle.graph.platforms for p in route["platforms"]):
             raise ValueError("草稿平台不存在或数量超出限制")
-        self.group.button(MODES.index(route["patrol_mode"])).setChecked(True)
-        self.anchor_panel.set_values(route.get("anchor"))
+        self.group.button(1 if route["patrol_mode"] == "multi" else 0).setChecked(True)
         self.apply_mode_ui()
         self.name.setText(route["name"])
         self.clear()
         for point in route["platforms"]:
             self.pick(point["platform_id"])
+        # 先选平台（得到偏移 0 点），再填路线里的站点 / 吃花位 / 旧偏移、工作范围
+        self.anchor_panel.set_route(route["patrol_mode"], route.get("anchor"), route.get("chase_on_platform"),
+                                    route.get("flower"), (route["platforms"][0].get("x_range")
+                                                          if route["patrol_mode"] != "multi" else None))
+        self.apply_mode_ui()
+        self.invalidate()
         source = route.get("editor_source") or {}
         if isinstance(source, dict) and source.get("render_path"):
             try:

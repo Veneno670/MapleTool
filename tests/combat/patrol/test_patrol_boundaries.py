@@ -2,10 +2,10 @@
 import pytest
 
 from src.common.config import load_config
-from src.combat.patrol.route import anchor_plan, single_platform_points, short_patrol_bounds, RouteError
+from src.combat.patrol.route import single_plan, single_platform_points, short_patrol_bounds, RouteError
 from src.combat.sweep.route import _platform_points, SweepRoute, SweepPoint
 from src.topology.model import Edge, LadderRope
-from tests.combat.patrol.test_anchor_patrol import graph, flat
+from tests.combat.patrol.test_single_patrol import graph, flat
 
 
 def test_short_motion_stops_ten_pixels_before_spawn_and_does_not_cross():
@@ -19,17 +19,16 @@ def test_short_motion_stops_ten_pixels_before_spawn_and_does_not_cross():
                                                ([20, 60], 40, [30, 50])])
 def test_anchor_and_single_share_short_platform_rules(spawns, center, ends):
     cfg = load_config(); g = graph(flat(1, 0, 100))
-    anchor = anchor_plan(g, 1, cfg, spawn_xs=spawns)
+    anchor = single_plan(g, 1, cfg, anchor_on=True, spawn_xs=spawns)
     single = single_platform_points(g, 1, cfg, spawn_xs=spawns, short_walk=True, avoid_rope=False)
     assert anchor.point.x == center
-    assert [p.x for p in anchor.sweep_points] == ends == [p.x for p in single]
-    assert anchor.interval_s > 0
+    assert [p.x for p in anchor.endpoints] == ends == [p.x for p in single]
 
 
 def test_no_space_is_explicit_instead_of_crossing_spawn():
     cfg = load_config(); g = graph(flat(1, 0, 100))
     with pytest.raises(RouteError, match='安全移动'):
-        anchor_plan(g, 1, cfg, spawn_xs=[45, 55])
+        single_plan(g, 1, cfg, anchor_on=True, spawn_xs=[45, 55])
 
 
 def test_short_oscillation_requires_actual_motion_to_each_endpoint():

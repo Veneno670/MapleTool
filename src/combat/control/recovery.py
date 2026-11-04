@@ -137,7 +137,7 @@ class RecoveryMixin:
         if kind != 'off_route':
             return
         self._record({'timestamp': now, 'kind': 'patrol_return_complete'})
-        if self._anchor is not None:
-            self._anchor.finish_return(now)
-            while self._anchor.events:
-                self._record(self._anchor.events.pop(0))
+        if self._single is not None:
+            self._single.finish_return(now)
+            while self._single.events:
+                self._record(self._single.events.pop(0))

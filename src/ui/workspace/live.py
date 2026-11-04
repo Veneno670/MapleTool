@@ -127,10 +127,10 @@ class WorkspaceLive(QObject):
                 from src.ui.event_mapping import focus_pause_notice
                 w.notice.setText(focus_pause_notice(c))
             else:
-                anchor=(c.get('sweep',{}).get('patrol_route') or {}).get('anchor')
-                if c.get('running') and isinstance(anchor,dict):
+                single=(c.get('sweep',{}).get('patrol_route') or {}).get('single')
+                if c.get('running') and isinstance(single,dict):
                     from src.ui.map_panel import anchor_line
-                    w.notice.setText('巡逻运行中 · '+anchor_line(anchor))
+                    w.notice.setText('巡逻运行中 · '+anchor_line(single))
                 else:
                     w.notice.setText(stop_reason(c.get('stop_reason')) if c.get('stop_reason') else ('巡逻运行中' if c.get('running') else '就绪 · 选择路线后开始巡逻'))
         self.controls()

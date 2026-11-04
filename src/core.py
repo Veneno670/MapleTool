@@ -664,6 +664,7 @@ class ConsoleCore:
                                                   frame_sample_hz=float(diagnostics_cfg.get('frame_sample_hz', 0)),
                                                   detail_sample_hz=float(diagnostics_cfg.get('detail_sample_hz', 0)))
             self.perception.diagnostics = self.run_diagnostics
+            self.perception.mob_tracks = bool(diagnostics_cfg.get('mob_tracks', False))
         self.bark_notifier.start()
         self.guard.start()
         self.vision.start()

@@ -79,7 +79,7 @@ def kinds(loop):
 def test_route_points_replace_auto_plan(tmp_path):
     loop, core = scene(tmp_path)
     try:
-        assert [(p.platform_id, p.x) for p in loop.sweep.main] == [(2, 160.), (2, 840.)]
+        assert [(p.platform_id, p.x) for p in loop.sweep.main] == [(2, 500.)]     # 单平台守站点（MOB_CHASE §4.11）
         assert loop.sweep.tower == [] and loop.sweep.plan is None
         info = loop.status()['sweep']['patrol_route']
         assert info['name'] == 'r1' and info['patrol_mode'] == 'single' and info['platforms'] == [2]
@@ -173,25 +173,6 @@ def test_without_route_sweep_uses_auto_plan(tmp_path, monkeypatch):
 
 
 # ---- 执行 ----
-
-def test_single_route_walks_back_and_forth_on_platform(tmp_path):
-    loop, core = scene(tmp_path)
-    try:
-        t = time.perf_counter()
-        targets = []
-        for k in range(5):
-            x = 500. if k == 0 else targets[-1]
-            frame(core, t+k, x=x)
-            loop.worker = None
-            loop.tick(t+k)
-            action, owner = loop.dispatched[-1]
-            assert owner == 'sweep' and action.kind == 'walk' and action.platform_id == 2
-            targets.append(action.x)
-        assert targets[1:] == [840., 160., 840., 160.] or targets[1:] == [160., 840., 160., 840.]
-        assert loop.sweep.laps >= 1
-    finally:
-        loop.stop_session()
-
 
 def test_start_from_other_platform_navigates_without_off_route(tmp_path):
     loop, core = scene(tmp_path, start_pid=1, start_x=50.)

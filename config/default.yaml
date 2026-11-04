@@ -7,6 +7,7 @@ diagnostics:
   cleanup_interval_s: 30       # 后台定期清理，活动分段与当前日志受保护
   frame_sample_hz: 5           # 逐帧识别记录（定位/感知）每秒最多条数；识别状态变化的帧总会记录；0=每帧都记
   detail_sample_hz: 1          # 人物识别明细 self.diag 每秒最多保留条数；状态变化时总会保留；0=每条都带
+  mob_tracks: true             # 每次怪物识别写一条 mob_tracks 记录（人物位置+每只怪的位置/速度/动作），供离线验证追怪；约 30–60 MB/小时
   minimap_evidence:            # 会话中黄点丢失/纵向跳动时存小地图裁图到 .runtime/shots/minimap，供离线复现
     enabled: true
     min_interval_s: 1.0        # 同一原因最短间隔
@@ -97,6 +98,28 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   stuck_timeout_s: 30.0       # 连续无状态变化且无施法/移动进展则停止（秒）
   motion_progress_px: 20     # 新鲜M3定位朝动作目标累计至少20px净接近才算移动进展，忽略抖动
   hp_crop: [487, 734, 62, 7]  # 1366×768 HUD HP 数字；复用已保存数字字形
+  chase:                      # 单平台追怪（docs/backlog/MOB_CHASE.md §4.1–§4.5）；开关在路线文件 chase_on_platform
+    respawn_s: 7.0            # 刷新间隔（Bundle 里没有，服务器控制；11-03 200010111 轨迹实测每 7.0s 一轮）
+    max_chase_px: null        # null=按一轮刷新走得到的距离：定点开往返算（7×走速÷2≈460px），定点关单程（≈920px）；
+                              # 追击开始后一轮刷新时间内还没打到也放弃
+    stand_px: 80              # 落点离怪这么远（比技能半宽近，一次走够；怪一进框就停）
+    min_walk_px: 60           # 落点离人不到这么远就不走（避免小碎步）
+    predict_s: 0.5            # 速度外推最多看这么远（11-03：0.5s 内误差中位约 8px，再远不如当作不动）
+    max_predict_px: 60        # 预测位移限幅
+    max_mob_speed: 180        # 速度超过此值视为测量噪声（红独角狮实测 p90 约 142px/s）
+    min_track_age_s: 0.25     # 轨迹出现不满此时长不用速度
+    incoming_wait_s: 1.0      # 怪正走来、预计此时长内自己进框就不追
+    near_gap_px: 60           # 目标离技能框边不到这么远：先等 near_wait_s，多半自己进框（避免一迈步就停的短步）
+    near_wait_s: 1.0
+    edge_return_px: 30        # 被怪撞出追怪范围超过这么远就边打边走回站点（合并小台阶那侧不管）；11-04 长测被连续撞退掉下左边缘
+    replan_px: 120            # 走动中怪跑到比原落点更远这么多才重派（落点变近交给进框即停）
+    replan_after_s: 1.0       # 一段行走至少走这么久才允许重派
+    commit_s: 1.5             # 方向承诺：这段时间内不反向追
+    cooldown_s: 1.0           # 一次追击结束到下一次开始的最小间隔
+    engage_hold_s: 1.0        # 进框停下后至少站这么久才走下一段
+    arrive_grace_s: 1.0       # 走到落点后等目标进框的时间，超过记一次失败
+    max_failures: 3           # 同一只怪失败这么多次就暂时不追
+    unreachable_s: 60.0
 
 patrol:                       # 巡逻路线进度（扫荡/指定路线/定点共用）
   max_dwell_s: 20.0           # 每巡逻点战斗停留上限；到时转往下一点，纵向移动先安全回收
@@ -195,16 +218,27 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
     runtime_after_falls: 2    # 同一端在一次会话里被击落达到此次数，本会话再加收一次
     runtime_step_px: 40       # 每次运行时加收量
     runtime_max_px: 40        # 运行时加收总量上限（不写回路线文件，下一次启动重新计算）
-  anchor:                     # 单平台定点（docs/specs/M8_ANCHOR_PATROL_SPEC.md）；路线文件 anchor 字段可逐项覆盖
+  max_range_px: 1240          # 单平台工作范围宽度上限（MOB_CHASE §4.11）：站在站点整段都看得见；超长平台自动取刷新点中点两侧
+  anchor:                     # 单平台站点（MOB_CHASE §4.0、§4.11）；定时巡逻、两端往返已去掉
     tolerance_ratio: 0.125    # 未指定容差时按可走跨度×此比例自适应（P34跨度476px→约60px）
     keep_hit_px: 30           # 容差上限=技能半宽-此值：站在容差边上技能仍覆盖中点
-    idle_s: 1.0               # 技能范围内持续无怪此时长才回中点，避免刷怪间隙来回走
-    interval_factor: 10       # 定时巡逻间隔=此倍数×预计往返秒数；路线填 interval_s 时改用固定秒数
-    min_interval_s: 10.0      # 间隔下限，防止往返估计异常时一直巡逻
-    max_defer_s: 5.0          # 到期后为打完手头的怪最多推迟此时长
-    sweep_laps: 1             # 每次定时巡逻走几圈完整往返
-    chase_on_platform: false  # 同平台小步追：范围外但在本平台上的怪，走到刚好打得到的位置
-    chase_margin_px: 20       # 小步追停在怪物前方，留此余量保证进入技能框
+    idle_s: 1.0               # 技能范围内持续无怪此时长才回定点 / 结束追击，避免刷怪间隙来回走
+  flower:                     # 吃花（MOB_CHASE §4.9）：队友神圣祈祷，剩余时间读右上角状态栏；路线文件 flower 可覆盖
+    lead_s: 15.0              # 剩余≤此值+走回定点所需时间就去定点等（刷新实测在剩约2.7s时）
+    max_wait_s: 30.0          # 剩余归零后在定点最多等这么久，没刷新记错过
+    retry_s: 20.0             # 错过后图标仍不在时，多久回定点再等一次
+    absent_wait_s: 125.0      # 图标不在时在定点累计等这么久还没出现就暂停吃花、照常追怪（队友一轮约117s+余量）；
+                              # 开始运行时身上没有神圣祈祷也按这个等；图标重新出现自动恢复
+    probe_interval_s: 150.0   # 暂停吃花后每隔这么久回吃花位探一次（队友掉线后回来）；不取 120 的倍数，探点时刻逐次错开
+    probe_wait_s: 30.0        # 每次探点在吃花位等这么久；150/30 约 4 次（10 分钟）内一定碰上队友放花
+    refresh_low_s: 25.0       # 读到低于此值后又高于 refresh_high_s，算刷新（吃到）
+    refresh_high_s: 90.0
+    confirm_reads: 2          # 刷新连续确认次数（每0.5s读一次）
+    reader:                   # src/perception/buffs.py：图标模板 data/templates/buffs/<skill_id>.png
+      skill_id: '2311003'     # 神圣祈祷
+      duration_s: 120.0       # Bundle Skill/231/skill/2311003/level/30 time
+      roi: [700, 0, 666, 44]  # 1366×768 客户区右上角状态栏
+      min_score: 0.62         # 11-03 录像：最暗时 0.69，其他图标最高 0.55
 
 skill_sweep:                   # A7有限标定实验；不参与线上检测，采集前冻结于manifest
   pre_ms: 350                 # 按键前站定观测窗口至少300ms

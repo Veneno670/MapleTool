@@ -39,6 +39,47 @@ def _mob_rows(snapshot, now):
     return rows
 
 
+# 怪物轨迹记录每只怪一行的列（docs/backlog/MOB_CHASE.md 阶段 0，离线验证追怪用）
+MOB_TRACK_COLUMNS = ('track_id', 'mob_id', 'world_x', 'world_feet_y', 'world_bbox', 'velocity',
+                     'action', 'seen_age_s', 'fresh', 'in_range', 'attack_ready', 'killed_by_hp',
+                     'score', 'bbox', 'first_seen_age_s')
+
+
+def _rounded(values, digits=1):
+    return None if values is None else [round(float(v), digits) for v in values]
+
+
+def _mob_track_record(snapshot, observation):
+    """一次怪物识别帧的全部轨迹：人物位置 + 每只怪（列见 MOB_TRACK_COLUMNS）。
+    时间都以本帧截图时刻为基准，离线回放不依赖记录时的墙钟。"""
+    ts = observation.packet.timestamp
+    in_range = set(snapshot.attack.in_range)
+    rows = []
+    for mob in snapshot.mobs:
+        world = mob.world
+        rows.append([mob.track_id, mob.mob_id,
+                     None if world is None else round(world[0], 1),
+                     None if world is None else round(world[1], 1),
+                     _rounded(mob.world_bbox), _rounded(mob.velocity), mob.action,
+                     round(ts - mob.last_seen, 3), ts - mob.last_seen <= snapshot.fresh_s,
+                     mob.track_id in in_range, mob.attack_ready, mob.killed_by_hp,
+                     round(mob.score, 3), _rounded(mob.bbox),
+                     None if mob.first_seen is None else round(ts - mob.first_seen, 3)])
+    pose, me = observation.pose, snapshot.self_obs
+    return {'frame_id': observation.packet.frame_id, 'timestamp': ts,
+            'context': observation.context.brief(), 'keys': sorted(observation.keys),
+            'facing': observation.facing,
+            'pose': {'ok': pose.ok, 'x': None if pose.x is None else round(pose.x, 1),
+                     'feet_y': None if pose.feet_y is None else round(pose.feet_y, 1),
+                     'raw': None if pose.raw_x is None else [round(pose.raw_x, 1), round(pose.raw_y, 1)],
+                     'platform': pose.platform_id, 'rope': pose.rope_id},
+            'self': {'position': me.position, 'feet_world': _rounded(me.feet_world),
+                     'feet_screen': _rounded(me.feet_screen)},
+            'projection_source': snapshot.projection_source,
+            'attack_box_world': _rounded(snapshot.attack.box_world),
+            'mobs': rows}
+
+
 @dataclass(frozen=True)
 class PerceptionSnapshot:
     observation: FrameObservation
@@ -94,15 +135,29 @@ class PerceptionSnapshot:
                 "processing_ms": round(self.processing_ms, 2), "error": self.error,
                 "warnings": list(self.warnings)}
 
-    def workspace_overlay(self,now=None):
-        return self.overlay(now,workspace=True)
+    def workspace_overlay(self,now=None,extras=None):
+        return self.overlay(now,workspace=True,extras=extras)
 
-    def overlay(self, now=None, *, workspace=False):
+    def _projection(self, result):
+        """同帧世界→屏幕换算：人物脚底锚点 + 攻击框世界 / 屏幕宽度之比；不可用时返回 None。"""
+        me, attack = result['self'], result['attack']
+        if result['stale'] or me.get('position') == 'unusable' or not me.get('feet_screen') or not me.get('feet_world'):
+            return None
+        scale = 1.
+        world, screen = attack.get('box_world'), attack.get('box_screen')
+        if world and screen and screen[2] > 0:
+            scale = float(world[2])/float(screen[2])
+        try:
+            return WorldProjection(me['feet_screen'], me['feet_world'], scale)
+        except ValueError:
+            return None
+
+    def overlay(self, now=None, *, workspace=False, extras=None):
         result = self.brief(now)
         image = self.observation.packet.image.copy()
-        def rectangle(box, color):
+        def rectangle(box, color, width=1):
             x, y, w, h = (int(round(v)) for v in box)
-            cv2.rectangle(image, (x, y), (x+w, y+h), color, 1)
+            cv2.rectangle(image, (x, y), (x+w, y+h), color, width)
         state = result["self"]
         if not result["stale"] and state["position"] != 'unusable':
             if state["position"] == 'visual':
@@ -133,6 +188,22 @@ class PerceptionSnapshot:
         for region in state["others"]:
             cv2.circle(image, (int(round(region["x"])), int(round(region["y"]))),
                        int(round(region["r"])), (255, 0, 0) if region["trusted"] else (120, 120, 120), 1)
+        projection = self._projection(result) if extras else None
+        for extra in (extras or ()) if projection is not None else ():
+            # 追怪范围等：战斗循环给出的世界坐标框（MOB_CHASE §4.2），颜色与攻击框区分
+            color = tuple(extra.get('color', (255, 200, 0)))
+            box = extra.get('box_world')
+            if box:
+                sx, sy, sw, sh = projection.box_to_screen(box)
+                rectangle((sx, sy, sw, sh), color, 2)
+                if extra.get('label'):
+                    cv2.putText(image, extra['label'], (int(sx)+4, int(sy)+14), cv2.FONT_HERSHEY_SIMPLEX, .45, color, 1)
+            line = extra.get('line_world')
+            if line:
+                a, b = (tuple(int(round(v)) for v in projection.to_screen(p)) for p in line)
+                cv2.line(image, a, b, color, 3)
+                for end in (a, b):
+                    cv2.line(image, (end[0], end[1]-10), (end[0], end[1]+10), color, 2)
         if result["attack"]["box_screen"]:
             rectangle(result["attack"]["box_screen"], (255, 0, 255))
         for mob in result["mobs"]:
@@ -363,6 +434,7 @@ class PerceptionLoop(threading.Thread):
         self._in_range_since: dict = {}
         self._live_in_range: frozenset = frozenset()
         self._empty_since = None
+        self.mob_tracks = False          # 每次怪物识别都写一条轨迹记录（diagnostics.mob_tracks）
 
     @property
     def latest(self):
@@ -445,6 +517,9 @@ class PerceptionLoop(threading.Thread):
                 except Exception:
                     log.exception('感知变化通知失败')
         diagnostics = getattr(self, 'diagnostics', None)
+        if diagnostics is not None and detect_mobs and self.mob_tracks and isinstance(snapshot, PerceptionSnapshot):
+            # 不经 due() 限频：轨迹要每个识别帧都有，速度和进框时刻才算得准
+            diagnostics.offer('mob_tracks', _mob_track_record(snapshot, observation))
         me = snapshot.self_obs if diagnostics is not None else None
         state = None if me is None else (me.identity, me.position, me.evidence, snapshot.error)
         if me is not None and diagnostics.due('perception', state):

@@ -43,23 +43,33 @@ def check(route):
     anchor = route.get("anchor")
     if anchor is not None:
         # 结构与控制台 patrol_route.check_anchor 一致；这里不导入生产模块（M7 隔离）。
-        if mode != "anchor" or not isinstance(anchor, dict):
-            raise ValueError("anchor 参数只用于单平台定点模式")
-        allowed = {"x", "offset_px", "tolerance_px", "interval_factor", "interval_s", "sweep_laps", "chase_on_platform"}
+        if mode == "multi" or not isinstance(anchor, dict):
+            raise ValueError("anchor 参数只用于单平台模式")
+        # 旧路线的定时巡逻、小步追字段读入时忽略（MOB_CHASE §4.6），不报错。
+        allowed = {"x", "tolerance_px", "offset_px", "interval_factor", "interval_s", "sweep_laps", "chase_on_platform"}
         if set(anchor) - allowed:
             raise ValueError("anchor 含未知字段")
-        for key in ("x", "offset_px", "tolerance_px", "interval_factor", "interval_s"):
+        for key in ("x", "offset_px", "tolerance_px"):
             value = anchor.get(key)
             if value is not None and not finite(value):
                 raise ValueError(f"anchor.{key} 必须是有限数字")
-        for key in ("tolerance_px", "interval_factor", "interval_s"):
-            if anchor.get(key) is not None and anchor[key] <= 0:
-                raise ValueError(f"anchor.{key} 必须大于 0")
-        laps = anchor.get("sweep_laps")
-        if laps is not None and (type(laps) is not int or not 1 <= laps <= 20):
-            raise ValueError("定时巡逻圈数必须是 1–20 的整数")
-        if anchor.get("chase_on_platform") is not None and type(anchor["chase_on_platform"]) is not bool:
-            raise ValueError("小步追开关必须是 true/false")
+        if anchor.get("tolerance_px") is not None and anchor["tolerance_px"] <= 0:
+            raise ValueError("anchor.tolerance_px 必须大于 0")
+    chase, flower = route.get("chase_on_platform"), route.get("flower")
+    if (chase is not None or flower is not None) and mode == "multi":
+        raise ValueError("追怪与吃花只用于单平台模式")
+    if chase is not None and type(chase) is not bool:
+        raise ValueError("追怪开关必须是 true/false")
+    if flower is not None:
+        if not isinstance(flower, dict) or set(flower) - {"enabled", "lead_s", "max_wait_s", "retry_s", "tolerance_px", "x"}:
+            raise ValueError("flower 格式错误")
+        if type(flower.get("enabled", False)) is not bool:
+            raise ValueError("吃花开关必须是 true/false")
+        for key in ("lead_s", "max_wait_s", "retry_s", "tolerance_px", "x"):
+            if flower.get(key) is not None and not finite(flower[key]):
+                raise ValueError(f"flower.{key} 必须是有限数字")
+        if flower.get("enabled") and mode == "single" and flower.get("x") is None:
+            raise ValueError("吃花需要在平台上选择位置")
     ids = set()
     for p in ps:
         if not isinstance(p,dict) or type(p.get("platform_id")) is not int or p["platform_id"] in ids:

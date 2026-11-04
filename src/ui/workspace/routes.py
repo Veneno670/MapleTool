@@ -38,7 +38,7 @@ class WorkspaceRouteEditor(RenderEditor):
         left,ll=surface(); ll.setContentsMargins(12,12,12,12); ll.setSpacing(10)
         modes=QHBoxLayout(); modes.setSpacing(12)
         modes.addWidget(label('巡逻模式','section'))
-        for i,asset in [(0,'square'),(1,'repeat'),(2,'map-pin')]:
+        for i,asset in [(0,'square'),(1,'repeat')]:
             b=self.group.button(i); b.setIcon(icon(asset)); b.setMinimumWidth(95 if i==0 else 125); modes.addWidget(b)
         self.helper.setText('点击选择整个平台，按顺序规划巡逻范围')
         modes.addWidget(self.helper,1); ll.addLayout(modes)
@@ -83,8 +83,8 @@ class WorkspaceRouteEditor(RenderEditor):
             row=QHBoxLayout(); row.setSpacing(12); key=label(title,'muted'); key.setFixedWidth(66); row.addWidget(key); rl.addLayout(row); return row
         row=detail_row('路线方向'); self.direction=label('—'); self.direction.setStyleSheet('font-size:13px;font-weight:600;'); row.addWidget(self.direction,1)
         row=detail_row('路线状态'); self.state_dot=label(''); self.state_dot.setFixedWidth(18); row.addWidget(self.state_dot); self.route_state=label('待生成'); row.addWidget(self.route_state,1)
-        row=detail_row('预计时间'); self.duration=label('—'); row.addWidget(self.duration,1)
-        note=label('不含战斗停留时间','muted'); note.setContentsMargins(78,0,0,0); rl.addWidget(note)
+        row=detail_row('预计时间'); self.duration_key=row.itemAt(0).widget(); self.duration=label('—'); row.addWidget(self.duration,1)
+        note=label('不含战斗停留时间','muted'); note.setContentsMargins(78,0,0,0); rl.addWidget(note); self.duration_note=note
         self.actions_fold=DisclosureButton('逐段动作'); self.actions_fold.setCheckable(True)
         self.actions_fold.setStyleSheet('text-align:left;background:#0b2636;'); rl.addWidget(self.actions_fold)
         self.actions.setMaximumHeight(155); rl.addWidget(self.actions); self.actions.hide()
@@ -148,16 +148,31 @@ class WorkspaceRouteEditor(RenderEditor):
             # Let the list retain drag and selection events outside the remove button.
             for child in (grip,):child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.selection.setItemWidget(item,row)
-        self.anchor_panel.setVisible(self.mode()=='anchor')
-        # 单平台只有一行；定点模式腾出高度给参数面板。
-        self.selection.setFixedHeight(76 if self.mode()=='anchor' else 168)
-        self.direction.setText(('定点 · ' if self.mode()=='anchor' and ids else '')+(' → '.join(f'P{i}' for i in [*ids,*ids[:1]]) or '—'))
+        self.anchor_panel.setVisible(self.single_like())
+        # 单平台只有一行；腾出高度给单平台参数面板。
+        self.selection.setFixedHeight(76 if self.single_like() else 168)
+        merged=[s['platform_id'] for s in ((self.plan.anchor or {}).get('merged_steps') or ())] if self.plan and self.single_like() else []
+        names=' → '.join(f'P{i}' for i in [*ids,*ids[:1]]) if not self.single_like() else ' + '.join(f'P{i}' for i in [*ids,*merged])
+        self.direction.setText(('单平台 · ' if self.single_like() and ids else '')+(names or '—'))
         valid=self.plan and self.plan.closed and not self.plan.error
         self.route_state.setText('可达 · 闭环' if valid else '未通过' if self.plan else '待生成')
         self.route_state.setStyleSheet('color:'+('#38e3c2' if valid else '#a4b8c5'))
         self.state_dot.setPixmap(icon('circle-filled',color='#38e3c2' if valid else '#a4b8c5',size=18).pixmap(18,18))
-        interval=(self.plan.anchor or {}).get('interval_s') if self.plan else None
-        self.duration.setText((f'{self.plan.seconds:.1f} 秒 / 圈'+(f' · 每 {interval:.0f} 秒巡逻' if interval else '')) if self.plan else '—')
+        from src.ui.single_settings import describe
+        extra=describe(self.plan.anchor) if self.plan and self.single_like() else ''
+        ends=(self.plan.anchor or {}).get('endpoints') if self.plan and self.single_like() else None
+        single=self.single_like()
+        # 单平台不再往返（MOB_CHASE §4.11）：没有每圈时间、逐段动作；端点不叠加防击落内缩，防击落信息也不显示
+        self.duration_key.setText('追怪范围' if single else '预计时间')
+        self.duration_note.setVisible(not single)
+        for fold in (self.actions_fold, self.guard_fold):
+            if single:
+                fold.setChecked(False)
+            fold.setVisible(not single)
+        if ends:
+            self.duration.setText(f'{ends[0]:g} ↔ {ends[-1]:g}'+(f' · {extra}' if extra else ''))
+        else:
+            self.duration.setText((f'{self.plan.seconds:.1f} 秒 / 圈'+(f' · {extra}' if extra else '')) if self.plan else '—')
         self.guard_note.setText(self.result.text())
         self.map_value.setText(str(self.bundle.graph.map_id) if self.bundle else '')
         self.demo_button.setEnabled(self.demo.timeline is not None)

@@ -4,7 +4,7 @@
 
 ## 现状要点（2026-10-30）
 
-- **巡逻**：只保留全地图、单平台、指定多平台、定点四种，都由 `strategy=sweep` 执行。`dynamic`、三锚点与静态巡逻已退役，见[旧巡逻策略归档](archive/2026-10-legacy-strategies/README.md)。
+- **巡逻**：全地图、单平台、指定多平台三种，都由 `strategy=sweep` 执行；单平台始终守站点，带追怪 / 吃花两个开关和不超过 1240px 的工作范围（2026-11-04 原定点、单平台巡逻合并，定时巡逻与两端往返去掉，见 [B13 怪物追击](backlog/MOB_CHASE.md)）。`dynamic`、三锚点与静态巡逻已退役，见[旧巡逻策略归档](archive/2026-10-legacy-strategies/README.md)。
 - **人物与小地图识别**：只保留 `src/player/standalone/`。旧版识别及切换开关已删除，见[旧版识别归档](archive/2026-10-legacy-recognition/README.md)。[06A](design/06A_人物识别模块开发文档.md) 所述实现已删除，06 总纲与 [06B 统一脱困](design/06B_统一脱困模块开发文档.md) 仍为现行依据。
 - **主界面**：五页 `WorkspaceWindow`；旧七页窗口、演示与离线回放已归档，见[旧预览归档](archive/2026-10-m7-preview/README.md)。
 - **代码结构**：`src/combat/loop.py` 只保留状态与 tick 调度，其余职责在 `src/combat/control/`。整理过程见[代码结构整理记录](plans/2026-10-29-code-structure-cleanup.md)。

@@ -116,7 +116,7 @@ class SessionMixin:
         """按准备好的路线建立本次会话：统计、路线进度、定点、自适应塔楼与扫荡计数。"""
         self.route_source = route_source
         self._custom_route = None
-        self._anchor = None
+        self._anchor = self._single = self._flower = None
         self.spawns, self.sweep, prepared_costs = prepared
         route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.points]
         if not route:
@@ -155,11 +155,16 @@ class SessionMixin:
         self._sweep_tower_returning = False
         # 用户指定路线没有补环，也不能被自动规划结果替换（后台重建在边界处同样跳过）。
         self._custom_route = getattr(self.sweep, 'patrol_route', None)
-        anchor_plan = getattr(self.sweep, 'anchor_plan', None)
-        if anchor_plan is not None:
-            from src.combat.patrol.anchor import AnchorPatrol
-            self._anchor = AnchorPatrol(anchor_plan, self.cfg, self._session_started)
+        single_plan = getattr(self.sweep, 'single_plan', None)
+        if single_plan is not None:
+            from src.combat.patrol.single import SinglePlatformPatrol
+            self._single = SinglePlatformPatrol(single_plan, self.cfg, self._session_started)
+            # 定点开时沿用原定点模式的各项处理（脱困回定点、走不动先打怪、跟踪上下文）
+            self._anchor = self._single if self._single.anchor_on else None
             self.sweep.precise_arrival = True
+            if single_plan.flower:
+                from src.combat.flower import FlowerSchedule
+                self._flower = FlowerSchedule(single_plan.flower, self._session_started)
         # 选路避开有怪的平台只用于定点巡逻（掉台回定点）；单平台、多平台、全图巡逻本来就要去有怪的地方打
         navigator = getattr(self.core, 'navigator', None)
         if navigator is not None:
@@ -195,6 +200,8 @@ class SessionMixin:
         self.recovery.reset('session_start')
         self._return_meter.reset()
         self._anchor_stalls, self._anchor_walk_retry_at = 0, 0.
+        self._step_drop = None
+        self._dead_tracks = {}
 
     def _record_session_start(self):
         self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
@@ -261,8 +268,6 @@ class SessionMixin:
             now = time.perf_counter() if now is None else now
             self._record({'timestamp': now, 'kind': 'session_resume', 'reason': self.paused,
                           'paused_s': round(now-self._paused_at, 3)})
-            if self._anchor:
-                self._anchor.shift(now-self._paused_at)   # 暂停期间定时巡逻计时冻结
             self.paused = self._paused_at = None
             self.state = 'running'
             self._progress = now

@@ -162,9 +162,9 @@ class MapPanel(QWidget):
         patrol = (snapshot.combat.get("sweep") or {}).get("patrol_route")
         if isinstance(patrol, dict):
             self.info.setText(self.info.text() + "\n路线：" + str(patrol.get("name", "暂无")) + (" · 正在返回所选平台" if patrol.get("returning") else " · 路线内巡逻") + " · 偏离次数：" + str(patrol.get("off_route_count", "暂无")))
-            anchor = patrol.get("anchor")
-            if isinstance(anchor, dict):
-                self.info.setText(self.info.text() + "\n" + anchor_line(anchor))
+            single = patrol.get("single")
+            if isinstance(single, dict):
+                self.info.setText(self.info.text() + "\n" + anchor_line(single))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -175,16 +175,23 @@ class MapPanel(QWidget):
         QTimer.singleShot(0, self.fit)
 
 
-ANCHOR_STATES = {"hold": "站定", "recenter": "回定点", "chase": "小步追怪", "sweep": "定时巡逻"}
+ANCHOR_STATES = {"hold": "站定", "recenter": "回站点", "patrol": "巡逻", "chase": "追怪", "flower": "吃花"}
 
 
-def anchor_line(anchor):
-    """定点模式运行状态一行：状态、下次巡逻倒计时、已巡逻次数。"""
-    state = ANCHOR_STATES.get(anchor.get("state"), str(anchor.get("state", "未知")))
-    progress = anchor.get("sweep_progress")
-    if anchor.get("state") == "sweep" and progress:
-        state += f"（{progress[0]}/{progress[1]} 端）"
-    due = anchor.get("next_sweep_in_s")
-    timer = "不定时巡逻" if due is None else f"{due:.0f} 秒后巡逻"
-    return (f"定点：{state} · {timer} · 已巡逻 {anchor.get('sweeps', 0)} 次 · "
-            f"回定点 {anchor.get('recenter_count', 0)} 次")
+def anchor_line(single):
+    """单平台运行状态一行：定点 / 巡逻、当前状态、追怪次数，开了吃花时加上神圣祈祷剩余与吃到次数。"""
+    state = ANCHOR_STATES.get(single.get("state"), str(single.get("state", "未知")))
+    text = f"单平台：{state} · 追怪 {single.get('chase_count', 0)} 次"
+    if single.get("anchor_on", single.get("anchor")):
+        text += f" · 回站点 {single.get('recenter_count', 0)} 次"
+    flower = single.get("flower_status")
+    if isinstance(flower, dict) and flower.get("probing"):
+        text += " · 队友不在，正在吃花位探一次"
+    elif isinstance(flower, dict) and flower.get("inactive"):
+        wait = flower.get("next_probe_s")
+        text += " · 神圣祈祷未出现，暂停吃花" + (f"（{wait:.0f} 秒后去吃花位看一次）" if wait is not None else "")
+    elif isinstance(flower, dict):
+        remaining = flower.get("remaining_s")
+        text += (f" · 神圣祈祷剩 {remaining:.0f} 秒" if remaining is not None else " · 神圣祈祷未读到")
+        text += f" · 吃到 {flower.get('got', 0)} / 错过 {flower.get('missed', 0)}"
+    return text

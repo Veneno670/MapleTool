@@ -5,7 +5,7 @@ _CANCEL_REASONS = frozenset((
     'focus_lost', 'input_blocked', 'user_stop', 'user_pause', 'cancelled', '急停',
     '游戏窗口不在前台或输入已被禁用',
     'priority_attack', 'sweep_attack', 'sweep_stop_cast', 'patrol_off_route',
-    'lie_detector_pause', 'anchor_sweep', 'recovery_takeover',
+    'lie_detector_pause', 'anchor_sweep', 'recovery_takeover', 'chase_engage', 'single_switch',
 ))
 
 

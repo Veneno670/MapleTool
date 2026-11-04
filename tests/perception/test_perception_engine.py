@@ -409,3 +409,18 @@ def test_lie_detector_tracking_fps_never_speeds_the_loop_up():
     assert loop._slow_period == loop.period
     loop.set_lie_detector(True, pause_mobs=False, tracking_fps=5)
     assert not loop.mobs_suspended and loop.throttled
+
+
+def test_workspace_overlay_draws_chase_zone_in_its_own_color(tmp_path):
+    """总览标注：战斗循环给出的追怪范围（世界坐标）按同帧锚点画到屏幕上，颜色与攻击框不同。"""
+    e = engine(tmp_path)
+    snapshot = e.process(observation())
+    me = snapshot.brief(now=1.)['self']
+    fx, fy = me['feet_world']
+    zone = ({'box_world': (fx-60, fy-30, 120, 60), 'color': (255, 200, 0), 'label': 'CHASE',
+             'line_world': ((fx-50, fy), (fx+50, fy))},)
+    plain = snapshot.workspace_overlay(now=1.)
+    drawn = snapshot.workspace_overlay(now=1., extras=zone)
+    changed = np.argwhere(np.any(drawn != plain, axis=2))
+    assert len(changed)
+    assert any(list(drawn[y, x]) == [255, 200, 0] for y, x in changed[:200])

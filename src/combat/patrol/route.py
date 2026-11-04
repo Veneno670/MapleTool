@@ -17,7 +17,10 @@ from src.combat.sweep.route import SweepPoint
 
 ROUTE_VERSION = 1
 MODES = ('single', 'multi', 'anchor')
-ANCHOR_KEYS = ('x', 'offset_px', 'tolerance_px', 'interval_factor', 'interval_s', 'sweep_laps', 'chase_on_platform')
+ANCHOR_KEYS = ('x', 'tolerance_px')
+# 旧定点路线的字段：offset_px 仍用于换算没有 x 的旧定点；定时巡逻与旧小步追开关读入时忽略，保存时不再写出。
+LEGACY_ANCHOR_KEYS = ('offset_px', 'interval_factor', 'interval_s', 'sweep_laps', 'chase_on_platform')
+FLOWER_KEYS = ('enabled', 'lead_s', 'max_wait_s', 'retry_s', 'tolerance_px', 'x')
 _BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _RESERVED = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
 
@@ -144,7 +147,7 @@ def single_platform_points(graph, platform_id, cfg, x_range=None, inset=(0., 0.)
     return [SweepPoint(platform_id, x) for x in sorted(set((left, right)))]
 
 
-# ---- 单平台定点（M8_ANCHOR_PATROL_SPEC） ----
+# ---- 单平台（定点开 / 关，docs/backlog/MOB_CHASE.md §4.0、§4.6） ----
 
 def skill_half_width(cfg):
     """当前扫荡技能判定框的较短半宽；定点容差不能超过它，否则站在容差边上打不到中点。"""
@@ -170,92 +173,230 @@ def auto_tolerance(span, cfg):
 
 
 @dataclass
-class AnchorPlan:
-    """定点模式解析结果：point 为站位点，sweep_points 为定时巡逻端点。"""
-    point: SweepPoint
+class SinglePlan:
+    """单平台解析结果：endpoints 为追击能站的范围，point 为站点，flower_point 为吃花位（不吃花时 None）。"""
+    platform_id: int
     bounds: tuple
+    endpoints: list
+    point: SweepPoint | None
+    anchor: bool
     tolerance_px: float
-    interval_s: float
-    interval_source: str          # 'fixed' 手动秒数 / 'factor' 倍数×往返
-    interval_factor: float
-    loop_seconds: float
-    sweep_laps: int
-    chase_on_platform: bool
-    sweep_points: list
-    auto_x: bool
     auto_tolerance: bool
-    offset_px: float = 0.
+    chase: bool
+    flower: dict | None
+    point_source: str = 'manual'      # 站点来源：manual 手动 / spawn_center 刷新点中点 / legacy_auto 旧「中点 + 偏移」
+    loop_seconds: float = 0.
+    merged_steps: tuple = ()          # MergedStep：与选定平台合并计算范围的相邻小台阶
+    range_auto: bool = False          # 工作范围是平台超长时自动取的（路线没给 x_range）
+    flower_point: SweepPoint | None = None   # 吃花位；与站点分开（用户 11-04），旧定点路线与站点相同
+
+    @property
+    def platform_ids(self):
+        """算作「在这个平台上」的平台：选定平台 + 合并的小台阶（掉到这里不算跌落）。"""
+        return {self.platform_id, *(s.platform_id for s in self.merged_steps)}
+
+    @property
+    def chase_bounds(self):
+        return self.endpoints[0].x, self.endpoints[-1].x
+
+    @property
+    def flower_tolerance_px(self):
+        value = (self.flower or {}).get('tolerance_px')
+        return float(value) if value is not None else self.tolerance_px
 
     def summary(self):
-        return {'x': round(self.point.x, 1), 'platform_id': self.point.platform_id,
-                'bounds': [round(v, 1) for v in self.bounds], 'tolerance_px': self.tolerance_px,
-                'interval_s': round(self.interval_s, 3) if math.isfinite(self.interval_s) else None,
-                'interval_source': self.interval_source, 'interval_factor': self.interval_factor,
-                'loop_seconds': round(self.loop_seconds, 3), 'sweep_laps': self.sweep_laps,
-                'chase_on_platform': self.chase_on_platform,
-                'sweep_points': [{'platform_id': p.platform_id, 'x': p.x} for p in self.sweep_points],
-                'auto_x': self.auto_x, 'auto_tolerance': self.auto_tolerance,
-                'offset_px': self.offset_px}
+        return {'platform_id': self.platform_id, 'anchor': self.anchor,
+                'x': None if self.point is None else round(self.point.x, 1),
+                'bounds': [round(v, 1) for v in self.bounds], 'range_auto': self.range_auto,
+                'tolerance_px': self.tolerance_px,
+                'auto_tolerance': self.auto_tolerance, 'point_source': self.point_source,
+                'endpoints': [round(p.x, 1) for p in self.endpoints],
+                'loop_seconds': round(self.loop_seconds, 3), 'chase_on_platform': self.chase,
+                'merged_steps': [s.brief() for s in self.merged_steps],
+                'flower_x': None if self.flower_point is None else round(self.flower_point.x, 1),
+                'flower_tolerance_px': self.flower_tolerance_px if self.flower_point is not None else None,
+                'flower': None if not self.flower else {k: v for k, v in self.flower.items() if k != 'x'}}
 
 
-def anchor_plan(graph, platform_id, cfg, x_range=None, inset=(0., 0.), overrides=None, sweep_points=None,
-                loop_seconds=0., spawn_xs=None):
-    """按刷新点计算站位（不足两个取平台中点），不避绳顶；短平台限制往返距离。"""
-    opts = anchor_settings(cfg, overrides)
+@dataclass(frozen=True)
+class MergedStep:
+    """与选定平台合并计算范围的相邻小台阶（MOB_CHASE §4.10）。"""
+    side: str              # 'left' / 'right'：接在选定平台的哪一端
+    platform_id: int
+    x_min: float
+    x_max: float
+    drop_px: float         # 比选定平台低多少
+
+    def brief(self):
+        return {'side': self.side, 'platform_id': self.platform_id, 'x_range': [self.x_min, self.x_max],
+                'drop_px': round(self.drop_px, 1)}
+
+
+def jump_height(cfg):
+    ph = cfg['physics']
+    return float(ph['jump_vy0'])**2/(2*float(ph['gravity']))
+
+
+def merged_steps(graph, platform_id, cfg, x_range=None):
+    """选定平台两端直接相连的小台阶；四条都满足才合并（用户 11-03）：
+    1. 零空隙：端点只经过同一 x 上的竖直墙接到相邻平台端点（地形线 prev/next 首尾相接，才能顶墙跳回）；
+    2. 相邻平台长度小于技能单侧范围；
+    3. 比选定平台低，高差不超过普通跳跃高度，且拓扑里有一跳回选定平台的边；
+    4. 只看直接相连的一层；x_range 没覆盖到该端时不合并。
+    """
+    platform = graph.platforms.get(platform_id)
+    if platform is None:
+        return []
+    floors = {s.id: (s, p.id) for p in graph.platforms.values() for s in p.segments}
+    walls = {w.id: w for w in graph.walls}
+    reach, high = skill_half_width(cfg), jump_height(cfg)
+    result = []
+    for side in ('left', 'right'):
+        left = side == 'left'
+        if x_range is not None and (x_range[0] > platform.x_min if left else x_range[1] < platform.x_max):
+            continue
+        seg = platform.segments[0] if left else platform.segments[-1]
+        ex, ey = (seg.x1, seg.y1) if left else (seg.x2, seg.y2)
+        link, seen = (seg.prev if left else seg.next), set()
+        while link in walls and link not in seen:
+            seen.add(link)
+            wall = walls[link]
+            if not wall.x1 == wall.x2 == ex:
+                link = None
+                break
+            link = wall.prev if left else wall.next
+        found = floors.get(link)
+        if not seen or found is None or found[1] == platform_id:
+            continue
+        neighbour_seg, pid = found
+        neighbour = graph.platforms[pid]
+        joint_x, joint_y = ((neighbour_seg.x2, neighbour_seg.y2) if left else (neighbour_seg.x1, neighbour_seg.y1))
+        edge = neighbour.segments[-1] if left else neighbour.segments[0]
+        drop = joint_y-ey                      # 世界 y 向下为正：正数 = 相邻台阶更低
+        back = any(e.source == pid and e.target == platform_id and e.action == 'jump' for e in graph.edges)
+        if (joint_x == ex and edge is neighbour_seg and 0 < drop <= high and back
+                and neighbour.x_max-neighbour.x_min < reach):
+            result.append(MergedStep(side, pid, float(neighbour.x_min), float(neighbour.x_max), float(drop)))
+    return result
+
+
+def merge_endpoints(endpoints, platform, steps, cfg):
+    """合并一侧的端点 = 相邻台阶外缘 −（技能单侧范围 − 10），限制在选定平台边缘往里 edge_margin 内（人只站选定平台）。
+    只外推、不内收；没合并的一侧不变。"""
+    if not steps or not endpoints:
+        return list(endpoints)
+    inset = max(0., skill_half_width(cfg)-10.)
+    margin = float(cfg['motion']['edge_margin'])
+    left, right = endpoints[0].x, endpoints[-1].x
+    for step in steps:
+        if step.side == 'right':
+            right = max(right, min(step.x_max-inset, platform.x_max-margin))
+        else:
+            left = min(left, max(step.x_min+inset, platform.x_min+margin))
+    pid = endpoints[0].platform_id
+    return [SweepPoint(pid, x) for x in sorted(set((left, right)))]
+
+
+def flower_clamp(points, point_x, lead_s, walk_speed):
+    """吃花开时，巡逻 / 追怪离定点最远 lead_s × 走速（用户 11-03：提前量内一定走得回去），长平台才会起作用。"""
+    if point_x is None or not points:
+        return list(points)
+    span = float(lead_s)*float(walk_speed)
+    lo, hi = point_x-span, point_x+span
+    return [SweepPoint(p.platform_id, min(max(p.x, lo), hi)) for p in points]
+
+
+def station_center(work, spawn_xs, steps=(), step_spawns=None):
+    """站点自动位置（偏移 0 点）：工作范围内刷新点最左与最右的中点，合并的小台阶上的刷新点也算（用户 11-04）；
+    不足两个刷新点时取范围中点；结果夹在工作范围内（人只站选定平台）。step_spawns 为 {平台: 刷新点 x}。"""
+    lo, hi = float(work[0]), float(work[1])
+    xs = [float(x) for x in spawn_xs if lo <= float(x) <= hi]
+    for step in steps:
+        xs += [float(x) for x in (step_spawns or {}).get(step.platform_id, ()) if step.x_min <= float(x) <= step.x_max]
+    if len(xs) < 2:
+        return (lo+hi)/2
+    return min(max((min(xs)+max(xs))/2, lo), hi)
+
+
+def working_range(platform, x_range, spawn_xs, cfg):
+    """单平台工作范围 (lo, hi, 是否自动)：只守站点看得见的一段（MOB_CHASE §4.11，用户 11-04 定宽度上限 1240px）。
+
+    路线给了 x_range 就用它（不得超过上限）；没给时平台不超过上限就是整个平台，超过时自动取以刷新点中点为中心、
+    宽为上限的一段。
+    """
+    limit = float(cfg['patrol_route'].get('max_range_px', 1240.))
+    lo, hi = float(platform.x_min), float(platform.x_max)
+    if x_range is not None:
+        lo, hi = max(lo, float(x_range[0])), min(hi, float(x_range[1]))
+        if hi-lo > limit+1e-6:
+            raise RouteError(f'工作范围宽 {hi-lo:g}px，超过上限 {limit:g}px（站点看不全）')
+        return lo, hi, False
+    if hi-lo <= limit:
+        return lo, hi, False
+    left = min(max(patrol_center(lo, hi, spawn_xs)-limit/2, lo), hi-limit)
+    return left, left+limit, True
+
+
+def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor_on=True, anchor=None,
+                chase=True, flower=None, spawn_xs=(), step_spawns=None):
+    """单平台：始终守一个站点（MOB_CHASE §4.11，不再两端往返）；吃花位与站点分开（用户 11-04）。
+
+    站点：anchor.x（手动）→ 旧「中点 + 偏移」→ station_center（含合并小台阶的刷新点，step_spawns 为
+    {平台: 刷新点 x}，没给时只算选定平台）。吃花位只在勾吃花时有：
+    flower.x，没有时（旧定点路线）就是站点。端点（追怪能站的范围）= 工作范围两端各向内收「技能单侧 − 10」，
+    不叠加防击落内缩；endpoints / anchor_on 参数保留兼容，已不再使用。
+    """
+    from src.combat.flower import flower_settings
     platform = graph.platforms.get(platform_id)
     if platform is None:
         raise RouteError(f'P{platform_id} 不在当前拓扑中')
-    lo, hi = float(platform.x_min), float(platform.x_max)
-    if x_range is not None:
-        lo, hi = max(lo, x_range[0]), min(hi, x_range[1])
+    lo, hi, range_auto = working_range(platform, x_range, spawn_xs, cfg)
     if hi-lo <= 2*cfg['motion']['walk_tolerance']:
         raise RouteError('平台范围不足以产生可确认的左右移动')
-    x = opts.get('x')
-    if x is not None and not lo <= float(x) <= hi:
-        raise RouteError(f'P{platform_id} 定点 x={x:g} 超出可走区间 {lo:g} → {hi:g}')
-    spawns = [float(v) for v in (spawn_xs or []) if lo <= float(v) <= hi]
-    midpoint = patrol_center(lo, hi, spawns)
-    target = midpoint if x is None else float(x)
-    offset = opts.get('offset_px')
-    offset = 0. if offset is None else offset
-    if not _number(offset):
-        raise RouteError('定点偏移必须是有限数字')
-    if x is not None and offset:
-        raise RouteError('定点偏移不能与绝对坐标 x 同时设置')
-    target += offset
-    if not lo <= target <= hi:
-        raise RouteError(f'P{platform_id} 偏移后定点 x={target:g} 超出可走区间 {lo:g} → {hi:g}')
-    point = SweepPoint(platform_id, target)
+    work = (lo, hi)
+    endpoints = single_platform_points(graph, platform_id, cfg, work, spawn_xs=spawn_xs,
+                                       short_walk=True, avoid_rope=False)
+    flower_on = bool(flower and flower.get('enabled'))
+    opts = anchor_settings(cfg, anchor)
+    anchor = anchor or {}
+    steps = tuple(merged_steps(graph, platform_id, cfg, work))
+    center = station_center(work, spawn_xs, steps, step_spawns)
+    if anchor.get('x') is not None:
+        x, source = anchor['x'], 'manual'
+    elif anchor.get('offset_px'):
+        # 旧「中点 + 偏移」：0 点与编辑器、自动站点同一口径
+        x, source = min(max(center+float(anchor['offset_px']), lo), hi), 'legacy_auto'
+    else:
+        x, source = center, 'spawn_center'
+    if not lo <= float(x) <= hi:
+        raise RouteError(f'P{platform_id} 站点 x={float(x):g} 超出工作范围 {lo:g} → {hi:g}')
+    point = SweepPoint(platform_id, float(x))
+    flower_point = None
+    if flower_on:
+        fx = (flower or {}).get('x')
+        fx = float(x) if fx is None else float(fx)       # 旧定点路线：吃花位就是定点
+        if not lo <= fx <= hi:
+            raise RouteError(f'P{platform_id} 吃花位 x={fx:g} 超出工作范围 {lo:g} → {hi:g}')
+        flower_point = SweepPoint(platform_id, fx)
     tolerance = opts.get('tolerance_px')
     walk_tol = float(cfg['motion']['walk_tolerance'])
     ceiling = skill_half_width(cfg)-float(opts.get('keep_hit_px', 30.))
+    for value in (tolerance, (flower or {}).get('tolerance_px') if flower_on else None):
+        if value is not None and not walk_tol < float(value) <= max(ceiling, walk_tol+1):
+            raise RouteError(f'站位容差须大于{walk_tol:g}px且不超过{ceiling:g}px（技能半宽-保留距离）：{float(value):g}')
     if tolerance is None:
         # 按平台本身长度（只扣防跌落边距与 x_range）自适应；防击落内缩只缩巡逻端点，不缩容差。
-        _, full_lo, full_hi = walk_bounds(graph, platform_id, cfg, x_range)
+        _, full_lo, full_hi = walk_bounds(graph, platform_id, cfg, work)
         tolerance, auto = auto_tolerance(full_hi-full_lo, cfg), True
     else:
         tolerance, auto = float(tolerance), False
-        if not walk_tol < tolerance <= max(ceiling, walk_tol+1):
-            raise RouteError(f'定点容差须大于{walk_tol:g}px且不超过{ceiling:g}px（技能半宽-保留距离）：{tolerance:g}')
-    reach = max(0., skill_half_width(cfg)-10.)
-    left, right = lo+reach, hi-reach
-    if right-left <= 2*cfg['motion']['walk_tolerance']:
-        left, right = short_patrol_bounds(lo, hi, target, spawns)
-        if right-left <= 2*cfg['motion']['min_tolerance']:
-            raise RouteError('刷新点间没有足够的安全移动空间，请调整平台或站位')
-    sweep_points = [SweepPoint(platform_id, left), SweepPoint(platform_id, right)]
-    loop_seconds = 2*(right-left)/cfg['physics']['walk_speed']
-    factor = float(opts.get('interval_factor', 10.))
-    fixed = opts.get('interval_s')
-    if fixed is not None:
-        interval, source = float(fixed), 'fixed'
-    else:
-        interval, source = factor*float(loop_seconds), 'factor'
-    if math.isfinite(interval):
-        interval = max(interval, float(opts.get('min_interval_s', 10.)))
-    return AnchorPlan(point, (lo, hi), tolerance, interval, source, factor, float(loop_seconds),
-                      int(opts.get('sweep_laps', 1)), bool(opts.get('chase_on_platform', False)),
-                      sweep_points, x is None, auto, float(offset))
+    endpoints = merge_endpoints(endpoints, platform, steps, cfg)
+    flower_opts = flower_settings(cfg, flower) if flower_on else None
+    if flower_point is not None:
+        endpoints = flower_clamp(endpoints, flower_point.x, flower_opts['lead_s'], cfg['physics']['walk_speed'])
+    loop_s = 2*(endpoints[-1].x-endpoints[0].x)/cfg['physics']['walk_speed']
+    return SinglePlan(platform_id, (lo, hi), list(endpoints), point, True, tolerance, auto,
+                      bool(chase), flower_opts, source, loop_s, steps, range_auto, flower_point)
 
 
 # ---- 路线文件 ----
@@ -276,7 +417,9 @@ class PatrolRoute:
     topology_signature: str
     platforms: tuple
     created_at: str
-    anchor: dict | None = None    # 单平台定点（M8）的参数覆盖；None 全部用配置默认值
+    anchor: dict | None = None    # 单平台站点参数（x、容差）；None / 缺 x 时站点取刷新点中点
+    chase_on_platform: bool | None = None   # 单平台追怪开关；None 按开（旧路线一律按开读入）
+    flower: dict | None = None    # 吃花参数（MOB_CHASE §4.9）；x 为吃花位，旧定点路线没有 x 时用定点
 
 
 @dataclass
@@ -289,13 +432,15 @@ class ResolvedRoute:
     remapped: bool = False
     warnings: list = field(default_factory=list)
     plan: object = None          # PatrolRoutePlan；固定平台模式为单点计划
-    anchor: AnchorPlan | None = None   # 单平台定点模式的站位与定时巡逻参数
+    single: SinglePlan | None = None   # 单平台的追怪范围、站点、追怪与吃花参数
 
 
-def new_route(map_id, name, patrol_mode, topology_signature, platforms, anchor=None):
+def new_route(map_id, name, patrol_mode, topology_signature, platforms, anchor=None, chase_on_platform=None,
+              flower=None):
     route = PatrolRoute(ROUTE_VERSION, str(map_id), name, patrol_mode, topology_signature,
                         tuple(platforms), datetime.now().astimezone().isoformat(timespec='seconds'),
-                        None if anchor is None else dict(anchor))
+                        None if anchor is None else dict(anchor), chase_on_platform,
+                        None if flower is None else dict(flower))
     validate_route(route)
     return route
 
@@ -343,9 +488,15 @@ def validate_route(route):
     if route.patrol_mode == 'anchor' and count != 1:
         raise RouteError(f'单平台定点模式必须恰好选择1个平台，当前{count}个')
     if route.anchor is not None:
-        if route.patrol_mode != 'anchor':
-            raise RouteError('anchor 参数只用于单平台定点模式')
+        if route.patrol_mode == 'multi':
+            raise RouteError('anchor 参数只用于单平台模式')
         check_anchor(route.anchor)
+    if route.patrol_mode == 'multi' and (route.chase_on_platform is not None or route.flower is not None):
+        raise RouteError('追怪与吃花只用于单平台模式')
+    if route.chase_on_platform is not None and not isinstance(route.chase_on_platform, bool):
+        raise RouteError(f'chase_on_platform 必须是 true/false：{route.chase_on_platform!r}')
+    if route.flower is not None:
+        check_flower(route.flower, route.patrol_mode)
     ids = [entry.platform_id for entry in route.platforms]
     if len(set(ids)) != len(ids):
         raise RouteError(f'平台重复：{ids}')
@@ -360,24 +511,36 @@ def check_anchor(anchor):
     """定点参数的结构校验；与平台相关的范围（x 在可走区间内）由 resolve_anchor 检查。"""
     if not isinstance(anchor, dict):
         raise RouteError(f'anchor 必须是对象：{anchor!r}')
-    unknown = set(anchor)-set(ANCHOR_KEYS)
+    unknown = set(anchor)-set(ANCHOR_KEYS)-set(LEGACY_ANCHOR_KEYS)
     if unknown:
         raise RouteError(f'anchor 含未知字段：{sorted(unknown)}')
-    for key in ('x', 'offset_px', 'interval_s'):
+    for key in ('x', 'offset_px'):
         if anchor.get(key) is not None and not _number(anchor[key]):
             raise RouteError(f'anchor.{key} 必须是有限数字或 null：{anchor[key]!r}')
-    if anchor.get('interval_s') is not None and anchor['interval_s'] <= 0:
-        raise RouteError(f'固定巡逻间隔必须大于0秒：{anchor["interval_s"]}')
-    for key in ('tolerance_px', 'interval_factor'):
-        if key in anchor and anchor[key] is not None and not (_number(anchor[key]) and anchor[key] > 0):
-            raise RouteError(f'anchor.{key} 必须是正数：{anchor[key]!r}')
-    laps = anchor.get('sweep_laps')
-    if laps is not None and (isinstance(laps, bool) or not isinstance(laps, int) or not 1 <= laps <= 20):
-        raise RouteError(f'定时巡逻圈数必须是1~20的整数：{laps!r}')
-    chase = anchor.get('chase_on_platform')
-    if chase is not None and not isinstance(chase, bool):
-        raise RouteError(f'chase_on_platform 必须是 true/false：{chase!r}')
+    if anchor.get('x') is not None and anchor.get('offset_px'):
+        raise RouteError('定点偏移不能与绝对坐标 x 同时设置')
+    if anchor.get('tolerance_px') is not None and not (_number(anchor['tolerance_px']) and anchor['tolerance_px'] > 0):
+        raise RouteError(f'anchor.tolerance_px 必须是正数：{anchor["tolerance_px"]!r}')
     return anchor
+
+
+def check_flower(flower, mode):
+    """吃花参数的结构校验；位置是否在平台上由 single_plan 检查。"""
+    if not isinstance(flower, dict):
+        raise RouteError(f'flower 必须是对象：{flower!r}')
+    unknown = set(flower)-set(FLOWER_KEYS)
+    if unknown:
+        raise RouteError(f'flower 含未知字段：{sorted(unknown)}')
+    if not isinstance(flower.get('enabled', False), bool):
+        raise RouteError(f'flower.enabled 必须是 true/false：{flower.get("enabled")!r}')
+    for key in ('lead_s', 'max_wait_s', 'retry_s', 'tolerance_px'):
+        if flower.get(key) is not None and not (_number(flower[key]) and flower[key] > 0):
+            raise RouteError(f'flower.{key} 必须是正数：{flower[key]!r}')
+    if flower.get('x') is not None and not _number(flower['x']):
+        raise RouteError(f'flower.x 必须是有限数字：{flower["x"]!r}')
+    if flower.get('enabled') and mode == 'single' and flower.get('x') is None:
+        raise RouteError('吃花需要在平台上选择位置')
+    return flower
 
 
 def route_to_dict(route):
@@ -387,7 +550,12 @@ def route_to_dict(route):
                            'x_range': None if p.x_range is None else list(p.x_range)} for p in route.platforms],
             'created_at': route.created_at}
     if route.anchor is not None:
-        data['anchor'] = dict(route.anchor)
+        data['anchor'] = {k: v for k, v in route.anchor.items()
+                          if k in ANCHOR_KEYS or (k == 'offset_px' and route.anchor.get('x') is None and v)}
+    if route.chase_on_platform is not None:
+        data['chase_on_platform'] = route.chase_on_platform
+    if route.flower is not None:
+        data['flower'] = dict(route.flower)
     return data
 
 
@@ -401,10 +569,12 @@ def route_from_dict(data):
             platforms.append(PatrolPlatform(entry['platform_id'], _finite_pair(entry['pick'], '点选位置'),
                                             None if x_range is None else _finite_pair(x_range, '巡逻范围')))
         # M7编辑器草稿没有created_at，且带editor_source/preview等附加字段；附加字段只读忽略。
-        anchor = data.get('anchor')
+        anchor, flower = data.get('anchor'), data.get('flower')
         route = PatrolRoute(data['version'], data['map_id'], data['name'], data['patrol_mode'],
                             data['topology_signature'], tuple(platforms), data.get('created_at', ''),
-                            None if anchor is None else dict(anchor) if isinstance(anchor, dict) else anchor)
+                            None if anchor is None else dict(anchor) if isinstance(anchor, dict) else anchor,
+                            data.get('chase_on_platform'),
+                            None if flower is None else dict(flower) if isinstance(flower, dict) else flower)
     except (KeyError, TypeError) as exc:
         raise RouteError(f'路线文件缺少字段或格式错误：{exc}') from exc
     if not isinstance(route.created_at, str):
@@ -475,19 +645,17 @@ def resolve_route(route, graph, map_id, signature, cfg, guard=None):
         raise RouteError(f'平台重复：{ids}' + ('（重新定位后）' if remapped else ''))
     ranges = [entry.x_range for entry in route.platforms]
     resolved = ResolvedRoute(route, ids, ranges, [], remapped)
-    if route.patrol_mode == 'anchor':
-        resolved.anchor = anchor_plan(graph, ids[0], cfg, ranges[0], overrides=route.anchor,
-                                      spawn_xs=guard.spawn_xs.get(ids[0], []) if guard else [])
-        resolved.points = list(resolved.anchor.sweep_points)
-        resolved.plan = PatrolRoutePlan(points=resolved.points, loop_seconds=resolved.anchor.loop_seconds)
-        if remapped:
-            resolved.warnings.append('拓扑签名已变化，平台已重新定位，请核对')
-        return resolved
     plan = _plan_route(graph, route, ids, ranges, cfg, guard=guard)
     if plan.errors:
         raise RouteError('；'.join(plan.errors))
     resolved.points = list(plan.points)
     resolved.plan = plan
+    if route.patrol_mode in ('single', 'anchor'):
+        resolved.single = route_single_plan(route, graph, ids[0], ranges[0], cfg, plan.points, guard)
+        if route.patrol_mode == 'single':
+            resolved.points = list(resolved.single.endpoints)     # 合并小台阶、吃花限制后的巡逻端点
+        if resolved.single.point_source == 'legacy_auto':
+            resolved.warnings.append('旧定点路线用「中点 + 偏移」设站点，已按原规则换算；在编辑器里打开再保存即可')
     resolved.warnings.extend(plan.warnings)
     if remapped:
         resolved.warnings.append('拓扑签名已变化，平台按点选位置重新定位，请在编辑界面核对')
@@ -678,8 +846,20 @@ def plan_multi_platform(graph, platform_ids, cfg, x_ranges=None, cost=None, guar
 
 
 def _plan_route(graph, route, ids, ranges, cfg, cost=None, guard=None):
-    """single、multi 与 anchor 共用同一规划：单平台时方向DP退化为固定 L→R 往返（anchor 用作定时巡逻端点）。"""
-    return plan_multi_platform(graph, ids, cfg, ranges, cost=cost, guard=guard, mode=route.patrol_mode)
+    """single、multi 与 anchor 共用同一规划：单平台（定点开 / 关）时方向DP退化为固定 L→R 往返。"""
+    mode = 'single' if route.patrol_mode == 'anchor' else route.patrol_mode
+    return plan_multi_platform(graph, ids, cfg, ranges, cost=cost, guard=guard, mode=mode)
+
+
+def route_single_plan(route, graph, platform_id, x_range, cfg, endpoints, guard=None):
+    """按路线文件生成单平台计划；旧路线的追怪开关缺省按开。
+
+    single 与 anchor 两种旧模式都按「守站点」执行（MOB_CHASE §4.11）；端点按 10-17 定点规则，不叠加防击落内缩。
+    """
+    return single_plan(graph, platform_id, cfg, x_range, anchor_on=True,
+                       anchor=route.anchor, chase=route.chase_on_platform is not False, flower=route.flower,
+                       spawn_xs=guard.spawn_xs.get(platform_id, []) if guard else [],
+                       step_spawns=guard.spawn_xs if guard else None)
 
 
 def list_routes(directory, graph, map_id, signature, cfg, guard=None):
@@ -691,8 +871,8 @@ def list_routes(directory, graph, map_id, signature, cfg, guard=None):
             route = load_route(path)
             resolved = resolve_route(route, graph, map_id, signature, cfg, guard)
             seconds, _ = loop_seconds(resolved.points, graph, cfg)
-            if resolved.anchor is not None:
-                entry['anchor'] = resolved.anchor.summary()
+            if resolved.single is not None:
+                entry['single'] = resolved.single.summary()
             entry.update(name=route.name, patrol_mode=route.patrol_mode, platforms=resolved.platform_ids,
                          remapped=resolved.remapped, valid=True, executable=True,
                          loop_seconds=round(seconds, 3) if math.isfinite(seconds) else None,

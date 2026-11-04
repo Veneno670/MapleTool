@@ -1,15 +1,15 @@
-"""CombatLoop 的指定路线巡逻（单平台/多平台/定点）：路线准备、偏离监视与回归、边缘保护、定点状态机。"""
+"""CombatLoop 的指定路线巡逻（单平台定点开 / 关、多平台）：路线准备、偏离监视与回归、边缘保护、单平台状态机。"""
 from pathlib import Path
 import logging
 import math
 import time
 
-from src.combat.approach import cast_reposition_x, rope_safe_positions
+from src.combat.chase import plan_chase
 from src.combat.costs import CostModel
 from src.combat.models import CombatAction
 from src.combat.patrol.progress import PatrolPoint
 from src.combat.sites import load_spawns
-from src.combat.targeting import finite_position, live_mobs, mob_platform
+from src.combat.targeting import finite_position
 from src.recovery.contract import Clue
 
 # 与 CombatLoop 共用记录器名，控制台日志的来源显示不变。
@@ -65,12 +65,13 @@ class RouteMixin:
         if self.cfg['sweep'].get('online_costs', False):
             costs = CostModel(graph, self.cfg, self.core.runtime/'combat'/self.cfg['costs']['file'],
                               signature=map_id)
-        anchor = resolved.anchor
-        # 定点模式平时只有站位点一个路线点（沿用单点守点），定时巡逻时才换成两端点。
-        sweep = SweepRoute([anchor.point] if anchor else resolved.points, graph, self.cfg, transition,
-                           _static_spawns(spawns, set(resolved.platform_ids), graph, self.cfg), tower=())
+        single = resolved.single
+        # 定点开时只有定点一个路线点（单点守点）；定点关时为两端点往返。追击、吃花的行走另行派发。
+        sweep = SweepRoute([single.point] if single and single.anchor else resolved.points, graph, self.cfg,
+                           transition, _static_spawns(spawns, set(resolved.platform_ids), graph, self.cfg),
+                           tower=())
         sweep.precise_arrival = route.patrol_mode in ('single', 'anchor')
-        sweep.anchor_plan = anchor
+        sweep.single_plan = single
         sweep.costs, sweep.tower_spawn_ids = costs, set()
         sweep.lap_by_coverage = True
         sweep.hazard_store = None
@@ -86,8 +87,10 @@ class RouteMixin:
                                        for leg in (plan.legs if plan else [])],
                               'loop_seconds': round(seconds, 3) if math.isfinite(seconds) else None,
                               'edge_guard': guard_summary(plan)}
-        if anchor:
-            sweep.patrol_route['anchor'] = anchor.summary()
+        if single:
+            sweep.patrol_route['single'] = single.summary()
+            # 合并的小台阶算在路线内：掉到这里不提交 off_route，不进脱困，Bark 不发跌落（MOB_CHASE §4.10）
+            sweep.patrol_route['merged_platforms'] = [s.platform_id for s in single.merged_steps]
         return spawns, sweep, costs
 
     def edge_guard_context(self):
@@ -139,8 +142,6 @@ class RouteMixin:
 
     def _apply_edge_guard(self, pid, guard):
         """只改该平台路线点的 x，点序与圈数统计不变；跨度不足以分两端时不改。"""
-        if self._anchor is not None:
-            return  # 定点端点由技能覆盖计算，不参与运行时防击落内缩。
         from src.combat.patrol.route import guard_entry, single_platform_points
         route = self._custom_route
         index = route['platforms'].index(pid)
@@ -151,11 +152,7 @@ class RouteMixin:
                                         short_walk=route.get('patrol_mode') == 'single',
                                         avoid_rope=route.get('patrol_mode') != 'single')
         if self._anchor:
-            # 定点只改定时巡逻端点；站位点在平台中部不受端点内缩影响。
-            if len(points) == 2:
-                self._anchor.set_sweep_points(points)
-                if self._anchor.state == 'sweep':
-                    self._anchor_route(points)
+            # 定点开时端点不叠加防击落内缩（PATROL_BOUNDARIES），只更新显示。
             for entry in route.get('edge_guard', []):
                 if entry['platform_id'] == pid:
                     entry.update(guard_entry(pid, guard))
@@ -163,6 +160,13 @@ class RouteMixin:
         mine = [i for i, p in enumerate(self.sweep.main) if p.platform_id == pid]
         if len(points) != 2 or len(mine) != 2:
             return
+        if self._single:
+            plan = self._single.plan
+            flower_point = self._single.flower_point
+            if plan.flower and flower_point is not None:
+                from src.combat.patrol.route import flower_clamp
+                points = flower_clamp(points, flower_point.x, plan.flower['lead_s'], self.cfg['physics']['walk_speed'])
+            plan.endpoints = list(points)      # 追击落点的边界跟着收
         a, b = mine
         left_first = self.sweep.main[a].x <= self.sweep.main[b].x
         self.sweep.main[a], self.sweep.main[b] = (points[0], points[1]) if left_first else (points[1], points[0])
@@ -190,8 +194,9 @@ class RouteMixin:
     def _patrol_on_route(self, pid, x):
         from src.combat.sweep.motion import same_surface
         match = float(self.cfg['sweep'].get('surface_match_px', 0.))
+        merged = self._custom_route.get('merged_platforms') or ()
         return any(same_surface(self.core.motion.graph, rp, pid, x, match)
-                   for rp in self._custom_route['platforms'])
+                   for rp in (*self._custom_route['platforms'], *merged))
 
     def _patrol_navigation_view(self, now, perception=None):
         """回归只依赖新鲜可信的 M3，不借用遮挡/过期的主视口感知位置。
@@ -269,12 +274,11 @@ class RouteMixin:
         if self.worker:
             self._cancel_action('patrol_off_route')
         self._edge_guard_fall(now)
-        if self._anchor:
-            self._anchor.begin_return(now)
-            self._anchor_route([self._anchor.plan.point])
-            while self._anchor.events:
-                self._record(self._anchor.events.pop(0))
-        elif self.cfg['patrol_route'].get('rejoin_nearest', True):
+        if self._single:
+            self._single.begin_return(now)
+            while self._single.events:
+                self._record(self._single.events.pop(0))
+        if not self._anchor and self.cfg['patrol_route'].get('rejoin_nearest', True):
             self.sweep.start({'platform': pid, 'x': x})
         target = self.sweep.current
         plan = self.sweep._plan(pid, x, target)
@@ -292,7 +296,14 @@ class RouteMixin:
             'no_path': plan is None}))
 
     def _patrol_route_status(self):
-        extra = {'anchor': self._anchor.status(self._status_now)} if self._anchor and self._status_now else {}
+        now = self._status_now
+        extra = {}
+        if self._single and now:
+            extra['single'] = self._single.status(now)
+            if self._flower is not None:
+                extra['single']['flower_status'] = self._flower.status(now)
+            if self._anchor:
+                extra['anchor'] = extra['single']
         recovery = self.recovery.status()
         returning = recovery.primary == 'off_route' and recovery.state == 'active'
         return dict(self._custom_route, off_route_count=self._patrol_off_count,
@@ -302,59 +313,132 @@ class RouteMixin:
                     **extra)
 
     def _platform_patrol_no_rope(self):
-        return self._anchor is not None or bool(self._custom_route and
+        return self._single is not None or bool(self._custom_route and
             self._custom_route.get('patrol_mode') == 'single')
 
-    def _anchor_route(self, points):
-        """替换扫荡路线点：定点时只有站位点，定时巡逻时为两端点；圈数统计保留。"""
-        route = self.sweep
-        route.precise_arrival = True  # 定点短巡逻必须实际到点，不能用连续行走的宽松到点半径。
-        route.main = list(points)
-        route.phase, route.index, route.tower_index = 'main', 0, 0
-        route._main_progress = 0
-        route._lap_reached.clear()
-        self.patrol.route = [PatrolPoint(p.platform_id, p.x, 0) for p in route.main]
-        self.patrol.index = 0
-        self.patrol.visited_points.clear()
+    def _read_buff(self, now):
+        """吃花：每 0.5s 读一次右上角状态栏；读不到画面时返回 None（沿用上次读数按时间扣减）。"""
+        if self._buff_read_at is not None and now-self._buff_read_at < .5:
+            return None
+        self._buff_read_at = now
+        image = None
+        reader = getattr(self, '_buff_image', None)
+        if reader is not None:
+            image = reader()
+        else:
+            latest = getattr(getattr(self.core, 'perception', None), 'latest', None)
+            packet = getattr(getattr(latest, 'observation', None), 'packet', None)
+            image = getattr(packet, 'image', None)
+        if image is None:
+            return None
+        if self._buff_reader is None:
+            from src.perception.buffs import BuffReader
+            self._buff_reader = BuffReader(self.cfg['patrol_route'].get('flower', {}).get('reader'))
+        return self._buff_reader.read(image, now)
+
+    def _flower_tick(self, now, x, on_platform):
+        flower, single = self._flower, self._single
+        if flower is None or single.flower_point is None:
+            return False
+        reading = self._read_buff(now)
+        at_point = on_platform and single.at_flower(x)
+        travel = 0. if x is None else abs(x-single.flower_point.x)/self.cfg['physics']['walk_speed']*1.5+2.
+        due = flower.update(now, reading, at_point=at_point, travel_s=travel, x=x)
+        while flower.events:
+            self._record(flower.events.pop(0))
+        return due and on_platform and self.recovery.state != 'active'
+
+    def _chase_zone_view(self, single, pid, x):
+        """总览标注用的追怪范围（世界坐标）：怪的身体框碰到这个框、且离人不超过最远追击距离才会追。
+
+        横向 = 能站的区间两端各加技能框（内缩 attack_range_margin_px），再与「人 ± 最远追击距离」取交；
+        纵向 = 站位处平台表面 + 技能框上下沿（同样内缩）——与 plan_chase 的覆盖判断同一几何。
+        """
+        from src.combat.chase import max_chase_distance
+        from src.common.skills import attack_bounds, selected_skill
+        platform = self.core.motion.graph.platforms.get(pid)
+        if platform is None or x is None:
+            return None
+        skill = selected_skill(self.cfg)
+        inset = float(self.cfg['combat'].get('attack_range_margin_px', 0))
+        boxes = [attack_bounds(skill, d, inset) for d in ('left', 'right')]
+        l, t = min(b[0] for b in boxes), min(b[1] for b in boxes)
+        r, bottom = max(b[2] for b in boxes), max(b[3] for b in boxes)
+        left, right = single.plan.chase_bounds
+        ys = [y for y in (platform.surface_y_at(left), platform.surface_y_at(right), platform.surface_y_at(x))
+              if y is not None]
+        if not ys:
+            return None
+        limit = max_chase_distance(self.cfg, single.anchor_on)
+        x0, x1 = max(left+l, x-limit), min(right+r, x+limit)
+        if x1 <= x0:
+            return None
+        y0, y1 = min(ys)+t, max(ys)+bottom
+        surface = platform.surface_y_at(min(max(x, left), right)) or ys[0]
+        return ({'box_world': (x0, y0, x1-x0, y1-y0), 'color': (255, 200, 0), 'label': 'CHASE',
+                 'line_world': ((left, surface), (right, surface))},)
+
+    def _merged_step_watch(self, on_step, pid, x, now):
+        """掉到合并的小台阶：记一条不报警的事件；回到选定平台时记用了多久（统计用，不报警）。"""
+        drop = getattr(self, '_step_drop', None)
+        if on_step and drop is None:
+            self._step_drop = (pid, now)
+            self._record({'timestamp': now, 'kind': 'merged_step_drop', 'platform_id': pid,
+                          'x': None if x is None else round(x, 1)})
+        elif not on_step and drop is not None and pid == self._single.plan.platform_id:
+            self._step_drop = None
+            self._record({'timestamp': now, 'kind': 'merged_step_return', 'from_platform': drop[0],
+                          'seconds': round(now-drop[1], 2)})
+
+    def overlay_extras(self):
+        """感知线程画总览标注时读取；运行单平台且追怪开时为追怪范围，否则 None。"""
+        return getattr(self, '_chase_zone', None) if self.running else None
 
     def _anchor_tick(self, perception, now, in_range):
-        """推进定点状态机；返回本 tick 是否允许按路线点派发移动。"""
-        anchor, pose = self._anchor, perception['pose']
+        """推进单平台状态机；返回本 tick 是否允许扫荡按路线点派发移动。"""
+        single, pose = self._single, perception['pose']
         pid, x = pose.get('platform'), pose.get('x')
-        on_platform = (isinstance(pid, int) and pose.get('rope') is None and x is not None
-                       and self._patrol_on_route(pid, x))
-        chase = ()
-        if anchor.plan.chase_on_platform and on_platform:
-            tolerance = self.cfg['combat']['platform_tolerance_px']
-            chase = [m['world'][0] for m in live_mobs(perception) if not m.get('in_range')
-                     and mob_platform(m, self.core.motion.graph, tolerance) == anchor.plan.point.platform_id]
+        # 将死的怪动作偶尔被误读成受击（die1 → hit1）又算回活怪，追怪刚迈步就当「进框」停下（11-04 实测，
+        # 不到 40px 的追怪行走里 7/19 次）。这里一旦见过死亡就一直算死；只影响追怪的进框判断，不影响施法。
+        dead = self._dead_tracks
+        for m in perception.get('mobs') or ():
+            if isinstance(m.get('track_id'), int) and (str(m.get('action', '')).startswith('die') or m.get('killed_by_hp')):
+                dead.setdefault(m['track_id'], now)
+        if len(dead) > 200:
+            for track in [t for t, seen in dead.items() if now-seen > 30.]:
+                del dead[track]
+        in_range = [m for m in in_range if m.get('track_id') not in dead]
+        on_route = (isinstance(pid, int) and pose.get('rope') is None and x is not None
+                    and self._patrol_on_route(pid, x))
+        # 掉到合并的小台阶上：仍在路线内，但追怪 / 吃花的行走只在选定平台上派发，先按回位处理
+        on_platform = on_route and pid == single.plan.platform_id
+        self._merged_step_watch(on_route and not on_platform, pid, x, now)
         busy = self.worker is not None
-        cancellable = busy and self._action_kind == 'walk' and self._owner in ('sweep', 'anchor_chase')
-        reposition = (cast_reposition_x(perception, self.core.motion.graph, self.cfg)
-                      if self._anchor is None and on_platform and in_range else None)
-        command = anchor.update(now, on_platform=on_platform, x=x if x is not None else math.nan,
-                                engaged=bool(in_range), busy=busy, cancellable=cancellable, chase=chase,
-                                reposition=reposition)
-        while anchor.events:
-            self._record(anchor.events.pop(0))
+        owner = self._owner if busy else None
+        cancellable = busy and self._action_kind == 'walk' and owner in ('sweep', 'anchor_chase', 'flower')
+        flower_due = self._flower_tick(now, x, on_platform)
+        plan = None
+        if single.plan.chase and on_platform and not in_range and not flower_due:
+            platform = self.core.motion.graph.platforms.get(pid)
+            plan, reason = plan_chase(perception, platform, single.plan.chase_bounds, self.cfg, now=now,
+                                      home_x=single.anchor_x, unreachable=single.session.unreachable(now),
+                                      round_trip=single.anchor_on, near_ok=single.session.near_allowed(now),
+                                      dead=dead)
+            single.session.note(reason, now)
+        self._chase_zone = self._chase_zone_view(single, pid, x) if single.plan.chase and on_platform else None
+        command = single.update(now, on_platform=on_platform, x=x if x is not None else math.nan,
+                                engaged=bool(in_range), busy=busy, cancellable=cancellable, owner=owner,
+                                chase_plan=plan, flower_due=flower_due)
+        while single.events:
+            self._record(single.events.pop(0))
         if command == 'cancel':
-            self._cancel_action('anchor_sweep')
-        elif command == 'sweep':
-            self._anchor_route(anchor.plan.sweep_points)
-            self.sweep.start(pose)
-        elif command == 'anchor':
-            self._anchor_route([anchor.plan.point])
-        elif isinstance(command, tuple) and command[0] == 'chase' and not busy and self._sweep_hold_until is None:
+            reason = 'chase_engage' if owner == 'anchor_chase' and in_range else 'single_switch'
+            self._cancel_action(reason)
+        elif isinstance(command, tuple) and command[0] == 'walk' and not busy and self._sweep_hold_until is None:
+            goal, action_owner = command[1], command[2]
             speed = self.cfg['physics']['walk_speed']
-            goal = command[1]
-            if reposition is None and self._anchor is None:
-                # 追怪落点也不能停在绳顶禁施法区（cast_reposition_x 会让施法一直跳过）。
-                platform = self.core.motion.graph.platforms[pid]
-                goal = min(rope_safe_positions([goal], platform, self.core.motion.graph, self.cfg),
-                           key=lambda c: abs(c-goal))
             self._sweep_kind = 'walk'
-            self._submit(CombatAction('walk', pid, goal, timeout_s=abs(goal-x)/speed*2.+5.),
-                         'anchor_chase', now)
-            self._record({'timestamp': now, 'kind': 'anchor_chase', 'x': x, 'goal_x': goal,
-                          'reason': 'rope_clear' if reposition is not None else 'mob_on_platform'})
-        return anchor.moves
+            self._submit(CombatAction('walk', pid, goal, timeout_s=abs(goal-x)/speed*2.+5.), action_owner, now)
+            self._record({'timestamp': now, 'kind': action_owner, 'x': x, 'goal_x': goal,
+                          'reason': single.state})
+        return single.moves
