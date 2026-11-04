@@ -260,6 +260,19 @@ class FeatureIdentity:
             return any(abs(sample['feet'][i]-expected[i])>max(24.*scale,steps[i]*1.5*scale) for i in (0,1))
         return False  # Uncertain/parallax flow is not a hard veto.
 
+    def continuity_motion_conflict(self,feet,context,at,camera_screen):
+        """Motion veto for continuing an established identity near the camera.
+
+        Continuity refreshes the camera anchor, so the exemption is much
+        tighter than _camera_consistent: only a hat within 8 px of the trusted
+        camera estimate skips the stale-anchor flow check. Without it a still
+        player whose name stays unreadable loses the camera after 8 s.
+        """
+        scale=(context or {}).get('world_screen_scale',1.)
+        if camera_screen and all(abs(feet[i]-camera_screen[i])<=8.*scale for i in (0,1)):
+            return False
+        return self.balanced_motion_conflict(feet,context,at)
+
     @staticmethod
     def _camera_consistent(feet,prior,at,scale):
         """Candidate lies on the current, unconflicted camera estimate."""

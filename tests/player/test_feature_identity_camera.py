@@ -62,3 +62,24 @@ def test_motion_conflict_still_blocks_without_camera_support(camera, candidates)
     report = evaluate(identity(), candidates, camera)
     assert report['reason'] == 'feature_yellow_motion_conflict'
     assert report['candidate'] is not None and not report['confirmed']
+
+
+# ---- continuity path: tight 8 px exemption (19:16 P18 run, x=-144) ----
+
+def continuity(feature, feet, camera):
+    return feature.continuity_motion_conflict(feet, context((-256., -433.5)), AT, camera)
+
+
+def test_continuity_hat_on_camera_skips_stale_anchor_veto():
+    feature = identity()
+    assert feature.balanced_motion_conflict((604., 423.), context((-256., -433.5)), AT)
+    assert not continuity(feature, (604., 423.), (601.25, 422.13))
+
+
+@pytest.mark.parametrize('feet, camera', [
+    ((613., 423.), (601.25, 422.13)),       # 12 px: inside the 24 px rule, outside continuity's 8 px
+    ((639., 461.), (613., 463.)),           # 19:16 run x=-208: 26 px off, must stay blocked
+    ((604., 423.), None),                   # no camera estimate
+])
+def test_continuity_keeps_motion_veto_away_from_camera(feet, camera):
+    assert continuity(identity(), feet, camera)

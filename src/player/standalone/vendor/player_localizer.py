@@ -1638,7 +1638,8 @@ class PlayerLocalizer:
                     py = round(fy+th+profile['offset_from_feet_y'])
                     px,py=self.feature_identity.feature_feet((fx,fy,tw,th),facing,(px,py))
                     if (abs(px-px0) <= tolerance[0] and abs(py-py0) <= tolerance[1]
-                            and not (self.feature_identity.policy=='balanced' and self.feature_identity.balanced_motion_conflict((px,py),context,now))
+                            and not (self.feature_identity.policy=='balanced'
+                                     and self.feature_identity.continuity_motion_conflict((px,py),context,now,(px0,py0)))
                             and not self._point_excluded(px,py,'player')
                             and self._player_vote_accepted((px,py),context,now,fw)
                             and _check_feature_color(bgr_frame[fy:fy+th,fx:fx+tw],mask)):
