@@ -19,6 +19,21 @@ diagnostics:
     max_per_run: 2000
     limit_mb: 150
     linked_empty_every: 5      # 已关联上的空血条（判死成功）每 N 个存 1 个；未关联、有填充的全存
+  motion_video:                # 会话中出现异常移动时存事发前后的游戏录像到 .runtime/recordings/motion（AVI+同名 JSON）
+    enabled: true
+    fps: 10                    # 录像帧率；后台线程每秒编码这么多帧（1366×768 实测约 3ms/帧）
+    pre_s: 10                  # 事发前保留秒数（内存环形缓存，约 30MB；一段 18 秒录像约 60MB）
+    post_s: 8                  # 事发后继续录的秒数；期间再触发会延长
+    max_clip_s: 60             # 单段最长
+    min_gap_s: 30              # 两段之间最短间隔
+    max_per_run: 40            # 单次启动最多段数
+    limit_mb: 3072             # 目录总量上限，超出删最旧
+    quality: 85                # JPEG 质量
+    reverse_units: 32          # 只按住左/右时，1.5 秒内反向移动这么多单位算一次“被推”
+    reverse_window_s: 1.5
+    reverse_repeat: 2          # 10 秒内被推这么多次才录（连续被推/位置反复回拉）；单次撞退不录
+    reverse_repeat_window_s: 10
+    lost_s: 5                  # 人物识别连续不可用这么多秒也触发
 
 character:
   name: 林皇                   # config/characters/<角色名>.yaml；模板按角色隔离

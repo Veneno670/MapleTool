@@ -127,6 +127,11 @@ class ConsoleCore:
         self.connection_snapshots = StopSnapshot(self.runtime/'shots'/'connection', self.capture)
         from src.common.minimap_evidence import from_config as minimap_evidence
         self.minimap_evidence = minimap_evidence(self.runtime, cfg)
+        from src.common.motion_video import from_config as motion_video
+        self.motion_video = motion_video(self.runtime, cfg, self.capture, self._motion_status, self.emit,
+                                         busy=self._lie_detector_busy)
+        if self.motion_video is not None:
+            self.add_sink(self.motion_video.on_event)
         self.connection_monitor = ConnectionMonitor(
             self.capture, self.windows, self._connection_session, self._on_game_disconnected,
             ROOT/'data/templates/connection/server_connection_error.png', cfg.get('connection_monitor'))
@@ -673,10 +678,29 @@ class ConsoleCore:
         if self.cfg.get('connection_monitor', {}).get('enabled', True):
             self.connection_monitor.start()
         if self.cfg.get('anticheat',{}).get('enabled',True): self.anticheat.start()
+        if getattr(self, 'motion_video', None) is not None:
+            self.motion_video.start()
         self.hotkey.start()
         self.windows.find()
         log.info("core started, admin=%s", win32.is_admin())
         log.info("[识别器] %s", self.localization_summary())
+
+    def _lie_detector_busy(self):
+        """测谎预告、小游戏、确认弹窗期间为真：留证录像在此期间不写盘。"""
+        return self.lie_detector.state.value != 'IDLE'
+
+    def _motion_status(self):
+        """留证录像只读现有状态：会话是否在跑、当前按键、小地图位置、人物识别结果。"""
+        combat = getattr(self, 'combat', None)
+        snapshot = self.perception.latest
+        pose = snapshot.observation.pose if snapshot is not None else None
+        me = snapshot.self_obs if snapshot is not None else None
+        return {'running': bool(combat is not None and combat.running and not combat.paused),
+                'keys': frozenset(self.driver.active),
+                'x': pose.raw_x if pose is not None and pose.ok else None,
+                'platform': pose.platform_id if pose is not None else None,
+                'self_position': me.position if me is not None else None,
+                'self_reason': me.reason if me is not None else None}
 
     def _diagnostic_health(self):
         """Read existing state only; do not capture frames or run recognizers."""
@@ -749,6 +773,9 @@ class ConsoleCore:
         media = getattr(self, 'detector_media', None)
         if media is not None:
             media.close()
+        motion = getattr(self, 'motion_video', None)
+        if motion is not None and not motion.close():
+            log.error('留证录像未在时限内写完')
         notifier = getattr(self, 'bark_notifier', None)
         if notifier is not None:
             notifier.close()
