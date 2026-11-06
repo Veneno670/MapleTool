@@ -211,3 +211,26 @@ def test_capture_dialog_walks_nametag_text_body_feet(app, tmp_path):
     assert meta['feature']['facing']=='right' and meta['name_text_box']==[10,2,28,11]
     assert meta['feature']['polygon']==[[12,3],[50,3],[50,28],[12,28]]
     assert (directory/'feature_mask.png').is_file()
+
+
+def test_motion_video_switch_saved_for_restart(app, paths, tmp_path):
+    from src.common.motion_video import from_config
+    from src.ui.character_profiles import CharacterProfiles
+    from src.ui.live_config import LiveConfigStore
+    from src.ui.workspace.settings import WorkspaceSettings
+    root = base_root(tmp_path)
+    readable_capture(CharacterProfiles(root))
+    startup = load_config(root/'config')
+    settings = WorkspaceSettings(paths, startup, store=LiveConfigStore(root, startup=startup))
+    assert settings.isAncestorOf(settings.motion_video) and settings.motion_video.isChecked()
+    settings.motion_video.setChecked(False)
+    assert settings.section_dirty('config') and not settings.section_dirty('lie')
+    settings.save_btn.click()
+    assert not settings.dirty and settings.restart_pending
+    cfg = load_config(root/'config')
+    assert cfg['diagnostics']['motion_video']['enabled'] is False
+    assert from_config(tmp_path/'runtime', cfg, None, dict) is None
+    settings.motion_video.setChecked(True)
+    settings.save()
+    assert load_config(root/'config')['diagnostics']['motion_video']['enabled'] is True
+    settings.close()

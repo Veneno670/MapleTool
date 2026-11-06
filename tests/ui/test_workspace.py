@@ -81,7 +81,7 @@ def test_beijing_filter_and_export(app, paths, monkeypatch):
     w.date.setCurrentText('2026-10-14')
     assert w.records_table.rowCount() == 1
     w.records_table.selectRow(0)
-    assert '游戏结果：未知' in w.details.text()
+    assert w.details.text() == '角色：林皇'
     exports = []
     monkeypatch.setattr(records, 'export_json', lambda parent, value, default: exports.append(value))
     w.export()
@@ -213,9 +213,10 @@ def test_scaled_native_viewport_routes_mouse_and_popups(app,paths,tmp_path):
         w.nav.setCurrentRow(4); app.processEvents()
         click(w.tools.open_btn)
         assert w.tools.stack.currentIndex()==1
-        w.nav.setCurrentRow(2); app.processEvents()
         before=w.settings.enabled.isChecked(); click(w.settings.enabled)
         assert w.settings.enabled.isChecked()!=before
+        w.settings.discard()
+        w.nav.setCurrentRow(2); app.processEvents()
         click(w.settings.job)
         assert w.settings.job.view().isVisible()
         w.settings.job.hidePopup(); w.settings.discard()
@@ -255,3 +256,56 @@ def test_overview_shows_self_tracking_status_with_fixed_width(app, paths, tmp_pa
     w.set_frame_source(False)
     assert field.text() == '人物：—'
     w.close()
+
+
+def test_lie_detector_settings_live_in_tools_module(app, paths, tmp_path, monkeypatch):
+    record = dict(started_at='2026-10-14T15:00:00Z', kind='测谎事件', character='林皇',
+                  events=[dict(timestamp='2026-10-14T15:00:01Z', message='触发测谎')])
+    w = WorkspaceWindow(paths, root=tmp_path, record_provider=lambda: [record])
+    w.show()
+    try:
+        s, tools = w.settings, w.tools
+        # 测谎开关不在配置页，而是作为测谎识别模块的「测谎设置」页
+        assert not s.isAncestorOf(s.enabled) and tools.isAncestorOf(s.enabled)
+        assert s.isAncestorOf(s.focus_auto_return)
+        w.nav.setCurrentRow(4); tools.open_btn.click()
+        assert tools.sections.currentWidget() is s.lie_panel
+        tools.tab_buttons['识别记录'].click()
+        assert tools.records_table.isVisible() and tools.records_table.rowCount() == 1
+        tools.records_table.selectRow(0)
+        assert not hasattr(tools, 'raw_btn') and tools.video_btn.isVisible()
+        texts = [l.text() for l in tools.detail_body.findChildren(type(tools.details)) if l.isVisible()]
+        assert not any(t in ('事件过程', '证据材料') or '游戏结果' in t for t in texts)
+        tools.tab_buttons['测谎设置'].click()
+        # 两页分别保存：保存测谎设置不带走配置页未保存的修改
+        s.character.setCurrentText('配置未保存')
+        before = s.delay.value(); s.delay.setValue(before + 1)
+        assert s.section_dirty('lie') and s.section_dirty('config')
+        s.lie_save_btn.click()
+        saved = json.loads(s.path.read_text(encoding='utf-8'))
+        assert saved['delay'] == before + 1 and saved['character'] != '配置未保存'
+        assert not s.section_dirty('lie') and s.section_dirty('config')
+        s.discard('config')
+        assert not s.dirty
+        # 离开工具记录页时同样提示未保存
+        s.resume.setChecked(not s.resume.isChecked())
+        monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Cancel)
+        w.nav.setCurrentRow(0)
+        assert w.nav.currentRow() == w.pages.currentIndex() == 4
+        s.lie_discard_btn.click()
+        assert not s.dirty
+    finally:
+        w.close()
+
+
+def test_overview_can_hide_live_frames(app, paths, tmp_path):
+    w = WorkspaceWindow(paths, root=tmp_path)
+    w.show()
+    try:
+        assert w.frames.isVisible() and not w.hidden_frames.isVisible()
+        w.hide_frames.setChecked(True)
+        assert not w.frames.isVisible() and w.hidden_frames.isVisible() and not w.overlay.isEnabled()
+        w.hide_frames.setChecked(False)
+        assert w.frames.isVisible() and not w.hidden_frames.isVisible() and w.overlay.isEnabled()
+    finally:
+        w.close()

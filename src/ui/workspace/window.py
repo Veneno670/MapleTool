@@ -81,7 +81,7 @@ class WorkspaceWindow(QMainWindow):
                 self.notice.setText(message)
                 def unavailable_record_source(message=message):raise ValueError(message)
                 record_provider=unavailable_record_source
-        self.tools=WorkspaceTools(paths,record_provider); self.pages.addWidget(self.tools)
+        self.tools=WorkspaceTools(paths,record_provider,settings_panel=self.settings.lie_panel); self.pages.addWidget(self.tools)
         self.nav.currentRowChanged.connect(self.change_page); self.nav.setCurrentRow(0)
         self.refresh_routes()
         if backend is not None:
@@ -137,11 +137,19 @@ class WorkspaceWindow(QMainWindow):
                     child=item.layout().itemAt(j).widget()
                     if child:child.hide()
         self.frames.addWidget(self.preview); layout.addWidget(self.frames,1)
+        # 隐藏画面时整块换成占位：预览控件不可见，真实模式的画面拉取随之暂停
+        self.hidden_frames,hl=surface(); hl.addStretch()
+        glyph=label(''); glyph.setPixmap(icon('eye-off',size=64).pixmap(64,64)); glyph.setFixedHeight(76); glyph.setAlignment(Qt.AlignmentFlag.AlignCenter); hl.addWidget(glyph)
+        text=label('实时游戏画面已隐藏','title'); text.setAlignment(Qt.AlignmentFlag.AlignCenter); hl.addWidget(text)
+        hint=label('巡逻与识别照常运行；隐藏期间不刷新画面。取消勾选下方「隐藏画面」即可恢复。','muted'); hint.setStyleSheet('font-size:14px;'); hint.setAlignment(Qt.AlignmentFlag.AlignCenter); hl.addWidget(hint)
+        hl.addStretch(); self.hidden_frames.hide(); layout.addWidget(self.hidden_frames,1)
         self.overlay.toggled.connect(self.preview.set_overlay)
         bar,bl=surface(); controls=QHBoxLayout()
-        controls.addWidget(label('路线'))
-        self.routes=UpwardComboBox(); self.routes.setMaxVisibleItems(10); self.routes.setMinimumWidth(210); self.routes.setMaximumWidth(220); controls.addWidget(self.routes)
-        self.allowed=QCheckBox('允许控制'); self.allowed.setEnabled(False); controls.addWidget(self.allowed); controls.addStretch()
+        route_label=label('路线'); route_label.setWordWrap(False); controls.addWidget(route_label)
+        self.routes=UpwardComboBox(); self.routes.setMaxVisibleItems(10); self.routes.setMinimumWidth(180); self.routes.setMaximumWidth(200); controls.addWidget(self.routes)
+        self.allowed=QCheckBox('允许控制'); self.allowed.setEnabled(False); controls.addWidget(self.allowed)
+        self.hide_frames=QCheckBox('隐藏画面'); self.hide_frames.setToolTip('隐藏总览里的实时游戏画面并停止刷新，不影响巡逻与识别')
+        self.hide_frames.toggled.connect(self.set_frames_hidden); controls.addWidget(self.hide_frames); controls.addStretch()
         self.connect_btn=button('连接游戏窗口',self.connect_game,'device-desktop'); self.connect_btn.setObjectName('outline'); controls.addWidget(self.connect_btn)
         self.start_btn=button('开始巡逻',asset='player-play',primary=True)
         self.stop_btn=button('停止',asset='square')
@@ -154,6 +162,14 @@ class WorkspaceWindow(QMainWindow):
         self.notice=label('就绪 · 等待连接游戏窗口','muted')
         self.notice.setWordWrap(False)
         return w
+
+    def set_frames_hidden(self, hidden):
+        self.frames.setVisible(not hidden); self.hidden_frames.setVisible(hidden)
+        self.overlay.setEnabled(not hidden)
+        if self.live_binding:self.live_binding.sync_preview()  # 立即暂停/恢复画面拉取，不等下一次 tick
+        if hidden:self.preview.set_frame(None,True)  # 不留一张过期画面，恢复时等新帧
+        elif self.connected and self.latest is not None and not (self.live_binding and self.live_binding.frame_poller):
+            self.set_frame_source(True,self.latest)
 
     def connect_game(self):
         if self.live_binding:
@@ -175,7 +191,7 @@ class WorkspaceWindow(QMainWindow):
             self.set_self_status(None)
             return
         stale=bool(snapshot.perception.get('stale')) or (snapshot.frame is not None and snapshot.timestamp-snapshot.frame.timestamp>1.5)
-        if update_preview:
+        if update_preview and not self.hide_frames.isChecked():
             self.preview.set_frame(snapshot.frame,stale)
             self.preview.info.setText('感知过期 · 历史画面' if stale else '同帧标注模式 · 画面与标注严格对应')
         self.frames.setCurrentIndex(1)
@@ -281,8 +297,9 @@ class WorkspaceWindow(QMainWindow):
         self.settings.discard(); return True
 
     def change_page(self,index):
-        if self._page_index==2 and index!=2 and not self.confirm_leave():
-            self.nav.blockSignals(True); self.nav.setCurrentRow(2); self.nav.blockSignals(False); return
+        # 配置页和测谎识别模块（工具记录页）共用一份待保存配置，离开任一页都要确认
+        if self._page_index in (2,4) and index!=self._page_index and not self.confirm_leave():
+            self.nav.blockSignals(True); self.nav.setCurrentRow(self._page_index); self.nav.blockSignals(False); return
         if self.editor and index!=1:self.editor.demo.pause()
         if index==1:
             try:self.ensure_editor()

@@ -54,6 +54,8 @@ class CoreBackend:
         self._generation = 0
         self._future = None
         self._preview_lock = threading.Lock()
+        # 状态快照是否附带同帧标注图（整帧复制+绘制）。独立画面拉取接管预览后界面不再用它，可关掉省 CPU
+        self.snapshot_overlay = True
         self._preview_key = None
         self._preview_frame = None
         self._annotated_sample = None
@@ -243,7 +245,7 @@ class CoreBackend:
             # status().pose() can be newer than latest; use the pose attached to the displayed frame.
             status["pose"] = copy.deepcopy(perception.get("pose",{}))
             overlay = None
-            if not perception["stale"]:
+            if not perception["stale"] and self.snapshot_overlay:
                 try:
                     overlay = self._overlay(latest, now)
                 except Exception as exc:

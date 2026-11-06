@@ -18,6 +18,10 @@ from src.anticheat.audio import audio_outputs
 from src.anticheat.media import play_alert
 
 
+# 测谎设置在工具记录页单独编辑和保存；其余字段属于配置页。
+LIE_KEYS = ('enabled', 'solve', 'resume', 'delay', 'record_video', 'alert_sound', 'sound_path', 'sound_device')
+
+
 def merge(base, extra):
     result = copy.deepcopy(base) if isinstance(base, dict) else {}
     for key, value in extra.items():
@@ -66,7 +70,7 @@ class WorkspaceSettings(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12,0,4,0); outer.setSpacing(10)
         title_label=label('配置','title'); title_label.setFixedHeight(28); outer.addWidget(title_label)
-        subtitle_label=label('角色与测谎设置保存后重启生效 · 手机通知单独保存后立即生效','muted'); subtitle_label.setFixedHeight(20); outer.addWidget(subtitle_label)
+        subtitle_label=label('角色设置保存后重启生效 · 手机通知单独保存后立即生效 · 测谎设置在「工具记录 › 测谎识别模块」','muted'); subtitle_label.setFixedHeight(20); outer.addWidget(subtitle_label)
         scroll=QScrollArea(); scroll.setWidgetResizable(True)
         content=QWidget(); body=QHBoxLayout(content); body.setContentsMargins(0,0,0,0); body.setSpacing(14)
         self.fields={}
@@ -99,34 +103,75 @@ class WorkspaceSettings(QWidget):
                 if key in ('speed','power'):col.addWidget(label('相对于游戏默认'+('移动速度' if key=='speed' else '跳跃力')+'的百分比','muted'))
             ll.addLayout(row)
             if items[0][1]=='attack':ll.addSpacing(8)
-        ll.addSpacing(14); ll.addWidget(divider())
+        ll.addStretch()
+        self.focus_auto_return=Switch('失焦后自动切回游戏')
+        row=QHBoxLayout(); col=QVBoxLayout(); col.setSpacing(6)
+        col.addWidget(label('失焦后自动切回游戏','section')); col.addWidget(label('失焦倒计时结束后自动切回并继续巡逻（默认 30 秒）','muted'))
+        row.addLayout(col,1); row.addWidget(self.focus_auto_return); rl.addLayout(row); rl.addWidget(divider())
+        self.fields['focus_auto_return']=self.focus_auto_return
+        self.motion_video=Switch('异常移动自动录像')
+        row=QHBoxLayout(); col=QVBoxLayout(); col.setSpacing(6)
+        col.addWidget(label('异常移动自动录像','section'))
+        col.addWidget(label('连续被推、按键不动或丢人物 ≥5 秒时，录下事发前后的游戏画面\n保存在 .runtime/recordings/motion','muted'))
+        row.addLayout(col,1); row.addWidget(self.motion_video); rl.addLayout(row); rl.addWidget(divider())
+        self.fields['motion_video']=self.motion_video
         from src.ui.bark_settings import BarkSettings
         self.bark = BarkSettings((store.root/'config/bark.local.json') if store else
                                  paths.config_dir/'bark.local.json', preview=store is None)
-        ll.addWidget(self.bark)
-        ll.addStretch()
+        rl.addWidget(self.bark); rl.addStretch()
+        self.lie_panel=self.make_lie_panel()
+        body.addWidget(left,1); body.addWidget(right,1); scroll.setWidget(content); scroll.setMinimumHeight(200); scroll.setMaximumHeight(510); outer.addWidget(scroll,1)
+        self.advanced_btn=DisclosureButton('高级设置　 窗口、捕获及其他参数（折叠）',asset='settings'); self.advanced_btn.setCheckable(True); self.advanced_btn.setFixedHeight(48)
+        self.advanced_btn.setStyleSheet('text-align:left;background:#0b2636;min-height:36px;max-height:36px;'); outer.addWidget(self.advanced_btn)
+        self.advanced=QWidget();advanced_layout=QHBoxLayout(self.advanced);advanced_layout.setContentsMargins(0,0,0,0)
+        advanced_layout.addWidget(label(f"窗口：{startup.get('window',{}).get('title','—')}　｜　地图：{startup.get('bot',{}).get('map_id','—')}\n捕获、物理标定及算法参数保持正式配置原值。",'muted'),1)
+        self.extract_btn=button('从本地提取职业技能',lambda:self.extract_requested.emit(),'download')
+        self.extract_btn.setVisible(store is not None);advanced_layout.addWidget(self.extract_btn)
+        self.advanced.hide(); self.advanced_btn.toggled.connect(self.advanced.setVisible); outer.addWidget(self.advanced)
+        outer.addStretch(); outer.addWidget(divider())
+        row=QHBoxLayout(); self.message=label('','muted'); row.addWidget(self.message,1)
+        self.discard_btn=button('放弃修改',lambda:self.discard('config')); self.discard_btn.setMinimumWidth(120); self.save_btn=button('保存配置',lambda:self.save('config'),'device-floppy',True); self.save_btn.setMinimumWidth(130)
+        row.addWidget(self.discard_btn); row.addWidget(self.save_btn); outer.addLayout(row)
+        for widget in self.fields.values():
+            signal = widget.toggled if isinstance(widget, QCheckBox) else widget.textChanged if isinstance(widget, QLineEdit) else widget.currentTextChanged if isinstance(widget, QComboBox) else widget.valueChanged
+            signal.connect(self.changed)
+        self.load()
+        if store:
+            self.job.currentTextChanged.connect(self.populate_skills)
+            self.skill.currentIndexChanged.connect(self.update_skill_note)
+            self.character.activated.connect(lambda *_:self.select_character())
+            self.character.lineEdit().editingFinished.connect(self.select_character)
+            self.populate_skills();self.discard()
+
+    def make_lie_panel(self):
+        """测谎设置面板：由本页统一读写保存，但显示在「工具记录 › 测谎识别模块」。"""
+        panel=QWidget(); outer=QVBoxLayout(panel); outer.setContentsMargins(0,0,0,0); outer.setSpacing(12)
+        columns=QHBoxLayout(); columns.setSpacing(14)
+        left,ll=surface(); right,rl=surface()
+        for layout in (ll,rl):layout.setContentsMargins(20,16,20,16); layout.setSpacing(12)
         self.enabled=Switch('启用测谎'); self.solve=Switch('自动处理'); self.resume=Switch('结束后恢复巡逻')
-        header_block=QWidget(); header_block.setFixedHeight(48); row=QHBoxLayout(header_block); row.setContentsMargins(0,0,0,0)
-        col=QVBoxLayout(); col.setSpacing(6); col.addWidget(label('测谎设置','section')); col.addWidget(label('配置 M6 测谎相关行为','muted')); row.addLayout(col,1)
-        enabled_label=label('启用测谎'); enabled_label.setStyleSheet('font-size:14px;'); enabled_label.setWordWrap(False); row.addWidget(enabled_label); row.addWidget(self.enabled); rl.addWidget(header_block); rl.addWidget(divider())
+        row=QHBoxLayout(); col=QVBoxLayout(); col.setSpacing(6)
+        col.addWidget(label('测谎处理','section')); self.lie_scope=label('','muted'); col.addWidget(self.lie_scope); row.addLayout(col,1)
+        enabled_label=label('启用测谎'); enabled_label.setStyleSheet('font-size:14px;'); enabled_label.setWordWrap(False)
+        row.addWidget(enabled_label); row.addWidget(self.enabled); ll.addLayout(row); ll.addWidget(divider())
         self.fields['enabled']=self.enabled
-        self.focus_auto_return=Switch('失焦后自动切回游戏')
-        row=QHBoxLayout(); col=QVBoxLayout()
-        col.addWidget(label('失焦后自动切回游戏')); col.addWidget(label('失焦倒计时结束后自动切回并继续巡逻（默认 30 秒）','muted'))
-        row.addLayout(col,1); row.addWidget(self.focus_auto_return); rl.addLayout(row); rl.addWidget(divider())
-        self.fields['focus_auto_return']=self.focus_auto_return
-        for key,widget,title,hint in [('solve',self.solve,'自动处理','检测到异常后自动进行处理'),('resume',self.resume,'结束后恢复巡逻','测谎处理完成后自动恢复巡逻')]:
+        for key,widget,title,hint in [('solve',self.solve,'自动处理','检测到测谎后自动进行处理'),('resume',self.resume,'结束后恢复巡逻','测谎处理完成后自动恢复巡逻')]:
             row=QHBoxLayout(); col=QVBoxLayout(); col.setSpacing(6); col.addWidget(label(title)); col.addWidget(label(hint,'muted'))
-            row.addLayout(col,1); row.addWidget(widget); rl.addLayout(row); rl.addWidget(divider()); self.fields[key]=widget
-        row=QHBoxLayout(); col=QVBoxLayout(); col.addWidget(label('恢复等待时间')); col.addWidget(label('测谎处理完成后，等待指定时间再恢复巡逻','muted')); row.addLayout(col,1)
+            row.addLayout(col,1); row.addWidget(widget); ll.addLayout(row); ll.addWidget(divider()); self.fields[key]=widget
+        row=QHBoxLayout(); col=QVBoxLayout(); col.setSpacing(6); col.addWidget(label('恢复等待时间')); col.addWidget(label('测谎处理完成后，等待指定时间再恢复巡逻','muted')); row.addLayout(col,1)
         self.delay=SecondsSpinBox(); self.delay.setDecimals(2); self.delay.setRange(0,60); self.delay.setSuffix('  秒'); self.delay.setFixedWidth(125)
-        row.addWidget(self.delay); rl.addLayout(row); self.fields['delay']=self.delay
-        rl.addWidget(divider())
+        row.addWidget(self.delay); ll.addLayout(row); self.fields['delay']=self.delay
+        ll.addStretch()
+        hint,hl=surface(); hint.setStyleSheet('QFrame#surface {background:#0b3040;border:1px solid #205869;}')
+        row=QHBoxLayout(); glyph=label(''); glyph.setPixmap(icon('info-circle',color='#40cafa',size=26).pixmap(26,26)); glyph.setFixedWidth(32); row.addWidget(glyph)
+        text_col=QVBoxLayout(); title=label('本轮测谎处理可按 F7 中断'); title.setStyleSheet('color:#42e4de;font-weight:600;'); text_col.addWidget(title)
+        text_col.addWidget(label('仅中断当前正在执行的测谎处理，不影响其他功能。','muted')); row.addLayout(text_col,1); hl.addLayout(row); ll.addWidget(hint)
+        rl.addWidget(label('录像与提示音','section')); rl.addWidget(label('检测到测谎时留存录像并提醒','muted')); rl.addWidget(divider())
         self.record_video=Switch('自动录像'); self.alert_sound=Switch('提示音')
         for key,widget,title,hint_text in [
                 ('record_video',self.record_video,'检测到测谎自动录像','录制游戏窗口，测谎结束后保存视频'),
                 ('alert_sound',self.alert_sound,'检测到测谎播放提示音','固定播放 10 秒；长音频只播放前 10 秒')]:
-            row=QHBoxLayout(); col=QVBoxLayout(); col.addWidget(label(title)); col.addWidget(label(hint_text,'muted'))
+            row=QHBoxLayout(); col=QVBoxLayout(); col.setSpacing(6); col.addWidget(label(title)); col.addWidget(label(hint_text,'muted'))
             row.addLayout(col,1); row.addWidget(widget); rl.addLayout(row); self.fields[key]=widget
         self.sound_path=QLineEdit(); self.sound_path.setReadOnly(True)
         self.sound_path.setPlaceholderText('未选择提示音（WAV / MP3 / WMA）')
@@ -145,34 +190,29 @@ class WorkspaceSettings(QWidget):
         self.sound_test=button('测试播放', self.test_sound)
         self.sound_status=label('试听立即生效；自动提示音需保存后重启。','muted')
         row.addWidget(self.sound_test); row.addWidget(self.sound_status,1); rl.addLayout(row)
-        rl.addWidget(label('短音频循环至 10 秒。录像为 30 FPS，保存在 .runtime/recordings/lie-detector，可从工具记录打开。','muted'))
-        rl.addSpacing(14)
-        hint,hl=surface(); hint.setStyleSheet('QFrame#surface {background:#0b3040;border:1px solid #205869;}')
-        row=QHBoxLayout(); glyph=label(''); glyph.setPixmap(icon('info-circle',color='#40cafa',size=26).pixmap(26,26)); glyph.setFixedWidth(32); row.addWidget(glyph)
-        text_col=QVBoxLayout(); title=label('本轮测谎处理可按 F7 中断'); title.setStyleSheet('color:#42e4de;font-weight:600;'); text_col.addWidget(title)
-        text_col.addWidget(label('仅中断当前正在执行的测谎处理，不影响其他功能。','muted')); row.addLayout(text_col,1); hl.addLayout(row); rl.addWidget(hint); rl.addStretch()
-        body.addWidget(left,1); body.addWidget(right,1); scroll.setWidget(content); scroll.setMinimumHeight(200); scroll.setMaximumHeight(510); outer.addWidget(scroll,1)
-        self.advanced_btn=DisclosureButton('高级设置　 窗口、捕获及其他参数（折叠）',asset='settings'); self.advanced_btn.setCheckable(True); self.advanced_btn.setFixedHeight(48)
-        self.advanced_btn.setStyleSheet('text-align:left;background:#0b2636;min-height:36px;max-height:36px;'); outer.addWidget(self.advanced_btn)
-        self.advanced=QWidget();advanced_layout=QHBoxLayout(self.advanced);advanced_layout.setContentsMargins(0,0,0,0)
-        advanced_layout.addWidget(label(f"窗口：{startup.get('window',{}).get('title','—')}　｜　地图：{startup.get('bot',{}).get('map_id','—')}\n捕获、物理标定及算法参数保持正式配置原值。",'muted'),1)
-        self.extract_btn=button('从本地提取职业技能',lambda:self.extract_requested.emit(),'download')
-        self.extract_btn.setVisible(store is not None);advanced_layout.addWidget(self.extract_btn)
-        self.advanced.hide(); self.advanced_btn.toggled.connect(self.advanced.setVisible); outer.addWidget(self.advanced)
-        outer.addStretch(); outer.addWidget(divider())
-        row=QHBoxLayout(); self.message=label('','muted'); row.addWidget(self.message,1)
-        self.discard_btn=button('放弃修改',self.discard); self.discard_btn.setMinimumWidth(120); self.save_btn=button('保存配置',self.save,'device-floppy',True); self.save_btn.setMinimumWidth(130)
-        row.addWidget(self.discard_btn); row.addWidget(self.save_btn); outer.addLayout(row)
-        for widget in self.fields.values():
-            signal = widget.toggled if isinstance(widget, QCheckBox) else widget.textChanged if isinstance(widget, QLineEdit) else widget.currentTextChanged if isinstance(widget, QComboBox) else widget.valueChanged
-            signal.connect(self.changed)
-        self.load()
-        if store:
-            self.job.currentTextChanged.connect(self.populate_skills)
-            self.skill.currentIndexChanged.connect(self.update_skill_note)
-            self.character.activated.connect(lambda *_:self.select_character())
-            self.character.lineEdit().editingFinished.connect(self.select_character)
-            self.populate_skills();self.discard()
+        rl.addWidget(label('短音频循环至 10 秒。录像为 30 FPS，保存在 .runtime/recordings/lie-detector，可在「识别记录」中打开。','muted'))
+        rl.addStretch()
+        columns.addWidget(left,1); columns.addWidget(right,1); outer.addLayout(columns,1)
+        outer.addWidget(divider())
+        row=QHBoxLayout(); self.lie_message=label('','muted'); row.addWidget(self.lie_message,1)
+        self.lie_discard_btn=button('放弃修改',lambda:self.discard('lie')); self.lie_discard_btn.setMinimumWidth(120)
+        self.lie_save_btn=button('保存测谎设置',lambda:self.save('lie'),'device-floppy',True); self.lie_save_btn.setMinimumWidth(150)
+        row.addWidget(self.lie_discard_btn); row.addWidget(self.lie_save_btn); outer.addLayout(row)
+        return panel
+
+    def section_dirty(self, section):
+        if self.saved is None:return False
+        current=self.values()
+        keys=LIE_KEYS if section=='lie' else [k for k in current if k not in LIE_KEYS]
+        changed=any(current[k]!=self.saved[k] for k in keys)
+        return changed or (section=='config' and getattr(self,'_profile_selection_pending',False))
+
+    def section_values(self, section):
+        """Only the requested section comes from the widgets; the other keeps its saved value."""
+        current=self.values()
+        if section is None:return current
+        own=lambda k:(k in LIE_KEYS)==(section=='lie')
+        return {k:(current[k] if own(k) else self.saved[k]) for k in current}
 
     def populate_skills(self,*_):
         selected=self.skill.currentData()
@@ -181,7 +221,8 @@ class WorkspaceSettings(QWidget):
             self.skill.addItem('雷电术（已标定）','thunderbolt')
         if self.catalog:
             for row in self.catalog.skills(self.job.currentText()):
-                self.skill.addItem(row['name']+'（WZ 范围）',row['key'])
+                source='meowdb 射程' if row.get('range_source')=='meowdb' else 'WZ 范围'
+                self.skill.addItem(f"{row['name']}（{source}）",row['key'])
         self.skill.setCurrentIndex(max(0,self.skill.findData(selected)));self.skill.blockSignals(False)
         self.update_skill_note()
 
@@ -190,6 +231,11 @@ class WorkspaceSettings(QWidget):
         row=self.catalog.skill(self.skill.currentData())
         if self.skill.currentData()=='thunderbolt' and not row:
             self.skill_note.setText('雷电术 · 使用已实测标定范围')
+        elif row and row.get('taper'):
+            lt,rb,t=row['range']['lt'],row['range']['rb'],row['taper']
+            self.skill_note.setText(f"梯形射程（{row.get('range_source')}）：身前 {-rb[0]:g}–{-lt[0]:g}px，"
+                                    f"近端上 {-t['near_top']:g} / 下 {t['near_bottom']:g}，远端上 {-lt[1]:g} / 下 {rb[1]:g}"
+                                    f" · 太近打不到 · 等级 {row['level']} · 保存并重启后使用")
         elif row:
             self.skill_note.setText(f"WZ 原始范围：{row['range']['lt']} → {row['range']['rb']} · 等级 {row['level']} · 保存并重启后使用")
         else:self.skill_note.setText('当前职业没有可用的范围技能，请先提取本地技能')
@@ -300,6 +346,7 @@ class WorkspaceSettings(QWidget):
             attack=c.get('input', {}).get('keys', {}).get('attack', 'A'), jump=c.get('input', {}).get('keys', {}).get('jump', 'ALT'),
             speed=c.get('physics', {}).get('speed_percent', 108), power=c.get('physics', {}).get('jump_percent', 100),
             focus_auto_return=c.get('combat', {}).get('focus_auto_return', False),
+            motion_video=c.get('diagnostics', {}).get('motion_video', {}).get('enabled', True),
             enabled=c.get('anticheat', {}).get('enabled', True), solve=c.get('anticheat', {}).get('auto_solve', True),
             resume=c.get('anticheat', {}).get('auto_resume', True), delay=c.get('anticheat', {}).get('resume_delay_s', 2),
             record_video=c.get('anticheat',{}).get('record_video',True),
@@ -311,6 +358,7 @@ class WorkspaceSettings(QWidget):
         return dict(character=self.character.currentText().strip(), job=self.job.currentText(), skill=self.skill.currentData(),
             attack=self.attack.text().strip().upper(), jump=self.jump.text().strip().upper(), speed=self.speed.value(),
             focus_auto_return=self.focus_auto_return.isChecked(),
+            motion_video=self.motion_video.isChecked(),
             power=self.power.value(), enabled=self.enabled.isChecked(), solve=self.solve.isChecked(),
             resume=self.resume.isChecked(), delay=self.delay.value(), record_video=self.record_video.isChecked(),
             alert_sound=self.alert_sound.isChecked(), sound_path=self.sound_path.text(),
@@ -326,7 +374,11 @@ class WorkspaceSettings(QWidget):
         self.record_video.setEnabled(self.enabled.isChecked()); self.alert_sound.setEnabled(self.enabled.isChecked())
         self.sound_choose.setEnabled(self.enabled.isChecked())
         self.sound_device.setEnabled(self.enabled.isChecked()); self.sound_refresh.setEnabled(self.enabled.isChecked())
-        self.message.setText('有未保存修改 · 当前运行配置不会改变' if self.dirty else ('已保存，重启后生效' if self.restart_pending else '正式配置 · 仅启动时读取') if self.store else '界面草稿 · 正式保存接口待接入')
+        idle=('已保存，重启后生效' if self.restart_pending else '正式配置 · 仅启动时读取') if self.store else '界面草稿 · 正式保存接口待接入'
+        self.message.setText('有未保存修改 · 当前运行配置不会改变' if self.section_dirty('config') else idle)
+        self.lie_message.setText('有未保存修改 · 当前运行配置不会改变' if self.section_dirty('lie') else idle)
+        if self.saved is not None:
+            self.lie_scope.setText(f"随角色保存 · 当前角色：{self.saved['character']} · 保存后重启生效")
 
     def load(self):
         self.saved = self.defaults()
@@ -340,7 +392,7 @@ class WorkspaceSettings(QWidget):
                 data = json.loads(raw)
                 if not isinstance(data,dict):raise ValueError('草稿必须是对象')
                 data.pop('localization_backend',None)  # 旧草稿：识别模块开关已移除
-                for key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return'):
+                for key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return','motion_video'):
                     data.setdefault(key,self.defaults()[key])
                 self.validate(data)
                 self.saved.update(data)
@@ -349,10 +401,15 @@ class WorkspaceSettings(QWidget):
             self.discard(); self.message.setText('草稿读取失败，原文件保留：' + str(exc))
             self.save_btn.setEnabled(False)
 
-    def discard(self):
-        if self.store and getattr(self,'_profile_selection_pending',False):self.saved=copy.deepcopy(self._committed_values)
-        self._profile_selection_pending=False
+    def discard(self, section=None):
+        if getattr(self,'_profile_selection_pending',False) and section!='lie':
+            section=None  # 角色切换会连带测谎字段一起换掉，只能整体放弃
+        if section is None:
+            if self.store and getattr(self,'_profile_selection_pending',False):
+                self.saved=copy.deepcopy(self._committed_values)
+            self._profile_selection_pending=False
         for key, widget in self.fields.items():
+            if section is not None and (key in LIE_KEYS)!=(section=='lie'):continue
             value = self.saved[key]
             if isinstance(widget, QCheckBox): widget.setChecked(value)
             elif isinstance(widget, QLineEdit): widget.setText(value)
@@ -379,7 +436,7 @@ class WorkspaceSettings(QWidget):
         if any(k not in KEYS for k in selected) or len(set(selected)) != len(selected): raise ValueError('按键无效或重复')
         for k in ('speed', 'power'):
             if type(values[k]) is not int or not 1 <= values[k] <= 300: raise ValueError('移动参数超出范围')
-        for k in ('enabled', 'solve', 'resume', 'record_video', 'alert_sound', 'focus_auto_return'):
+        for k in ('enabled', 'solve', 'resume', 'record_video', 'alert_sound', 'focus_auto_return', 'motion_video'):
             if type(values[k]) is not bool: raise ValueError('开关值无效')
         if not isinstance(values['sound_path'],str):raise ValueError('提示音路径须为文本')
         if not isinstance(values['sound_device'],str):raise ValueError('提示音播放通道无效')
@@ -389,10 +446,11 @@ class WorkspaceSettings(QWidget):
                 raise ValueError('请选择存在的 WAV、MP3 或 WMA 提示音文件')
         if type(values['delay']) not in (float, int) or not 0 <= values['delay'] <= 60: raise ValueError('恢复等待超出范围')
 
-    def save(self):
+    def save(self, section=None):
         tmp = None
+        message = self.lie_message if section == 'lie' else self.message
         try:
-            values = self.values(); self.validate(values)
+            values = self.section_values(section); self.validate(values)
             if self.store:
                 self.store.save(values,self.saved)
                 self.saved=values; self._committed_values=copy.deepcopy(values); self._profile_selection_pending=False; self.restart_pending=True; self.changed(); return
@@ -404,8 +462,8 @@ class WorkspaceSettings(QWidget):
                 tmp = Path(f.name); f.write(payload)
             os.replace(tmp, self.path)
             self.revision = hashlib.sha256(payload).hexdigest(); self.saved = values
-            self.message.setText('草稿已保存 · 下次打开回填，未写入正式配置')
+            self.changed(); message.setText('草稿已保存 · 下次打开回填，未写入正式配置')
         except (OSError, ValueError) as exc:
-            self.message.setText('保存失败：' + str(exc))
+            message.setText('保存失败：' + str(exc))
         finally:
             if tmp and tmp.exists(): tmp.unlink()

@@ -84,6 +84,7 @@ def test_new_raw_frames_continue_while_status_is_blocked(app, paths, tmp_path):
         assert w.preview.frame.frame_id == 91
         assert w.preview.frame.overlay is None
         w.overlay.setChecked(True)
+        QTest.qWait(150)  # 标注图由独立拉取送来（状态快照不再附带标注图）
         assert w.preview.frame.frame_id == 7
         assert w.preview.frame.overlay_frame_id == 7
         w.overlay.setChecked(False)
@@ -174,3 +175,29 @@ def test_frame_poller_has_one_inflight_request_and_close_drops_result(app):
     finally:
         release.set()
         poller.close()
+
+
+def test_hiding_live_frames_pauses_frame_pulls(app, paths, tmp_path):
+    from src.ui.workspace.window import WorkspaceWindow
+    from tests.ui.test_live_host import LiveCore
+    core = LiveCore()
+    packet = SimpleNamespace(frame_id=90, timestamp=100., backend='wgc',
+                             image=np.zeros((20, 30, 3), np.uint8))
+    reads = []
+    core.capture = SimpleNamespace(get_frame=lambda: reads.append(1) or packet)
+    backend = CoreBackend(core, commands_enabled=True, clock=lambda: 100.1)
+    w = WorkspaceWindow(paths, root=tmp_path, backend=backend, startup={})
+    try:
+        assert backend.snapshot_overlay is False
+        w.show(); w.connect_btn.click(); QTest.qWait(250)
+        poller = w.live_binding.frame_poller
+        assert w.connected and poller.active and w.preview.frame is not None
+        w.hide_frames.setChecked(True); QTest.qWait(150)
+        assert not w.frames.isVisible() and w.hidden_frames.isVisible() and not w.overlay.isEnabled()
+        assert not poller.active and w.preview.frame is None
+        before = len(reads); QTest.qWait(250)
+        assert len(reads) - before <= 3  # 只剩 10Hz 状态快照的连接检查，不再按 15 FPS 拉画面
+        w.hide_frames.setChecked(False); QTest.qWait(250)
+        assert poller.active and w.preview.frame.frame_id == 90
+    finally:
+        w.close(); backend.close()

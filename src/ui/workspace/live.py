@@ -33,6 +33,8 @@ class WorkspaceLive(QObject):
             self.frame_poller = FramePoller(self.read_preview, fps=fps)
             self.frame_poller.updated.connect(self.observe_frame)
             self.frame_poller.failed.connect(self.frame_failed)
+            if hasattr(backend, 'snapshot_overlay'):
+                backend.snapshot_overlay = False  # 预览走独立拉取，快照里的标注图不会被显示
             window.overlay.setChecked(False)
             window.overlay.toggled.connect(self.preview_mode_changed)
         self.controller.changed.connect(self.controls)
@@ -159,10 +161,11 @@ class WorkspaceLive(QObject):
         self.w.preview.set_frame(None, True)
         self.sync_preview()
         if not self.raw_preview() and self.w.connected and self.controller.latest:
-            self.w.set_frame_source(True, self.controller.latest)
+            # 快照不带标注图，画面等独立拉取的下一帧（≤1/15 秒）
+            self.w.set_frame_source(True, self.controller.latest, update_preview=False)
 
     def observe_frame(self, frame):
-        if self.closed or not (self.connecting or self.w.connected):
+        if self.closed or not (self.connecting or self.w.connected) or self.w.hide_frames.isChecked():
             return
         now = self.backend.clock()
         if frame is None or not 0 <= now - frame.timestamp <= 1.5:

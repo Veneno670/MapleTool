@@ -331,3 +331,15 @@ def test_live_logging_has_wall_time_module_level_and_detaches_on_close():
         backend.close();logger.warning('关闭之后')
         assert backend.drain_events(10)==[]
     finally:backend.close();logger.setLevel(original)
+
+
+def test_snapshot_can_skip_overlay_drawing():
+    core = CoreDouble()
+    backend = adapter(core)
+    backend.snapshot_overlay = False
+    try:
+        snap = backend.snapshot()
+        assert snap.frame.frame_id == 7 and snap.frame.overlay is None
+        assert core.perception.latest.overlays == 0 and not snap.perception['stale']
+    finally:
+        backend.close()

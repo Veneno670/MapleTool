@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit,
-    QCheckBox, QTableWidgetItem, QStackedWidget, QFileDialog, QPlainTextEdit, QDialog, QScrollArea, QHeaderView, QGridLayout, QFrame)
+    QCheckBox, QTableWidgetItem, QStackedWidget, QFileDialog, QScrollArea, QHeaderView, QGridLayout, QFrame, QButtonGroup)
 from src.ui.workspace.widgets import surface, button, table, ToolCard
 from src.ui.workspace.widgets import label, heading, divider, Switch
 from src.ui.icons import icon
@@ -171,7 +171,7 @@ class WorkspaceDiagnostics(QWidget):
 
 class WorkspaceTools(QWidget):
     """Record provider is injected; this UI never infers sessions from incomplete logs."""
-    def __init__(self, paths, provider=None):
+    def __init__(self, paths, provider=None, settings_panel=None):
         super().__init__()
         self.paths, self.provider = paths, provider
         self.record_source=paths.logs_dir/'lie-detector-records.json'
@@ -186,16 +186,28 @@ class WorkspaceTools(QWidget):
         clipboard=label(''); clipboard.setParent(tool_icon); clipboard.setPixmap(icon('clipboard-text',color='#00e1ce',size=80).pixmap(80,80)); clipboard.setGeometry(0,0,80,80)
         clock=label(''); clock.setParent(tool_icon); clock.setPixmap(icon('clock',color='#00e1ce',size=38).pixmap(38,38)); clock.setGeometry(36,38,38,38); clock.setStyleSheet('background:#052535;')
         tool_row=QHBoxLayout(); tool_row.addWidget(tool_icon); tool_text=QVBoxLayout(); tool_text.setSpacing(8)
-        tool_text.addWidget(label('测谎识别记录','section'))
-        tool_text.addWidget(label('查看测谎触发、处理过程与巡逻恢复记录。','muted'))
+        tool_text.addWidget(label('测谎识别模块','section'))
+        tool_text.addWidget(label('设置测谎处理、录像与提示音，查看触发与巡逻恢复记录。','muted'))
         tool_row.addLayout(tool_text,1); cl.addLayout(tool_row); cl.addStretch()
         cl.addSpacing(20); row=QHBoxLayout(); row.addWidget(label('北京时间（UTC+8）','muted'),1)
         self.open_btn=button('打开工具',self.open_records,'arrow-right'); self.open_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft); self.open_btn.setMinimumWidth(156); self.open_btn.setObjectName('outline'); row.addWidget(self.open_btn); cl.addLayout(row)
         hl.addWidget(card); hl.addStretch(); self.stack.addWidget(home)
         detail=QWidget(); dl=QVBoxLayout(detail); dl.setContentsMargins(0,0,0,0); dl.setSpacing(16)
-        row=heading('测谎识别记录','查看触发过程与巡逻恢复情况')
+        row=heading('测谎识别模块','设置测谎处理方式，查看触发与巡逻恢复记录')
         row.addWidget(button('返回工具记录',lambda:self.stack.setCurrentIndex(0))); dl.addLayout(row)
-        body=QHBoxLayout(); body.setSpacing(14)
+        tabs=QHBoxLayout(); tabs.setSpacing(8); self.tab_group=QButtonGroup(self); self.tab_group.setExclusive(True)
+        self.sections=QStackedWidget(); self.tab_buttons={}
+        for name in ('测谎设置','识别记录'):
+            tab=button(name); tab.setCheckable(True); tab.setMinimumWidth(120); self.tab_group.addButton(tab); tabs.addWidget(tab); self.tab_buttons[name]=tab
+        tabs.addStretch(); dl.addLayout(tabs)
+        self.settings_panel=settings_panel
+        if settings_panel is None:
+            self.tab_buttons['测谎设置'].hide(); self.tab_buttons['识别记录'].hide()
+        else:self.sections.addWidget(settings_panel)
+        records_page=QWidget(); body=QHBoxLayout(records_page); body.setContentsMargins(0,0,0,0); body.setSpacing(14)
+        self.sections.addWidget(records_page); dl.addWidget(self.sections,1)
+        self.tab_buttons['测谎设置'].clicked.connect(lambda:self.show_section('测谎设置'))
+        self.tab_buttons['识别记录'].clicked.connect(lambda:self.show_section('识别记录'))
         left=QWidget(); ll=QVBoxLayout(left); ll.setContentsMargins(0,0,0,0); ll.setSpacing(14)
         row=QHBoxLayout(); self.date=QComboBox(); self.date.addItem('全部日期')
         self.kind=QComboBox(); self.kind.addItems(['全部类型','测谎事件','瞬时误触发'])
@@ -224,18 +236,21 @@ class WorkspaceTools(QWidget):
         self.detail_body=QWidget(); self.detail_body.setStyleSheet('QLabel {font-size:14px;} QLabel#section {font-size:16px;} QLabel#muted {font-size:12px;}')
         self.detail_layout=QVBoxLayout(self.detail_body); self.detail_layout.setContentsMargins(0,0,0,0); self.detail_layout.setSpacing(10)
         details_scroll=QScrollArea(); details_scroll.setWidgetResizable(True); details_scroll.setWidget(self.detail_body); rl.addWidget(details_scroll,1)
-        rl.addWidget(divider()); rl.addWidget(label('证据材料','section'))
-        row=QHBoxLayout(); row.addWidget(label('截图：未记录','muted'),1)
-        self.raw_btn=button('查看原始事件',self.show_raw,'file-text'); self.raw_btn.setEnabled(False); row.addWidget(self.raw_btn); rl.addLayout(row)
+        rl.addWidget(divider())
         self.video_btn=button('打开测谎录像',self.open_video,'folder-open'); self.video_btn.setEnabled(False)
         rl.addWidget(self.video_btn)
-        body.addWidget(left,65); body.addWidget(right,35); dl.addLayout(body,1)
-        self.stack.addWidget(detail)
+        body.addWidget(left,65); body.addWidget(right,35)
+        self.stack.addWidget(detail); self.show_section('测谎设置' if settings_panel is not None else '识别记录')
         self.date.currentTextChanged.connect(self.render); self.kind.currentTextChanged.connect(self.render); self.search.textChanged.connect(self.render)
         self.records_table.itemSelectionChanged.connect(self.select)
         self.refresh()
 
     def open_records(self): self.stack.setCurrentIndex(1); self.refresh()
+
+    def show_section(self, name):
+        self.tab_buttons[name].setChecked(True)
+        self.sections.setCurrentIndex(self.sections.count()-1 if name=='识别记录' else 0)
+        if name=='识别记录' and self.stack.currentIndex()==1:self.refresh()
 
     def refresh(self):
         try:
@@ -277,7 +292,7 @@ class WorkspaceTools(QWidget):
         return self.visible_records[row] if 0<=row<len(self.visible_records) else None
 
     def select(self):
-        r=self.current(); self.raw_btn.setEnabled(r is not None)
+        r=self.current()
         video=(r or {}).get('recording',{}).get('video_path')
         self.video_btn.setEnabled(bool(video) and Path(video).is_file())
         self.video_btn.setToolTip(video or '此条记录尚无录像；新功能启用后检测的测谎才会录制')
@@ -287,7 +302,7 @@ class WorkspaceTools(QWidget):
         if not r:
             self.details.setText('暂无记录' if not self.visible_records else '选择一条记录查看详情')
             self.detail_layout.addWidget(label(self.details.text(),'muted')); self.detail_layout.addStretch(); return
-        self.details.setText('游戏结果：未知')
+        self.details.setText('角色：'+str(r.get('character','未知')))
         meta=QWidget(); grid=QGridLayout(meta); grid.setContentsMargins(0,0,0,0); grid.setVerticalSpacing(10)
         for i,(key,title) in enumerate([('character','角色'),('map_id','地图'),('route','路线')]):
             grid.addWidget(label(title,'muted'),i,0); grid.addWidget(label(r.get(key,'未知')),i,1)
@@ -296,20 +311,7 @@ class WorkspaceTools(QWidget):
         for title,value in [('触发时间（北京时间）',display(r.get('started_at'))),('结束时间（北京时间）',display(r.get('ended_at')))]:
             block=QWidget(); col=QVBoxLayout(block); col.setContentsMargins(0,0,0,0); col.setSpacing(4); col.addWidget(label(title,'muted')); col.addWidget(label(value)); self.detail_layout.addWidget(block)
         duration_block=QWidget(); duration_row=QHBoxLayout(duration_block); duration_row.setContentsMargins(0,0,0,0); duration_row.addWidget(label('持续时长','muted')); duration_row.addWidget(label(str(r.get('duration_s') if r.get('duration_s') is not None else '—')+' 秒'),1); self.detail_layout.addWidget(duration_block)
-        self.detail_layout.addWidget(divider()); self.detail_layout.addWidget(label('事件过程','section'))
-        timeline=QWidget(); timeline_layout=QVBoxLayout(timeline); timeline_layout.setContentsMargins(0,0,0,0); timeline_layout.setSpacing(0)
-        for event_index,e in enumerate(r.get('events',[])):
-            block=QWidget(); block.setFixedHeight(30); row=QHBoxLayout(block); row.setContentsMargins(0,0,0,0); row.setSpacing(10)
-            track=QWidget(); track.setFixedWidth(16); track_layout=QVBoxLayout(track); track_layout.setContentsMargins(0,0,0,0); track_layout.setSpacing(0)
-            dot=label(''); dot.setPixmap(icon('circle-filled',color='#3de7c8',size=12).pixmap(12,12)); dot.setFixedSize(12,12); track_layout.addWidget(dot)
-            if event_index+1<len(r.get('events',[])):
-                line=QFrame(); line.setFixedWidth(1); line.setMinimumHeight(18); line.setStyleSheet('background:#36c8b6;'); track_layout.addWidget(line,1,Qt.AlignmentFlag.AlignHCenter)
-            row.addWidget(track)
-            time_label=label(display(e.get('timestamp')),'muted'); time_label.setWordWrap(False); row.addWidget(time_label); row.addWidget(label(e.get('message','')),1); timeline_layout.addWidget(block)
-        self.detail_layout.addWidget(timeline)
-        if not r.get('events'):self.detail_layout.addWidget(label('暂无完整事件','muted'))
-        self.detail_layout.addWidget(divider()); self.detail_layout.addWidget(label('游戏结果　　未知'))
-        self.detail_layout.addWidget(label('结束或恢复巡逻不代表游戏判定通过。','muted')); self.detail_layout.addStretch()
+        self.detail_layout.addStretch()
 
     def open_video(self):
         record=self.current() or {}
@@ -330,16 +332,3 @@ class WorkspaceTools(QWidget):
                 rows.append(item)
             export_json(self,{'timezone':'Asia/Shanghai','records':rows},self.paths.logs_dir/'lie-detector-records-export.json')
         except (OSError,ValueError) as exc:self.message.setText('导出失败：'+str(exc))
-
-    def show_raw(self):
-        r=self.current()
-        if r is None:return
-        # The tools page lives in a scaled QGraphicsProxyWidget. Keep this modal
-        # native so Qt cannot embed it into (or clip it against) that canvas.
-        dlg=QDialog(self, Qt.WindowType.Dialog | Qt.WindowType.BypassGraphicsProxyWidget)
-        dlg.setWindowTitle('原始事件'); dlg.resize(700,500)
-        dlg.setStyleSheet('QDialog {background:#071d2c;} QPlainTextEdit {background:#08212f;color:#dce8ef;border:1px solid #36596c;}')
-        layout=QVBoxLayout(dlg); view=QPlainTextEdit(); view.setReadOnly(True)
-        view.setPlainText(json.dumps(r,ensure_ascii=False,indent=2)); layout.addWidget(view)
-        try:dlg.exec()
-        finally:dlg.deleteLater()
