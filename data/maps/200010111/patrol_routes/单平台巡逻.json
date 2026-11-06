@@ -1,7 +1,7 @@
 {
   "version": 1,
   "map_id": "200010111",
-  "name": "工地平台巡逻",
+  "name": "单平台巡逻",
   "patrol_mode": "single",
   "topology_signature": "64e23b1c8d5f695d9ab8044fd2e168bb576ebb3a95fdc0452b9dc80245867375",
   "platforms": [

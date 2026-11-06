@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "map_id": "200010111",
+  "name": "皇帝",
+  "patrol_mode": "single",
+  "topology_signature": "64e23b1c8d5f695d9ab8044fd2e168bb576ebb3a95fdc0452b9dc80245867375",
+  "platforms": [
+    {
+      "platform_id": 22,
+      "pick": [
+        365.0,
+        -97.0
+      ],
+      "x_range": null
+    }
+  ],
+  "editor_source": {
+    "version": 1,
+    "map_path": "C:\\Users\\49703\\Documents\\Claude\\MapleTool\\data\\maps\\200010111\\map.json",
+    "render_path": null
+  },
+  "preview": {
+    "version": 1,
+    "offline": true,
+    "physics_source": "config/default.yaml",
+    "walk_speed": 131.25,
+    "endpoint_margin": 20,
+    "closed": true,
+    "seconds": 0.6095238095238096,
+    "actions": [
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 22,
+        "target": 22,
+        "points": [
+          [
+            345.0,
+            -97.0
+          ],
+          [
+            360,
+            -97.0
+          ],
+          [
+            385.0,
+            -97.0
+          ]
+        ],
+        "seconds": 0.3047619047619048,
+        "edge_id": null,
+        "closure": true
+      },
+      {
+        "leg": 1,
+        "kind": "walk",
+        "source": 22,
+        "target": 22,
+        "points": [
+          [
+            385.0,
+            -97.0
+          ],
+          [
+            360,
+            -97.0
+          ],
+          [
+            345.0,
+            -97.0
+          ]
+        ],
+        "seconds": 0.3047619047619048,
+        "edge_id": null,
+        "closure": true
+      }
+    ]
+  },
+  "anchor": {
+    "x": 350.0
+  },
+  "chase_on_platform": false
+}
