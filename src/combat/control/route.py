@@ -394,6 +394,39 @@ class RouteMixin:
         """感知线程画总览标注时读取；运行单平台且追怪开时为追怪范围，否则 None。"""
         return getattr(self, '_chase_zone', None) if self.running else None
 
+    def _blind_tick(self, perception, now, single, eligible, dead):
+        """攻击盲区（飞侠系 / 弓箭手系远程技能）：本拍的等穿过 / 退一步决策，并记录盲区事件。
+
+        事件：blind_zone（某只怪第一次被判为卡在盲区，或决策在等 / 退之间切换）、
+        blind_zone_end（这只怪进了技能框、死了或不见了，记从进盲区到结束用了多久）。
+        """
+        from src.combat.blind_zone import plan_blind
+        episodes = self.__dict__.setdefault('_blind_episodes', {})
+        decision = None
+        if eligible and self.caster.blind_zone:
+            decision = plan_blind(perception, single.plan.chase_bounds, self.cfg, now=now, dead=dead)
+        mobs = {m.get('track_id'): m for m in perception.get('mobs') or ()}
+        for track, episode in list(episodes.items()):
+            mob = mobs.get(track)
+            outcome = ('dead' if track in dead or mob is None or not mob.get('fresh') else
+                       'in_range' if mob.get('in_range') else None)
+            if outcome is None and (decision is None or decision['track_id'] != track) and now-episode['last'] > 1.:
+                outcome = 'left'          # 一秒没再被判为盲区（自己走开、被撞开或别的怪先打）
+            if outcome:
+                del episodes[track]
+                self._record({'timestamp': now, 'kind': 'blind_zone_end', 'track_id': track, 'result': outcome,
+                              'action': episode['action'], 'seconds': round(now-episode['start'], 2)})
+        if decision is not None:
+            episode = episodes.get(decision['track_id'])
+            if episode is None or episode['action'] != decision['action']:
+                self._record({'timestamp': now, 'kind': 'blind_zone', 'x': perception['pose'].get('x'),
+                              'state': single.state, **decision})
+                episodes[decision['track_id']] = dict(start=episode['start'] if episode else now,
+                                                      action=decision['action'], last=now)
+            else:
+                episode['last'] = now
+        return decision
+
     def _anchor_tick(self, perception, now, in_range):
         """推进单平台状态机；返回本 tick 是否允许扫荡按路线点派发移动。"""
         single, pose = self._single, perception['pose']
@@ -418,7 +451,9 @@ class RouteMixin:
         cancellable = busy and self._action_kind == 'walk' and owner in ('sweep', 'anchor_chase', 'flower')
         flower_due = self._flower_tick(now, x, on_platform)
         plan = None
-        if single.plan.chase and on_platform and not in_range and not flower_due:
+        blind = self._blind_tick(perception, now, single, on_platform and not in_range and not busy
+                                 and not flower_due and single.state == 'hold', dead)
+        if blind is None and single.plan.chase and on_platform and not in_range and not flower_due:
             platform = self.core.motion.graph.platforms.get(pid)
             plan, reason = plan_chase(perception, platform, single.plan.chase_bounds, self.cfg, now=now,
                                       home_x=single.anchor_x, unreachable=single.session.unreachable(now),
@@ -428,7 +463,8 @@ class RouteMixin:
         self._chase_zone = self._chase_zone_view(single, pid, x) if single.plan.chase and on_platform else None
         command = single.update(now, on_platform=on_platform, x=x if x is not None else math.nan,
                                 engaged=bool(in_range), busy=busy, cancellable=cancellable, owner=owner,
-                                chase_plan=plan, flower_due=flower_due)
+                                chase_plan=plan, flower_due=flower_due,
+                                blind_step=blind['goal_x'] if blind and blind['action'] == 'step' else None)
         while single.events:
             self._record(single.events.pop(0))
         if command == 'cancel':

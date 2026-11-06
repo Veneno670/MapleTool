@@ -135,6 +135,15 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
     arrive_grace_s: 1.0       # 走到落点后等目标进框的时间，超过记一次失败
     max_failures: 3           # 同一只怪失败这么多次就暂时不追
     unreachable_s: 60.0
+  # 飞侠适配未完成、已暂停（docs/backlog/ROGUE_ADAPTATION.md），下面的盲区处理未经实测
+  blind_zone:                 # 攻击盲区（双飞斩身前65px才找怪）：只对飞侠系/弓箭手系且技能有近端空档时生效，魔法师不受影响
+    enabled: true
+    clear_px: 20              # 怪中心离人 近端空档+此值 才算走出盲区（重叠面积要够）
+    min_speed: 20             # 怪速度低于此值（px/s）当作不动：不等它穿过，直接退步
+    same_level_px: 40         # 怪脚底与人脚底高差在此内才算同一层的盲区怪
+    hold_s: 2.0               # 退步后这段时间内站着打，不立刻走回站点
+    start_s: 0.15             # 退步起步加速与松键的额外耗时估计（秒），与等穿过比快慢时用
+    step_margin_px: 10        # 退步多走一点余量
 
 patrol:                       # 巡逻路线进度（扫荡/指定路线/定点共用）
   max_dwell_s: 20.0           # 每巡逻点战斗停留上限；到时转往下一点，纵向移动先安全回收

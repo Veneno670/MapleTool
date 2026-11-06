@@ -21,6 +21,8 @@ class AttackView:
     min_overlap_area: float = 0
     judge_box_world: tuple | None = None    # 位置有误差时的保守判定框（只用于命中判定）
     error_world: tuple | None = None        # 判定框内缩量（世界像素），来源是位置误差半宽
+    polygon_world: tuple | None = None      # 攻击范围四个顶点（世界）；梯形技能按朝向近窄远宽，矩形技能为四角
+    polygon_screen: tuple | None = None     # 同上，屏幕坐标（同帧标注画这个）
 
     def brief(self):
         return asdict(self)
@@ -47,10 +49,14 @@ def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None, 
     if error is None or error[0] < 0 or error[1] < 0:
         # 误差无效（NaN/负数/长度错误）：本帧不输出可用攻击几何
         return AttackView(None, None, (), None)
-    from src.common.skills import attack_bounds, hit_bounds, intersects
-    left, top, right, bottom = attack_bounds(skill, facing)
+    from src.common.skills import attack_bounds, attack_polygon, hit_bounds, intersects
+    bounds = attack_bounds(skill, facing)
+    left, top, right, bottom = bounds
     box = (feet[0]+left, feet[1]+top, right-left, bottom-top)
     screen = projection.box_to_screen(box) if projection is not None else None
+    polygon = tuple((feet[0]+px, feet[1]+py) for px, py in attack_polygon(bounds))
+    polygon_screen = (tuple(tuple(projection.to_screen(p)) for p in polygon)
+                      if projection is not None else None)
     scale = projection.scale if projection is not None else 1.
     inset = (error[0]*scale, error[1]*scale)
     # 判定框与战斗层（技能泛化、朝向重算、首次施法、持续按键）共用 hit_bounds
@@ -71,4 +77,5 @@ def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None, 
             outside.append((math.dist(feet, anchor), track.track_id))
     return AttackView(box, tuple(screen) if screen is not None else None,
                       tuple(in_range), min(outside)[1] if outside else None, min_overlap_area,
-                      judge_box, (inset[0], inset[1]) if error != (0., 0.) else None)
+                      judge_box, (inset[0], inset[1]) if error != (0., 0.) else None,
+                      polygon, polygon_screen)

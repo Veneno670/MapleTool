@@ -49,9 +49,13 @@ def wz_runtime_skill(row):
         raise ValueError('技能施法间隔必须为正数')
     lt, rb = raw['lt'], raw['rb']
     directional = not math.isclose(lt[0], -rb[0], abs_tol=1e-9)
+    shape = {}
+    if row.get('taper'):
+        # 梯形只描述上下沿，与朝向无关，原样带上（来源见 range_source / range_note）
+        shape = dict(taper=deepcopy(row['taper']), range_note=row.get('range_note'))
     return dict(skill_id=row['skill_id'], level=row['level'],
-                range={'lt': [-rb[0], lt[1]], 'rb': [-lt[0], rb[1]]},
-                source_range=raw, range_basis='right', range_source='wz',
+                range={'lt': [-rb[0], lt[1]], 'rb': [-lt[0], rb[1]]}, **shape,
+                source_range=raw, range_basis='right', range_source=row.get('range_source') or 'wz',
                 key='attack', origin_offset=[0, 0], needs_facing=directional,
                 mob_count=int(count), mp_cost=row.get('mp_cost'),
                 cast_interval_ms=interval,
@@ -90,6 +94,39 @@ def facing_skill(skill, direction):
     return dict(skill, range=box, origin_offset=[-ox if direction == 'left' else ox, oy], needs_facing=False)
 
 
+class Bounds(tuple):
+    """(left, top, right, bottom)，相对脚底的世界像素。
+
+    taper 为空时就是这个矩形；不为空时是梯形（如双飞斩的飞镖搜索范围），矩形只是外接框，
+    上下沿随离技能原点的横向距离 d 线性变化：top = y + at + kt*d，bottom = y + ab + kb*d，
+    taper = (ox, at, kt, ab, kb)。d 取绝对值，所以左右朝向共用同一组系数。
+    """
+    taper = None
+
+
+def _bounds(values, taper=None):
+    result = Bounds(values)
+    result.taper = taper
+    return result
+
+
+def _taper_lines(skill, lt, rb, ox, oy):
+    """技能 taper（近端上下沿）+ 矩形（远端上下沿）→ 上下沿直线系数；没有 taper 返回 None。"""
+    taper = skill.get('taper')
+    if not taper:
+        return None
+    try:
+        near_top, near_bottom = float(taper['near_top']), float(taper['near_bottom'])
+    except (TypeError, KeyError, ValueError) as exc:
+        raise ValueError('技能梯形范围无效') from exc
+    if lt[0] < 0 < rb[0] or not (math.isfinite(near_top) and math.isfinite(near_bottom)) or near_top >= near_bottom:
+        raise ValueError('技能梯形范围无效：只能在角色一侧，近端上沿须高于下沿')
+    near, far = sorted((abs(lt[0]), abs(rb[0])))
+    kt = (lt[1]-near_top)/(far-near)
+    kb = (rb[1]-near_bottom)/(far-near)
+    return (ox, near_top+oy-kt*near, kt, near_bottom+oy-kb*near, kb)
+
+
 def attack_bounds(skill, direction='right', inset=0):
     oriented = facing_skill(skill, direction)
     lt, rb = oriented.get('range', oriented)['lt'], oriented.get('range', oriented)['rb']
@@ -97,7 +134,27 @@ def attack_bounds(skill, direction='right', inset=0):
     # A configured approach margin must not erase short/narrow skill boxes.
     ix = min(max(0, inset), (rb[0]-lt[0])/4)
     iy = min(max(0, inset), (rb[1]-lt[1])/4)
-    return lt[0]+ox+ix, lt[1]+oy+iy, rb[0]+ox-ix, rb[1]+oy-iy
+    taper = _taper_lines(oriented, lt, rb, ox, oy)
+    if taper is not None:
+        taper = (taper[0], taper[1]+iy, taper[2], taper[3]-iy, taper[4])
+    return _bounds((lt[0]+ox+ix, lt[1]+oy+iy, rb[0]+ox-ix, rb[1]+oy-iy), taper)
+
+
+def _vertical_at(bounds, x_rel):
+    """梯形在相对横坐标 x_rel 处的上下沿（相对脚底）；矩形直接返回上下边。"""
+    taper = getattr(bounds, 'taper', None)
+    if taper is None:
+        return bounds[1], bounds[3]
+    ox, at, kt, ab, kb = taper
+    d = abs(x_rel-ox)
+    return at+kt*d, ab+kb*d
+
+
+def attack_polygon(bounds):
+    """判定范围的四个顶点（相对脚底，顺时针）：矩形是四角，梯形是近端窄、远端宽。"""
+    left, _, right, _ = bounds
+    (lt, lb), (rt, rb) = _vertical_at(bounds, left), _vertical_at(bounds, right)
+    return ((left, lt), (right, rt), (right, rb), (left, lb))
 
 
 def intersects(box, bounds, x, y, min_overlap_area=0):
@@ -106,10 +163,20 @@ def intersects(box, bounds, x, y, min_overlap_area=0):
             return False
         bx, by, bw, bh = box
         left, top, right, bottom = bounds
-        width = max(0., min(bx+bw, x+right)-max(bx, x+left))
-        height = max(0., min(by+bh, y+bottom)-max(by, y+top))
+        a, b = max(bx, x+left), min(bx+bw, x+right)
+        width = max(0., b-a)
+        if getattr(bounds, 'taper', None) is None:
+            height = max(0., min(by+bh, y+bottom)-max(by, y+top))
+            area = width*height
+        else:
+            # 上下沿随距离单调变宽或变窄，重叠段两端的高度里就有最大值；面积按两端平均估计。
+            heights = []
+            for wx in (a, b):
+                t, btm = _vertical_at(bounds, wx-x)
+                heights.append(max(0., min(by+bh, y+btm)-max(by, y+t)))
+            height, area = max(heights), width*sum(heights)/2
         return (all(math.isfinite(v) for v in box) and bw > 0 and bh > 0
-                and width > 0 and height > 0 and width*height >= min_overlap_area)
+                and width > 0 and height > 0 and area >= min_overlap_area)
     except (TypeError, ValueError):
         return False
 
@@ -120,17 +187,21 @@ def hit_bounds(skill, direction='right', error_world=None):
     位置估计的误差必须在**所有**命中判定处生效：感知首判、技能泛化重算、
     朝向重算、首次施法与持续按键都调用这里，不能各写一套（02A §9.1）。
     """
-    left, top, right, bottom = attack_bounds(skill, direction)
+    bounds = attack_bounds(skill, direction)
     if error_world is None:
-        return left, top, right, bottom
+        return bounds
     try:
         ex, ey = (float(v) for v in error_world)
     except (TypeError, ValueError, OverflowError):
         return None
     if not (math.isfinite(ex) and math.isfinite(ey)) or ex < 0 or ey < 0:
         return None
+    left, top, right, bottom = bounds
     left, top, right, bottom = left+ex, top+ey, right-ex, bottom-ey
-    return (left, top, right, bottom) if right > left and bottom > top else None
+    taper = bounds.taper
+    if taper is not None:
+        taper = (taper[0], taper[1]+ey, taper[2], taper[3]-ey, taper[4])
+    return _bounds((left, top, right, bottom), taper) if right > left and bottom > top else None
 
 
 def perception_inset(perception):
@@ -156,3 +227,12 @@ def horizontal_reach(skill):
     """Reach to either side after turning, including origin offset and near gaps."""
     boxes = [attack_bounds(skill, d) for d in ('left', 'right')]
     return max(0., min(-min(b[0] for b in boxes), max(b[2] for b in boxes)))
+
+
+def near_gap(skill):
+    """贴身打不到的距离：技能框离原点最近的横向距离（双飞斩从身前 65px 才开始找怪）；框跨过原点为 0。"""
+    gaps = []
+    for d in ('left', 'right'):
+        left, _, right, _ = attack_bounds(skill, d)
+        gaps.append(0. if left <= 0 <= right else min(abs(left), abs(right)))
+    return min(gaps)

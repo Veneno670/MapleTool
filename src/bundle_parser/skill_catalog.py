@@ -6,12 +6,7 @@ import math
 from pathlib import Path
 import re
 
-JOB_NAMES={0:'新手',100:'战士',110:'剑客',111:'勇士',112:'英雄',120:'准骑士',121:'骑士',122:'圣骑士',
-           130:'枪战士',131:'龙骑士',132:'黑骑士',200:'魔法师',210:'法师（火，毒）',211:'巫师（火，毒）',212:'魔导师（火，毒）',
-           220:'法师（冰，雷）',221:'巫师（冰，雷）',222:'魔导师（冰，雷）',230:'牧师',231:'祭司',232:'主教',
-           300:'弓箭手',310:'猎人',311:'射手',312:'神射手',320:'弩弓手',321:'游侠',322:'箭神',
-           400:'飞侠',410:'刺客',411:'无影人',412:'隐士',420:'侠客',421:'独行客',422:'侠盗',
-           500:'海盗',510:'拳手',511:'斗士',512:'冲锋队长',520:'火枪手',521:'大副',522:'船长'}
+from src.common.jobs import JOB_NAMES, job_name
 
 
 def effect_duration_ms(effect):
@@ -58,6 +53,38 @@ def action_duration_ms(body, action):
     return effect_duration_ms(frames) if isinstance(frames, dict) else None
 
 
+# 飞镖类技能 WZ 里没有 lt/rb，射程取 meowdb（国际服 Classic）的目标搜索规则，按相关技能全满计算：
+# 从身前 near 处开始找怪，最远 = base + 加成技能满级 range（国服 Bundle）；垂直以脚上 28px 为中线，
+# 每往前 4px 上下各宽 1px，最远 400px 时为脚上 124 / 脚下 68（半高 = (d-16)/4）。
+PROJECTILE_RANGES={
+    4001344:{'near':65,'base':200,'bonus':'4000001','center_y':-28,'slope':.25,'half_at_zero':-4,  # 双飞斩 + 远程暗器
+             'note':'meowdb lucky-seven：身前 65px 起分段找怪，射程 200 + 远程暗器满级加成'},
+}
+# 主攻技能只列攻击类；轻功、冒险岛勇士这类增益没有这些字段（受击目标数、伤害、攻击次数、飞镖数、熟练度）。
+ATTACK_FIELDS=('mobCount','damage','attackCount','bulletCount','mastery')
+
+
+def _max_level_value(node,identity,key):
+    levels=(node.get('skill',{}).get(str(identity)) or {}).get('level') or {}
+    valid=[int(k) for k,v in levels.items() if str(k).isdigit() and isinstance(v,dict)]
+    value=levels[str(max(valid))].get(key) if valid else None
+    return value if type(value) in (int,float) and math.isfinite(value) else None
+
+
+def projectile_range(identity,node):
+    """meowdb 规则的梯形射程：WZ 朝左坐标的外接矩形 + 近端上下沿；不是飞镖类技能返回 None。"""
+    rule=PROJECTILE_RANGES.get(int(identity))
+    if rule is None:return None
+    bonus=_max_level_value(node,rule['bonus'],'range')
+    if bonus is None:return None             # 加成技能缺数据就不猜射程
+    near,far=rule['near'],rule['base']+bonus
+    half=lambda d:rule['half_at_zero']+rule['slope']*d
+    cy=rule['center_y']
+    return ({'lt':[-far,cy-half(far)],'rb':[-near,cy+half(far)]},
+            {'near_top':cy-half(near),'near_bottom':cy+half(near)},
+            rule['note']+f'（远程暗器满级 +{bonus:g}px → 最远 {far:g}px）')
+
+
 def skill_rows(job_id,node,strings,body=None):
     rows=[]
     for identity,skill in node.get('skill',{}).items():
@@ -70,6 +97,10 @@ def skill_rows(job_id,node,strings,body=None):
             lt=[data['lt'].get(k) for k in ('x','y')]; rb=[data['rb'].get(k) for k in ('x','y')]
             if all(type(v) in (int,float) and math.isfinite(v) for v in lt+rb) and lt[0]<rb[0] and lt[1]<rb[1]:
                 box={'lt':lt,'rb':rb}
+        shape={'range_source':'wz'} if box else {}
+        if box is None and (projectile:=projectile_range(identity,node)):
+            box,taper,note=projectile
+            shape={'range_source':'meowdb','taper':taper,'range_note':note}
         strings_item=strings.get(str(identity),{})
         cooldown = data.get('cooltime')
         cooldown_ms = (cooldown*1000 if type(cooldown) in (int, float)
@@ -84,8 +115,9 @@ def skill_rows(job_id,node,strings,body=None):
         interval_source = (('wz_cooltime_1.1' if (cooldown_ms or 0) >= (timing_ms or 0)
                             else timing_source) if base_ms else None)
         rows.append({'skill_id':int(identity),'key':'thunderbolt' if int(identity)==2201005 else 'wz_'+str(identity),
-                     'job_id':int(job_id),'job':JOB_NAMES.get(int(job_id),f'职业 {job_id}'),
-                     'name':strings_item.get('Name',str(identity)), 'level':level,'range':box,
+                     'job_id':int(job_id),'job':job_name(job_id),
+                     'name':strings_item.get('Name',str(identity)), 'level':level,'range':box,**shape,
+                     'attack':any(k in data for k in ATTACK_FIELDS),
                      'mp_cost':data.get('mpCon'),'mob_count':data.get('mobCount'),
                      'cooldown_ms':cooldown_ms,
                      'cooldown_source':f'Skill/{job_id}/skill/{identity}/level/{level}/cooltime' if cooldown_ms is not None else None,

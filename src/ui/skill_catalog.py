@@ -18,7 +18,12 @@ class SkillCatalog:
 
     def skill(self,key):return next((row for row in self.rows if row['key']==key),None)
 
-    def jobs(self):
-        return sorted({r['job'] for r in self.rows if valid_range(r.get('range'))})
+    @staticmethod
+    def usable(row):
+        # 旧目录没有 attack 字段，照旧列出；新目录排除轻功这类增益
+        return valid_range(row.get('range')) and row.get('attack', True)
 
-    def skills(self,job):return [r for r in self.rows if r['job']==job and valid_range(r.get('range'))]
+    def jobs(self):
+        return sorted({r['job'] for r in self.rows if self.usable(r)})
+
+    def skills(self,job):return [r for r in self.rows if r['job']==job and self.usable(r)]

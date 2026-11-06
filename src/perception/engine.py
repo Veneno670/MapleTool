@@ -11,6 +11,7 @@ import threading
 import time
 
 import cv2
+import numpy as np
 
 from src.perception.attack import AttackView, evaluate_attack
 from src.perception.mobs import MobDetector
@@ -126,7 +127,7 @@ class PerceptionSnapshot:
         attack["in_range_since"] = dict(self.in_range_since)
         attack["empty_since"] = self.in_range_empty_since
         if stale:
-            attack.update(box_world=None, box_screen=None)
+            attack.update(box_world=None, box_screen=None, polygon_world=None, polygon_screen=None)
         return {"frame_id": self.observation.packet.frame_id,
                 "timestamp": self.observation.packet.timestamp, "age_s": round(age, 3),
                 "stale": stale, "pose": self.observation.pose.brief(),
@@ -204,7 +205,11 @@ class PerceptionSnapshot:
                 cv2.line(image, a, b, color, 3)
                 for end in (a, b):
                     cv2.line(image, (end[0], end[1]-10), (end[0], end[1]+10), color, 2)
-        if result["attack"]["box_screen"]:
+        if result["attack"].get("polygon_screen"):
+            # 攻击范围按实际形状画：梯形技能（双飞斩）跟随朝向、近窄远宽；矩形技能仍是矩形
+            points = np.array([[int(round(x)), int(round(y))] for x, y in result["attack"]["polygon_screen"]], np.int32)
+            cv2.polylines(image, [points], True, (255, 0, 255), 1)
+        elif result["attack"]["box_screen"]:
             rectangle(result["attack"]["box_screen"], (255, 0, 255))
         for mob in result["mobs"]:
             if workspace and not mob['fresh']:continue

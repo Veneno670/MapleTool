@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import math
 
 from src.combat.targeting import coverage_at, live_mobs
-from src.common.skills import horizontal_reach, selected_skill
+from src.common.skills import horizontal_reach, near_gap, selected_skill
 
 DEFAULTS = {'max_chase_px': None, 'respawn_s': 7., 'stand_px': 80., 'min_walk_px': 60., 'predict_s': .5, 'max_predict_px': 60.,
             'max_mob_speed': 180., 'min_track_age_s': .25, 'incoming_wait_s': 1., 'near_gap_px': 60.,
@@ -69,6 +69,11 @@ def _velocity(mob, now, opts):
     return vx
 
 
+def mob_velocity(mob, now, cfg):
+    """怪的横向速度（px/s），与追怪同一可信度规则：轨迹不够久或数值异常时当作不动。"""
+    return _velocity(mob, now, chase_settings(cfg))
+
+
 def plan_chase(perception, platform, bounds, cfg, *, now=None, home_x=None, unreachable=frozenset(),
                round_trip=False, near_ok=True, dead=frozenset()):
     """返回 (ChasePlan | None, 原因)。bounds 为本平台允许站的区间（清怪端点）；原因用于 chase_skip。
@@ -119,7 +124,9 @@ def plan_chase(perception, platform, bounds, cfg, *, now=None, home_x=None, unre
         shifted.append(moved)
     # 落点放在离怪 stand_px 处（比技能半宽近）：一次走够，怪一进框就由「进框即停」停下，
     # 不会因为落点刚好卡在框边、怪一动就再派一段短行走（11-03 实测小碎步：一段 p50 只走 0.44s）。
-    stand = min(opts['stand_px'], max(0., reach-20.))
+    # 贴身打不到的技能（双飞斩身前 65px 才开始找怪）：落点至少离怪 近端空档 + 最短一步，
+    # 怪在空档里时总能走开一步拉出距离，不会因为「太短的一步不走」卡在原地打不到。
+    stand = min(max(opts['stand_px'], near_gap(skill)+opts['min_walk_px']), max(0., reach-20.))
     positions = set()
     for m, mx, dx, vx in candidates:
         for side in (-1, 1):

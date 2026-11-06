@@ -64,13 +64,14 @@ def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
         cfg.setdefault('character',{})['name']=selected
     # 旧配置里的 localization.backend 已无作用（只剩新版识别），读取时丢弃。
     cfg.get('localization', {}).pop('backend', None)
-    from src.common.skills import migrate_wz_skill, selected_skill, valid_range
+    from src.common.skills import attack_bounds, migrate_wz_skill, selected_skill, valid_range
     for skill in cfg.get('skills', {}).values():
         migrate_wz_skill(skill)
     if 'skills' in cfg:
         skill = selected_skill(cfg)
         if not valid_range(skill.get('range')):
             raise ValueError('主攻技能范围无效')
+        attack_bounds(skill)        # 梯形范围（taper）无效时启动即报错，不等到第一次判定
     if "physics" in cfg:
         derive_physics(cfg["physics"])
     cfg['_source_revisions']=revisions

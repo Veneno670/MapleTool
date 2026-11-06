@@ -49,6 +49,12 @@ class CastController:
         self._lock = threading.RLock()
 
     @property
+    def blind_zone(self):
+        """当前主攻技能是否有攻击盲区（飞侠系 / 弓箭手系的远程技能）；扫荡可能中途换技能，每次现算。"""
+        from src.combat.blind_zone import blind_zone_enabled
+        return blind_zone_enabled(self.cfg, self.cfg['skills'][self.skill_name])
+
+    @property
     def hold_mode(self):
         return self.cfg['combat'].get('attack_mode', 'tap') == 'hold'
 
@@ -123,7 +129,15 @@ class CastController:
                     m for m in live_mobs(perception)
                     if intersects(m.get('world_bbox'), bounds, pose['x'], pose['feet_y'],
                                   m.get('min_overlap_area', 0))]
+            urgency = dict.fromkeys(directions, 0.)
+            if self.blind_zone:
+                # 有攻击盲区的技能：先朝「快走进盲区」的怪打（迎面走来的那只），再看距离
+                from src.combat.blind_zone import approach_eta
+                now = self.clock()
+                urgency = {d: -min((approach_eta(m, pose['x'], now, self.cfg, skill) for m in choices[d]),
+                                   default=float('inf')) for d in directions}
             facing = max(directions, key=lambda d: (min(len(choices[d]), int(skill['mob_count'])),
+                                                    urgency[d],
                                                     -min((abs(m['world'][0]-pose['x']) for m in choices[d]), default=float('inf')),
                                                     -min((m['track_id'] for m in choices[d]), default=float('inf')),
                                                     d == self.driver.facing))

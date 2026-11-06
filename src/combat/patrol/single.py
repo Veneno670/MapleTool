@@ -4,7 +4,7 @@
 （flower，开关；吃花位与站点分开，用户 11-04），吃到后回站点。patrol 状态只给没有站点的旧计划用。
 
 update() 返回给战斗循环的指令：None、'cancel'（取消当前行走）、('walk', x, owner)（派发同平台行走，owner 为
-'anchor_chase' 或 'flower'）。掉落回归由战斗循环负责；这里只把「不在平台上」视为暂停追击。
+'anchor_chase'、'flower' 或 'blind_step'）。掉落回归由战斗循环负责；这里只把「不在平台上」视为暂停追击。
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import math
 from src.combat.chase import ChaseSession, chase_settings
 
 STATES = ('hold', 'recenter', 'patrol', 'chase', 'flower')
-CHASE_OWNER, FLOWER_OWNER = 'anchor_chase', 'flower'
+CHASE_OWNER, FLOWER_OWNER, BLIND_OWNER = 'anchor_chase', 'flower', 'blind_step'
 
 
 class SinglePlatformPatrol:
@@ -31,6 +31,9 @@ class SinglePlatformPatrol:
         self.engaged_in_chase = False   # 本次追击是否已经打到过（进过框）
         self.walk_started = None
         self.hold_until = 0.
+        self.blind_until = 0.           # 盲区退步后这段时间内站着打，不当作被撞开立刻回站点
+        self.blind_hold_s = float(cfg.get('combat', {}).get('blind_zone', {}).get('hold_s', 2.))
+        self.blind_steps = 0
         self.replan = None
         self.recenters = self.chases = self.chase_engaged = self.chase_failed = 0
         self.hold_s = 0.
@@ -126,8 +129,9 @@ class SinglePlatformPatrol:
         return ('walk', plan.goal_x, CHASE_OWNER)
 
     def update(self, now, *, on_platform, x, engaged, busy, cancellable=False, owner=None,
-               chase_plan=None, flower_due=False):
-        """每 tick 调用一次。chase_plan 为本拍算出的追击落点（追击关时传 None）；flower_due 为吃花是否到时。"""
+               chase_plan=None, flower_due=False, blind_step=None):
+        """每 tick 调用一次。chase_plan 为本拍算出的追击落点（追击关时传 None）；flower_due 为吃花是否到时；
+        blind_step 为盲区退步的落点 x（只在站点上站着、没怪可打时由战斗循环给出）。"""
         if self.state == 'hold':
             self.hold_s += max(0., now-self._last_update)
         self._last_update = now
@@ -164,6 +168,12 @@ class SinglePlatformPatrol:
                 self._leave_chase(now, 'pushed_out')
             self._enter('recenter', now, 'pushed_out')
             return None
+
+        # ---- 盲区退步：站着时怪卡在贴身打不到的地方，退一步拉开距离（不开追怪也做）----
+        if blind_step is not None and self.state == 'hold' and not busy and not engaged:
+            self.blind_steps += 1
+            self.blind_until = now+self.blind_hold_s
+            return ('walk', float(blind_step), BLIND_OWNER)
 
         # ---- 追击 ----
         if self.state == 'chase':
@@ -224,7 +234,7 @@ class SinglePlatformPatrol:
             if not busy and self.at_point(x):
                 self._enter('hold', now, 'arrived')
             return None
-        if self.state == 'hold' and not busy and not self.at_point(x):
+        if self.state == 'hold' and not busy and not self.at_point(x) and now >= self.blind_until:
             idle = not engaged and (self.last_engaged is None or now-self.last_engaged >= self.idle_s)
             # 追怪关：被撞开就立刻走回站点，路上框里有怪边走边打（用户 11-03）；追怪开时先把眼前的怪打完
             if idle or not self.plan.chase:
@@ -234,5 +244,5 @@ class SinglePlatformPatrol:
     def status(self, now):
         return dict(self.plan.summary(), state=self.state, anchor_on=self.anchor_on,
                     recenter_count=self.recenters, chase_count=self.chases,
-                    chase_engaged=self.chase_engaged, chase_failed=self.chase_failed,
+                    chase_engaged=self.chase_engaged, chase_failed=self.chase_failed, blind_steps=self.blind_steps,
                     hold_s=round(self.hold_s, 1), kills=dict(self.kills))
