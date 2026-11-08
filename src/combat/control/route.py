@@ -427,6 +427,25 @@ class RouteMixin:
                 episode['last'] = now
         return decision
 
+    def _wave_tick(self, perception, now, single, dead):
+        """推进刷怪节拍；返回是否处在「快到刷新、清残怪」窗口。认出新一轮时记一条 wave 事件，
+        left = 刷新那一刻选定平台（含合并台阶）上还活着的旧怪数，用来对比清残怪前后的效果。"""
+        from src.combat.targeting import live_mobs, mob_platform
+        opts = single.opts
+        mobs = live_mobs(perception)
+        if single.waves.observe(mobs, now):
+            waves = single.waves
+            graph = self.core.motion.graph
+            tolerance = self.cfg['combat']['platform_tolerance_px']
+            ids = single.plan.platform_ids
+            old = [m for m in mobs if m.get('track_id') not in dead
+                   and (m.get('first_seen') is None or m['first_seen'] < waves.last_start-.05)
+                   and mob_platform(m, graph, tolerance) in ids]
+            self._record({'timestamp': now, 'kind': 'wave', 'start': round(waves.last_start, 3),
+                          'period_s': round(waves.period, 3), 'left': len(old),
+                          'left_x': [round(m['world'][0]) for m in old], 'urgent_chases': single.urgent_chases})
+        return bool(opts.get('wave_clear', True)) and single.waves.urgent(now, float(opts.get('wave_urgent_s', 2.)))
+
     def _anchor_tick(self, perception, now, in_range):
         """推进单平台状态机；返回本 tick 是否允许扫荡按路线点派发移动。"""
         single, pose = self._single, perception['pose']
@@ -453,18 +472,20 @@ class RouteMixin:
         plan = None
         blind = self._blind_tick(perception, now, single, on_platform and not in_range and not busy
                                  and not flower_due and single.state == 'hold', dead)
+        urgent = self._wave_tick(perception, now, single, dead)
         if blind is None and single.plan.chase and on_platform and not in_range and not flower_due:
             platform = self.core.motion.graph.platforms.get(pid)
             plan, reason = plan_chase(perception, platform, single.plan.chase_bounds, self.cfg, now=now,
                                       home_x=single.anchor_x, unreachable=single.session.unreachable(now),
-                                      round_trip=single.anchor_on, near_ok=single.session.near_allowed(now),
+                                      round_trip=single.anchor_on, near_ok=single.session.near_allowed(now) or urgent,
                                       dead=dead)
             single.session.note(reason, now)
         self._chase_zone = self._chase_zone_view(single, pid, x) if single.plan.chase and on_platform else None
         command = single.update(now, on_platform=on_platform, x=x if x is not None else math.nan,
                                 engaged=bool(in_range), busy=busy, cancellable=cancellable, owner=owner,
                                 chase_plan=plan, flower_due=flower_due,
-                                blind_step=blind['goal_x'] if blind and blind['action'] == 'step' else None)
+                                blind_step=blind['goal_x'] if blind and blind['action'] == 'step' else None,
+                                urgent=urgent)
         while single.events:
             self._record(single.events.pop(0))
         if command == 'cancel':

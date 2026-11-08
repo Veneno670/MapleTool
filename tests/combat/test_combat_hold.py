@@ -131,3 +131,19 @@ def test_walk_cast_stop_keeps_skill_held_and_releases_direction(tmp_path, monkey
         assert core.driver.active == {'attack'} and loop.caster.holding
     finally:
         loop.stop_session()
+
+
+def test_finished_action_wakes_the_decision_loop(tmp_path, monkeypatch):
+    """11-09：行走一结束就叫醒决策线程，先松再按时不用等满 0.2s 基础节拍才出手。"""
+    monkeypatch.setattr('src.combat.sweep.motion.flow_walk', lambda *a, **kw: True)
+    loop, core = sweep_loop(tmp_path)
+    loop.start_session(True, strategy='sweep')
+    core.motion.walk_to_x = lambda *a, **kw: True
+    woken = []
+    loop.wake = lambda: woken.append(time.perf_counter())
+    try:
+        loop._submit(CombatAction('walk', 1, 100, timeout_s=2), 'sweep', time.perf_counter())
+        loop.worker.join(2)
+        assert woken
+    finally:
+        loop.stop_session()

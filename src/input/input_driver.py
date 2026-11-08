@@ -164,8 +164,9 @@ MOVEMENT_KEYS = frozenset({"left", "right", "up", "down", "jump", "teleport"})
 class OverlapStats:
     """多键同时按住的统计（11-08）：每种组合的次数、平均和最长时长，定期写一行日志。
 
-    「异常」：技能键和移动键同时按住超过 ``abnormal_s``（走着出手正常几毫秒内就松方向键），或同时按住三个及以上的键
-    （方向+跳跃这类两个移动键的组合是跳台、下跳的正常操作，不算）。"""
+    「异常」：技能键和移动键同时按住超过 ``abnormal_s``（走着出手正常几毫秒内就松方向键），或带技能键的三键及以上。
+    只有移动键的组合（方向+跳跃、下+跳、跳上绳的 方向+上+跳）是跳台、下跳、抓绳的正常操作，不算
+    （11-09 跌落回位时 jump+left+up 被误报）。"""
 
     def __init__(self, clock: Callable[[], float], report_s: float = 600.0, abnormal_s: float = 0.08,
                  warn_limit: int = 20):
@@ -178,8 +179,9 @@ class OverlapStats:
         self._report_at = clock() + self.report_s
 
     def is_abnormal(self, combo: frozenset, seconds: float) -> bool:
-        mixed = bool(combo & MOVEMENT_KEYS) and bool(combo - MOVEMENT_KEYS)
-        return len(combo) >= 3 or (mixed and seconds > self.abnormal_s)
+        action = bool(combo - MOVEMENT_KEYS)
+        mixed = action and bool(combo & MOVEMENT_KEYS)
+        return action and (len(combo) >= 3 or (mixed and seconds > self.abnormal_s))
 
     def update(self, active: set[str]) -> None:
         """持锁调用：按键集合变化后调用一次。"""
@@ -240,6 +242,8 @@ class InputDriver:
         self.exclusive = bool(exclusive)
         self._sleep, self._clock = sleep, clock
         self._move_ready_at = 0.0
+        self._move_up_at = None       # 最近一次松开移动键的时刻（先松再按：技能键至少隔 action_gap_s 再按）
+        self.action_gap_s = 0.03
         self._action_down_at = None   # 走着按下技能键的时刻（overlap_s > 0 时方向键至少再按这么久才松）
         self.overlap_s, self.max_overlap_s = float(overlap_s), float(max_overlap_s)
         self.overlaps = 0          # 兜底松键的次数（理应一直是 0）
@@ -271,7 +275,14 @@ class InputDriver:
             self._move_ready_at = max(self._move_ready_at, float(t))
 
     def _wait_movement_ready(self, key: str) -> None:
-        if not self.exclusive or key not in MOVEMENT_KEYS or key in self.active:
+        if not self.exclusive or key in self.active:
+            return
+        if key not in MOVEMENT_KEYS:
+            # 先松再按（11-09）：刚松开方向键就按技能时，至少隔 action_gap_s，两个键不挤在同一两毫秒里
+            if self._move_up_at is not None and not (self.active & MOVEMENT_KEYS):
+                wait = self._move_up_at + self.action_gap_s - self._clock()
+                if wait > 0:
+                    self._sleep(min(wait, self.action_gap_s))
             return
         wait = self._move_ready_at - self._clock()
         if wait > 0:
@@ -346,6 +357,8 @@ class InputDriver:
                 wait = self._overlap_wait(key)
                 if wait <= 0:
                     self.backend.send(physical, False)  # 松键不经过门控
+                    if key in MOVEMENT_KEYS and key in self.active:
+                        self._move_up_at = self._clock()
                     self.active.discard(key)
                     self.overlap_stats.update(self.active)
                     break
@@ -365,6 +378,8 @@ class InputDriver:
             except OSError:
                 log.exception("release all failed")
             released = set(self.active)
+            if released & MOVEMENT_KEYS:
+                self._move_up_at = self._clock()
             self.active.clear()
             self.overlap_stats.update(self.active)
         for key in released:

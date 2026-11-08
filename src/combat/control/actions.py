@@ -220,8 +220,15 @@ class ActionMixin:
                     self._result = result
 
         def execute():
-            with ground_preflight(clear):
-                execute_action()
+            try:
+                with ground_preflight(clear):
+                    execute_action()
+            finally:
+                # 动作一结束就叫醒决策线程（11-09：先松再按时，松方向键后要等决策线程下一拍才出手，
+                # 不叫醒要等满 0.2s 的基础节拍，实测「进框→按技能」中位 202ms）
+                wake = getattr(self, 'wake', None)
+                if wake is not None:
+                    wake()
 
         self.worker = threading.Thread(target=execute, name='CombatAction', daemon=True)
         self.worker.start()

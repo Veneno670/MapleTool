@@ -15,7 +15,8 @@ DEFAULTS = {'max_chase_px': None, 'respawn_s': 7., 'stand_px': 80., 'min_walk_px
             'max_mob_speed': 180., 'min_track_age_s': .25, 'incoming_wait_s': 1., 'near_gap_px': 60.,
             'near_wait_s': 1., 'replan_px': 120.,
             'replan_after_s': 1., 'commit_s': 1.5, 'cooldown_s': 1., 'engage_hold_s': 1.,
-            'arrive_grace_s': 1., 'max_failures': 3, 'unreachable_s': 60., 'idle_s': 1., 'edge_return_px': 30.}
+            'arrive_grace_s': 1., 'max_failures': 3, 'unreachable_s': 60., 'idle_s': 1., 'edge_return_px': 30.,
+            'wave_clear': True, 'wave_urgent_s': 2.}
 
 
 def chase_settings(cfg):
@@ -184,8 +185,11 @@ class ChaseSession:
                 self.failures.pop(tid, None)
         return frozenset(self.unreachable_until)
 
-    def allows(self, plan, x, now):
-        """方向承诺期内只接受同方向的新落点；两次追击之间至少隔 cooldown_s。"""
+    def allows(self, plan, x, now, urgent=False):
+        """方向承诺期内只接受同方向的新落点；两次追击之间至少隔 cooldown_s。
+        urgent（快到刷新、清残怪）时两条都不管：残怪活过刷新时刻，它的刷新点这一轮就不补怪。"""
+        if urgent:
+            return True
         direction = 1 if plan.goal_x > x else -1
         if now < self.cooldown_until:
             return False

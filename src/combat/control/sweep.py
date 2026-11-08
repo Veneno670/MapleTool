@@ -396,11 +396,11 @@ class SweepMixin:
                 self._sweep_hold_until = now+cfg['max_stop_s']   # 打完这框怪再派下一段
             self._cancel_action('chase_engage' if self._owner == 'anchor_chase' else 'sweep_attack')
         elif (castable and walking and self._owner != 'anchor_chase'   # 追怪由「追到怪物，停步出手」处理
-              and self._stop_for_cast(now) and not self._action_chain
+              and self._stop_for_cast(now) and (grounded or not self._action_chain)
               and (grounded or now-self._sweep_ungrounded_since >= (cfg.get('stop_grace_s', 0.) if self.sweep.flow else 0.))):
-            # 行走途中怪进了技能框但还没确认落地（斜坡）：先停下（松方向键），确认落地后站着出手；打完再走。
-            # 刚落地落地确认约300ms，宽限内先不停。下降链在空中/落地确认中不停（中途松方向键会改变落点），
-            # 落到中间台站稳后由上面的走着出手停下来打。
+            # 行走途中前方的怪进了技能框：先停下（松方向键），下一拍站着出手；打完再走（11-09 默认，全程一个键）。
+            # 还没确认落地（斜坡）时同样先停，确认落地后再打；刚落地落地确认约300ms，宽限内先不停。
+            # 下降链在空中/落地确认中不停（中途松方向键会改变落点），落到中间台站稳后才停下来打。
             self._sweep_hold_until = now+cfg['max_stop_s']
             self._record({'timestamp': now, 'kind': 'sweep_stop_for_cast', 'platform_id': pose.get('platform')})
             self._cancel_action('sweep_stop_cast')

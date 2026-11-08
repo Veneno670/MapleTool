@@ -76,8 +76,10 @@ def test_sweep_strategy_is_explicit_and_status_reports_route(tmp_path):
 
 
 def test_in_range_mob_during_walk_is_cast_at_once_and_walk_stops(tmp_path):
-    """11-08 按手动习惯：走着遇怪立刻按住技能键并停步，打完这框怪才派下一段，期间只按一次技能键。"""
+    """11-08 按手动习惯：走着遇怪立刻按住技能键并停步，打完这框怪才派下一段，期间只按一次技能键。
+    （cast_while_walking 模式；11-09 起默认关，默认是先松方向键再出手）"""
     l, c = scene(tmp_path)
+    c.cfg['combat']['cast_while_walking'] = True
     try:
         t = time.perf_counter()
         frame(c, t)
@@ -105,6 +107,7 @@ def test_in_range_mob_during_walk_is_cast_at_once_and_walk_stops(tmp_path):
 def test_walking_cast_respects_real_cooldown(tmp_path):
     l, c = scene(tmp_path)
     c.cfg['combat']['attack_mode'] = 'tap'
+    c.cfg['combat']['cast_while_walking'] = True
     try:
         t = time.perf_counter()
         frame(c, t); l.tick(t)

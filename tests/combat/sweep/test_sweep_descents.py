@@ -224,6 +224,12 @@ def test_descent_approach_casts_at_once_then_stops(tmp_path):
         core.driver.active.add('right')
         frame(core, now+1., [mob()], grounded=True)
         combat.tick(now+1.)
+        # 11-09 默认先松方向键、下一拍再出手（cast_while_walking 关）
+        assert combat._cancel_reason == 'sweep_stop_cast' and 'attack' not in core.driver.downs
+        combat.cfg['combat']['cast_while_walking'] = True                     # 走着出手模式：当拍按住技能并停步
+        combat._action_cancel.clear(); combat._cancel_reason = ''
+        frame(core, now+1.1, [mob()], grounded=True)
+        combat.tick(now+1.1)
         assert combat.status()['sweep']['walking_casts'] == 1
         assert combat._cancel_reason == 'sweep_attack' and 'attack' in core.driver.active
     finally:

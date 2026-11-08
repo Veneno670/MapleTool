@@ -24,7 +24,7 @@ class Clock:
         self.t += s
 
 
-KEYS = {"left": "LEFT", "right": "RIGHT", "jump": "ALT", "attack": "A"}
+KEYS = {"left": "LEFT", "right": "RIGHT", "up": "UP", "jump": "ALT", "attack": "A"}
 
 
 def driver(**kw):
@@ -103,6 +103,8 @@ def test_jump_combos_are_not_abnormal():
     d, b, clock = driver()
     d.key_down("right"); d.key_down("jump"); clock.t += 0.5
     d.key_up("jump"); d.key_up("right")
+    d.key_down("left"); d.key_down("up"); d.key_down("jump"); clock.t += 0.08   # 跳上绳
+    d.release_all()
     assert d.overlap_stats.abnormal == 0 and d.overlap_stats.total[frozenset({"jump", "right"})][0] == 1
 
 
@@ -120,3 +122,17 @@ def test_direction_release_racing_the_skill_press_still_waits_overlap():
     worker.join(2)
     held = d.overlap_stats.total[frozenset({"attack", "left"})][2]
     assert 0.035 <= held < 0.2 and d.active == {"attack"}
+
+
+def test_skill_waits_a_short_gap_after_direction_release():
+    """11-09 先松再按：松开方向键后至少隔 action_gap_s 才按技能；隔得够久就不等。"""
+    d, b, clock = driver()
+    d.action_gap_s = 0.03
+    d.key_down("left"); clock.t = 1.0
+    d.key_up("left")
+    d.key_down("attack")
+    assert b.sent[-1] == (1.03, "A", True)
+    d.key_up("attack"); clock.t = 5.0
+    d.key_down("right"); d.key_up("right"); clock.t = 5.5
+    d.key_down("attack")
+    assert b.sent[-1] == (5.5, "A", True)

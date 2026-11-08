@@ -27,6 +27,9 @@ class SinglePlatformPatrol:
         self.return_px = max(float(plan.tolerance_px or 0.),
                              float(cfg['patrol_route'].get('anchor', {}).get('return_trigger_px', 80.)))
         self.session = ChaseSession(cfg)
+        from src.combat.waves import WaveClock
+        self.waves = WaveClock(self.opts['respawn_s'])     # 清残怪：快到刷新时放宽追怪的各种等待（11-09）
+        self.urgent_chases = 0
         self.state, self.since = ('recenter' if self.anchor_on else 'patrol'), now
         self.last_engaged = None
         self.chase_goal = None
@@ -121,11 +124,14 @@ class SinglePlatformPatrol:
         self.engaged_in_chase = False
         self.session.finish(now)
 
-    def _start_chase(self, plan, x, now, reason):
+    def _start_chase(self, plan, x, now, reason, urgent=False):
+        if urgent:
+            self.urgent_chases += 1
         self.session.start(plan, x, now)
         if self.chase_started is None:
             self.chase_started = now
             self.events.append({'timestamp': now, 'kind': 'chase_start', 'x': round(x, 1), 'reason': reason,
+                                'urgent': bool(urgent),
                                 'state': self.state, **plan.brief(x)})
         self._enter('chase', now, reason)
         self.chase_goal, self.chase_walking, self.replan = plan.goal_x, True, None
@@ -133,7 +139,7 @@ class SinglePlatformPatrol:
         return ('walk', plan.goal_x, CHASE_OWNER)
 
     def update(self, now, *, on_platform, x, engaged, busy, cancellable=False, owner=None,
-               chase_plan=None, flower_due=False, blind_step=None):
+               chase_plan=None, flower_due=False, blind_step=None, urgent=False):
         """每 tick 调用一次。chase_plan 为本拍算出的追击落点（追击关时传 None）；flower_due 为吃花是否到时；
         blind_step 为盲区退步的落点 x（只在站点上站着、没怪可打时由战斗循环给出）。"""
         if self.state == 'hold':
@@ -220,8 +226,8 @@ class SinglePlatformPatrol:
                                     'targets': list(self.session.targets)})
             plan = self.replan or chase_plan
             self.replan = None
-            if plan is not None and now >= self.hold_until and self.session.allows(plan, x, now):
-                return self._start_chase(plan, x, now, 'mob_on_platform')
+            if plan is not None and (now >= self.hold_until or urgent) and self.session.allows(plan, x, now, urgent):
+                return self._start_chase(plan, x, now, 'mob_on_platform', urgent)
             quiet = self.last_engaged is None or now-self.last_engaged >= self.idle_s
             if quiet and now-self.since >= self.idle_s and self.session.arrived_at is None:
                 self._leave_chase(now, 'done')
@@ -229,10 +235,10 @@ class SinglePlatformPatrol:
             return None
 
         if (chase_plan is not None and self.plan.chase and not engaged
-                and self.session.allows(chase_plan, x, now)):
+                and self.session.allows(chase_plan, x, now, urgent)):
             if busy:
                 return 'cancel' if cancellable and owner != CHASE_OWNER else None
-            return self._start_chase(chase_plan, x, now, 'mob_on_platform')
+            return self._start_chase(chase_plan, x, now, 'mob_on_platform', urgent)
 
         # ---- 没怪时：回定点 / 继续巡逻 ----
         if self.state == 'recenter':

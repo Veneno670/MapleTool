@@ -637,9 +637,11 @@ def test_walking_back_to_station_stops_to_kill_mob_then_continues(tmp_path):
         assert owner == 'sweep' and action.kind == 'walk' and loop._anchor.state == 'recenter'
         core.driver.active.add('right')                                    # 行走线程按着右键
         frame(core, t+.3, mobs=[mob(7, x=150., pid=2, in_range=True)], x=130.); loop.tick(t+.3)
-        assert loop._cancel_reason == 'sweep_attack' and 'attack' in core.driver.active
+        assert loop._cancel_reason == 'sweep_stop_cast' and 'attack' not in core.driver.active   # 先停步
         finish(loop, False, '急停')
         core.driver.active.discard('right')
+        frame(core, t+.35, mobs=[mob(7, x=150., pid=2, in_range=True)], x=130.); loop.tick(t+.35)
+        assert 'attack' in core.driver.active                              # 下一拍站着出手
         count = len(loop.dispatched)
         for k in range(3):
             frame(core, t+.4+.1*k, mobs=[mob(7, x=150., pid=2, in_range=True)], x=130.); loop.tick(t+.4+.1*k)
@@ -663,5 +665,22 @@ def test_walking_back_to_station_ignores_mob_behind(tmp_path):
         core.driver.key_down('attack'); loop.caster._held_key, loop.caster._held_skill = 'attack', loop.caster.skill_name
         frame(core, t+.5, mobs=[mob(7, x=100., pid=2, in_range=True)], x=130.); loop.tick(t+.5)
         assert 'attack' not in core.driver.active and loop.dispatched[-1][0].kind == 'walk'
+    finally:
+        loop.stop_session()
+
+
+def test_loop_records_wave_with_leftover_mobs_and_turns_urgent(tmp_path):
+    """11-09 清残怪：认出一轮刷新时记 wave 事件（刷新时平台上还活着的旧怪数）；快到下一轮时进入清残怪窗口。"""
+    loop, core = anchor_scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        old = dict(mob(1, x=800., pid=2, in_range=False), first_seen=t-5.)
+        frame(core, t, mobs=[old], x=500.); loop.tick(t)
+        new = [dict(mob(i, x=300.+i, pid=2, in_range=False), first_seen=t+.9) for i in (2, 3)]
+        frame(core, t+1., mobs=[old, *new], x=500.); loop.tick(t+1.)
+        wave = [e for e in loop.events if e['kind'] == 'wave']
+        assert len(wave) == 1 and wave[0]['left'] == 1 and wave[0]['left_x'] == [800]
+        waves = loop._single.waves
+        assert not waves.urgent(t+2., 2.) and waves.urgent(t+.9+waves.period-1., 2.)
     finally:
         loop.stop_session()

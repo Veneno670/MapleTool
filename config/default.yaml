@@ -116,7 +116,9 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   attack_ms: 50               # 攻击逻辑键按住时长（毫秒）
   facing_tap_ms: 30           # needs_facing=true 时方向键点按时长（毫秒）
   cast_recovery_ms: 525       # 一次施法动作时长（Bundle 特效 7 帧×75ms）：松开技能键后等这一次做完才按移动键；0=不等
-  cast_while_walking: true    # 走着遇怪立刻按住技能键并停步（更快出手）；false=先停稳再出手
+  cast_while_walking: false   # 11-09 用户定：走着遇怪先松方向键、下一拍再按技能（全程只按一个键）。
+                              # true=按下技能同时松方向键（更快），但 ESP32 下方向键自动重复中「技能↓→1ms 后方向↑」仍会让游戏漏掉松键（11-09 01:51 卡右键跌落）
+  cast_after_move_ms: 30      # 先松再按：松开方向键后至少隔这么久才按技能（两个键不挤在同一两毫秒里）
   walk_cast_release_ms: 0     # 走着出手时，技能键按下后至少这么久才松方向键；0=按下技能立刻松（用户 11-08：越快越好，最迟 30~50ms）
   path_behind_px: 10          # 下降链/吃花/回站点/跌落回平台途中只打路线前方的怪；身后这么多 px 以内（贴身）也算前方
   heartbeat_s: 1.0           # 战斗日志每隔此秒数写一条状态心跳；0关闭
@@ -127,7 +129,9 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   motion_progress_px: 20     # 新鲜M3定位朝动作目标累计至少20px净接近才算移动进展，忽略抖动
   hp_crop: [487, 734, 62, 7]  # 1366×768 HUD HP 数字；复用已保存数字字形
   chase:                      # 单平台追怪（docs/backlog/MOB_CHASE.md §4.1–§4.5）；开关在路线文件 chase_on_platform
-    respawn_s: 7.0            # 刷新间隔（Bundle 里没有，服务器控制；11-03 200010111 轨迹实测每 7.0s 一轮）
+    respawn_s: 7.0            # 刷新间隔（Bundle 里没有，服务器控制；11-03 200010111 轨迹实测每 7.0s 一轮）；运行中按新出现的怪自动校准
+    wave_clear: true          # 清残怪（11-09）：离下一次刷新不到 wave_urgent_s 时，不等怪自己进框、不管方向承诺和追击间隔，赶在刷新前打掉够得着的残怪
+    wave_urgent_s: 2.0
     max_chase_px: null        # null=按一轮刷新走得到的距离：定点开往返算（7×走速÷2≈460px），定点关单程（≈920px）；
                               # 追击开始后一轮刷新时间内还没打到也放弃
     stand_px: 80              # 落点离怪这么远（比技能半宽近，一次走够；怪一进框就停）
