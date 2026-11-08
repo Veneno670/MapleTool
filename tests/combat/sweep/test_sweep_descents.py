@@ -215,7 +215,8 @@ def prepare_active_descent(tmp_path):
     return combat, core, now
 
 
-def test_descent_approach_keeps_grounded_walking_attacks(tmp_path):
+def test_descent_approach_casts_at_once_then_stops(tmp_path):
+    """11-08 按手动习惯：下降边的接近段遇怪，立刻按住技能并停步（不再边走边打、继续下降）。"""
     from tests.combat.test_combat import mob
     from tests.combat.test_combat_sweep import frame
     combat, core, now = prepare_active_descent(tmp_path)
@@ -224,7 +225,7 @@ def test_descent_approach_keeps_grounded_walking_attacks(tmp_path):
         frame(core, now+1., [mob()], grounded=True)
         combat.tick(now+1.)
         assert combat.status()['sweep']['walking_casts'] == 1
-        assert not combat._action_cancel.is_set()
+        assert combat._cancel_reason == 'sweep_attack' and 'attack' in core.driver.active
     finally:
         combat.stop_session()
 

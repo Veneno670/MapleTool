@@ -1,4 +1,5 @@
 """本地 Tabler SVG 图标，字体使用系统 Segoe UI 与微软雅黑 UI。"""
+import ctypes
 from functools import lru_cache
 from pathlib import Path
 from PySide6.QtCore import QByteArray, Qt, QRectF
@@ -12,6 +13,15 @@ def load_fonts():
         path = Path("C:/Windows/Fonts") / name
         if path.exists():
             QFontDatabase.addApplicationFont(str(path))
+
+
+def use_app_icon(app):
+    """窗口图标；单独的 AppUserModelID 让任务栏显示它，而不是 pythonw 的空白图标。"""
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MapleTool.App")
+    except (AttributeError, OSError):
+        pass
+    app.setWindowIcon(QIcon(str(Path(__file__).parent / "assets/app.ico")))
 
 
 @lru_cache(maxsize=64)

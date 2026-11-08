@@ -1,4 +1,4 @@
-"""长平台蛇形扫荡路线：主环+低成本支线+定期塔楼补环；只生成M3行走/导航请求，边走边打由 loop 门控。"""
+"""长平台蛇形扫荡路线：主环+低成本支线+定期塔楼补环；只生成M3行走/导航请求，出手由 loop 门控（走着遇怪停步出手）。"""
 from src.common.skills import selected_skill
 from collections import Counter
 from dataclasses import dataclass, field

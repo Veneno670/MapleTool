@@ -1,4 +1,4 @@
-"""CombatLoop 的全地图巡逻（扫荡）：路线准备、主环/塔楼推进、自适应塔楼、边走边打与解卡。"""
+"""CombatLoop 的全地图巡逻（扫荡）：路线准备、主环/塔楼推进、自适应塔楼、走着遇怪停步出手与解卡。"""
 import logging
 import threading
 
@@ -22,7 +22,7 @@ ANCHOR_STALL_LIMIT = 5       # 连续这么多次走不动才当导航失败交�
 
 
 class SweepMixin:
-    """全地图巡逻（扫荡）：路线准备、主环/塔楼推进、自适应塔楼、边走边打与解卡。状态属性由 CombatLoop.__init__ 统一初始化。"""
+    """全地图巡逻（扫荡）：路线准备、主环/塔楼推进、自适应塔楼、走着遇怪停步出手与解卡。状态属性由 CombatLoop.__init__ 统一初始化。"""
 
     def _prepare_sweep(self):
         from src.combat.sweep.cache import load_or_build_route
@@ -252,13 +252,8 @@ class SweepMixin:
                 or pose is None or not pose.ok or pose.rope_id is not None):
             self._sweep_still = None
             return
-        # 攻击硬直期间角色本来不动，不能当成被台阶挡住
         if self.caster.holding:
-            self._sweep_attack_at = now
-        attack_at = max([t for t in (self._sweep_attack_at, self.caster.last_cast_time) if t is not None],
-                        default=None)
-        if attack_at is not None and now-attack_at < cfg.get('unstick_cast_grace_s', .8):
-            self._sweep_still = (now, pose.x)
+            self._sweep_still = (now, pose.x)    # 走着出手刚按下技能、方向键还没松（正常几毫秒内就松）：不算卡住
             return
         if self._sweep_still is None or abs(pose.x-self._sweep_still[1]) > cfg['unstick_px']:
             self._sweep_still = (now, pose.x)
@@ -281,7 +276,7 @@ class SweepMixin:
             self.core.driver.key_up('jump')
 
     def _sweep_walking(self, perception):
-        """连续下降的源平台接近段仍可行走施法；离开源平台后按导航门控。"""
+        """人物是否正在地面上走：普通 walk，或下降边 / 下降链在源平台、中间台上的地面段（走着遇怪可停步出手）。"""
         if not self.worker or self._owner not in ('sweep', 'anchor_chase', 'flower'):
             return False
         if self._action_kind == 'walk':
@@ -291,6 +286,41 @@ class SweepMixin:
         return (self._action_kind == 'navigate' and getattr(self, '_action_edge_id', None) is not None
                 and isinstance(pose.get('platform'), int) and pose.get('rope') is None
                 and pose['platform'] in ground)
+
+    def _stop_for_cast(self, now):
+        """行走中遇怪要不要停下出手：扫荡、回站点、吃花、下降链途中都停（11-08 用户：不清掉身边的怪
+        就容易被撞飞）。只有停下后按住技能超过 max_stop_s 仍没打完，才在随后 max_stop_s 内先走不停。"""
+        return (not self._action_cancel.is_set()
+                and (self._sweep_no_stop_until is None or now >= self._sweep_no_stop_until))
+
+    def _route_direction(self, pose):
+        """路线优先的几种移动里，人物前进的方向（+1 右 / -1 左）；其余情况（扫荡巡逻、追怪、站点上）返回 None。"""
+        x = pose.get('x')
+        if x is None:
+            return None
+        single = getattr(self, '_single', None)
+        goal = None
+        if single is not None and single.state == 'recenter':
+            goal = single.anchor_x
+        elif single is not None and single.state == 'flower' and single.flower_point is not None:
+            goal = single.flower_point.x
+        elif self.worker is not None and self._owner == 'sweep' and self._action_kind == 'navigate':
+            held = {'left', 'right'} & self.core.driver.active
+            if len(held) == 1:
+                return -1 if 'left' in held else 1
+            goal = getattr(self, '_action_x', None)
+        if goal is None or abs(goal-x) <= self.cfg['motion']['walk_tolerance']:
+            return None
+        return 1 if goal > x else -1
+
+    def _may_move_while_attacking(self, now):
+        """技能按着（技能框里还有怪）时不派发移动；按住超过 max_stop_s 才走（怪一直打不死时别原地站死），
+        并在随后 max_stop_s 内行走不再为出手停步。派发时 _submit 会先松开技能键，驱动再等施法后摇做完才按方向键。"""
+        since = getattr(self.caster, '_held_since', None)
+        if since is None or now-since < self.cfg['sweep']['max_stop_s']:
+            return False
+        self._sweep_no_stop_until = now+self.cfg['sweep']['max_stop_s']
+        return True
 
     def _sweep_tick(self, perception, now):
         """蛇形扫荡：范围外怪只记录不追；平地行走中直接施法，不取消移动、不设额度。"""
@@ -332,34 +362,57 @@ class SweepMixin:
         vertical = bool({'jump', 'up', 'down'} & self.core.driver.active)
         in_range = [m for m in live_mobs(perception) if m.get('in_range')]
         walking = self._sweep_walking(perception)
+        # 11-08 用户：下降链、吃花、回站点途中只打路线前方的怪，身后的不打，路线优先。
+        targets = in_range
+        route_dir = self._route_direction(pose)
+        if route_dir is not None:
+            from src.combat.recovery_clear import on_path
+            targets = on_path(in_range, pose['x'], route_dir, float(self.cfg['combat'].get('path_behind_px', 10)))
+            if self.caster.holding and not targets:
+                self.caster.release()        # 前方的怪打完了，只剩身后的：松开技能接着走
         if pose.get('grounded') is True or self._sweep_ungrounded_since is None:
             self._sweep_ungrounded_since = now
-        castable = (in_range and self.caster.ready(now) and not vertical
+        castable = (targets and self.caster.ready(now) and not vertical
                     and isinstance(pose.get('platform'), int) and pose.get('rope') is None
-                    and (self.worker is None or walking)
                     and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None))
-        if castable:
-            if pose.get('grounded') is True and can_attack(perception):
-                # 跳跃/空中/爬绳不施法；普通walk与连续下降的源平台接近段允许行走施法。
-                mode = 'walking' if walking else ('stop' if self._sweep_hold_until is not None else 'stationary')
+        grounded = pose.get('grounded') is True and can_attack(perception)
+        # 11-08 用户要求按手动习惯：移动和攻击不长时间同时按住。
+        # 走着遇怪（cast_while_walking）：立刻按住技能键，同时取消行走，方向键随即松开（walk_cast_release_ms 默认 0），
+        # 技能键一直按着，直到技能框里没怪；之后等施法后摇做完再走。关掉则先停稳再出手。
+        dead = getattr(self, '_dead_tracks', {})     # 将死的怪偶尔被读回活怪：不为它停步（11-04）
+        walk_cast = (castable and grounded and self.cfg['combat'].get('cast_while_walking', True)
+                     and walking and any(m.get('track_id') not in dead for m in targets)
+                     and bool({'left', 'right'} & self.core.driver.active)   # 点按间隙方向键没按着：走下面的先停再打
+                     and self._stop_for_cast(now))
+        if castable and self.worker is None:
+            if grounded:
+                mode = 'stop' if self._sweep_hold_until is not None else 'stationary'
                 if self._sweep_cast(perception, now, mode):
                     self._sweep_hold_until = None
-            elif (walking and not self._action_cancel.is_set() and not self._action_chain
-                  and (self._sweep_no_stop_until is None or now >= self._sweep_no_stop_until)
-                  and now-self._sweep_ungrounded_since >= (cfg.get('stop_grace_s', 0.) if self.sweep.flow else 0.)):
-                # 刚落地（含下台阶链的中间台）落地确认约300ms，平地上很快就能边走边打；
-                # 只有持续未确认落地（斜坡）超过宽限才停步。
-                # 斜坡raw_y持续变化无法通过300ms落地确认，停下后等确认再打，等待有上限。
-                self._sweep_hold_until = now+cfg['max_stop_s']
-                self._record({'timestamp': now, 'kind': 'sweep_stop_for_cast', 'platform_id': pose.get('platform')})
-                self._cancel_action('sweep_stop_cast')
-        if self._sweep_hold_until is not None and (now >= self._sweep_hold_until or not in_range):
+        elif walk_cast:
+            # 先按技能、再取消行走：行走线程收尾立刻松方向键（用户 11-08：按下技能的一瞬间松开最好）。
+            # 方向键已确认按着，全速行走段不会再补按，不会撞上点按。
+            if self._sweep_cast(perception, now, 'walking') and self._owner != 'anchor_chase':
+                self._sweep_hold_until = now+cfg['max_stop_s']   # 打完这框怪再派下一段
+            self._cancel_action('chase_engage' if self._owner == 'anchor_chase' else 'sweep_attack')
+        elif (castable and walking and self._owner != 'anchor_chase'   # 追怪由「追到怪物，停步出手」处理
+              and self._stop_for_cast(now) and not self._action_chain
+              and (grounded or now-self._sweep_ungrounded_since >= (cfg.get('stop_grace_s', 0.) if self.sweep.flow else 0.))):
+            # 行走途中怪进了技能框但还没确认落地（斜坡）：先停下（松方向键），确认落地后站着出手；打完再走。
+            # 刚落地落地确认约300ms，宽限内先不停。下降链在空中/落地确认中不停（中途松方向键会改变落点），
+            # 落到中间台站稳后由上面的走着出手停下来打。
+            self._sweep_hold_until = now+cfg['max_stop_s']
+            self._record({'timestamp': now, 'kind': 'sweep_stop_for_cast', 'platform_id': pose.get('platform')})
+            self._cancel_action('sweep_stop_cast')
+        if self._sweep_hold_until is not None and (now >= self._sweep_hold_until or not targets):
             if now >= self._sweep_hold_until:
                 self._sweep_no_stop_until = now+cfg['max_stop_s']
             self._sweep_hold_until = None
         moves = self._anchor_tick(perception, now, in_range) if self._single else True
         if moves and now < getattr(self, '_anchor_walk_retry_at', 0.):
             moves = False      # 刚在定点平台上走不动：先站着打怪，稍后再走
+        if moves and self.caster.holding and not self._may_move_while_attacking(now):
+            moves = False      # 按手动习惯：技能按着时不起步，打完（技能框里没怪、松开技能）再走
         if self.worker is None and self._sweep_hold_until is None and moves:
             # 动作线程已经回收，再取M3改道惩罚快照；预走和预算须对应同一路径。
             self.sweep.navigation_penalties = dict(getattr(self.core.navigator, 'penalty', {}))

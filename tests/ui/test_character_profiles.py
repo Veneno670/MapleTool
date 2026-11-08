@@ -234,3 +234,32 @@ def test_motion_video_switch_saved_for_restart(app, paths, tmp_path):
     settings.save()
     assert load_config(root/'config')['diagnostics']['motion_video']['enabled'] is True
     settings.close()
+
+
+def test_hardware_input_switch_saved_to_local_config(app, paths, tmp_path):
+    from src.ui.character_profiles import CharacterProfiles
+    from src.ui.live_config import LiveConfigStore
+    from src.ui.workspace.settings import WorkspaceSettings
+    root = base_root(tmp_path)
+    readable_capture(CharacterProfiles(root))
+    startup = load_config(root/'config')
+    settings = WorkspaceSettings(paths, startup, store=LiveConfigStore(root, startup=startup))
+    assert settings.isAncestorOf(settings.hardware_input) and not settings.hardware_input.isChecked()
+    settings.hardware_input.setChecked(True)
+    assert settings.section_dirty('config') and not settings.section_dirty('lie')
+    settings.save_btn.click()
+    assert not settings.dirty and settings.restart_pending
+    assert load_config(root/'config')['input']['backend'] == 'esp32'
+    local = yaml.safe_load((root/'config/local.yaml').read_text(encoding='utf-8'))
+    assert local['input']['backend'] == 'esp32'
+    settings.hardware_input.setChecked(False)
+    settings.save()
+    assert load_config(root/'config')['input']['backend'] == 'sendinput'
+    settings.close()
+
+
+def test_app_icon_loads_with_small_and_large_sizes(app):
+    from src.ui.icons import use_app_icon
+    use_app_icon(app)
+    sizes = {size.width() for size in app.windowIcon().availableSizes()}
+    assert {16, 32, 256} <= sizes

@@ -1,4 +1,4 @@
-"""长平台蛇形扫荡与边走边打；离线回放不控制游戏。"""
+"""长平台蛇形扫荡与走着遇怪停步出手；离线回放不控制游戏。"""
 import time
 from types import SimpleNamespace
 
@@ -75,7 +75,8 @@ def test_sweep_strategy_is_explicit_and_status_reports_route(tmp_path):
         l.stop_session()
 
 
-def test_in_range_mob_is_cast_while_walk_continues_without_cancel_or_quota(tmp_path):
+def test_in_range_mob_during_walk_is_cast_at_once_and_walk_stops(tmp_path):
+    """11-08 按手动习惯：走着遇怪立刻按住技能键并停步，打完这框怪才派下一段，期间只按一次技能键。"""
     l, c = scene(tmp_path)
     try:
         t = time.perf_counter()
@@ -83,16 +84,20 @@ def test_in_range_mob_is_cast_while_walk_continues_without_cancel_or_quota(tmp_p
         l.tick(t)
         action, owner = l.dispatched[-1]
         assert owner == 'sweep' and action.kind == 'walk'
-        casts = 0
-        for i in range(8):
-            now = t+action.timeout_s*(i+1)/10  # 在动作期限内持续更新，专门验证行走施法。
-            frame(c, now, [mob(10+i, x=120)])
+        c.driver.active.add('right')                      # 行走线程按着方向键
+        frame(c, t+.3, [mob(10, x=120)])
+        l.tick(t+.3)
+        assert l._action_cancel.is_set() and l._cancel_reason == 'sweep_attack'
+        assert 'attack' in c.driver.active and l.status()['sweep']['walking_casts'] == 1
+        finish(l, False, '急停')
+        c.driver.active.discard('right')
+        dispatched = len(l.dispatched)
+        for i in range(4):
+            now = t+.4+i*.1
+            frame(c, now, [mob(10, x=120)])
             l.tick(now)
-            assert l.worker is not None and not l._action_cancel.is_set(), (i, l._cancel_reason, action)
-            casts = c.driver.downs.count('attack')
-        assert casts == 1 and l.status()['sweep']['walking_casts'] == 1
-        assert 'attack' in c.driver.active
-        assert l.fsm.stats.total_casts == 1  # One hold start, not inferred game casts.
+        assert len(l.dispatched) == dispatched, '技能按着、框里还有怪时不起步'
+        assert c.driver.downs.count('attack') == 1 and l.fsm.stats.total_casts == 1
     finally:
         l.stop_session()
 
@@ -103,7 +108,10 @@ def test_walking_cast_respects_real_cooldown(tmp_path):
     try:
         t = time.perf_counter()
         frame(c, t); l.tick(t)
+        c.driver.active.add('right')
         frame(c, t+1., [mob(1, x=120)]); l.tick(t+1.)
+        finish(l, False, '急停')            # 走着出手后停步，之后站着按冷却点按
+        c.driver.active.discard('right')
         frame(c, t+1.5, [mob(1, x=120)]); l.tick(t+1.5)
         assert c.driver.downs.count('attack') == 1
         frame(c, t+1.9, [mob(1, x=120)]); l.tick(t+1.9)
@@ -386,24 +394,6 @@ def test_moving_walk_or_released_keys_never_jump(tmp_path):
         l.stop_session()
 
 
-def test_blocked_walk_does_not_jump_during_attack_recovery(tmp_path):
-    # 按住攻击/刚出手时角色本来不动，不能当成被台阶挡住而解卡跳跃。
-    l, c = scene(tmp_path)
-    try:
-        t = time.perf_counter()
-        frame(c, t); l.tick(t)
-        c.driver.active.add('left')
-        for i in range(11):
-            l.caster.last_cast_time = t+0.2*i
-            frame(c, t+0.2*i); l.tick(t+0.2*i)
-        assert 'jump' not in c.driver.downs
-        for i in range(11, 24):   # 停止出手后过了宽限仍不动，照常解卡
-            frame(c, t+0.2*i); l.tick(t+0.2*i)
-        assert c.driver.downs.count('jump') == 1
-    finally:
-        l.stop_session()
-
-
 def test_short_walk_retries_keep_no_progress_clock(tmp_path):
     # 同一目标失败后立刻重派：无进展计时继承，短重试不能把脱困一直拖住。
     from src.combat.models import CombatAction
@@ -424,5 +414,22 @@ def test_short_walk_retries_keep_no_progress_clock(tmp_path):
         l._submit(action, 'sweep', t+20)   # 间隔超过继承窗口：视为新动作
         assert l._move_progress == t+20
         l.worker.join(2); l._poll_worker(t+21)
+    finally:
+        l.stop_session()
+
+
+def test_mob_in_range_between_brake_taps_stops_first_then_casts(tmp_path):
+    """11-08 实测 1 次兜底：追到目标附近点按的间隙方向键没按着，这时走着出手会和下一下点按撞上。
+    方向键没按着就先停步（取消行走），下一拍站着出手。"""
+    l, c = scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(c, t); l.tick(t)
+        assert not {'left', 'right'} & c.driver.active
+        frame(c, t+.3, [mob(10, x=120)]); l.tick(t+.3)
+        assert l._cancel_reason == 'sweep_stop_cast' and 'attack' not in c.driver.downs
+        finish(l, False, '急停')
+        frame(c, t+.4, [mob(10, x=120)]); l.tick(t+.4)
+        assert c.driver.downs == ['attack']
     finally:
         l.stop_session()

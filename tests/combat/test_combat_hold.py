@@ -71,13 +71,63 @@ def test_worker_completion_preserves_hold_and_navigation_releases(tmp_path, monk
         # 全地图巡逻在决策线程直接施法；按住模式下攻击键保持按下。
         assert loop.caster.cast(core.snapshot)['ok']
         assert core.driver.active == {'attack'} and loop.caster.holding
-        # A walk completion must not release a concurrently held attack.
+        # 11-08 按手动习惯：起步前先松开技能键（不再按着技能走）。
         loop._submit(CombatAction('walk', 1, 100, timeout_s=2), 'sweep', time.perf_counter())
+        assert 'attack' not in core.driver.active and not loop.caster.holding
         loop.worker.join(2)
-        assert core.driver.active == {'attack'}
         loop._poll_worker(time.perf_counter())
+        assert loop.caster.cast(core.snapshot)['ok'] and core.driver.active == {'attack'}
         loop._submit(CombatAction('navigate', 2, 100, timeout_s=2), 'sweep', time.perf_counter())
         assert 'attack' not in core.driver.active
         loop.worker.join(2)
+    finally:
+        loop.stop_session()
+
+
+def test_release_waits_for_the_current_cast_animation():
+    class Recorder(Driver):
+        def __init__(self):
+            super().__init__()
+            self.until = []
+
+        def hold_movement_until(self, t):
+            self.until.append(t)
+
+    driver, now = Recorder(), [10.0]
+    cfg = load_config()
+    cfg['combat']['cast_recovery_ms'] = 500
+    caster = CastController(driver, cfg, clock=lambda: now[0])
+    assert caster.cast(perception([mob()]))['ok']
+    now[0] = 11.2                          # 按住 1.2s：第 3 次动作从 11.0 开始，做到 11.5
+    caster.release()
+    assert driver.until == [pytest.approx(11.5)]
+
+
+def test_walk_cast_stop_keeps_skill_held_and_releases_direction(tmp_path, monkeypatch):
+    import threading
+    from src.motion.controller import MotionAborted
+    started = threading.Event()
+
+    def walk(motion, *a, **kw):
+        core.driver.key_down("left")
+        started.set()
+        while not loop._action_cancel.is_set():
+            time.sleep(.005)
+        core.driver.key_up("left")
+        raise MotionAborted('急停')
+
+    monkeypatch.setattr('src.combat.sweep.motion.flow_walk', walk)
+    loop, core = sweep_loop(tmp_path)
+    loop.start_session(True, strategy='sweep')
+    loop.caster.ground_guard = lambda: True
+    core.motion.walk_to_x = lambda *a, **kw: walk(core.motion)
+    core.snapshot = perception([mob()], ts=time.perf_counter())
+    try:
+        loop._submit(CombatAction('walk', 1, 100, timeout_s=2), 'sweep', time.perf_counter())
+        assert started.wait(2), loop._result
+        assert loop.caster.cast(core.snapshot)['ok']        # 走着按住技能
+        loop._cancel_action('sweep_attack')                 # 停步
+        loop.worker.join(2)
+        assert core.driver.active == {'attack'} and loop.caster.holding
     finally:
         loop.stop_session()

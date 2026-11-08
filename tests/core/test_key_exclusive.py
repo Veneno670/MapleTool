@@ -1,0 +1,122 @@
+"""11-08 按手动习惯：移动键和技能键不长时间同时按住，技能后摇做完再移动。"""
+import logging
+import time
+
+from src.input.input_driver import InputDriver
+
+
+class Backend:
+    def __init__(self, clock):
+        self.clock, self.sent = clock, []
+
+    def send(self, physical, down):
+        self.sent.append((round(self.clock.t, 4), physical, down))
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+KEYS = {"left": "LEFT", "right": "RIGHT", "jump": "ALT", "attack": "A"}
+
+
+def driver(**kw):
+    clock = Clock()
+    backend = Backend(clock)
+    d = InputDriver(KEYS, backend, gate=lambda: True, exclusive=True, sleep=clock.sleep, clock=clock, **kw)
+    return d, backend, clock
+
+
+def test_walk_cast_releases_direction_no_sooner_than_overlap():
+    d, b, clock = driver(overlap_s=0.04, max_overlap_s=10)
+    d.key_down("left")
+    clock.t = 1.0
+    d.key_down("attack")                  # 走着出手：允许
+    clock.t = 1.001
+    d.key_up("left")                      # 停步：至少等到技能键按下 40ms 后
+    assert b.sent[-1] == (1.04, "LEFT", False) and d.active == {"attack"}
+    assert d.overlaps == 0
+
+
+def test_watchdog_forces_direction_up_when_walk_does_not_stop(caplog):
+    d, b, clock = driver(overlap_s=0.04, max_overlap_s=0.05)
+    d.key_down("right")
+    d.key_down("attack")
+    time.sleep(0.2)                       # 看门狗用真实计时器
+    assert d.active == {"attack"} and d.overlaps == 1
+    assert any("强制松开 right" in r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING)
+
+
+def test_movement_down_releases_held_skill_first_and_waits_recovery():
+    d, b, clock = driver()
+    d.key_down("attack")
+    d.key_down("left")                    # 漏掉的路径：先松技能再走，并告警
+    assert d.active == {"left"} and d.overlaps == 1
+    assert [s[1:] for s in b.sent] == [("A", True), ("A", False), ("LEFT", True)]
+    d.key_up("left")
+    d.hold_movement_until(5.0)            # 施法后摇到 5.0s
+    clock.t = 4.7
+    d.key_down("right")
+    assert b.sent[-1] == (5.0, "RIGHT", True)
+
+
+def test_movement_combos_and_non_exclusive_driver_unchanged():
+    d, b, clock = driver()
+    d.key_down("left")
+    d.key_down("jump")                    # 方向+跳跃照常同时按
+    assert d.active == {"left", "jump"} and d.overlaps == 0
+    plain = InputDriver(KEYS, Backend(clock), gate=lambda: True)
+    plain.key_down("attack")
+    plain.key_down("left")
+    assert plain.active == {"attack", "left"}
+
+
+def test_overlap_stats_count_combos_and_flag_abnormal(caplog):
+    caplog.set_level(logging.INFO)
+    d, b, clock = driver(overlap_s=0.04, max_overlap_s=10)
+    d.key_down("left"); clock.t = 1.0
+    d.key_down("attack"); d.key_up("left")             # 走着出手：重叠 40ms，正常
+    d.key_up("attack")
+    d.exclusive = False                                # 模拟漏掉的路径
+    d.key_down("right"); d.key_down("attack"); clock.t += 0.2
+    d.key_up("right")                                  # 技能+方向 200ms：异常
+    d.key_down("jump"); d.key_down("left"); clock.t += 0.1
+    d.release_all()                                    # attack+jump+left 三键：异常
+    stats = d.overlap_stats
+    assert stats.total[frozenset({"attack", "left"})][0] == 1
+    assert round(stats.total[frozenset({"attack", "left"})][2], 3) == 0.04
+    assert stats.abnormal == 2
+    d.log_overlaps()
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("按键重叠异常：attack+right 同时按住 200ms" in m for m in msgs)
+    assert any("本次运行累计" in m and "异常 2 次" in m for m in msgs)
+
+
+def test_jump_combos_are_not_abnormal():
+    d, b, clock = driver()
+    d.key_down("right"); d.key_down("jump"); clock.t += 0.5
+    d.key_up("jump"); d.key_up("right")
+    assert d.overlap_stats.abnormal == 0 and d.overlap_stats.total[frozenset({"jump", "right"})][0] == 1
+
+
+def test_direction_release_racing_the_skill_press_still_waits_overlap():
+    """11-08 实测：行走线程判断时技能还没按下、取到锁时刚按下，方向键 1ms 内就松了。"""
+    import threading
+    b = Backend(Clock())
+    d = InputDriver(KEYS, b, gate=lambda: True, exclusive=True, overlap_s=0.04, max_overlap_s=10)
+    d.key_down("left")
+    with d._lock:                                   # 主线程正要按技能
+        worker = threading.Thread(target=d.key_up, args=("left",))
+        worker.start()                              # 行走线程收尾松方向键，被锁挡住
+        time.sleep(0.02)
+        d.key_down("attack")
+    worker.join(2)
+    held = d.overlap_stats.total[frozenset({"attack", "left"})][2]
+    assert 0.035 <= held < 0.2 and d.active == {"attack"}

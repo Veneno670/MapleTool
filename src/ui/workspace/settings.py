@@ -115,6 +115,12 @@ class WorkspaceSettings(QWidget):
         col.addWidget(label('连续被推、按键不动或丢人物 ≥5 秒时，录下事发前后的游戏画面\n保存在 .runtime/recordings/motion','muted'))
         row.addLayout(col,1); row.addWidget(self.motion_video); rl.addLayout(row); rl.addWidget(divider())
         self.fields['motion_video']=self.motion_video
+        self.hardware_input=Switch('硬件键鼠输入')
+        row=QHBoxLayout(); col=QVBoxLayout(); col.setSpacing(6)
+        col.addWidget(label('硬件键鼠输入（ESP32）','section'))
+        col.addWidget(label('键盘和鼠标由 ESP32-S3 发送，需接好 COM 和 USB 两个口\n连接失败时无法打开允许控制，不会退回软件输入','muted'))
+        row.addLayout(col,1); row.addWidget(self.hardware_input); rl.addLayout(row); rl.addWidget(divider())
+        self.fields['hardware_input']=self.hardware_input
         from src.ui.bark_settings import BarkSettings
         self.bark = BarkSettings((store.root/'config/bark.local.json') if store else
                                  paths.config_dir/'bark.local.json', preview=store is None)
@@ -259,6 +265,7 @@ class WorkspaceSettings(QWidget):
             profile=self.store.observe_profile(name)
             self.startup=merge(original,profile)
             self.saved=self.defaults();self.saved['character']=name
+            self.saved['hardware_input']=self._committed_values['hardware_input']  # 不随角色
             self.startup=original
             self._profile_selection_pending=False
             self.discard()
@@ -347,6 +354,7 @@ class WorkspaceSettings(QWidget):
             speed=c.get('physics', {}).get('speed_percent', 108), power=c.get('physics', {}).get('jump_percent', 100),
             focus_auto_return=c.get('combat', {}).get('focus_auto_return', False),
             motion_video=c.get('diagnostics', {}).get('motion_video', {}).get('enabled', True),
+            hardware_input=c.get('input', {}).get('backend', 'sendinput') == 'esp32',
             enabled=c.get('anticheat', {}).get('enabled', True), solve=c.get('anticheat', {}).get('auto_solve', True),
             resume=c.get('anticheat', {}).get('auto_resume', True), delay=c.get('anticheat', {}).get('resume_delay_s', 2),
             record_video=c.get('anticheat',{}).get('record_video',True),
@@ -359,6 +367,7 @@ class WorkspaceSettings(QWidget):
             attack=self.attack.text().strip().upper(), jump=self.jump.text().strip().upper(), speed=self.speed.value(),
             focus_auto_return=self.focus_auto_return.isChecked(),
             motion_video=self.motion_video.isChecked(),
+            hardware_input=self.hardware_input.isChecked(),
             power=self.power.value(), enabled=self.enabled.isChecked(), solve=self.solve.isChecked(),
             resume=self.resume.isChecked(), delay=self.delay.value(), record_video=self.record_video.isChecked(),
             alert_sound=self.alert_sound.isChecked(), sound_path=self.sound_path.text(),
@@ -392,7 +401,7 @@ class WorkspaceSettings(QWidget):
                 data = json.loads(raw)
                 if not isinstance(data,dict):raise ValueError('草稿必须是对象')
                 data.pop('localization_backend',None)  # 旧草稿：识别模块开关已移除
-                for key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return','motion_video'):
+                for key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return','motion_video','hardware_input'):
                     data.setdefault(key,self.defaults()[key])
                 self.validate(data)
                 self.saved.update(data)
@@ -436,7 +445,7 @@ class WorkspaceSettings(QWidget):
         if any(k not in KEYS for k in selected) or len(set(selected)) != len(selected): raise ValueError('按键无效或重复')
         for k in ('speed', 'power'):
             if type(values[k]) is not int or not 1 <= values[k] <= 300: raise ValueError('移动参数超出范围')
-        for k in ('enabled', 'solve', 'resume', 'record_video', 'alert_sound', 'focus_auto_return', 'motion_video'):
+        for k in ('enabled', 'solve', 'resume', 'record_video', 'alert_sound', 'focus_auto_return', 'motion_video', 'hardware_input'):
             if type(values[k]) is not bool: raise ValueError('开关值无效')
         if not isinstance(values['sound_path'],str):raise ValueError('提示音路径须为文本')
         if not isinstance(values['sound_device'],str):raise ValueError('提示音播放通道无效')

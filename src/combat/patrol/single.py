@@ -22,6 +22,10 @@ class SinglePlatformPatrol:
         self.anchor_on = plan.point is not None and plan.anchor
         self.opts = chase_settings(cfg)
         self.idle_s = float(cfg['patrol_route'].get('anchor', {}).get('idle_s', self.opts['idle_s']))
+        # 回站点触发线（11-09 用户）：离站点超过这么远才走回去，走回去仍按站位容差算到站；
+        # 两者分开，被撞开五六十 px 就原地接着打，不来回小步调整（±50px 容差时回站点短行走占 31%）
+        self.return_px = max(float(plan.tolerance_px or 0.),
+                             float(cfg['patrol_route'].get('anchor', {}).get('return_trigger_px', 80.)))
         self.session = ChaseSession(cfg)
         self.state, self.since = ('recenter' if self.anchor_on else 'patrol'), now
         self.last_engaged = None
@@ -107,7 +111,7 @@ class SinglePlatformPatrol:
 
     def _after_chase(self, x):
         """追完已在站点容差内就直接站定（11-04 实测：85 次追完有 41 次已在容差内，仍派了一小段回站点的行走）。"""
-        return 'hold' if self.anchor_on and self.at_point(x) else self.home_state
+        return 'hold' if self.anchor_on and self.at_point(x, self.return_px) else self.home_state
 
     def _leave_chase(self, now, reason, record=True):
         if self.chase_started is not None and record:
@@ -160,9 +164,10 @@ class SinglePlatformPatrol:
         if self.state == 'flower':
             if busy:
                 return 'cancel' if cancellable else None
-            self._enter('hold' if self.anchor_on and self.at_point(x) else self.home_state, now, 'flower_done')
+            self._enter('hold' if self.anchor_on and self.at_point(x, self.return_px) else self.home_state, now, 'flower_done')
 
-        # ---- 被撞出追怪范围：不管框里有没有怪，边打边走回站点（11-04 长测：站着打、被连续撞退 13 秒掉下左边缘）----
+        # ---- 被撞出追怪范围：不管框里有没有怪，走回站点（11-04 长测：站着打、被连续撞退 13 秒掉下左边缘）；
+        #      途中只打路线前方的怪、打完接着走，身后的不打（11-08）----
         if self.anchor_on and not busy and self.state in ('hold', 'chase') and self.pushed_out(x):
             if self.state == 'chase':
                 self._leave_chase(now, 'pushed_out')
@@ -234,9 +239,9 @@ class SinglePlatformPatrol:
             if not busy and self.at_point(x):
                 self._enter('hold', now, 'arrived')
             return None
-        if self.state == 'hold' and not busy and not self.at_point(x) and now >= self.blind_until:
+        if self.state == 'hold' and not busy and not self.at_point(x, self.return_px) and now >= self.blind_until:
             idle = not engaged and (self.last_engaged is None or now-self.last_engaged >= self.idle_s)
-            # 追怪关：被撞开就立刻走回站点，路上框里有怪边走边打（用户 11-03）；追怪开时先把眼前的怪打完
+            # 追怪关：被撞开就立刻走回站点，路上前方有怪停步打完再走（用户 11-03、11-08）；追怪开时先把眼前的怪打完
             if idle or not self.plan.chase:
                 self._enter('recenter', now, 'drifted')
         return None

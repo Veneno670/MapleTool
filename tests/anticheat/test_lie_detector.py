@@ -564,3 +564,35 @@ def test_lie_detector_recognition_options_can_be_disabled():
     calls = _recording_loops(core)
     core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
     assert calls == [('perception', True, {'pause_mobs': False, 'tracking_fps': 0.}), ('vision', True, 0.)]
+
+
+def test_mouse_trace_saved_per_game(tmp_path):
+    import json
+
+    from src.anticheat.mouse import MouseFollower
+
+    backend = SimpleNamespace(key_down=lambda name: False, client_to_screen=lambda h, x, y: (x + 100, y + 50),
+                              cursor=lambda: (7, 8), move=lambda x, y: None)
+    follower = MouseFollower(lambda: 1, lambda: True, "F7", backend, tmp_path / "trace")
+    follower.begin()
+    assert follower.follow(10.26, 20.0) and follower.follow(10.26, 20.0)
+    follower.end()
+    follower.end()
+    files = list((tmp_path / "trace").glob("*.jsonl"))
+    assert len(files) == 1
+    head, first, second = [json.loads(l) for l in files[0].read_text(encoding="utf-8").splitlines()]
+    assert head == {"backend": "SimpleNamespace"}
+    assert first["target"] == [10.3, 20.0] and first["screen"] == [110, 70]
+    assert first["cursor"] == [7, 8] and first["moved"] is True and second["moved"] is False
+
+
+def test_mouse_trace_disabled_without_directory(tmp_path):
+    from src.anticheat.mouse import MouseFollower
+
+    backend = SimpleNamespace(key_down=lambda name: False, client_to_screen=lambda h, x, y: (x, y),
+                              move=lambda x, y: None)
+    follower = MouseFollower(lambda: 1, lambda: True, "F7", backend)
+    follower.begin()
+    assert follower.follow(1, 2)
+    follower.end()
+    assert not list(tmp_path.iterdir())

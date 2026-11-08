@@ -167,6 +167,9 @@ def test_tolerance_scales_with_platform_length():
     cfg = load_config()
     walk = cfg['motion']['walk_tolerance']
     short, mid, long = (auto_tolerance(span, cfg) for span in (100, 476, 3000))
+    assert short == max(2*walk, 25) and mid == 50 and long == 50          # 11-08 用户定固定 50px
+    cfg['patrol_route']['anchor']['default_tolerance_px'] = None          # 不配固定值时仍按跨度自适应
+    short, mid, long = (auto_tolerance(span, cfg) for span in (100, 476, 3000))
     assert short == 2*walk and mid == pytest.approx(59.5) and long == 170-30
 
 
@@ -197,6 +200,19 @@ def test_anchor_on_holds_and_recenters_after_idle():
     assert m.state == 'hold'
     step(m, 2.6, x=600.)
     assert m.state == 'recenter' and m.moves
+
+
+def test_return_trigger_is_wider_than_arrival_tolerance():
+    """11-09 用户：离站点超过 80px 才走回去；走回去仍按站位容差（这里 60px）算到站。"""
+    m = machine()
+    step(m, .1, x=530.)
+    assert m.state == 'hold'
+    step(m, 2.6, x=570.)                     # 偏 70px：超出容差但没到触发线，原地接着打
+    assert m.state == 'hold'
+    step(m, 4., x=590.)                      # 偏 90px：走回去
+    assert m.state == 'recenter'
+    step(m, 4.5, x=555.)                     # 回到容差内就算到站
+    assert m.state == 'hold'
 
 
 def test_chase_off_returns_to_station_right_away_when_knocked(tmp_path=None):
@@ -550,7 +566,7 @@ def test_loop_publishes_chase_zone_for_overview(tmp_path):
 # ---- 合并相邻小台阶（MOB_CHASE §4.10） ----
 
 def stepped_graph(gap=0., drop=60., length=80., jump_back=True):
-    """P2（0..1000, y=200）右端经 x=1000 的竖直墙接 P4（低 drop、长 length）；gap>0 时墙与台阶之间有横向空隙。"""
+    """P2（0..1000, y=200）右端经 x=1000 的竖直墙接 P4（低 drop、长 length；drop<0 为更高）；gap>0 时墙与台阶之间有横向空隙。"""
     from src.topology.model import Edge
     main = Platform(2, [Foothold(21, 0, 0, 0, 200, 1000, 200, 0, 90)])
     wall = Foothold(90, 0, 0, 1000, 200, 1000, 200+drop, 21, 41)
@@ -562,16 +578,21 @@ def stepped_graph(gap=0., drop=60., length=80., jump_back=True):
     return TopologyGraph('t', {1: low, 2: main, 4: step}, [], [wall], edges)
 
 
-def test_merged_step_requires_flush_wall_short_low_and_jump_back():
-    from src.combat.patrol.route import merged_steps
+def test_merged_step_rules_11_08():
+    """11-08 用户规范：单边相连、高差小于一次跳跃（高低都算）就合并；太长只并入技能够得着的一段；不看工作范围。"""
+    from src.combat.patrol.route import merged_steps, skill_half_width
     cfg = load_config()
+    reach = skill_half_width(cfg)
     (step,) = merged_steps(stepped_graph(), 2, cfg)
     assert step.side == 'right' and step.platform_id == 4 and step.drop_px == 60
-    assert merged_steps(stepped_graph(gap=5.), 2, cfg) == []           # 有空隙：顶不了墙
-    assert merged_steps(stepped_graph(length=200.), 2, cfg) == []      # 不短于技能单侧范围
-    assert merged_steps(stepped_graph(drop=120.), 2, cfg) == []        # 跳不上来
-    assert merged_steps(stepped_graph(jump_back=False), 2, cfg) == []  # 没有一跳回来的边
-    assert merged_steps(stepped_graph(), 2, cfg, x_range=(0, 900)) == []
+    assert merged_steps(stepped_graph(gap=5.), 2, cfg) == []           # 有空隙：不算单边相连
+    assert merged_steps(stepped_graph(drop=120.), 2, cfg) == []        # 高差超过一次跳跃
+    assert merged_steps(stepped_graph(jump_back=False), 2, cfg) == []  # 更低却没有一跳回来的边
+    (long,) = merged_steps(stepped_graph(length=600.), 2, cfg)         # 长平台也合并，只算够得着的一段
+    assert (long.x_min, long.x_max) == (1000, 1000+reach)
+    (high,) = merged_steps(stepped_graph(drop=-60., jump_back=False), 2, cfg)   # 更高的也合并
+    assert high.drop_px == -60
+    assert len(merged_steps(stepped_graph(), 2, cfg, x_range=(0, 900))) == 1   # 工作范围没到端点照样合并
 
 
 def test_merged_step_pushes_endpoint_but_stays_on_main_platform():
@@ -580,8 +601,8 @@ def test_merged_step_pushes_endpoint_but_stays_on_main_platform():
     plan = single_plan(stepped_graph(), 2, cfg, anchor_on=True, anchor={'x': 500})
     assert [s.platform_id for s in plan.merged_steps] == [4] and plan.platform_ids == {2, 4}
     assert plan.endpoints[-1].x == pytest.approx(1080-reach)            # 台阶外缘 −（技能单侧 − 10）
-    long_step = single_plan(stepped_graph(length=169.), 2, cfg, anchor_on=True, anchor={'x': 500})
-    assert long_step.endpoints[-1].x == 1000-cfg['motion']['edge_margin']   # 不站到台阶上
+    long_step = single_plan(stepped_graph(length=600.), 2, cfg, anchor_on=True, anchor={'x': 500})
+    assert long_step.endpoints[-1].x == 1000-cfg['motion']['edge_margin']   # 相邻太长：边界不超过选定平台
 
 
 def test_loop_drop_to_merged_step_is_not_a_fall(tmp_path):
@@ -602,5 +623,45 @@ def test_loop_drop_to_merged_step_is_not_a_fall(tmp_path):
         finish(loop, True)
         frame(core, t+2, x=990.); loop.tick(t+2)
         assert 'merged_step_return' in kinds(loop)
+    finally:
+        loop.stop_session()
+
+
+def test_walking_back_to_station_stops_to_kill_mob_then_continues(tmp_path):
+    """11-08 用户：回站点途中不清掉身边的怪容易被撞飞——按住技能停步打完，再接着走回去。"""
+    loop, core = anchor_scene(tmp_path, start_x=100.)
+    try:
+        t = time.perf_counter()
+        frame(core, t, x=100.); loop.tick(t)
+        action, owner = loop.dispatched[-1]
+        assert owner == 'sweep' and action.kind == 'walk' and loop._anchor.state == 'recenter'
+        core.driver.active.add('right')                                    # 行走线程按着右键
+        frame(core, t+.3, mobs=[mob(7, x=150., pid=2, in_range=True)], x=130.); loop.tick(t+.3)
+        assert loop._cancel_reason == 'sweep_attack' and 'attack' in core.driver.active
+        finish(loop, False, '急停')
+        core.driver.active.discard('right')
+        count = len(loop.dispatched)
+        for k in range(3):
+            frame(core, t+.4+.1*k, mobs=[mob(7, x=150., pid=2, in_range=True)], x=130.); loop.tick(t+.4+.1*k)
+        assert len(loop.dispatched) == count and 'attack' in core.driver.active   # 框里有怪：站着打，不起步
+        frame(core, t+1., x=130.); loop.tick(t+1.)                                 # 怪死了：松技能、接着走
+        assert 'attack' not in core.driver.active and loop.dispatched[-1][0].kind == 'walk'
+    finally:
+        loop.stop_session()
+
+
+def test_walking_back_to_station_ignores_mob_behind(tmp_path):
+    """11-08 用户：回站点途中身后的怪不打，路线优先；手上按着技能、只剩身后的怪也松开接着走。"""
+    loop, core = anchor_scene(tmp_path, start_x=100.)
+    try:
+        t = time.perf_counter()
+        frame(core, t, x=100.); loop.tick(t)
+        assert loop._anchor.state == 'recenter'                           # 站点在右边 500
+        frame(core, t+.3, mobs=[mob(7, x=100., pid=2, in_range=True)], x=130.); loop.tick(t+.3)
+        assert not loop._action_cancel.is_set() and 'attack' not in core.driver.active
+        finish(loop, False, '急停')
+        core.driver.key_down('attack'); loop.caster._held_key, loop.caster._held_skill = 'attack', loop.caster.skill_name
+        frame(core, t+.5, mobs=[mob(7, x=100., pid=2, in_range=True)], x=130.); loop.tick(t+.5)
+        assert 'attack' not in core.driver.active and loop.dispatched[-1][0].kind == 'walk'
     finally:
         loop.stop_session()

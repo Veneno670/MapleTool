@@ -14,9 +14,12 @@ def ground_preflight(check):
         _ground_check.reset(token)
 
 
-def before_ground_move(platform):
+def before_ground_move(platform, edge=None):
+    """``edge``：接下来要走的动作边；清怪方据此只打路线前方的怪（11-08 用户：身后的怪不打，路线优先）。"""
     check = _ground_check.get()
-    return bool(check is not None and check(platform))
+    if check is None:
+        return False
+    return bool(check(platform, edge) if getattr(check, 'wants_edge', False) else check(platform))
 
 
 def landing_threat(platform, zone):

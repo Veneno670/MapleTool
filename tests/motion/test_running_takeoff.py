@@ -191,7 +191,7 @@ def _landing_clear_scene(monkeypatch, scene_fn):
     motion.p = replace(motion.p, landing_clear=1)
     original = motion._ground_preflight
     monkeypatch.setattr(motion, '_ground_preflight',
-                        lambda source: calls.append((world.t, world.x, source)) or original(source))
+                        lambda source, edge=None: calls.append((world.t, world.x, source)) or original(source, edge))
     return world, motion, edge, events, calls, threats
 
 

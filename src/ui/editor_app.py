@@ -16,11 +16,12 @@ def main(argv=None) -> int:
     if not admin():
         return launch(list(argv) if argv is not None else sys.argv[1:])
     from PySide6.QtWidgets import QApplication
-    from src.ui.icons import load_fonts
+    from src.ui.icons import load_fonts, use_app_icon
     from src.ui.paths import PreviewPaths
     from src.ui.render.editor import RenderEditor
     app = QApplication.instance() or QApplication(sys.argv[:1])
     load_fonts()
+    use_app_icon(app)
     # 正式路线写入控制台读取的 data/maps。
     window = RenderEditor(PreviewPaths(ROOT / ".runtime" / "m7"), args.map, data_root=ROOT / "data" / "maps")
     window.show()

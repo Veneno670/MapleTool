@@ -470,7 +470,9 @@ class RouteMixin:
         if command == 'cancel':
             reason = 'chase_engage' if owner == 'anchor_chase' and in_range else 'single_switch'
             self._cancel_action(reason)
-        elif isinstance(command, tuple) and command[0] == 'walk' and not busy and self._sweep_hold_until is None:
+        elif (isinstance(command, tuple) and command[0] == 'walk' and not busy and self._sweep_hold_until is None
+              and (not self.caster.holding or self._may_move_while_attacking(now))):
+            # 技能按着（框里还有怪，如吃花途中停下打怪）先打完再走；吃花指令每拍都会重发
             goal, action_owner = command[1], command[2]
             speed = self.cfg['physics']['walk_speed']
             self._sweep_kind = 'walk'

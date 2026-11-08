@@ -46,6 +46,7 @@ class CastController:
         self.released_at = None         # 最近一次松开按住的技能键（出手延迟度量用）
         self._held_key = None
         self._held_skill = None
+        self._held_since = None         # 按住技能键的时刻（估算施法后摇用）
         self._lock = threading.RLock()
 
     @property
@@ -62,12 +63,27 @@ class CastController:
     def holding(self):
         return self._held_key is not None and self._held_key in self.driver.active
 
+    def recovery_s(self):
+        """一次施法动作的时长（后摇做完才能移动）：combat.cast_recovery_ms，默认取 Bundle 特效 7 帧×75ms。"""
+        return max(0., float(self.cfg['combat'].get('cast_recovery_ms', 525))) / 1000
+
+    def _hold_movement(self, since, released):
+        """按住期间游戏每做完一次动作就接着放下一次；松开时这一次还要做完，之后才允许按移动键。"""
+        hold = getattr(self.driver, 'hold_movement_until', None)
+        period = self.recovery_s()
+        if hold is None or since is None or period <= 0:
+            return
+        elapsed = max(0., released-since)
+        hold(released + period - elapsed % period)
+
     def release(self):
         with self._lock:
             if self._held_key is not None:
                 self.driver.key_up(self._held_key)
                 self.released_at = self.clock()
+                self._hold_movement(self._held_since, self.released_at)
             self._held_key = self._held_skill = None
+            self._held_since = None
 
     def maintain(self, perception, allowed=True):
         """Revalidate a held key each observation; never invent repeated casts."""
@@ -160,6 +176,7 @@ class CastController:
         self.last_cast_time = self.clock()
         if self.hold_mode:
             self._held_key, self._held_skill = key, self.skill_name
+            self._held_since = self.last_cast_time
             try:
                 if self.on_cast is not None:
                     self.on_cast()
@@ -174,6 +191,7 @@ class CastController:
             self.wait(self.cfg['combat']['attack_ms']/1000)
         finally:
             self.driver.key_up(key)
+            self._hold_movement(self.last_cast_time, self.clock())
         # 这些 ID 只是本次候选，不能当作真实命中或击杀。
         return {'ok': True, 'cast_time': self.last_cast_time,
                 'track_ids': [m['track_id'] for m in candidates]}

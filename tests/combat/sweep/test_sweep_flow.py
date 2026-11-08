@@ -525,17 +525,15 @@ def test_stop_grace_counts_from_losing_ground_not_action_start(tmp_path):
         frame(core, t, [mob(1, x=120)], grounded=False); combat.tick(t)
         frame(core, t+.6, [mob(1, x=120)], grounded=False); combat.tick(t+.6)
         assert not combat._action_cancel.is_set()
+        # 确认落地后：立刻按住技能并停步（11-08 按手动习惯，不再边走边打）
+        core.driver.active.add('right')
         frame(core, t+.8, [mob(1, x=120)], grounded=True); combat.tick(t+.8)
-        assert c_walking_cast(combat) and not combat._action_cancel.is_set()
-        # 持续未确认落地（斜坡）仍在宽限后停步施法。
-        for k in range(1, 8):
-            frame(core, t+.8+.2*k, [mob(1, x=120)], grounded=False); combat.tick(t+.8+.2*k)
-        assert combat._cancel_reason == 'sweep_stop_cast'
+        assert c_walking_cast(combat) and combat._cancel_reason == 'sweep_attack'
     finally:
         combat.stop_session()
 
 
-def test_descent_chain_never_stops_for_cast_but_still_casts_when_grounded(tmp_path):
+def test_descent_chain_never_stops_in_the_air_but_stops_to_cast_when_grounded(tmp_path):
     # 实测：链经过三级台阶时落地确认反复重置，最后一级被停步施法取消。
     import time
     from tests.combat.test_combat import mob
@@ -552,8 +550,9 @@ def test_descent_chain_never_stops_for_cast_but_still_casts_when_grounded(tmp_pa
         for k in range(1, 15):
             frame(core, now+.2*k, [mob(1, x=120)], grounded=False); combat.tick(now+.2*k)
         assert not combat._action_cancel.is_set()
+        # 11-08 用户：不清掉身边的怪容易被撞飞。落到中间台站稳后立刻按住技能、停步打完再走
         frame(core, now+3.2, [mob(1, x=120)], grounded=True); combat.tick(now+3.2)
-        assert combat.status()['sweep']['walking_casts'] >= 1
+        assert combat.status()['sweep']['walking_casts'] == 1 and combat._cancel_reason == 'sweep_attack'
     finally:
         combat.stop_session()
 

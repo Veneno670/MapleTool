@@ -75,8 +75,8 @@ def main(argv=None):
     from src.ui.core_adapter import CoreBackend
     from src.ui.workspace.window import WorkspaceWindow
     from src.ui.paths import PreviewPaths
-    from src.ui.icons import load_fonts
-    app=QApplication.instance() or QApplication(sys.argv[:1]); load_fonts()
+    from src.ui.icons import load_fonts, use_app_icon
+    app=QApplication.instance() or QApplication(sys.argv[:1]); load_fonts(); use_app_icon(app)
     lock=None
     try:
         from src.ui.character_profiles import CharacterProfiles

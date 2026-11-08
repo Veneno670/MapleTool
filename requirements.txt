@@ -13,3 +13,4 @@ torchvision
 ultralytics>=8.3.0
 scipy>=1.10
 psutil
+pyserial==3.5

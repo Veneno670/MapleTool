@@ -27,6 +27,11 @@ class Win32Mouse:
             return None
         return pt.x, pt.y
 
+    def cursor(self) -> tuple[int, int]:
+        point = wintypes.POINT()
+        self.u32.GetCursorPos(ctypes.byref(point))
+        return point.x, point.y
+
     def move(self, sx: int, sy: int) -> None:
         u = self.u32
         u.SetCursorPos(sx, sy)

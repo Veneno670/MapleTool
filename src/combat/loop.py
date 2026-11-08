@@ -133,7 +133,6 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         # 移动无进展起点：同一目标失败后立刻重试时继承，不随重新派发清零；攻击按住不算移动进展。
         self._move_progress = 0.
         self._stall_carry = None          # (goal, move_progress, failed_at)
-        self._sweep_attack_at = None      # 最近一次按住/按下攻击键的时刻，解卡判定用
         self._heartbeat_at = None
         self._return_meter = ReturnMeter()   # 定点掉台回位度量（只记录，不参与决策）
 

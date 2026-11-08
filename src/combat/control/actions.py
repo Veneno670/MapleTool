@@ -34,7 +34,7 @@ class ActionMixin:
     # 动作线程只看到通用的 MotionAborted('急停')；日志按真实来源区分。
     _CANCEL_LABELS = {
         'chase_engage': '追到怪物，停步出手', 'single_switch': '单平台改换目标',
-        'sweep_stop_cast': '停步施法', 'patrol_off_route': '偏离路线',
+        'sweep_stop_cast': '停步施法', 'sweep_attack': '走着出手，停步', 'patrol_off_route': '偏离路线',
         'recovery_takeover': '脱困接管', 'action_timeout': '动作超时',
         'focus_lost': '游戏失焦暂停', 'lie_detector_pause': '测谎暂停', 'user_pause': '用户暂停',
     }
@@ -55,7 +55,8 @@ class ActionMixin:
     def _submit(self, action, owner, now):
         if self.worker is not None:
             raise RuntimeError('动作线程尚未回收')
-        if action.kind not in ('cast', 'walk'):
+        if action.kind != 'cast':
+            # 按手动习惯：先松开技能键再移动（驱动会等这次施法的后摇做完才按方向键）
             self.caster.release()
         self._owner, self._result, self._cancel_reason = owner, None, ''
         self._action_kind = action.kind
@@ -64,7 +65,7 @@ class ActionMixin:
         graph = getattr(getattr(self.core, 'motion', None), 'graph', None)
         by_id = {e.id: e for e in graph.edges} if graph is not None and action.edge_ids else {}
         self._action_ground = {by_id[i].source for i in action.edge_ids if i in by_id}
-        # 下降链逐级落地时落地确认反复重置；链进行中不为施法停步，站稳时照常边走边打。
+        # 下降链逐级落地时落地确认反复重置；空中不为施法停步，落到中间台站稳后遇前方的怪才停步出手。
         self._action_chain = bool(action.edge_ids)
         if action.edge_ids and action.then_x is not None:
             self._action_ground.add(action.platform_id)
@@ -84,7 +85,7 @@ class ActionMixin:
         self._action_cancel.clear()
         stages = {'dispatch': time.perf_counter(), 'transition': now}
         flow_options = {}
-        if owner == 'sweep' and self.sweep is not None:
+        if owner in ('sweep', 'flower', 'anchor_chase') and self.sweep is not None:
             # 派发时固定参数；预走后接M3动作本来要停稳，借此校准滑行距离。
             flow_options = dict(coast=self._sweep_coast, settle=self._sweep_kind == 'prewalk',
                                 match_px=self.sweep._match_px())
@@ -107,7 +108,8 @@ class ActionMixin:
                 if not self._motion_cancel.is_set() and self.core._gate():
                     if clear is not None and action.kind != 'navigate':
                         pose = self.core.motion.get_pose()
-                        clear(getattr(pose, 'platform_id', None))
+                        clear(getattr(pose, 'platform_id', None),
+                              goal_x=action.x if action.kind == 'walk' else None)
                     if action.kind == 'unstuck':
                         # 脱困动作在动作线程内执行；成败最终由 supervisor 核验（06B §9.7）
                         from src.recovery.executor import run as run_unstuck
@@ -162,7 +164,13 @@ class ActionMixin:
                                 platform = self.core.motion.graph.platforms[action.platform_id]
                                 stages['walk_start'] = time.perf_counter()
                                 try:
-                                    if (owner == 'sweep' and action.kind == 'walk'
+                                    # 单平台回站点 / 吃花 / 追怪（11-08 用户）：站点有容差，停在容差内就算到，
+                                    # 不必走到正中心——满速按住、按滑行提前松键，不再点按刹车（原来最后 34px
+                                    # 一下下 90ms 点按，就是回站点的小碎步）；停在容差外由状态机再派一段。
+                                    single_glide = (self._platform_patrol_no_rope() and action.kind == 'walk'
+                                                    and owner in ('sweep', 'flower', 'anchor_chase')
+                                                    and self.cfg['patrol_route'].get('anchor', {}).get('glide_walk', True))
+                                    if single_glide or (owner == 'sweep' and action.kind == 'walk'
                                             and not self._platform_patrol_no_rope() and self.cfg['sweep'].get('flow_walk', False)):
                                         # 扫荡行走不追求精确停点：连续按住、提前松键，不刹车点按、不回头。
                                         from src.combat.sweep.motion import flow_walk
@@ -189,8 +197,11 @@ class ActionMixin:
                     log.exception('战斗动作失败')
                 result = {'ok': False, 'reason': str(exc), 'cancelled': isinstance(exc, InputBlocked)}
             finally:
-                if result.get('ok') and self.caster.holding and not self._motion_cancel.is_set():
-                    # A successful walk/cast boundary must not pulse the held attack key.
+                stopped_to_cast = (self._cancel_reason in ('chase_engage', 'sweep_attack')
+                                   and not self.core.executor.cancel.is_set())
+                if self.caster.holding and stopped_to_cast:
+                    # 走着出手后停步（11-08）：只松移动键，技能键继续按着，不能被「全部松开」一起松掉。
+                    # 其余情况移动前已先松开技能，收尾照常全部松开。
                     for key in tuple(self.core.driver.active):
                         if key != self.cfg['skills'][self.caster.skill_name]['key']:
                             self.core.driver.key_up(key)

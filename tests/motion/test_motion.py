@@ -361,32 +361,3 @@ def test_climb_keeps_going_up_while_minimap_dot_is_lost_mid_rope():
     assert w.keys == set()
 
 
-def test_casting_while_walking_is_not_a_stall():
-    """10-31 长测：扫荡边走边打，施法定身期间方向键仍按着，卡住检测误判 30 次。"""
-    from types import SimpleNamespace
-    from src.motion.controller import MotionController, MotionParams
-    from src.common.config import load_config
-    clock = [0.]
-    driver = SimpleNamespace(active={'left'})
-    pose = SimpleNamespace(ok=True, t=0., x=-168., raw_y=-429., platform_id=18, rope_id=None)
-    def get_pose():
-        pose.t = clock[0]
-        return pose
-    m = MotionController(driver, get_pose, None, 100., MotionParams.from_cfg(load_config()['motion']), None,
-                         clock=lambda: clock[0])
-    # 实测序列：按住←，中间间歇按攻击，x 停在 -168 约 1.5s
-    for i in range(16):
-        driver.active = {'left', 'attack'} if i % 5 == 0 else {'left'}
-        m._pose()
-        clock[0] += .1
-    # 攻击键松开超过施法时长后仍不动，才算卡住
-    driver.active = {'left'}
-    from src.motion.controller import MotionAborted
-    try:
-        for _ in range(30):
-            m._pose()
-            clock[0] += .1
-    except MotionAborted:
-        pass
-    else:
-        raise AssertionError('不再施法后按住方向不动仍应判卡住')

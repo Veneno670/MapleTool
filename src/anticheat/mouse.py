@@ -7,19 +7,25 @@ SetCursorPos + 绝对坐标 mouse_event（用户实测游戏能识别），F7 �
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
 
 from src.input.mouse import Win32Mouse
 
 log = logging.getLogger(__name__)
 
+TRACE_KEEP = 30
+TRACE_MAX_ROWS = 10000
+
 
 class MouseFollower:
     def __init__(self, hwnd: Callable[[], int], allowed: Callable[[], bool],
-                 interrupt_key: str = "F7", backend=None):
+                 interrupt_key: str = "F7", backend=None, trace_dir: Path | None = None):
         self.hwnd, self.allowed = hwnd, allowed
         self.interrupt_key = interrupt_key
         self.backend = backend or Win32Mouse()
@@ -28,10 +34,13 @@ class MouseFollower:
         self.moves = 0
         self.last_screen: tuple[int, int] | None = None
         self.last_error = ""
+        self.trace_dir = trace_dir
+        self._trace: list[dict] = []
 
     def begin(self) -> None:
         with self._lock:
             self.active, self.interrupted, self.moves, self.last_screen = True, False, 0, None
+            self._trace = []
         log.warning("[M6] 测谎小游戏开始，鼠标自动跟随（%s 中断本轮）", self.interrupt_key)
 
     def end(self) -> None:
@@ -40,6 +49,23 @@ class MouseFollower:
                 log.warning("[M6] 测谎小游戏结束，鼠标跟随 %d 次%s", self.moves,
                             "（已被中断）" if self.interrupted else "")
             self.active = False
+            trace, self._trace = self._trace, []
+        self._save_trace(trace)
+
+    def _save_trace(self, trace: list[dict]) -> None:
+        """每行一次跟随；cursor 是发送本次移动前读到的光标，即上一次移动的实际落点。"""
+        if not self.trace_dir or not trace:
+            return
+        try:
+            self.trace_dir.mkdir(parents=True, exist_ok=True)
+            name = datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".jsonl"
+            with open(self.trace_dir / name, "w", encoding="utf-8") as file:
+                file.write(json.dumps({"backend": type(self.backend).__name__}) + "\n")
+                file.writelines(json.dumps(row) + "\n" for row in trace)
+            for old in sorted(self.trace_dir.glob("*.jsonl"))[:-TRACE_KEEP]:
+                old.unlink()
+        except OSError:
+            log.exception("保存鼠标跟随诊断失败")
 
     def interrupt(self, reason: str) -> None:
         with self._lock:
@@ -60,11 +86,20 @@ class MouseFollower:
             pt = self.backend.client_to_screen(self.hwnd(), int(round(x)), int(round(y)))
             if pt is None:
                 return False
-            if pt != self.last_screen:
+            cursor = self.backend.cursor() if hasattr(self.backend, "cursor") else None
+            moved = pt != self.last_screen
+            started = time.perf_counter()
+            if moved:
                 self.backend.move(*pt)
-                with self._lock:
+            sent = time.perf_counter()
+            with self._lock:
+                if moved:
                     self.last_screen = pt
                     self.moves += 1
+                if self.trace_dir and len(self._trace) < TRACE_MAX_ROWS:
+                    self._trace.append({"t": round(started, 4), "send_ms": round((sent - started) * 1000, 2),
+                                        "target": [round(x, 1), round(y, 1)], "screen": pt,
+                                        "cursor": cursor, "moved": moved})
             return True
         except Exception as exc:
             self.last_error = str(exc)

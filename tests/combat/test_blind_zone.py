@@ -138,7 +138,10 @@ def test_single_platform_steps_and_does_not_snap_back():
     # 退完站在站点容差外：盲区保持时间内不走回站点（追怪关时原本会立刻回去）
     assert patrol.update(10.8, on_platform=True, x=925., engaged=True, busy=False) is None
     assert patrol.state == 'hold'
+    # 11-09：离站点 75px 没超过回站点触发线（80px），盲区保持结束后也原地接着打；再被撞远才走回去
     assert patrol.update(12.5, on_platform=True, x=925., engaged=False, busy=False) is None
+    assert patrol.state == 'hold'
+    assert patrol.update(14., on_platform=True, x=900., engaged=False, busy=False) is None
     assert patrol.state == 'recenter'
 
 

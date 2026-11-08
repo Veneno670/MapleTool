@@ -165,10 +165,15 @@ def anchor_settings(cfg, overrides=None):
 
 
 def auto_tolerance(span, cfg):
-    """按平台可走跨度自适应：长平台容差大些，避免来回微调；短平台不低于两倍到点容差。"""
+    """路线没指定时的站位容差（站点、吃花位共用，站在其两侧这么远以内都算到了）。
+    配了 anchor.default_tolerance_px（11-08 用户定 50px）就用它；没配才按平台可走跨度×tolerance_ratio 自适应。
+    不低于两倍到点容差、不超过技能半宽-保留距离，也不超过可走跨度的四分之一（短平台）。"""
     opts = cfg['patrol_route'].get('anchor', {})
     floor = 2*float(cfg['motion']['walk_tolerance'])
     ceiling = max(floor, skill_half_width(cfg)-float(opts.get('keep_hit_px', 30.)))
+    fixed = opts.get('default_tolerance_px')
+    if fixed is not None:
+        return round(min(max(min(float(fixed), span/4), floor), ceiling), 1)
     return round(min(max(span*float(opts.get('tolerance_ratio', .125)), floor), ceiling), 1)
 
 
@@ -238,11 +243,14 @@ def jump_height(cfg):
 
 
 def merged_steps(graph, platform_id, cfg, x_range=None):
-    """选定平台两端直接相连的小台阶；四条都满足才合并（用户 11-03）：
-    1. 零空隙：端点只经过同一 x 上的竖直墙接到相邻平台端点（地形线 prev/next 首尾相接，才能顶墙跳回）；
-    2. 相邻平台长度小于技能单侧范围；
-    3. 比选定平台低，高差不超过普通跳跃高度，且拓扑里有一跳回选定平台的边；
-    4. 只看直接相连的一层；x_range 没覆盖到该端时不合并。
+    """选定平台左右两端单边直接相连、高差小于一次跳跃的相邻平台，长度并入选定平台算追怪范围（用户 11-08 规范）：
+    1. 单边相连：端点只经过同一 x 上的竖直墙接到相邻平台端点（地形线 prev/next 首尾相接，中间没有空隙）；
+    2. 高差（高低都算）不超过普通跳跃高度；比选定平台低时还要拓扑里有一跳回选定平台的边（被撞下去能跳回来）；
+    3. 只看直接相连的一层；
+    4. 相邻平台再长也只并入「站在选定平台端点技能够得着」的一段（端点外技能单侧范围），
+       所以追怪边界、站点刷新点都不会超出选定平台能打到的地方，人也只站选定平台。
+    x_range（工作范围）不影响合并（用户 11-08：工作范围没拉到端点也照样合并），参数保留兼容。
+    11-03 原规则另要求相邻平台短于技能单侧范围、只合并更低的、x_range 要覆盖到该端，已取消。
     """
     platform = graph.platforms.get(platform_id)
     if platform is None:
@@ -253,8 +261,6 @@ def merged_steps(graph, platform_id, cfg, x_range=None):
     result = []
     for side in ('left', 'right'):
         left = side == 'left'
-        if x_range is not None and (x_range[0] > platform.x_min if left else x_range[1] < platform.x_max):
-            continue
         seg = platform.segments[0] if left else platform.segments[-1]
         ex, ey = (seg.x1, seg.y1) if left else (seg.x2, seg.y2)
         link, seen = (seg.prev if left else seg.next), set()
@@ -272,11 +278,13 @@ def merged_steps(graph, platform_id, cfg, x_range=None):
         neighbour = graph.platforms[pid]
         joint_x, joint_y = ((neighbour_seg.x2, neighbour_seg.y2) if left else (neighbour_seg.x1, neighbour_seg.y1))
         edge = neighbour.segments[-1] if left else neighbour.segments[0]
-        drop = joint_y-ey                      # 世界 y 向下为正：正数 = 相邻台阶更低
+        drop = joint_y-ey                      # 世界 y 向下为正：正数 = 相邻台阶更低，负数 = 更高
         back = any(e.source == pid and e.target == platform_id and e.action == 'jump' for e in graph.edges)
-        if (joint_x == ex and edge is neighbour_seg and 0 < drop <= high and back
-                and neighbour.x_max-neighbour.x_min < reach):
-            result.append(MergedStep(side, pid, float(neighbour.x_min), float(neighbour.x_max), float(drop)))
+        if joint_x == ex and edge is neighbour_seg and 0 < abs(drop) <= high and (drop < 0 or back):
+            # 只并入端点外技能够得着的一段：相邻平台太长时追怪边界也不超出选定平台
+            lo, hi = float(neighbour.x_min), float(neighbour.x_max)
+            lo, hi = (max(lo, float(ex)-reach), hi) if left else (lo, min(hi, float(ex)+reach))
+            result.append(MergedStep(side, pid, lo, hi, float(drop)))
     return result
 
 

@@ -10,7 +10,28 @@ from src.common.skills import hit_bounds, intersects, perception_inset, selected
 from src.motion.controller import MotionAborted
 
 
+def path_direction(edge, x, tolerance):
+    """走向这条边的方向：还没到起跳区就朝起跳区走；已在起跳区按边的左右方向；上下绳等无左右方向时为 None。"""
+    if edge is None or x is None:
+        return None
+    lo, hi = edge.takeoff
+    if x < lo - tolerance:
+        return 1
+    if x > hi + tolerance:
+        return -1
+    return {'left': -1, 'right': 1}.get(edge.direction)
+
+
+def on_path(mobs, x, direction, behind_px):
+    """路线前方（含贴身 behind_px 以内）的怪；direction 为 None 时不分前后。"""
+    if direction is None:
+        return list(mobs)
+    return [m for m in mobs if (m['world'][0]-x)*direction >= -behind_px]
+
+
 class RecoveryClear:
+    wants_edge = True     # before_ground_move 会把接下来要走的边传进来
+
     def __init__(self, core, wait, cancelled, *, clock=time.perf_counter):
         self.core, self.cfg = core, core.cfg
         self.wait, self.cancelled, self.clock = wait, cancelled, clock
@@ -19,6 +40,7 @@ class RecoveryClear:
         self.caster = CastController(core.driver, self.cfg, clock=clock, wait=wait,
                                      ground_guard=self._grounded)
         self.source = None
+        self.edge = self.goal_x = None
         self._last_clear = None
         # 清怪占用的时间（含放完技能后的收招与重新定位）；不计入动作超时，否则长路线清几次怪就被砍断
         self.spent_s = 0.
@@ -76,6 +98,12 @@ class RecoveryClear:
             return False
         skill = selected_skill(self.cfg)
         mobs = self._alive(view) if mobs is None else mobs
+        # 跌落回平台途中：只打路线前方的怪，身后的不打（11-08 用户：路线优先）
+        tol = self.cfg['motion']['walk_tolerance']
+        direction = path_direction(self.edge, pose['x'], tol)
+        if self.edge is None and self.goal_x is not None and abs(self.goal_x-pose['x']) > tol:
+            direction = 1 if self.goal_x > pose['x'] else -1
+        mobs = on_path(mobs, pose['x'], direction, float(self.cfg['combat'].get('path_behind_px', 10)))
         for direction in (('left', 'right') if skill.get('needs_facing') else ('right',)):
             bounds = hit_bounds(skill, direction, inset)
             if bounds is not None and any(intersects(
@@ -88,7 +116,7 @@ class RecoveryClear:
         """就要起跳时调用，不按键：落点区间里有没有站在目标平台上、且此刻技能框够得着的活怪。
         10-31：贴墙起跳落在 P18 边缘，0.5s 内被怪推回 P19；起跳前清怪原来只在走向墙边之前做一次。"""
         target, lo, hi = zone
-        self.source = source
+        self.source, self.edge, self.goal_x = source, None, None      # 落点区就在前方，不再分前后
         value = self._view()
         if value is None:
             return False
@@ -104,7 +132,8 @@ class RecoveryClear:
         duration = float(skill.get('action_duration_ms') or self.caster.interval_s*1000)/1000
         return duration + self.cfg['motion'].get('input_latency_ms', 0)/1000
 
-    def __call__(self, source):
+    def __call__(self, source, edge=None, goal_x=None):
+        self.edge, self.goal_x = edge, goal_x
         activity = getattr(self.core.motion, 'activity', None)
         with doing(activity, 'clear_ground'):
             return self._clear(source, activity)

@@ -94,6 +94,9 @@ class LiveConfigStore:
                 raise ValueError('职业技能来源不匹配')
             if not isinstance(data.get('character',{}),dict):raise ValueError('character 必须是对象')
             data.setdefault('character',{})['name']=name
+            if 'hardware_input' in values:  # 跟随这台电脑，不随角色
+                if not isinstance(data.get('input',{}),dict):raise ValueError('input 必须是对象')
+                data.setdefault('input',{})['backend']='esp32' if values['hardware_input'] else 'sendinput'
             payload=yaml.safe_dump(data,allow_unicode=True,sort_keys=False).encode('utf-8')
             profile_payload=yaml.safe_dump(profile,allow_unicode=True,sort_keys=False).encode('utf-8')
             # Preserve exact original YAML (including comments) as a recoverable backup.

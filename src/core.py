@@ -37,6 +37,25 @@ log = logging.getLogger(__name__)
 EventSink = Callable[[dict], None]
 
 
+def make_input_backend(cfg: dict):
+    name = str(cfg.get("backend", "sendinput"))
+    if name == "sendinput":
+        gap = float(cfg.get("sendinput_gap_ms", 0) or 0)
+        if gap:
+            log.warning("卡方向键验证实验：SendInput 相邻按键间隔 %.1fms（模拟硬件输入节奏）", gap)
+        repeat = None
+        if cfg.get("sendinput_repeat", False):
+            from src.input.key_audit import repeat_timing
+            repeat = repeat_timing()
+            log.warning("卡方向键验证实验：SendInput 模拟硬件键盘自动重复（延迟 %.0fms、每 %.1fms 一次，取自 Windows 键盘设置）",
+                        repeat[0] * 1000, repeat[1] * 1000)
+        return SendInputBackend(gap, repeat=repeat)
+    if name == "esp32":
+        from src.input.esp32_hid import Esp32Hid
+        return Esp32Hid.from_cfg(cfg.get("esp32", {}))
+    raise ValueError(f"未知的输入方式: {name}")
+
+
 class ConsoleCore:
     def __init__(self, cfg: dict, input_backend=None):
         self.cfg = cfg
@@ -53,8 +72,20 @@ class ConsoleCore:
         from src.common.bark import BarkNotifier
         self.bark_notifier = BarkNotifier(ROOT/'config/bark.local.json')
         self._allow = threading.Event()   # 「允许控制」：每次启动默认关闭
-        self.driver = InputDriver(cfg["input"]["keys"], input_backend or SendInputBackend(),
-                                  gate=self._gate)
+        self.driver = InputDriver(cfg["input"]["keys"], input_backend or make_input_backend(cfg["input"]),
+                                  gate=self._gate, exclusive=cfg["input"].get("exclusive_keys", True),
+                                  overlap_s=float(cfg["combat"].get("walk_cast_release_ms", 0)) / 1000)
+        if hasattr(self.driver.backend, "on_failure"):
+            self.driver.backend.on_failure = self._on_input_failure
+        self.key_audit = None
+        backend = self.driver.backend
+        # ESP32，或 SendInput 间隔实验期间，才核对按键并导出事件
+        if ((hasattr(backend, "on_pong") or getattr(backend, "gap_s", 0) or getattr(backend, "repeat", None))
+                and cfg["input"].get("key_audit", True)):
+            from src.input.key_audit import KeyAudit, RawKeyboardMonitor
+            self.key_audit = KeyAudit(self.driver.backend, RawKeyboardMonitor.start_or_none(),
+                                      dump_dir=self.runtime / "key_events")
+            self.driver.add_listener(self.key_audit.on_driver_key)
         self.executor = SequenceExecutor(self.driver, Limits.from_cfg(cfg["bridge"]))
         self.recorder = ExperimentRecorder(
             self.capture, self.executor, self.runtime / "experiments",
@@ -108,7 +139,10 @@ class ConsoleCore:
         self._paused_by_detector = False  # 无预告的测谎信号已暂停会话，等状态机确认真伪
         self.mouse = MouseFollower(lambda: self.windows.find() or 0,
                                    lambda: self.allowed and self._game_foreground(),
-                                   str(ac.get("interrupt_key", "F7")))
+                                   str(ac.get("interrupt_key", "F7")),
+                                   self.driver.backend.mouse_backend()
+                                   if hasattr(self.driver.backend, "mouse_backend") else None,
+                                   self.runtime / "recordings" / "lie-mouse")
         self.lie_detector = LieDetectorMonitor(
             self._on_lie_detector_event, float(ac.get("idle_fps", 5)),
             float(ac.get("active_fps", 60)), bool(ac.get("dialog_sentinel", True)),
@@ -252,8 +286,11 @@ class ConsoleCore:
 
     def _gate(self) -> bool:
         executor = getattr(self, 'executor', None)
-        return (self._allow.is_set() and self._game_foreground()
+        return (self._allow.is_set() and self._input_ready() and self._game_foreground()
                 and not (executor and executor.cancel.is_set()))
+
+    def _input_ready(self) -> bool:
+        return getattr(self.driver.backend, "ready", True)
 
     @property
     def allowed(self) -> bool:
@@ -261,11 +298,19 @@ class ConsoleCore:
 
     def set_allowed(self, value: bool) -> None:
         if value:
+            ensure_ready = getattr(self.driver.backend, "ensure_ready", None)
+            if ensure_ready:
+                ensure_ready()
             self._allow.set()
         else:
             self._allow.clear()
             self.emergency_stop("关闭允许控制")
         self.emit({"type": "allow", "value": value})
+
+    def _on_input_failure(self, reason: str) -> None:
+        self._allow.clear()
+        self.emergency_stop(f"硬件输入失效：{reason}")
+        self.emit({"type": "allow", "value": False, "reason": reason})
 
     def _on_lie_detector_event(self, event: DetectionEvent) -> None:
         """M6：测谎预告或小游戏出现即松开全部按键并暂停巡逻（会话与路线进度保留）；
@@ -517,7 +562,9 @@ class ConsoleCore:
             "connection_monitor": {"enabled": self.cfg.get('connection_monitor', {}).get('enabled', True),
                                    "error": self.connection_monitor.last_error},
             "input": {"active": sorted(self.driver.active), "facing": self.driver.facing,
-                      "keys": self.driver.keymap},
+                      "keys": self.driver.keymap,
+                      "device": (self.driver.backend.status() if hasattr(self.driver.backend, "status")
+                                 else {"backend": "sendinput", "ready": True})},
             "storage_mb": round(storage_bytes / 2**20, 1) if storage_bytes is not None else None,
             "vision_fps": round(self.vision.fps, 1),
             "pose": self.pose(),
@@ -763,6 +810,15 @@ class ConsoleCore:
             try:operation()
             except Exception:log.exception('核心关闭模块失败，继续回收其他模块')
         self.driver.release_all()
+        try:
+            self.driver.log_overlaps()
+        except Exception:
+            log.exception("按键重叠统计输出失败")
+        close_input = getattr(self.driver.backend, "close", None)
+        if close_input:
+            close_input()
+        if getattr(self, "key_audit", None) is not None:
+            self.key_audit.close()
         snapshots = getattr(self, 'stop_snapshots', None)
         if snapshots is not None:
             snapshots.save('core_shutdown', followup=True)

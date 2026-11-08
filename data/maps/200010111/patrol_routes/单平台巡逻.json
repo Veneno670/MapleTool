@@ -3,7 +3,7 @@
   "map_id": "200010111",
   "name": "单平台巡逻",
   "patrol_mode": "single",
-  "topology_signature": "64e23b1c8d5f695d9ab8044fd2e168bb576ebb3a95fdc0452b9dc80245867375",
+  "topology_signature": "71de01ec9ea860f8a9ff6f0670537954748f46bf38a17b624a4cb14c49a4edf2",
   "platforms": [
     {
       "platform_id": 18,
@@ -11,7 +11,10 @@
         -225.0,
         -397.0
       ],
-      "x_range": null
+      "x_range": [
+        -580.0,
+        90.0
+      ]
     }
   ],
   "editor_source": {
@@ -23,10 +26,10 @@
     "version": 1,
     "offline": true,
     "physics_source": "config/default.yaml",
-    "walk_speed": 131.25,
+    "walk_speed": 141.25,
     "endpoint_margin": 20,
     "closed": true,
-    "seconds": 3.8095238095238093,
+    "seconds": 2.9734513274336285,
     "actions": [
       {
         "leg": 1,
@@ -47,15 +50,11 @@
             -397.0
           ],
           [
-            -90,
-            -397.0
-          ],
-          [
-            -60.0,
+            -100.0,
             -397.0
           ]
         ],
-        "seconds": 1.9047619047619047,
+        "seconds": 1.4867256637168142,
         "edge_id": null,
         "closure": true
       },
@@ -66,11 +65,7 @@
         "target": 18,
         "points": [
           [
-            -60.0,
-            -397.0
-          ],
-          [
-            -90,
+            -100.0,
             -397.0
           ],
           [
@@ -86,7 +81,7 @@
             -397.0
           ]
         ],
-        "seconds": 1.9047619047619047,
+        "seconds": 1.4867256637168142,
         "edge_id": null,
         "closure": true
       }
@@ -95,7 +90,7 @@
   "chase_on_platform": true,
   "flower": {
     "enabled": true,
-    "lead_s": 10,
-    "x": -62.5
+    "lead_s": 6,
+    "x": -42.5
   }
 }

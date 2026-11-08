@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "map_id": "200010111",
+  "name": "工地平台巡逻",
+  "patrol_mode": "single",
+  "topology_signature": "64e23b1c8d5f695d9ab8044fd2e168bb576ebb3a95fdc0452b9dc80245867375",
+  "platforms": [
+    {
+      "platform_id": 18,
+      "pick": [
+        -225.0,
+        -397.0
+      ],
+      "x_range": null
+    }
+  ],
+  "editor_source": {
+    "version": 1,
+    "map_path": "C:\\Users\\49703\\Documents\\Claude\\MapleTool\\data\\maps\\200010111\\map.json",
+    "render_path": null
+  },
+  "preview": {
+    "version": 1,
+    "offline": true,
+    "physics_source": "config/default.yaml",
+    "walk_speed": 131.25,
+    "endpoint_margin": 20,
+    "closed": true,
+    "seconds": 3.8095238095238093,
+    "actions": [
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 18,
+        "target": 18,
+        "points": [
+          [
+            -310.0,
+            -397.0
+          ],
+          [
+            -270,
+            -397.0
+          ],
+          [
+            -180,
+            -397.0
+          ],
+          [
+            -90,
+            -397.0
+          ],
+          [
+            -60.0,
+            -397.0
+          ]
+        ],
+        "seconds": 1.9047619047619047,
+        "edge_id": null,
+        "closure": true
+      },
+      {
+        "leg": 1,
+        "kind": "walk",
+        "source": 18,
+        "target": 18,
+        "points": [
+          [
+            -60.0,
+            -397.0
+          ],
+          [
+            -90,
+            -397.0
+          ],
+          [
+            -180,
+            -397.0
+          ],
+          [
+            -270,
+            -397.0
+          ],
+          [
+            -310.0,
+            -397.0
+          ]
+        ],
+        "seconds": 1.9047619047619047,
+        "edge_id": null,
+        "closure": true
+      }
+    ]
+  },
+  "chase_on_platform": true,
+  "flower": {
+    "enabled": true,
+    "lead_s": 10,
+    "x": -62.5
+  }
+}
