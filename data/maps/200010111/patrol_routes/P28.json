@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "map_id": "200010111",
+  "name": "P28",
+  "patrol_mode": "single",
+  "topology_signature": "71de01ec9ea860f8a9ff6f0670537954748f46bf38a17b624a4cb14c49a4edf2",
+  "platforms": [
+    {
+      "platform_id": 28,
+      "pick": [
+        90.0,
+        83.0
+      ],
+      "x_range": [
+        -800.0,
+        200.0
+      ]
+    }
+  ],
+  "editor_source": {
+    "version": 1,
+    "map_path": "C:\\Users\\49703\\Documents\\Claude\\MapleTool\\data\\maps\\200010111\\map.json",
+    "render_path": null
+  },
+  "preview": {
+    "version": 1,
+    "offline": true,
+    "physics_source": "config/default.yaml",
+    "walk_speed": 141.25,
+    "endpoint_margin": 20,
+    "closed": true,
+    "seconds": 8.778761061946902,
+    "actions": [
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 28,
+        "target": 28,
+        "points": [
+          [
+            -610.0,
+            83.0
+          ],
+          [
+            -540,
+            83.0
+          ],
+          [
+            -450,
+            83.0
+          ],
+          [
+            -360,
+            83.0
+          ],
+          [
+            -270,
+            83.0
+          ],
+          [
+            -180,
+            83.0
+          ],
+          [
+            -90,
+            83.0
+          ],
+          [
+            0,
+            83.0
+          ],
+          [
+            10.0,
+            83.0
+          ]
+        ],
+        "seconds": 4.389380530973451,
+        "edge_id": null,
+        "closure": true
+      },
+      {
+        "leg": 1,
+        "kind": "walk",
+        "source": 28,
+        "target": 28,
+        "points": [
+          [
+            10.0,
+            83.0
+          ],
+          [
+            0,
+            83.0
+          ],
+          [
+            -90,
+            83.0
+          ],
+          [
+            -180,
+            83.0
+          ],
+          [
+            -270,
+            83.0
+          ],
+          [
+            -360,
+            83.0
+          ],
+          [
+            -450,
+            83.0
+          ],
+          [
+            -540,
+            83.0
+          ],
+          [
+            -610.0,
+            83.0
+          ]
+        ],
+        "seconds": 4.389380530973451,
+        "edge_id": null,
+        "closure": true
+      }
+    ]
+  },
+  "chase_on_platform": true,
+  "flower": {
+    "enabled": true,
+    "lead_s": 8,
+    "x": 16.5
+  }
+}
