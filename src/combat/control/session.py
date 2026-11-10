@@ -209,6 +209,9 @@ class SessionMixin:
                       **self.sweep.status()})
         for group in self.sweep.status().get('unreachable_groups', []):
             self._record({'timestamp': self._session_started, 'kind': 'sweep_unreachable_group', **group})
+        # 启动后才建的常驻对象（换图后的模板、路线规划、测谎模型）在开始巡逻时补冻一次
+        from src.common.gc_tuning import refreeze
+        refreeze('开始巡逻')
 
     def stop_session(self, reason='user_stop', emergency=False):
         with self._lock:

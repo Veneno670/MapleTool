@@ -30,7 +30,7 @@ class CoreProxy:
 
 
 def serve(cfg, runtime, app, root, *, core_factory, bridge_factory, window_factory,
-          backend_factory, paths_factory):
+          backend_factory, paths_factory, started=None):
     proxy=CoreProxy(); core=backend=window=bridge=None
     bridge_started=False
     try:
@@ -43,6 +43,7 @@ def serve(cfg, runtime, app, root, *, core_factory, bridge_factory, window_facto
         window=window_factory(paths_factory(runtime/'m7'),root=root,data_root=root/'data/maps',
                               backend=backend,startup=cfg,log_directory=runtime/'logs')
         window.show()
+        if started is not None: started()
         return app.exec()
     finally:
         # Each cleanup runs even when the preceding device cleanup fails.
@@ -76,6 +77,7 @@ def main(argv=None):
     from src.ui.workspace.window import WorkspaceWindow
     from src.ui.paths import PreviewPaths
     from src.ui.icons import load_fonts, use_app_icon
+    from src.common.gc_tuning import freeze_long_lived
     app=QApplication.instance() or QApplication(sys.argv[:1]); load_fonts(); use_app_icon(app)
     lock=None
     try:
@@ -86,7 +88,9 @@ def main(argv=None):
         if not lock.tryLock(0) or existing_console(runtime/'bridge.json'):
             raise RuntimeError('MapleTool 主界面已在运行，请先关闭已有实例')
         return serve(cfg,runtime,app,ROOT,core_factory=ConsoleCore,bridge_factory=BridgeServer,
-                     window_factory=WorkspaceWindow,backend_factory=CoreBackend,paths_factory=PreviewPaths)
+                     window_factory=WorkspaceWindow,backend_factory=CoreBackend,paths_factory=PreviewPaths,
+                     # 库和模板都已加载：把常驻对象移出垃圾回收范围，避免巡逻中整代回收的约 130ms 全线程停顿
+                     started=lambda:freeze_long_lived('启动完成'))
     except Exception as exc:
         logging.exception('MAPLETOOL 启动失败')
         QMessageBox.critical(None,'MAPLETOOL 启动失败',str(exc))
