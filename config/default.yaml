@@ -25,6 +25,12 @@ diagnostics:
     change_interval_s: 10      # 某种怪数量与上一帧不同时额外存一帧（漏检/误报常表现为数量闪变），最短间隔
     max_per_run: 300           # 单次启动最多张数（每张约 1.5MB）
     limit_mb: 1024             # 目录总量上限，超出删最旧
+  spawn_capture:               # 刷新点出现新怪时存刷新点附近（含起跳高度）的无损连续帧到 .runtime/shots/spawn_seq，验证淡入期识别用
+    enabled: true
+    pre_s: 1.5                 # 认出之前保留多久（只存识别帧，约每秒 12 张；内存每个可见刷新点约 2.5MB）
+    post_s: 0.5                # 认出之后再存多久
+    max_per_run: 80            # 单次启动最多段数
+    limit_mb: 300              # 目录总量上限，超出删最旧
   motion_video:                # 会话中出现异常移动时存事发前后的游戏录像到 .runtime/recordings/motion（AVI+同名 JSON）
     enabled: true
     fps: 10                    # 录像帧率；后台线程每秒编码这么多帧（1366×768 实测约 3ms/帧）
@@ -422,6 +428,13 @@ perception:
     anchor_energy_floor: 1   # 锚点最低梯度能量
     search_box: [0, 0, 1366, 690] # 整个主视口；顶部非 UI 区也会出现怪物
     include_death: true      # 死亡模板只更新动作，不刷新攻击新鲜度
+  spawn_fade:                # 淡入期识别：刷新的怪淡入时用灰度归一化相关提前认出（src/perception/spawn_fade.py，11-10 离线验证中位提前约 400ms）
+    enabled: true
+    threshold: 0.6           # 归一化相关门槛（离线：0.6 时 84/99 段提前、空画面误认约 1%）
+    confirm: 2               # 连续几帧达标才算认出
+    window_before_s: 1.0     # 学到刷新节拍后，只在预计认出时刻前 1 秒到后 0.4 秒内扫空刷新点
+    window_after_s: 0.4
+    max_points: 4            # 每帧最多扫几个刷新点（每个约 2.6ms）
   hp_bars:                   # 一击必杀时怪物头顶短暂出现的清空血条 → 立即判死（比死亡动作识别早）
     enabled: true
     roi_half_width: 350      # 只扫人物脚底左右这么宽

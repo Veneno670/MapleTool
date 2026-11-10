@@ -271,6 +271,8 @@ class PerceptionEngine:
             self._last_mobs = ()
             self.self_tracker.map_id = str(self.runtime_cfg.get('bot', {}).get('map_id', ''))
             self.self_tracker.reset('map_changed')
+            if getattr(self, 'spawn_fade', None) is not None:
+                self.spawn_fade.reset()
 
     def _apply_hp_bars(self, observation, self_obs, mobs):
         """一击必杀时怪物头顶会短暂出现清空血条（52×10 黑框白线），比死亡动作识别早得多：
@@ -381,12 +383,34 @@ class PerceptionEngine:
                 error_screen = self_obs.error_screen
         projected = projection is not None
         self._projected = projected
+        fade = getattr(self, 'spawn_fade', None)
+        if (detect_mobs and fade is not None and projection is not None
+                and observation.context.mode not in ('idle', 'paused')):
+            fade_started = time.perf_counter()
+            try:
+                extra = fade.detect(pkt.image, pkt.timestamp, projection, [d.bbox for d in detections], self._last_mobs)
+            except Exception:
+                # 淡入期识别只是提前量，出错不能影响主识别：记一次日志后本帧跳过
+                if not getattr(self, '_spawn_fade_failed', False):
+                    log.exception('淡入期识别出错，本帧跳过')
+                self._spawn_fade_failed = True
+                extra = []
+            if getattr(self, 'timings', None) is not None:
+                self.timings.add('spawn_fade', (time.perf_counter() - fade_started) * 1000)
+            if extra:
+                detections = list(detections) + extra
         if detect_mobs:
             mobs = self.tracker.update(detections, pkt.timestamp, projection)
+            if fade is not None:
+                fade.note_tracks(mobs, pkt.timestamp)
         else:
             mobs = self.tracker.predict(pkt.timestamp, projection)
         mobs = self._apply_hp_bars(observation, self_obs, mobs)
         self._last_mobs = mobs
+        spawn_capture = getattr(self, 'spawn_capture', None)
+        if detect_mobs and spawn_capture is not None:
+            spawn_capture.observe(pkt.image, pkt.timestamp, projection, mobs, mode=observation.context.mode,
+                                  frame_id=pkt.frame_id, feet_screen=self_obs.feet_screen)
         eval_frames = getattr(self, 'mob_eval_frames', None)
         if detect_mobs and eval_frames is not None:
             feet = self_obs.feet_screen
@@ -531,6 +555,10 @@ class PerceptionLoop(threading.Thread):
                 except Exception:
                     log.exception('感知变化通知失败')
         diagnostics = getattr(self, 'diagnostics', None)
+        fade = getattr(self.engine, 'spawn_fade', None)
+        if diagnostics is not None and fade is not None:
+            while fade.events:
+                diagnostics.offer('spawn_fade', fade.events.popleft())
         if diagnostics is not None and detect_mobs and self.mob_tracks and isinstance(snapshot, PerceptionSnapshot):
             # 不经 due() 限频：轨迹要每个识别帧都有，速度和进框时刻才算得准
             diagnostics.offer('mob_tracks', _mob_track_record(snapshot, observation))

@@ -125,6 +125,12 @@ class ConsoleCore:
         engine.hp_evidence = self.hp_bar_evidence = hp_bar_evidence(self.runtime, cfg)
         from src.common.mob_eval_frames import from_config as mob_eval_frames
         engine.mob_eval_frames = self.mob_eval_frames = mob_eval_frames(self.runtime, cfg)
+        from src.common.spawn_capture import from_config as spawn_capture, spawn_points
+        engine.spawn_capture = self.spawn_capture = spawn_capture(self.runtime, cfg, lambda: spawn_points(self.map_doc))
+        fade_cfg = cfg.get("perception", {}).get("spawn_fade", {})
+        if fade_cfg.get("enabled", False):
+            from src.perception.spawn_fade import SpawnFadeDetector
+            engine.spawn_fade = SpawnFadeDetector(ROOT / "data/templates/mobs", lambda: spawn_points(self.map_doc), fade_cfg)
         self.perception = PerceptionLoop(self.observations, engine,
                                         cfg.get("perception", {}).get("fps", 12),
                                         cfg.get("perception", {}).get("tracking_fps", 24))
@@ -827,7 +833,7 @@ class ConsoleCore:
             snapshots.save('core_shutdown', followup=True)
         for saver in (snapshots, getattr(self, 'connection_snapshots', None),
                       getattr(self, 'minimap_evidence', None), getattr(self, 'hp_bar_evidence', None),
-                      getattr(self, 'mob_eval_frames', None)):
+                      getattr(self, 'mob_eval_frames', None), getattr(self, 'spawn_capture', None)):
             if saver is not None and not saver.close():
                 log.error('截图后台写入未在时限内完成')
         media = getattr(self, 'detector_media', None)

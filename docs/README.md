@@ -20,6 +20,7 @@
 | [开机前检查](guides/PRESTART_CHECKLIST.md) | 实机测试前逐项确认 |
 | [长测日志](guides/LONG_RUN_LOGGING.md) | 运行记录内容、容量预算与汇总命令 |
 | [低资源地图导入](guides/MAP_IMPORT_LOW_RESOURCE.md) | 图集格式兼容与导入资源约束 |
+| [怪物识别评测集](guides/MOB_EVAL.md) | 实机抽帧、预标注、标注校正页、精确率/召回率评测 |
 
 ## specs/：现行规格、接口与需求
 

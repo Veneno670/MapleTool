@@ -439,3 +439,34 @@ def test_eval_frames_get_raw_detections_with_map_metadata(tmp_path):
     assert dets[0].mob_id == '0130100' and ts == 1. and mode == 'patrol'
     assert extra == {'frame_id': 10, 'map_id': '200010111', 'mob_ids': ['0130100'], 'feet_screen': [100., 60.]}
 
+
+def test_spawn_fade_detections_join_the_tracker_on_detection_frames(tmp_path):
+    e = engine(tmp_path)
+    e.mobs = SimpleNamespace(detect=lambda f, t: [], last_error="", attack_overlap_area=600)
+    calls, noted = [], []
+
+    def detect(image, ts, projection, detections, live_mobs):
+        calls.append((ts, detections))
+        return [MobDetection("5120001", (130, 20, 20, 30), .9, "stand", ts)]
+    e.spawn_fade = SimpleNamespace(detect=detect, note_tracks=lambda mobs, ts: noted.append(ts),
+                                   reset=lambda: calls.append('reset'), events=[])
+    snapshot = e.process(observation())
+    assert [m.mob_id for m in snapshot.mobs] == ["5120001"] and snapshot.mobs[0].fresh
+    assert calls == [(1., [])] and noted == [1.]
+    e.process(observation(2.), detect_mobs=False)                                   # 只跟踪的帧不跑
+    e.process(observation(3., context=TrackingContext('idle', 0)))                  # 空闲不跑
+    e.self_tracker.lost = True
+    e.process(observation(4.))                                                      # 没有投影不跑
+    assert len(calls) == 1
+    e.replace_mobs(e.mobs)
+    assert calls[-1] == 'reset'
+
+
+def test_spawn_fade_error_does_not_break_perception(tmp_path):
+    e = engine(tmp_path)
+
+    def broken(*args):
+        raise RuntimeError('boom')
+    e.spawn_fade = SimpleNamespace(detect=broken, note_tracks=lambda *a: None, reset=lambda: None, events=[])
+    assert [m.mob_id for m in e.process(observation()).mobs] == ["0130100"]
+    assert e.process(observation(2.)).mobs
