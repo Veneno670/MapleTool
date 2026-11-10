@@ -36,7 +36,7 @@ class LogRetention:
     @classmethod
     def from_config(cls, runtime, cfg=None, **kwargs):
         cfg = (cfg or {}).get('diagnostics', {})
-        return cls(runtime, limit_bytes=int(float(cfg.get('storage_limit_gb', 12)) * 2**30),
+        return cls(runtime, limit_bytes=int(float(cfg.get('storage_limit_gb', 8)) * 2**30),
                    min_free_bytes=int(float(cfg.get('min_free_disk_gb', 5)) * 2**30),
                    interval_s=cfg.get('cleanup_interval_s', 30), **kwargs)
 

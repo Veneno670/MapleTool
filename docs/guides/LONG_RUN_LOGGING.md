@@ -57,7 +57,7 @@ P95 以向上取整毫秒计算，超过 60 秒的样本归入 60000 桶，精�
 
 ## 边界与保留
 
-默认 `diagnostics.storage_limit_gb: 12`，合并管理 `.runtime/run_logs`、`logs`、`combat`。
+默认 `diagnostics.storage_limit_gb: 8`，合并管理 `.runtime/run_logs`、`logs`、`combat`。
 `diagnostics.min_free_disk_gb: 5` 为磁盘预留，`cleanup_interval_s: 30` 为后台检查周期。
 清理器启动时即检查，优先清理旧运行，之后清理共享日志备份与本轮最旧的已关闭分段。
 战斗事件每 64 MiB 分段。当前 JSONL、当前战斗分段、配置档案和本轮受轮转限制的文本日志受保护。
