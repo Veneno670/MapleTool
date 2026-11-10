@@ -48,63 +48,6 @@ def _rounded(value, digits=2):
     return round(float(value), digits)
 
 
-class ConfigReader:
-    """按段读取并校验配置：缺键、非数、NaN、越界都抛带键名的中文 ``ValueError``。
-
-    人物识别（``perception.self_tracking``）与红橙点（``minimap.others``）共用；只用标准库，
-    所以能放在契约文件里。
-    """
-
-    def __init__(self, section, prefix: str):
-        if not isinstance(section, dict):
-            raise ValueError(f'缺少配置段 {prefix}')
-        self.section, self.prefix = section, prefix
-
-    def _raw(self, key):
-        if key not in self.section:
-            raise ValueError(f'缺少配置项 {self.prefix}.{key}')
-        return self.section[key]
-
-    def number(self, key, *, lo=None, hi=None, positive=False) -> float:
-        raw = self._raw(key)
-        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-            raise ValueError(f'配置项 {self.prefix}.{key} 必须是实数')
-        value = float(raw)
-        if not math.isfinite(value):
-            raise ValueError(f'配置项 {self.prefix}.{key} 必须是有限数')
-        if positive and value <= 0:
-            raise ValueError(f'配置项 {self.prefix}.{key} 必须大于 0')
-        if lo is not None and value < lo:
-            raise ValueError(f'配置项 {self.prefix}.{key} 不能小于 {lo}')
-        if hi is not None and value > hi:
-            raise ValueError(f'配置项 {self.prefix}.{key} 不能大于 {hi}')
-        return value
-
-    def integer(self, key, *, lo=None, hi=None) -> int:
-        value = self.number(key, lo=lo, hi=hi)
-        if value != int(value):
-            raise ValueError(f'配置项 {self.prefix}.{key} 必须是整数')
-        return int(value)
-
-    def flag(self, key) -> bool:
-        raw = self._raw(key)
-        if not isinstance(raw, bool):
-            raise ValueError(f'配置项 {self.prefix}.{key} 必须是 true/false')
-        return raw
-
-    def pair(self, key, *, positive=False) -> tuple[float, float]:
-        raw = self._raw(key)
-        if (not isinstance(raw, (list, tuple)) or len(raw) != 2
-                or any(isinstance(v, bool) for v in raw) or not finite(*raw)):
-            raise ValueError(f'配置项 {self.prefix}.{key} 必须是两个有限实数')
-        if positive and min(raw) <= 0:
-            raise ValueError(f'配置项 {self.prefix}.{key} 必须大于 0')
-        return float(raw[0]), float(raw[1])
-
-    def raw(self, key):
-        return self._raw(key)
-
-
 @dataclass(frozen=True)
 class TrackingContext:
     """本帧跟踪上下文，由 ``CombatLoop.tracking_context()`` 产生（总纲 §5.1）。"""

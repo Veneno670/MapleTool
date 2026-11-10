@@ -16,14 +16,6 @@ class WzjsError(ValueError):
     """Invalid, truncated or unsupported WZJS data; nothing is silently skipped."""
 
 
-WzjsFormatError = WzjsError
-
-
-def is_wzjs(raw: bytes) -> bool:
-    """Identify a WZJS signature with room for its preceding index header."""
-    return raw.find(b"WZJS", 144, min(len(raw), 4096)) >= 144
-
-
 class _Reader:
     def __init__(self, raw: bytes):
         self.raw = raw

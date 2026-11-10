@@ -121,12 +121,6 @@ def start_patrol(root, route_name=None, strategy="sweep", focus=focus_game):
     return _decode(status, raw, "启动巡逻")
 
 
-def stop_patrol(root):
-    info = read_info(root)
-    status, raw = call(info, "POST", "/combat/stop", {})
-    return _decode(status, raw, "停止巡逻")
-
-
 def combat_status(root):
     info = read_info(root)
     status, raw = call(info, "GET", "/combat/status", timeout=10.)

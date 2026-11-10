@@ -52,13 +52,6 @@ class CombatFSM:
             self.in_flight = action
         return action
 
-    def yield_to_patrol(self, now):
-        # 动作回收后让出控制；保留统计、失败历史和真实施法时间，不绕过冷却。
-        self._action = self.in_flight = self.target = None
-        self._replan = self.range_recovery = False
-        self._retry_at = now
-        self._transition(CombatState.IDLE, now, 'patrol_departure')
-
     def _fail(self, now, reason):
         if self.target:
             self.selector.mark_failed(self.target.track_id, now)
@@ -72,10 +65,6 @@ class CombatFSM:
         pose = perception.get('pose', {})
         return coverage_at([mob], pose['x'], pose['feet_y'], selected_skill(self.cfg),
                            self.cfg['combat']['attack_range_margin_px']) > 0
-
-    def allows_range_interrupt(self, perception):
-        return not self.range_recovery or any(m.get('in_range') and self._within_margin(m, perception)
-                                              for m in live_mobs(perception))
 
     def update(self, perception, now):
         if self.cfg['combat'].get('attack_mode') != 'hold':

@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import yaml
 from PySide6.QtCore import QLockFile
-from src.common.profiles import character_name, atomic_write, merge
+from src.common.profiles import character_name, atomic_write
 from src.ui.character_profiles import CharacterProfiles
 
 FIELD_PATHS = {

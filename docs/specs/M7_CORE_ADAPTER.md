@@ -1,5 +1,7 @@
 # M7 真实核心接口适配准备层
 
+> 2026-11-10 代码整理：`CoreBackend.readiness()` 没有调用方，已删除；接入状态只看 `capabilities()`。离线包（`src/ui/offline.py` 的 `save_case`/`load_case`）已删除，其中的快照与拓扑校验移到 `src/ui/validation.py`。
+
 > **2026-10-14 接入更新：** `src.ui.host` 已创建真实核心并注入五页 `WorkspaceWindow`。`CoreBackend.start_combat` 调用公开 `start_combat_request`，前台切换前后检查取消；`cancel_start` 转发到与停止共享的会话锁/代次。路线列表读取当前核心地图，保存仍只走嵌入编辑器。取消恢复和 `anticheat.resume` 已提供。可用能力齐全时 `readiness.ui_ready=true`；它表示接口就绪，不能代替实机验收。可选 `capture_logs=true` 接收实际 Python 运行日志并在关闭时解除订阅。原始图、定位和工作区色彩标注仍绑定同一帧。详见 [M7_LIVE.md](../guides/M7_LIVE.md)。下文保留旧版本准备层历史。
 
 2026-10-13。接口基线：`m6` 分支提交 `5af89170c1a02ba885b1597319c2866787b917ae` 的 `docs/specs/INTERFACES.md`，并核对该提交的 `src/core.py`、感知与拓扑公开结构。

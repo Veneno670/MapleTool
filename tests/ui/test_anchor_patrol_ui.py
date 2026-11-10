@@ -167,7 +167,7 @@ def test_workspace_editor_shows_single_panel(app, paths):
 
 
 def test_runtime_single_line():
-    from src.ui.map_panel import anchor_line
+    from src.ui.event_mapping import anchor_line
     text = anchor_line({"state": "chase", "anchor_on": True, "chase_count": 4, "recenter_count": 7,
                         "flower_status": {"remaining_s": 42.3, "got": 3, "missed": 1}})
     assert text.startswith("单平台：追怪") and "回站点 7 次" in text and "神圣祈祷剩 42 秒" in text

@@ -3,7 +3,7 @@
 不依赖 Qt 或桥接，供路线编辑界面、战斗循环和后续控制台共用；拓扑只读。
 """
 from src.common.skills import selected_skill
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 import json
 import math
@@ -27,27 +27,6 @@ _RESERVED = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f
 
 class RouteError(ValueError):
     """路线无效：原因写在消息中，界面和启动接口直接展示。"""
-
-
-# ---- 坐标换算（scene.png / render-report 均为1:1世界坐标，scale为界面显示倍率） ----
-
-def _check_view(bounds, scale):
-    left, top, right, bottom = (float(v) for v in bounds)
-    if not (all(math.isfinite(v) for v in (left, top, right, bottom)) and right > left and bottom > top):
-        raise RouteError(f'世界边界无效：{bounds}')
-    if not (math.isfinite(scale) and scale > 0):
-        raise RouteError(f'显示倍率无效：{scale}')
-    return left, top
-
-
-def world_to_pixel(wx, wy, bounds, scale=1.):
-    left, top = _check_view(bounds, scale)
-    return (wx-left)*scale, (wy-top)*scale
-
-
-def pixel_to_world(px, py, bounds, scale=1.):
-    left, top = _check_view(bounds, scale)
-    return px/scale+left, py/scale+top
 
 
 # ---- 点选 → 平台 ----
@@ -904,8 +883,3 @@ def guard_entry(pid, guard):
 def guard_summary(plan):
     """各平台两端内缩，供 /patrol/routes、状态和编辑器显示。"""
     return [guard_entry(pid, g) for pid, g in plan.guards.items()] if plan is not None else []
-
-
-def with_platforms(route, platforms):
-    """编辑界面修改平台后生成新路线对象（仍须通过校验）。"""
-    return validate_route(replace(route, platforms=tuple(platforms)))

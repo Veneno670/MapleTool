@@ -1,29 +1,10 @@
-from src.ui.event_mapping import normalize_event, CombatEvents, stop_reason
+from src.ui.event_mapping import normalize_event, stop_reason
 
 
-def test_event_wall_clock_and_repeated_combat_poll():
+def test_event_wall_clock_and_stop_reason_text():
     e = normalize_event({"ts":"23:59:59.123","type":"lie_detector_resume","ok":False,"error":"lost focus"}, 10.)
     assert e.timestamp == 10.
     assert e.payload["ts"] == "23:59:59.123"
     assert "lost focus" in e.payload["message"]
-    stream = CombatEvents()
-    data = {"event_log":"one", "events":[{"ts":"a","type":"cast"}]}
-    assert len(stream.consume(data,10)) == 1
-    assert not stream.consume(data,11)
-    assert len(stream.consume(dict(data,event_log="two"),12)) == 1
     assert stop_reason("hp_below_threshold") == "血量过低"
     assert stop_reason("future_reason") == "future_reason"
-
-
-def test_m6_overlay_requires_frame_binding():
-    import numpy as np
-    from src.ui.contracts import FrameView
-    from src.ui.preview import anticheat_overlay
-    frame=FrameView(2,1.,np.zeros((40,40,3),dtype=np.uint8))
-    ac={"target":[20,20],"arena_roi":[5,5,30,30]}
-    assert anticheat_overlay(frame,ac,None,False) is frame
-    assert anticheat_overlay(frame,ac,1,False) is frame
-    assert anticheat_overlay(frame,ac,2,True) is frame
-    result=anticheat_overlay(frame,ac,2,False)
-    assert result.overlay.any()
-    assert not frame.image.any()

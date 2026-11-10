@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 import re
 
-from src.common.jobs import JOB_NAMES, job_name
+from src.common.jobs import job_name
 
 
 def effect_duration_ms(effect):

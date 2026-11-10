@@ -1,6 +1,4 @@
-"""保留事件源时间；滚动战斗事件与 sink 分开处理。"""
-from collections import Counter
-import json
+"""事件与运行状态的显示文字；保留事件源时间。"""
 import math
 from src.ui.contracts import UiEvent
 
@@ -34,29 +32,6 @@ def normalize_event(event, received_at):
     return UiEvent(timestamp if type(timestamp) in (float,int) and math.isfinite(timestamp) else received_at, kind, payload)
 
 
-class CombatEvents:
-    def __init__(self):
-        self.session = None
-        self.previous = Counter()
-
-    def consume(self, combat, received_at):
-        session = combat.get("event_log", combat.get("session_id"))
-        if session != self.session:
-            self.session, self.previous = session, Counter()
-        current, result = Counter(), []
-        events = combat.get("events") or []
-        if not isinstance(events, list):
-            return []
-        for event in events[-20:]:
-            if not isinstance(event,dict): continue
-            key = json.dumps(event,sort_keys=True,ensure_ascii=False)
-            current[key] += 1
-            if current[key] > self.previous[key]:
-                result.append(normalize_event(dict(event, source="combat"), received_at))
-        self.previous = current
-        return result
-
-
 REASONS = {"user_stop":"已停止", "external_stop_or_focus_lost":"游戏失焦超时或急停", "hp_below_threshold":"血量过低", "lie_detector_countdown":"测谎预告，已暂停", "lie_detector_active":"测谎中，已暂停", "core_shutdown":"程序退出", "recovery_failed":"脱困失败，已停止"}
 REASONS['game_disconnected'] = '游戏与服务器连接发生错误，已停止'
 
@@ -71,3 +46,25 @@ def focus_pause_notice(combat):
     if combat.get('focus_auto_return'):
         return f'游戏失焦，巡逻已暂停 · {seconds} 秒后自动切回游戏并继续'
     return f'游戏失焦，巡逻已暂停 · 剩余 {seconds} 秒，切回游戏可继续，超时停止'
+
+
+ANCHOR_STATES = {"hold": "站定", "recenter": "回站点", "patrol": "巡逻", "chase": "追怪", "flower": "吃花"}
+
+
+def anchor_line(single):
+    """单平台运行状态一行：定点 / 巡逻、当前状态、追怪次数，开了吃花时加上神圣祈祷剩余与吃到次数。"""
+    state = ANCHOR_STATES.get(single.get("state"), str(single.get("state", "未知")))
+    text = f"单平台：{state} · 追怪 {single.get('chase_count', 0)} 次"
+    if single.get("anchor_on", single.get("anchor")):
+        text += f" · 回站点 {single.get('recenter_count', 0)} 次"
+    flower = single.get("flower_status")
+    if isinstance(flower, dict) and flower.get("probing"):
+        text += " · 队友不在，正在吃花位探一次"
+    elif isinstance(flower, dict) and flower.get("inactive"):
+        wait = flower.get("next_probe_s")
+        text += " · 神圣祈祷未出现，暂停吃花" + (f"（{wait:.0f} 秒后去吃花位看一次）" if wait is not None else "")
+    elif isinstance(flower, dict):
+        remaining = flower.get("remaining_s")
+        text += (f" · 神圣祈祷剩 {remaining:.0f} 秒" if remaining is not None else " · 神圣祈祷未读到")
+        text += f" · 吃到 {flower.get('got', 0)} / 错过 {flower.get('missed', 0)}"
+    return text

@@ -34,28 +34,6 @@ def test_fresh_net_movement_prevents_false_thirty_second_stuck_stop(tmp_path,mon
         l.worker=None;l.stop_session()
 
 
-def test_new_action_does_not_inherit_idle_time_but_reaches_no_progress_limit(tmp_path, monkeypatch):
-    l, c, p = moving_loop(tmp_path, monkeypatch)
-    try:
-        # Model a newly dispatched action after a long stationary wait.
-        l._action_started = 70.
-        p.t = 70.8
-        c.snapshot = perception([], ts=p.t)
-        l.tick(p.t)
-        assert l.running
-        assert l._stuck_elapsed(p.t) == pytest.approx(.8)
-        # 三十秒无进展仍被量出来，但旧的无进展停止入口已删除（06B §9.4），
-        # 由统一脱困的 no_progress 线索接手（P3 生效）。
-        p.t = 100.1
-        c.snapshot = perception([], ts=p.t)
-        l.tick(p.t)
-        assert l.running and not l.stop_reason
-        assert l._stuck_elapsed(p.t) == pytest.approx(30.1)
-    finally:
-        l.worker = None
-        l.stop_session()
-
-
 @pytest.mark.parametrize('case',('stationary','stale','jitter','moving_away'))
 def test_no_net_progress_does_not_refresh_progress_and_keeps_running(tmp_path,monkeypatch,case):
     """没有净进展时 _progress 不刷新、会话继续；停止入口交给统一脱困的 no_progress 线索。"""
@@ -66,7 +44,7 @@ def test_no_net_progress_does_not_refresh_progress_and_keeps_running(tmp_path,mo
         c.snapshot=perception([],x=p.x,ts=41.)
         l.tick(41.)
         assert l.running and not l.stop_reason
-        assert l._stuck_elapsed(41.) >= 30.
+        assert l._progress == 10.
     finally:
         l.worker=None;l.stop_session()
 

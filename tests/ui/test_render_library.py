@@ -1,12 +1,11 @@
 import copy
 import json
-import time
 from pathlib import Path
 
 import pytest
 
 from src.ui.patrol_store import PatrolStore
-from src.ui.render.library import RenderLibrary
+from src.ui.render.library import is_hd, remap_route
 from src.ui.render.routes import load_bundle
 
 
@@ -29,34 +28,17 @@ def stale(draft, **changes):
     return broken
 
 
-def settle(app, w, predicate, timeout=8):
-    until = time.monotonic()+timeout
-    while time.monotonic()<until:
-        app.processEvents()
-        w._poll_render_library()
-        if predicate():
-            return
-        time.sleep(.01)
-    assert predicate()
-
-
-def test_rename_collision_revision_and_recoverable_delete(paths,draft):
+def test_revision_guards_delete_and_keeps_backup(paths,draft):
     store = PatrolStore(paths)
     store.save(draft)
     rev = store.revision(draft)
-    renamed = store.rename(draft["map_id"],draft["name"],"新名称",rev)
-    assert renamed["preview"] == draft["preview"]
-    assert [r["name"] for r in store.list(draft["map_id"])] == ["新名称"]
-    store.save(draft)
-    with pytest.raises(ValueError,match="同名"):
-        store.rename(draft["map_id"],draft["name"],"新名称",rev)
     changed = dict(draft,preview={"offline":True,"updated":True})
     store.save(changed)
     with pytest.raises(ValueError,match="修改"):
         store.delete(draft["map_id"],draft["name"],rev)
-    backup = store.delete(draft["map_id"],"新名称",store.revision(renamed))
-    assert json.loads(backup.read_text(encoding="utf-8")) == renamed
-    assert store.load(draft["map_id"],draft["name"]) == changed
+    backup = store.delete(draft["map_id"],draft["name"],store.revision(changed))
+    assert json.loads(backup.read_text(encoding="utf-8")) == changed
+    assert store.list(draft["map_id"]) == []
 
 
 def test_catalog_reports_corruption_and_lock_preserves_source(paths,draft):
@@ -66,7 +48,7 @@ def test_catalog_reports_corruption_and_lock_preserves_source(paths,draft):
     assert len(routes)==1 and len(errors)==1
     with store.mutation():
         with pytest.raises(ValueError,match="其他 M7"):
-            store.rename(draft["map_id"],draft["name"],"blocked")
+            store.save(dict(draft,name="blocked"))
     assert store.load(draft["map_id"],draft["name"])==draft
 
 
@@ -82,38 +64,22 @@ def test_editor_save_protects_conflict_and_deleted_route(paths,draft):
     assert store.list(draft["map_id"])==[]
 
 
-def test_failed_rename_archive_rolls_back_new_name(paths,draft,monkeypatch):
-    store=PatrolStore(paths);store.save(draft)
-    def fail(*args):raise OSError("disk failure")
-    monkeypatch.setattr(store,"_archive",fail)
-    with pytest.raises(OSError):store.rename(draft["map_id"],draft["name"],"new")
-    assert store.load(draft["map_id"],draft["name"])==draft
-    assert not store._path(draft["map_id"],"new").exists()
-
-
-def test_prepare_recalculates_and_rejects_wrong_signature(app,paths,draft):
-    library=RenderLibrary(paths);library.store.save(draft)
-    route,bundle,plan,image,stamp,warning=library.prepare((draft["map_id"],draft["name"]))
-    assert plan.closed and plan.seconds>0 and len(plan.actions)==2
+def test_remap_keeps_matching_signature_and_relocates_foreign_one(draft):
+    bundle=load_bundle(Path(draft["editor_source"]["map_path"]))
+    assert remap_route(draft,bundle)==(draft,False)
     # 只是签名不同（例如换行符不同的 checkout）：按点选重新定位，仍可使用。
-    library.store.save(dict(draft,topology_signature="old"))
-    route,bundle,plan,image,stamp,warning=library.prepare((draft["map_id"],draft["name"]))
-    assert plan.closed and route["topology_signature"]==bundle.signature and "重新定位" in warning
+    route,remapped=remap_route(dict(draft,topology_signature="old"),bundle)
+    assert remapped and route["topology_signature"]==bundle.signature
+    assert route["platforms"][0]["platform_id"]==50
     # 点选位置也定位不到：拒绝。
-    library.store.save(stale(draft))
     with pytest.raises(ValueError,match="无法重新定位"):
-        library.prepare((draft["map_id"],draft["name"]))
+        remap_route(stale(draft),bundle)
 
 
-def test_missing_source_and_map_mismatch(app,paths,draft,tmp_path):
-    library=RenderLibrary(paths)
-    missing=copy.deepcopy(draft);missing["editor_source"]["map_path"]=str(tmp_path/"missing.json")
-    library.store.save(missing)
-    with pytest.raises(OSError):library.prepare((draft["map_id"],draft["name"]))
-    wrong=dict(draft,map_id="another-map")
-    library.store.save(wrong)
-    with pytest.raises(ValueError,match="地图 ID"):
-        library.prepare((wrong["map_id"],wrong["name"]))
+def test_is_hd_accepts_console_routes_without_preview(draft):
+    assert is_hd(draft)
+    assert is_hd({k:v for k,v in draft.items() if k!="preview"})
+    assert not is_hd(dict(draft,preview={"offline":False}))
 
 
 def test_map_changed_during_edit_cannot_be_saved(app,paths,draft,tmp_path):

@@ -131,7 +131,7 @@ class WorkspaceLive(QObject):
             else:
                 single=(c.get('sweep',{}).get('patrol_route') or {}).get('single')
                 if c.get('running') and isinstance(single,dict):
-                    from src.ui.map_panel import anchor_line
+                    from src.ui.event_mapping import anchor_line
                     w.notice.setText('巡逻运行中 · '+anchor_line(single))
                 else:
                     w.notice.setText(stop_reason(c.get('stop_reason')) if c.get('stop_reason') else ('巡逻运行中' if c.get('running') else '就绪 · 选择路线后开始巡逻'))

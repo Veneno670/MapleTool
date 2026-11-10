@@ -10,8 +10,7 @@ import yaml
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit,
     QSpinBox, QDoubleSpinBox, QCheckBox, QScrollArea, QMessageBox, QFileDialog)
 from src.ui.workspace.widgets import surface, button
-from src.ui.workspace.widgets import label, heading, divider, Switch, DisclosureButton
-from src.ui.config_store import KEYS
+from src.ui.workspace.widgets import label, divider, Switch, DisclosureButton
 from src.ui.icons import icon
 from PySide6.QtCore import Signal, QTimer
 from src.anticheat.audio import audio_outputs
@@ -19,6 +18,9 @@ from src.anticheat.media import play_alert
 
 
 # 测谎设置在工具记录页单独编辑和保存；其余字段属于配置页。
+KEYS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") | {
+    "LEFT", "RIGHT", "UP", "DOWN", "ALT", "CTRL", "SHIFT", "SPACE",
+    *("F" + str(i) for i in range(1, 13))}
 LIE_KEYS = ('enabled', 'solve', 'resume', 'delay', 'record_video', 'alert_sound', 'sound_path', 'sound_device')
 
 

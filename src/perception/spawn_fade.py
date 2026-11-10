@@ -110,19 +110,6 @@ def load_templates(template_root, mob_id, actions, scale):
     return result
 
 
-def points_from_map(map_doc):
-    """地图 life → [(x, 落脚高度 cy, 怪物 ID)]。"""
-    result = []
-    for life in (map_doc or {}).get('life', []):
-        if life.get('type') != 'm':
-            continue
-        try:
-            result.append((float(life['x']), float(life.get('cy', life.get('y'))), str(life['id']).zfill(7)))
-        except (KeyError, TypeError, ValueError):
-            continue
-    return result
-
-
 def _center_in(box, rect):
     cx, cy = box[0] + box[2]/2, box[1] + box[3]/2
     return rect[0] <= cx <= rect[0] + rect[2] and rect[1] <= cy <= rect[1] + rect[3]

@@ -19,14 +19,6 @@ class PreviewPaths:
         return self.checked(Path("config"))
 
     @property
-    def shots_dir(self):
-        return self.checked(Path("shots"))
-
-    @property
-    def recordings_dir(self):
-        return self.checked(Path("recordings"))
-
-    @property
     def logs_dir(self):
         return self.checked(Path("logs"))
 

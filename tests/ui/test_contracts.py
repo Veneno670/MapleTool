@@ -18,3 +18,16 @@ def test_versioned_offline_status_sample():
 def test_changed_route_field_type_is_explicit_error():
     with pytest.raises(ValueError):
         route_view({"strategy":"sweep", "sweep":{"points":"incompatible"}})
+
+
+def test_route_indexes_and_unknowns():
+    c = {"strategy": "sweep", "sweep": {
+        "points": [{"platform_id": 1, "x": -600}],
+        "tower": [{"platform_id": 4, "x": -300}],
+        "phase": "tower", "index": 0, "tower_index": 0, "skipped": 2}}
+    assert route_view(c)["next"]["platform_id"] == 4
+    c["sweep"]["tower_index"] = 9
+    assert route_view(c)["next"] is None
+    assert route_view({})["main"] == []
+    with pytest.raises(ValueError):
+        route_view({"strategy": "sweep", "sweep": {"points": "bad"}})

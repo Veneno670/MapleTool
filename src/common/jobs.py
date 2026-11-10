@@ -14,8 +14,6 @@ JOB_NAMES = {0: '新手', 100: '战士', 110: '剑客', 111: '勇士', 112: '英
              500: '海盗', 510: '拳手', 511: '斗士', 512: '冲锋队长', 520: '火枪手', 521: '大副', 522: '船长'}
 JOB_IDS = {name: job for job, name in JOB_NAMES.items()}
 FAMILIES = {1: 'warrior', 2: 'magician', 3: 'bowman', 4: 'thief', 5: 'pirate'}
-FAMILY_NAMES = {'beginner': '新手', 'warrior': '战士系', 'magician': '魔法师系', 'bowman': '弓箭手系',
-                'thief': '飞侠系', 'pirate': '海盗系'}
 BLIND_ZONE_FAMILIES = frozenset({'thief', 'bowman'})
 
 

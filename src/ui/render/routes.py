@@ -1,6 +1,6 @@
 """Offline patrol preview. Planning is delegated to the production patrol planner; no executor."""
 import copy
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
@@ -48,13 +48,6 @@ def load_bundle(path, config=None):
     except ValueError:
         guard = None    # 出生点无法归属平台时与控制台一样不内缩
     return MapBundle(path, graph, phys.walk_speed, signature(path, phys, params), cfg, guard)
-
-
-def route_config(bundle, speed):
-    """规划用配置：走速以界面/预览传入口径为准，其余沿用地图绑定配置。"""
-    cfg = copy.deepcopy(bundle.cfg) if bundle.cfg else load_config()
-    cfg.setdefault("physics", {})["walk_speed"] = speed
-    return cfg
 
 
 def validate_graph(graph, speed):

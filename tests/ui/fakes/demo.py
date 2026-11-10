@@ -3,14 +3,22 @@ import copy
 from collections import deque
 import threading
 import time
+from pathlib import Path
+import yaml
 from src.ui.contracts import UiSnapshot, UiEvent
+
+MAPS = {"demo-map": "林间工地 · 演示地图", "demo-tower": "阶梯高塔 · 演示地图"}
+SKILLS = {"thunderbolt": "雷电术", "arrow": "方向技能"}
+
+
+def defaults():
+    return yaml.safe_load(Path(__file__).with_name("demo_config.yaml").read_text(encoding="utf-8"))
 
 
 class DemoBackend:
     scenarios = ("no_window", "idle", "running", "focus_lost", "stale", "error")
 
     def __init__(self, scenario="idle", config=None, resources=None, clock=time.monotonic):
-        from src.ui.config_store import defaults, MAPS, SKILLS
         self.config = copy.deepcopy(config or defaults())
         self.resources = resources
         self.clock = clock

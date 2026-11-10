@@ -5,7 +5,7 @@ import pytest
 
 from src.common.config import load_config
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
-from src.combat.sites import SpawnPoint, load_spawns
+from src.combat.sites import load_spawns
 from src.combat.sweep import route as sweep
 from tests.combat.test_combat_sites import real_map
 
@@ -16,7 +16,7 @@ def scene(counts, links):
     graph = TopologyGraph('test', platforms, [], [], edges)
     spawns = [SimpleNamespace(id=f'{p}:{i}', platform_id=p, x=100+i*100, cy=p*1000) for p,n in counts.items() for i in range(n)]
     cfg = load_config()
-    cfg['sweep'].update(backbone='ratio', main_insert_ratio=1., tower_max_s_per_spawn=1000.)
+    cfg['sweep'].update(backbone='ratio', tower_max_s_per_spawn=1000.)
     return spawns, graph, cfg
 
 

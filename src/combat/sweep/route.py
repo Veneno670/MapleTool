@@ -4,7 +4,6 @@ from collections import Counter
 from dataclasses import dataclass, field
 import math
 
-from src.combat.approach import rope_safe_positions
 from src.combat.models import CombatAction
 from src.combat.targeting import coverage_at
 from src.topology.planner import find_path, landing_x

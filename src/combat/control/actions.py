@@ -280,11 +280,6 @@ class ActionMixin:
         clear = getattr(self, '_action_clear', None)
         return now-self._action_started-(clear.busy_s() if clear is not None else 0.)
 
-    def _stuck_elapsed(self, now):
-        # 等待刷怪/感知恢复的时间不能算作刚派发动作的无进展时间。
-        since = max(self._progress, self._action_started) if self.worker else self._progress
-        return max(0., now-since)
-
     def _note_motion_progress(self, now):
         # 只读新鲜M3位置；用朝固定动作目标的最好距离识别净进展，摆动不能续命。
         if not self.worker or not self._get_pose:

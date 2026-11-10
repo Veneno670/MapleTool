@@ -11,7 +11,7 @@ import logging
 from src.ui.contracts import FrameView
 from src.ui.event_mapping import normalize_event
 from src.ui.interface_mapping import normalize_snapshot
-from src.ui.offline import snapshot_check
+from src.ui.validation import snapshot_check
 
 
 def topology_view(graph):
@@ -98,13 +98,6 @@ class CoreBackend:
                 result[key] = "available" if enabled else "read_only"
         result["resume_status"] = "available" if self._resume_status and not self._closed else "unavailable"
         return result
-
-    def readiness(self):
-        caps = self.capabilities()
-        blockers = [key for key in ('start_combat', 'cancel_start', 'cancel_auto_resume', 'patrol_routes', 'resume_status')
-                    if caps[key] != 'available']
-        return {'interface_baseline': 'm7/live-v1', 'ui_ready': not blockers,
-                'read_only': self.read_only, 'capabilities': caps, 'blockers': blockers}
 
     def _receive(self, event):
         if not isinstance(event,dict):

@@ -2,12 +2,12 @@
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
-    QListWidgetItem, QStackedWidget, QCheckBox, QComboBox, QMessageBox, QFrame, QScrollArea, QLayout)
-from src.ui.workspace.widgets import WORKSPACE_STYLE, button, surface, workspace_style, DesignStack, DesignViewport
+    QListWidgetItem, QStackedWidget, QCheckBox, QMessageBox, QFrame, QLayout)
+from src.ui.workspace.widgets import button, surface, workspace_style, DesignStack, DesignViewport
 from src.ui.workspace.settings import WorkspaceSettings, read_startup
 from src.ui.workspace.records import WorkspaceDiagnostics, WorkspaceTools
 from src.ui.preview import PreviewPanel
-from src.ui.workspace.widgets import label, heading, divider, Switch, UpwardComboBox
+from src.ui.workspace.widgets import label, heading, UpwardComboBox
 from src.ui.icons import icon
 from src.ui.diagnostics import SELF_STATUS_TEXTS, self_status
 

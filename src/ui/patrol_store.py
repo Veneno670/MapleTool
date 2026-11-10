@@ -13,7 +13,7 @@ import re
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from src.ui.offline import topology_check
+from src.ui.validation import topology_check
 
 
 def signature(topology):
@@ -247,25 +247,6 @@ class PatrolStore:
         target = trash / (source.stem+"-"+uuid.uuid4().hex+".json")
         source.replace(target)
         return target
-
-    def rename(self, map_id, name, new_name, expected=None):
-        text_key(new_name)
-        with self.mutation(map_id):
-            route = self.load(map_id, name)
-            self._check_revision(route, expected)
-            if new_name == name:
-                return route
-            target = self._path(map_id, new_name)
-            if target.exists():
-                raise ValueError("同一地图已有同名路线，请使用其他名称")
-            route["name"] = new_name
-            self._save(route)
-            try:
-                self._archive(map_id, name)
-            except OSError:
-                target.unlink()  # Roll back our new file; the source remains intact.
-                raise
-            return route
 
     def delete(self, map_id, name, expected=None):
         with self.mutation(map_id):

@@ -8,6 +8,7 @@
 - **人物与小地图识别**：只保留 `src/player/standalone/`。旧版识别及切换开关已删除，见[旧版识别归档](archive/2026-10-legacy-recognition/README.md)。[06A](design/06A_人物识别模块开发文档.md) 所述实现已删除，06 总纲与 [06B 统一脱困](design/06B_统一脱困模块开发文档.md) 仍为现行依据。
 - **主界面**：五页 `WorkspaceWindow`；旧七页窗口、演示与离线回放已归档，见[旧预览归档](archive/2026-10-m7-preview/README.md)。
 - **代码结构**：`src/combat/loop.py` 只保留状态与 tick 调度，其余职责在 `src/combat/control/`。整理过程见[代码结构整理记录](plans/2026-10-29-code-structure-cleanup.md)。
+- **2026-11-10 整理**：删除旧预览留下、只剩测试在用的界面代码（离线包与离线资源、演示配置存储、旧地图面板与诊断面板、路线库 `RenderLibrary`、路线重命名），`src/ui/offline.py` 改名 `src/ui/validation.py`；删除无调用方的零散函数和 `config/default.yaml` 中不再读取的键（`skill_sweep`、`skill_boundary_active` 两段及 7 个单项）。运行逻辑未改。
 
 ## guides/：使用与操作说明
 

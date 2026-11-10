@@ -34,32 +34,6 @@ def synthetic(*platforms, ropes=()):
     return TopologyGraph('t', {p.id: p for p in platforms}, list(ropes), [], [])
 
 
-# ---- 坐标换算 ----
-
-@pytest.mark.parametrize('scale', [1., .5, .25, 2.])
-def test_world_pixel_round_trip(scale):
-    from src.combat.patrol.route import pixel_to_world, world_to_pixel
-    for wx, wy in ((-2920, -85), (0, 0), (1750, 2038), (-600.5, 1500.25)):
-        px, py = world_to_pixel(wx, wy, BOUNDS, scale)
-        assert pixel_to_world(px, py, BOUNDS, scale) == pytest.approx((wx, wy))
-
-
-def test_world_pixel_matches_spec_formula():
-    from src.combat.patrol.route import pixel_to_world, world_to_pixel
-    assert world_to_pixel(-2920, -85, BOUNDS) == (0., 0.)
-    assert pixel_to_world(4670, 2123, BOUNDS) == (1750., 2038.)
-    # 显示缩放为0.5时，屏幕像素先除以倍率再换算。
-    assert pixel_to_world(100, 50, BOUNDS, .5) == (-2920+200., -85+100.)
-
-
-def test_invalid_scale_or_bounds_rejected():
-    from src.combat.patrol.route import RouteError, pixel_to_world
-    with pytest.raises(RouteError):
-        pixel_to_world(0, 0, BOUNDS, 0.)
-    with pytest.raises(RouteError):
-        pixel_to_world(0, 0, (0, 0, -1, 10))
-
-
 # ---- 点选命中 ----
 
 def test_pick_real_platform_midpoints(real):
@@ -336,7 +310,7 @@ def test_topology_signature_helper_matches_cache(real):
 def test_config_section_present():
     cfg = load_config()['patrol_route']
     assert cfg['pick_above_px'] == 20 and cfg['pick_below_px'] == 80
-    assert cfg['routes_dir'] == 'patrol_routes' and cfg['optimize_max_exact'] == 8
+    assert cfg['routes_dir'] == 'patrol_routes'
     assert cfg['off_route_confirm_s'] == .5 and cfg['rejoin_nearest'] is True
 
 

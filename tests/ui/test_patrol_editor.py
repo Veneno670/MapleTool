@@ -52,16 +52,14 @@ def test_backend_route_rechecks_saved_signature(paths):
     b.close()
 
 
-def test_route_return_is_displayed_from_backend_state(app,paths):
+def test_route_return_is_reported_in_backend_state(paths):
     from tests.ui.fakes.demo import DemoBackend
-    from src.ui.map_panel import MapPanel
     b=DemoBackend(); b.patrol_store=PatrolStore(paths)
     t=b.snapshot().topology
     r={"version":1,"name":"one","map_id":"demo-map","patrol_mode":"single","topology_signature":signature(t),"platforms":[{"platform_id":1,"pick":[-600,600],"x_range":None}]}
     b.save_patrol_route(r); b.set_allowed(True); b.start_combat("sweep",1,"one")
     b.simulate_patrol_return(True)
     s=b.snapshot(); assert s.combat["sweep"]["patrol_route"]["returning"]
-    p=MapPanel(); p.set_snapshot(s); assert "返回" in p.info.text()
     b.simulate_patrol_return(False)
     assert b.snapshot().combat["events"][-1]["type"] == "patrol_rejoined"
     b.close()

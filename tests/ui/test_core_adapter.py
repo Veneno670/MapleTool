@@ -215,7 +215,6 @@ def test_opt_in_commands_map_public_methods_but_legacy_start_stays_blocked():
     with pytest.raises(NotImplementedError):
         backend.list_patrol_routes()
     assert backend.capabilities()['start_combat'] == 'unavailable'
-    assert not backend.readiness()['ui_ready']
     backend.close()
     assert len(core.calls) == 3
 
@@ -306,7 +305,6 @@ def test_live_start_forwarding_cancel_and_route_copy():
     backend.list_patrol_routes()[0]['name']='changed'
     assert routes[0]['name']=='工地平台巡逻'
     backend.snapshot()
-    assert backend.readiness()['ui_ready']
     backend.close()
 
 

@@ -113,27 +113,3 @@ class PreviewPanel(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self._render()
-
-
-
-def anticheat_overlay(frame, anticheat, bound_frame_id, stale):
-    """Only an adapter-supplied explicit frame binding permits M6 drawing."""
-    if frame is None or stale or type(bound_frame_id) is not int or bound_frame_id != frame.frame_id or not isinstance(anticheat,dict):
-        return frame
-    import math
-    import cv2
-    from src.ui.contracts import FrameView
-    pixels = (frame.overlay if frame.overlay is not None else frame.image).copy()
-    height,width = pixels.shape[:2]
-    def coords(value,n):
-        return isinstance(value,(tuple,list)) and len(value)==n and all(type(v) in (int,float) and math.isfinite(v) and abs(v)<100000 for v in value)
-    for key in ("dialog_bbox","arena_roi"):
-        box=anticheat.get(key)
-        if coords(box,4):
-            x,y,w,h=map(int,box)
-            if w>0 and h>0:
-                cv2.rectangle(pixels,(max(0,min(width-1,x)),max(0,min(height-1,y))),(max(0,min(width-1,x+w)),max(0,min(height-1,y+h))),(80,190,255),2)
-    target=anticheat.get("target")
-    if coords(target,2) and 0<=target[0]<width and 0<=target[1]<height:
-        cv2.circle(pixels,tuple(map(int,target)),7,(80,190,255),2)
-    return FrameView(frame.frame_id,frame.timestamp,frame.image,pixels,frame.frame_id)

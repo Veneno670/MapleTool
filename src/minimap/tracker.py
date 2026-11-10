@@ -160,11 +160,6 @@ class MinimapTracker:
         ox, oy = offset[0] + px, offset[1] + py
         return img[oy:oy + h, ox:ox + w]
 
-    def forget_dot(self) -> None:
-        """放弃位置连续性先验（例如按住方向键黄点却长时间不动：可能粘在了别的黄色标记上）。"""
-        self._last_dot = None
-        self._streak = 0
-
     # 本客户端自身黄点固定为 6×6 圆角块（数据集 383 帧中 285 帧逐像素一致，其余只多出 1~2 个
     # 粘连像素）。用“与标准形的最佳重合度”做形状分，等价设计01 §4.1(4) 的掩膜模板匹配。
     DOT_SHAPE = np.array([[0, 0, 1, 1, 0, 0], [0, 1, 1, 1, 1, 0], [1, 1, 1, 1, 1, 1],

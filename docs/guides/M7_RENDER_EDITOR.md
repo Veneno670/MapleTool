@@ -1,5 +1,7 @@
 # M7 高清巡逻编辑器与标准路线预览
 
+> 2026-11-10 代码整理：文中的 `*_qa` 截图工具已随旧预览归档（`docs/archive/2026-10-m7-preview/`）；路线重命名、待用路线记忆（`RenderLibrary`、`PatrolStore.rename`）界面上没有入口，代码已删除。`src/ui/render/library.py` 只保留编辑器载入路线用的 `is_hd`、`remap_route`。下文相关段落为历史记录。
+
 后续已补齐 [离线路线演示](M7_ROUTE_DEMO.md)：编辑器与主界面共享播放、暂停、重置、单步、进度定位、倍速及循环功能。当前默认尺寸 1280 × 800，字体按 [用户字体规范](../specs/M7_TYPOGRAPHY.md)。
 
 2026-10-12。独立 PySide6 编辑器，按已确认的 Product Design 高清方案实施；只在 `codex/m7-console` 开发。

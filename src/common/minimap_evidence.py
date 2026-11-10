@@ -14,7 +14,6 @@ import json
 import logging
 from pathlib import Path
 import threading
-import time
 
 from src.common.images import save_png
 
