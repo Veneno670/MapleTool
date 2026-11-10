@@ -39,6 +39,20 @@ def test_urgent_ignores_cooldown_and_direction_commitment():
     assert s.allows(back, 0., 10.5, urgent=True)
 
 
+def test_single_patrol_skips_engage_hold_for_far_target_only():
+    """进框停下打完后：下一个目标够远就直接走下一段，近处的仍站满 engage_hold_s 等它自己进框。"""
+    from dataclasses import replace
+    from tests.combat.patrol.test_single_patrol import machine, chase_plan, step
+    m = machine()
+    step(m, .1, x=500.)
+    step(m, 1., x=500., plan=chase_plan(700.))
+    step(m, 1.5, x=650., engaged=True)
+    near = replace(chase_plan(800., 650.), gap_px=40.)
+    far = replace(chase_plan(800., 650.), gap_px=200.)
+    assert m.update(1.8, on_platform=True, x=650., engaged=False, busy=False, chase_plan=near) is None
+    assert m.update(1.9, on_platform=True, x=650., engaged=False, busy=False, chase_plan=far) == ('walk', 800., 'anchor_chase')
+
+
 def test_single_patrol_skips_engage_hold_when_urgent():
     from tests.combat.patrol.test_single_patrol import machine, chase_plan, step
     m = machine()

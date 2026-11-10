@@ -13,7 +13,7 @@ from src.common.skills import horizontal_reach, near_gap, selected_skill
 
 DEFAULTS = {'max_chase_px': None, 'respawn_s': 7., 'stand_px': 80., 'min_walk_px': 60., 'predict_s': .5, 'max_predict_px': 60.,
             'max_mob_speed': 180., 'min_track_age_s': .25, 'incoming_wait_s': 1., 'near_gap_px': 60.,
-            'near_wait_s': 1., 'replan_px': 120.,
+            'near_wait_s': 1., 'far_gap_px': 150., 'replan_px': 120.,
             'replan_after_s': 1., 'commit_s': 1.5, 'cooldown_s': 1., 'engage_hold_s': 1.,
             'arrive_grace_s': 1., 'max_failures': 3, 'unreachable_s': 60., 'idle_s': 1., 'edge_return_px': 30.,
             'wave_clear': True, 'wave_urgent_s': 2.}
@@ -47,9 +47,11 @@ class ChasePlan:
     hits: int
     walk_s: float
     targets: tuple
+    gap_px: float = 0.      # 最近的目标离技能框边多远（按预测位置）；够远时不必站着等它自己走过来
 
     def brief(self, x):
         return {'goal_x': round(self.goal_x, 1), 'hits': self.hits, 'walk_s': round(self.walk_s, 2),
+                'gap_px': round(self.gap_px, 1),
                 'direction': 'right' if self.goal_x > x else 'left',
                 'targets': [{'track_id': t.track_id, 'x': round(t.x, 1), 'x_pred': round(t.x_pred, 1),
                              'vx': round(t.vx, 1)} for t in self.targets]}
@@ -150,9 +152,10 @@ def plan_chase(perception, platform, bounds, cfg, *, now=None, home_x=None, unre
     targets = tuple(ChaseTarget(m['track_id'], mx, mx+dx, vx) for m, mx, dx, vx in candidates
                     if coverage_at([s for s in shifted if s['track_id'] == m['track_id']], goal,
                                    platform.surface_y_at(goal), skill, inset))
-    if not near_ok and targets and min(abs(t.x_pred-x) for t in targets)-reach < opts['near_gap_px']:
+    gap = min(abs(t.x_pred-x) for t in targets)-reach if targets else 0.
+    if not near_ok and targets and gap < opts['near_gap_px']:
         return None, 'near'
-    return ChasePlan(goal, hits, abs(goal-x)/speed, targets), 'ok'
+    return ChasePlan(goal, hits, abs(goal-x)/speed, targets, gap), 'ok'
 
 
 class ChaseSession:
@@ -185,13 +188,18 @@ class ChaseSession:
                 self.failures.pop(tid, None)
         return frozenset(self.unreachable_until)
 
+    def far(self, plan):
+        """目标离技能框边超过 far_gap_px：不会自己走进来，站着等只是白等。
+        11-10 实测：追击里「站着、框里没怪、同层有可追的怪」占 12% 的时间，一轮 7 秒里最后一只怪 p90 在第 6.5 秒才打掉。"""
+        return plan is not None and getattr(plan, 'gap_px', 0.) >= self.opts['far_gap_px']
+
     def allows(self, plan, x, now, urgent=False):
-        """方向承诺期内只接受同方向的新落点；两次追击之间至少隔 cooldown_s。
+        """方向承诺期内只接受同方向的新落点；两次追击之间至少隔 cooldown_s（目标够远时不隔，见 far）。
         urgent（快到刷新、清残怪）时两条都不管：残怪活过刷新时刻，它的刷新点这一轮就不补怪。"""
         if urgent:
             return True
         direction = 1 if plan.goal_x > x else -1
-        if now < self.cooldown_until:
+        if now < self.cooldown_until and not self.far(plan):
             return False
         return not (self.direction and direction != self.direction and now < self.committed_until)
 

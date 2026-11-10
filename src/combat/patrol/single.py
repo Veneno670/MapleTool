@@ -226,7 +226,10 @@ class SinglePlatformPatrol:
                                     'targets': list(self.session.targets)})
             plan = self.replan or chase_plan
             self.replan = None
-            if plan is not None and (now >= self.hold_until or urgent) and self.session.allows(plan, x, now, urgent):
+            # 进框停下后的 engage_hold_s 只用来等近处的怪自己走进来；目标够远就直接走下一段
+            # （框里的怪已打完才会有落点；技能后摇没做完时战斗循环本来就不派行走）
+            if (plan is not None and (now >= self.hold_until or urgent or self.session.far(plan))
+                    and self.session.allows(plan, x, now, urgent)):
                 return self._start_chase(plan, x, now, 'mob_on_platform', urgent)
             quiet = self.last_engaged is None or now-self.last_engaged >= self.idle_s
             if quiet and now-self.since >= self.idle_s and self.session.arrived_at is None:

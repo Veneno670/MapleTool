@@ -142,6 +142,25 @@ def test_session_commitment_cooldown_and_failures():
     assert 1 in s.unreachable(30.) and 1 not in s.unreachable(100.)
 
 
+def test_far_target_skips_the_gap_between_chases_but_keeps_direction_commitment():
+    """目标离技能框边超过 far_gap_px：不会自己走进来，不必等两次追击的间隔；反向仍受方向承诺约束。"""
+    cfg = load_config()
+    s = ChaseSession(cfg)
+    near, _ = plan_chase(view([mob(1, 800.)]), platform(), BOUNDS, cfg, now=10.)
+    far, _ = plan_chase(view([mob(2, 950.)]), platform(), BOUNDS, cfg, now=10.)
+    far_left, _ = plan_chase(view([mob(3, 50.)]), platform(), BOUNDS, cfg, now=10.)
+    assert near.gap_px < 150 <= far.gap_px and far_left.gap_px >= 150
+    assert far.brief(500.)['gap_px'] == round(far.gap_px, 1)
+    s.start(near, 500., 0.)
+    s.finish(2.)
+    assert not s.allows(near, 500., 2.1)        # 近处的怪：照旧等间隔
+    assert s.allows(far, 500., 2.1)             # 远处的怪：马上走
+    s.start(far, 500., 2.1)
+    s.finish(2.2)
+    assert not s.allows(far_left, 500., 2.3)    # 承诺期内不反向
+    assert s.allows(far_left, 500., 3.7)
+
+
 # ---- 吃花 ----
 
 def buff(remaining):
