@@ -19,6 +19,12 @@ diagnostics:
     max_per_run: 2000
     limit_mb: 150
     linked_empty_every: 5      # 已关联上的空血条（判死成功）每 N 个存 1 个；未关联、有填充的全存
+  mob_eval_frames:             # 会话中低频存无损整帧到 .runtime/shots/mob_eval，做怪物识别评测集素材（tools/mob_eval）
+    enabled: true
+    interval_s: 30             # 定时存一帧（含空画面：误报主要出在背景）
+    change_interval_s: 10      # 某种怪数量与上一帧不同时额外存一帧（漏检/误报常表现为数量闪变），最短间隔
+    max_per_run: 300           # 单次启动最多张数（每张约 1.5MB）
+    limit_mb: 1024             # 目录总量上限，超出删最旧
   motion_video:                # 会话中出现异常移动时存事发前后的游戏录像到 .runtime/recordings/motion（AVI+同名 JSON）
     enabled: true
     fps: 10                    # 录像帧率；后台线程每秒编码这么多帧（1366×768 实测约 3ms/帧）

@@ -387,6 +387,14 @@ class PerceptionEngine:
             mobs = self.tracker.predict(pkt.timestamp, projection)
         mobs = self._apply_hp_bars(observation, self_obs, mobs)
         self._last_mobs = mobs
+        eval_frames = getattr(self, 'mob_eval_frames', None)
+        if detect_mobs and eval_frames is not None:
+            feet = self_obs.feet_screen
+            eval_frames.observe(pkt.image, detections, pkt.timestamp, mode=observation.context.mode,
+                                extra={'frame_id': pkt.frame_id,
+                                       'map_id': str(self.runtime_cfg.get('bot', {}).get('map_id', '')),
+                                       'mob_ids': sorted({t.mob_id for t in getattr(self.mobs, 'templates', ())}),
+                                       'feet_screen': None if feet is None else [round(float(v), 1) for v in feet]})
         delays = self.cfg.get('spawn_wait_ms', {}).get(str(self.runtime_cfg.get('bot', {}).get('map_id', '')), {})
         if self.cfg.get('spawn_wait_client'):   # 手写的 spawn_wait_ms 优先，其余取客户端 regen 动画时长
             delays = {m.mob_id: delays.get(m.mob_id) or client_mobs.regen_ms(m.mob_id) for m in mobs}
