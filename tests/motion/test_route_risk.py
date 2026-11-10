@@ -9,14 +9,17 @@ import pytest
 from src.common.config import load_config
 from src.motion.navigator import Navigator
 from src.motion.route_risk import RouteRisk, RouteRiskParams
-from src.topology.cache import from_dict
+from src.topology.builder import BuildParams, Physics
+from src.topology.cache import load_or_build
 from src.topology.planner import find_path
 from tests.motion.test_navigator_penalty import FakeMotion
 
 ROOT = Path('data/maps/200010111')
-GRAPH = from_dict(json.loads((ROOT/'topology.json').read_text(encoding='utf-8'))['graph'])
+# 按测试配置的物理参数取拓扑：磁盘上的 topology.json 是缓存，实机用角色配置跑过后内容会不同
+_CFG = load_config()
+GRAPH = load_or_build(ROOT, Physics.from_cfg(_CFG['physics']), BuildParams.from_cfg(_CFG['topology']))
 DOC = json.loads((ROOT/'map.json').read_text(encoding='utf-8'))
-PARAMS = RouteRiskParams.from_cfg(load_config()['route_risk'])
+PARAMS = RouteRiskParams.from_cfg(_CFG['route_risk'])
 
 
 def route(start, x, risk=None):

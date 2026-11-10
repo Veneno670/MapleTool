@@ -18,7 +18,10 @@ class Store:
             raise ValueError(self.fail)
         self.saved.append(values)
         for path, value in values.items():
-            self.data.setdefault(path[0], {})[path[1]] = value
+            node = self.data
+            for part in path[:-1]:
+                node = node.setdefault(part, {})
+            node[path[-1]] = value
 
 
 def test_panel_shows_running_choice_and_saves_to_local_config(app):
@@ -32,7 +35,9 @@ def test_panel_shows_running_choice_and_saves_to_local_config(app):
     panel.device.setCurrentIndex(panel.device.findData('cuda'))
     assert '未保存' in panel.status.text() and '可用' in panel.device_state.text()
     panel.save()
-    assert store.saved == [{('performance', 'tier'): 4, ('anticheat', 'yolo_device'): 'cuda'}]
+    assert panel.accel.currentData() == 'cpu' and '不用显卡' in panel.accel_state.text()
+    assert store.saved == [{('performance', 'tier'): 4, ('anticheat', 'yolo_device'): 'cuda',
+                            ('perception', 'mobs', 'accelerator'): 'cpu'}]
     assert '重启后生效' in panel.status.text() and '运行中：1 档' in panel.status.text()
     # 保存后还没重启就再打开：显示已保存的选择，仍提示运行中的是旧档位
     again = PerformancePanel(store, {'performance': {'tier': 1}}, probe=lambda: AVAILABLE)
@@ -47,6 +52,21 @@ def test_panel_warns_about_unavailable_device_and_reports_save_errors(app):
     assert '不可用' in panel.device_state.text() and '退回自动' in panel.device_state.text()
     panel.save()
     assert '保存失败' in panel.status.text() and '外部修改' in panel.status.text()
+
+
+def test_mob_accelerator_is_chosen_in_the_panel(app):
+    store = Store({'perception': {'mobs': {'accelerator': 'xpu'}}})
+    panel = PerformancePanel(store, {'perception': {'mobs': {'accelerator': 'xpu'}}}, probe=lambda: AVAILABLE)
+    panel.refresh()
+    assert panel.accel.currentData() == 'xpu' and '不可用' in panel.accel_state.text()
+    assert '怪物识别 Intel' in panel.status.text()
+    panel.accel.setCurrentIndex(panel.accel.findData('auto'))
+    assert 'GTX 1050' in panel.accel_state.text() and '未保存' in panel.status.text()
+    panel.accel.setCurrentIndex(panel.accel.findData('cuda'))
+    assert panel.accel_state.text().startswith('可用')
+    panel.save()
+    assert store.data['perception']['mobs']['accelerator'] == 'cuda'
+    assert store.saved[-1][('perception', 'mobs', 'accelerator')] == 'cuda' and '重启后生效' in panel.status.text()
 
 
 def test_panel_without_store_is_read_only(app):

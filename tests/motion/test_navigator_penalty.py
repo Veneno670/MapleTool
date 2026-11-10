@@ -1,14 +1,17 @@
 """导航失败惩罚：被击退不罚、首次失败轻罚、过期清掉（10-31 实测 P19→P18 被击退后绕远路）。"""
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
 from src.motion.controller import EdgeResult, reached_then_lost
 from src.motion.navigator import Navigator
-from src.topology.cache import from_dict
+from src.common.config import load_config
+from src.topology.builder import BuildParams, Physics
+from src.topology.cache import load_or_build
 from src.topology.planner import find_path
 
-GRAPH = from_dict(json.loads(Path('data/maps/200010111/topology.json').read_text(encoding='utf-8'))['graph'])
+# 按测试配置取拓扑，不直接读磁盘缓存：实机用角色配置跑过后 topology.json 的内容会不同
+_CFG = load_config()
+GRAPH = load_or_build(Path('data/maps/200010111'), Physics.from_cfg(_CFG['physics']), BuildParams.from_cfg(_CFG['topology']))
 JUMP_19_18 = next(e for e in GRAPH.edges if (e.source, e.target, e.action) == (19, 18, 'jump'))
 
 # 20261031-185311 实测轨迹：落上 P18（x 116→138）约 0.5s，松着键被推回 P19

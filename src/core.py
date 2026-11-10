@@ -561,6 +561,32 @@ class ConsoleCore:
         self._allow.clear()
         self.emit({"type": "allow", "value": False, "reason": reason})
 
+    def performance_state(self) -> dict:
+        """各模块此刻实际生效的性能设置：读模块自身的状态，不读配置。
+        用来核对「界面里选了、文件里写了、模块是不是真的按它跑」（工具记录 → 性能档位 的「实际生效」）。"""
+        from src.common.performance import tier_id, yolo_device
+        engine = getattr(self.perception, 'engine', None)
+        detector = getattr(getattr(getattr(self.lie_detector, 'sm', None), 'tracker', None), 'detector', None)
+        video = getattr(self, 'motion_video', None)
+        return {
+            'tier': tier_id(self.cfg),
+            'detection_fps': round(1/self.perception.detection_period, 1),
+            'tracking_fps': round(1/self.perception.period, 1),
+            'localization_fps': round(1/self.vision.period, 1),
+            'preview_fps': self.cfg.get('preview', {}).get('fps'),      # 预览由界面按这个值刷新
+            'collectors': {
+                'mob_tracks': bool(getattr(self.perception, 'mob_tracks', False)),
+                'spawn_capture': getattr(self, 'spawn_capture', None) is not None,
+                'mob_eval_frames': getattr(self, 'mob_eval_frames', None) is not None,
+                'hp_bar_evidence': getattr(self, 'hp_bar_evidence', None) is not None,
+                'minimap_evidence': getattr(self, 'minimap_evidence', None) is not None,
+                'motion_video': video is not None,
+                'motion_video_fps': None if video is None else video.fps},
+            'yolo_device': {'requested': yolo_device(self.cfg), 'selected': self.yolo_device,
+                            'actual': getattr(detector, 'device', None), 'notice': self.yolo_device_notice},
+            'mob_accelerator': {'requested': str(self.cfg.get('perception', {}).get('mobs', {}).get('accelerator', 'cpu')),
+                                'actual': getattr(getattr(engine, 'mobs', None), 'accelerator', None)}}
+
     def status(self) -> dict:
         from src.common.logging_setup import retention_status
         info = self.capture.window_info(force=True)
@@ -568,6 +594,7 @@ class ConsoleCore:
         return {
             "admin": win32.is_admin(),
             "allowed": self.allowed,
+            "performance": self.performance_state(),
             "window": None if info is None else {
                 "hwnd": info.hwnd, "title": info.title, "class": info.class_name,
                 "client": info.client, "frame": info.frame, "window": info.window,
@@ -734,6 +761,7 @@ class ConsoleCore:
                                                   detail_sample_hz=float(diagnostics_cfg.get('detail_sample_hz', 0)))
             self.perception.diagnostics = self.run_diagnostics
             self.perception.mob_tracks = bool(diagnostics_cfg.get('mob_tracks', False))
+        log.info('性能设置实际生效：%s', self.performance_state())
         self.bark_notifier.start()
         self.guard.start()
         self.vision.start()

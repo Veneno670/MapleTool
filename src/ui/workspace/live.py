@@ -100,6 +100,7 @@ class WorkspaceLive(QObject):
         w=self.w
         self.controller.observe(snapshot)
         w.diagnostics.set_snapshot(snapshot)
+        w.tools.performance.set_snapshot(snapshot)
         w.allowed.blockSignals(True); w.allowed.setChecked(snapshot.system.get('allowed') is True); w.allowed.blockSignals(False)
         window=snapshot.system.get('window')
         frame_fresh=(snapshot.frame is not None and 0<=snapshot.timestamp-snapshot.frame.timestamp<=1.5)
