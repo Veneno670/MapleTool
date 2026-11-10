@@ -156,6 +156,10 @@ class ConsoleCore:
                                    self.driver.backend.mouse_backend()
                                    if hasattr(self.driver.backend, "mouse_backend") else None,
                                    self.runtime / "recordings" / "lie-mouse")
+        from src.anticheat.device import select as select_yolo_device
+        from src.common.performance import yolo_device
+        # 必须在创建监视器（载入模型）之前定下设备；不可用时退回自动，提示留给界面显示
+        self.yolo_device, self.yolo_device_notice = select_yolo_device(yolo_device(cfg))
         self.lie_detector = LieDetectorMonitor(
             self._on_lie_detector_event, float(ac.get("idle_fps", 5)),
             float(ac.get("active_fps", 60)), bool(ac.get("dialog_sentinel", True)),

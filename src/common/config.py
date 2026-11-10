@@ -62,6 +62,10 @@ def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
         revisions['profile']=hashlib.sha256(profile_raw).hexdigest()
         cfg=deep_merge(cfg,profile)
         cfg.setdefault('character',{})['name']=selected
+    # 性能档位（config/local.yaml 的 performance.tier）：2~5 档在这里覆盖各识别环节的频率，1 档不改
+    from src.common.performance import apply_tier, yolo_device
+    apply_tier(cfg)
+    yolo_device(cfg)        # 只校验取值，写错在启动时就报出来
     # 旧配置里的 localization.backend 已无作用（只剩新版识别），读取时丢弃。
     cfg.get('localization', {}).pop('backend', None)
     from src.common.skills import attack_bounds, migrate_wz_skill, selected_skill, valid_range

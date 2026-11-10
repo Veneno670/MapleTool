@@ -369,7 +369,7 @@ def test_new_frame_wakes_the_loop_instead_of_waiting_for_the_poll_grid():
     loop.start()
     try:
         for _ in range(12):
-            time.sleep(.061)        # 与轮询栅格不同步的帧间隔
+            time.sleep(.117)        # 与轮询栅格不同步的帧间隔
             store.push()
         time.sleep(.05)
         assert len(delays) >= 10 and sorted(delays)[len(delays)//2] < .02

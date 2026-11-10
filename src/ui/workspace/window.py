@@ -81,7 +81,8 @@ class WorkspaceWindow(QMainWindow):
                 self.notice.setText(message)
                 def unavailable_record_source(message=message):raise ValueError(message)
                 record_provider=unavailable_record_source
-        self.tools=WorkspaceTools(paths,record_provider,settings_panel=self.settings.lie_panel); self.pages.addWidget(self.tools)
+        self.tools=WorkspaceTools(paths,record_provider,settings_panel=self.settings.lie_panel,
+                                  config_store=self.settings.store,startup=startup); self.pages.addWidget(self.tools)
         self.nav.currentRowChanged.connect(self.change_page); self.nav.setCurrentRow(0)
         self.refresh_routes()
         if backend is not None:

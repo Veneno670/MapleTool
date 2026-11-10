@@ -47,6 +47,32 @@ class LiveConfigStore:
     @staticmethod
     def digest(raw): return hashlib.sha256(raw).hexdigest()
 
+    def save_machine(self, values):
+        """只改 local.yaml 里跟随这台电脑的项（性能档位、显卡选择）：{('performance','tier'): 3, …}。
+        不碰角色配置，也不要求角色模板就绪；与 save 共用同一把锁和同一个版本号。"""
+        lock=QLockFile(str(self.path)+'.lock')
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        if not lock.tryLock(0): raise ValueError('配置正被另一个程序保存，请稍后重试')
+        try:
+            original=self.read()
+            if self.digest(original)!=self.revision:
+                raise ValueError('正式配置已被外部修改，请重启后重新编辑')
+            data=yaml.safe_load(original.decode('utf-8')) or {}
+            if not isinstance(data,dict): raise ValueError('local.yaml 顶层必须是对象')
+            for path,value in values.items():
+                node=data
+                for part in path[:-1]:
+                    if part not in node: node[part]={}
+                    if not isinstance(node[part],dict): raise ValueError('配置分组类型错误：'+part)
+                    node=node[part]
+                node[path[-1]]=copy.deepcopy(value)
+            payload=yaml.safe_dump(data,allow_unicode=True,sort_keys=False).encode('utf-8')
+            if original: self.path.with_suffix('.yaml.bak').write_bytes(original)
+            atomic_write(self.path,payload)
+            self.revision=self.digest(payload)
+        finally:
+            lock.unlock()
+
     def save(self, values, previous):
         name=character_name(values['character'])
         directory=self.profiles.template_dir(name)

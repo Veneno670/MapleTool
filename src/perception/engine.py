@@ -461,6 +461,7 @@ class PerceptionLoop(threading.Thread):
         self.fps, self.last_error = 0., ""
         self.tracking_fps = 0.
         self._last_ts = None
+        self._processed_at = -math.inf     # 上次真正处理到新帧的时刻（空轮询不算）
         self._last_detection_ts = None
         self._last_detection_clock = None
         self._detection_due = None
@@ -545,6 +546,7 @@ class PerceptionLoop(threading.Thread):
         if not math.isfinite(packet_ts) or (self._last_ts is not None and packet_ts <= self._last_ts):
             return
         self._last_ts = packet_ts
+        self._processed_at = clock_now
         # 固定时间栅格避免帧量化把12Hz降成8Hz；只处理最新新帧，错过的栅格不补跑。
         detect_mobs = not self._mobs_suspended and (self._detection_due is None or clock_now >= self._detection_due)
         if detect_mobs:
@@ -602,8 +604,7 @@ class PerceptionLoop(threading.Thread):
         t0 = time.perf_counter()
         while not self._halt.is_set():
             self._wake.clear()     # 先清再处理：处理期间来的叫醒不会丢
-            started = time.perf_counter()
-            due = started+(self._slow_period or self.period)
+            due = time.perf_counter()+(self._slow_period or self.period)
             try:
                 self._process_latest(time.perf_counter())
             except Exception as exc:
@@ -616,8 +617,9 @@ class PerceptionLoop(threading.Thread):
                 self._detection_count = self._tracking_count = 0
                 t0 = now
             self._wake.wait(max(0., due-time.perf_counter()))
-            # 被新帧提前叫醒时，两次处理至少隔半个周期：采集比跟踪频率快得多时不跟着翻倍
-            early = started+self.period/2-time.perf_counter()
+            # 被新帧提前叫醒时，离上次处理新帧至少隔 0.8 个周期：跟踪频率仍是上限（低档位靠它降频），
+            # 又给帧间隔的抖动留了余量
+            early = self._processed_at+self.period*.8-time.perf_counter()
             if early > 0 and self._slow_period is None:
                 self._halt.wait(early)
 

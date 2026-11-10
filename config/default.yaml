@@ -291,6 +291,13 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
       roi: [700, 0, 666, 44]  # 1366×768 客户区右上角状态栏
       min_score: 0.62         # 11-03 录像：最暗时 0.69，其他图标最高 0.55
 
+performance:
+  tier: 1                     # 性能档位 1~5（工具记录 → 性能档位 里选，存到 local.yaml，重启生效）：1=最高，不覆盖任何配置；
+                              # 2~5 逐档降低怪物识别 / 人物识别 / 小地图定位 / 预览的频率并关掉部分留证采集，数值见 src/common/performance.py
+
+vision:
+  fps: 30                     # 小地图定位次数/秒；人物识别要用同一帧的定位，所以它不能低于 perception.tracking_fps
+
 preview:
   fps: 15                     # 主界面预览刷新帧率：只用于看画面，不影响识别和控制（10-31 由 30 降到 15 省 CPU）
 
@@ -425,6 +432,8 @@ anticheat:                     # M6 测谎小游戏检测（baseline-v2.6，用�
   alert_sound_enabled: false  # 启用后每轮播放本地提示音10秒；长文件截前10秒，短文件循环
   alert_sound_path: ''        # 配置页选择 WAV/MP3/WMA；保存后重启生效
   alert_sound_device: ''      # 空值跟随系统默认；非空为配置页选择的稳定音频输出设备ID
+  yolo_device: auto            # 测谎 YOLO 用哪块显卡：auto（有英伟达用英伟达，否则 Intel，再否则处理器）/ cuda / xpu / cpu；
+                               # 指定的设备不可用时启动会提示并退回自动。工具记录 → 性能档位 里可选
   idle_fps: 5                  # 待机检测频率；1366×768 实测每次约5.5ms，弹窗显示约3秒
   active_fps: 60               # 预告/小游戏期间的跟踪频率（受捕获帧率限制，原包按60）
   dialog_sentinel: true        # 检测“N秒后，测谎小游戏开始”预告弹窗
