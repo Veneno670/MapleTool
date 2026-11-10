@@ -57,6 +57,7 @@ class RawKeyboardMonitor:
         self._down: dict[int, set[str]] = {}
         self._names: dict[int, str] = {}
         self.events: deque[dict] = deque(maxlen=6000)   # 30 次/秒自动重复下约够 1 分钟以上
+        self._last_repeat: dict[str, float] = {}         # ESP32 键盘：每个键最近一次 Windows 自动重复的时刻
         self._thread: threading.Thread | None = None
         self._thread_id = 0
         self._ready = threading.Event()
@@ -96,10 +97,20 @@ class RawKeyboardMonitor:
                                 "extra": extra, "down": down, "repeat": repeat})
             if make_code in (0, 0xFF):      # 注入的也记状态（设备 0），才能认出模拟的自动重复
                 return
+            if src == "esp32":
+                if repeat:
+                    self._last_repeat[name] = t
+                elif not down:
+                    self._last_repeat.pop(name, None)
             if down:
                 keys.add(name)
             else:
                 keys.discard(name)
+
+    def last_repeat(self, name: str) -> float | None:
+        """ESP32 键盘上这个键最近一次自动重复的时刻（perf_counter）；没在重复时为 None。"""
+        with self._lock:
+            return self._last_repeat.get(canonical(name))
 
     def recent(self, since: float) -> list[dict]:
         with self._lock:

@@ -87,6 +87,10 @@ class ConsoleCore:
             self.key_audit = KeyAudit(self.driver.backend, RawKeyboardMonitor.start_or_none(),
                                       dump_dir=self.runtime / "key_events")
             self.driver.add_listener(self.key_audit.on_driver_key)
+            if hasattr(backend, "on_pong") and self.key_audit.raw is not None:
+                # 硬件键盘才有 Windows 自动重复：松方向键避开刚重复过的窗口（11-09 卡键规律）
+                self.driver.repeat_monitor = self.key_audit.raw
+                self.driver.repeat_guard_s = float(cfg["input"].get("repeat_guard_ms", 7)) / 1000
         self.executor = SequenceExecutor(self.driver, Limits.from_cfg(cfg["bridge"]))
         self.recorder = ExperimentRecorder(
             self.capture, self.executor, self.runtime / "experiments",

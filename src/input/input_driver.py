@@ -217,7 +217,9 @@ class OverlapStats:
                         for k, (n, total, peak) in rows)
 
     def report(self, label: str, table: dict, abnormal: int) -> None:
-        log.info("按键重叠统计（%s）：%s；异常 %d 次", label, self.describe(table), abnormal)
+        note = getattr(self, "note", None)
+        log.info("按键重叠统计（%s）：%s；异常 %d 次%s", label, self.describe(table), abnormal,
+                 note() if note else "")
 
 
 class InputDriver:
@@ -248,6 +250,14 @@ class InputDriver:
         self.overlap_s, self.max_overlap_s = float(overlap_s), float(max_overlap_s)
         self.overlaps = 0          # 兜底松键的次数（理应一直是 0）
         self.overlap_stats = OverlapStats(clock)
+        self.overlap_stats.note = self._guard_note
+        # 松方向键避开 Windows 自动重复（11-09）：repeat_monitor 是 key_audit.RawKeyboardMonitor（只 ESP32 时有）
+        self.repeat_monitor = None
+        self.repeat_guard_s = 0.007
+        self.repeat_safe_s = 0.026      # 重复间隔最短约 29ms，减去发键到达约 2ms 和余量
+        self.repeat_wait_max_s = 0.05
+        self.guarded = 0
+        self.guard_wait_s = 0.0
         self._lock = threading.RLock()
         self.active: set[str] = set()
         self.facing = "right"      # D9：朝向 = 最后一次按下的左右键
@@ -350,8 +360,41 @@ class InputDriver:
                 self.facing = key
         self._emit(key, True)
 
+    def _repeat_guard(self, key: str, physical: str) -> None:
+        """11-09 实测 ESP32 下真卡键 3 次，都是方向键在自动重复、松键刚好落在一次重复之后 0.2~4.4ms
+        （09:39、17:39、20:08）。Windows 收到了松开，游戏没认。所以松方向键前看一眼最近一次重复：
+        - 刚重复过不到 repeat_guard_s：等到满 repeat_guard_s 再松；
+        - 离上次重复已超过 repeat_safe_s：下一次重复随时会来（间隔 29~45ms），等它来了、再过 repeat_guard_s 才松。
+        最多等 repeat_wait_max_s；不在重复（按住不到半秒）或没有 Raw Input 监视时不等。"""
+        monitor = self.repeat_monitor
+        if (monitor is None or not self.repeat_guard_s or key not in MOVEMENT_KEYS
+                or key not in self.active):
+            return
+        start = self._clock()
+        while True:
+            last = monitor.last_repeat(physical)
+            now = self._clock()
+            if last is None or now-last > 0.08:
+                break                                   # 没在自动重复
+            since = now-last
+            if self.repeat_guard_s <= since <= self.repeat_safe_s or now-start >= self.repeat_wait_max_s:
+                break
+            self._sleep(0.001)
+        waited = self._clock()-start
+        if waited > 0.0005:
+            with self._lock:
+                self.guarded += 1
+                self.guard_wait_s += waited
+
+    def _guard_note(self) -> str:
+        with self._lock:
+            if not self.guarded:
+                return ""
+            return f"；松键避开自动重复 {self.guarded} 次，平均等 {self.guard_wait_s/self.guarded*1000:.1f}ms"
+
     def key_up(self, key: str) -> None:
         physical = self.physical(key)
+        self._repeat_guard(key, physical)
         while True:
             with self._lock:
                 wait = self._overlap_wait(key)

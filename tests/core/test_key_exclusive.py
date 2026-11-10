@@ -136,3 +136,69 @@ def test_skill_waits_a_short_gap_after_direction_release():
     d.key_down("right"); d.key_up("right"); clock.t = 5.5
     d.key_down("attack")
     assert b.sent[-1] == (5.5, "A", True)
+
+
+class Repeats:
+    """假 Raw Input：方向键从 t0 起每 period 自动重复一次。"""
+    def __init__(self, clock, t0, period=0.031):
+        self.clock, self.t0, self.period = clock, t0, period
+
+    def last_repeat(self, name):
+        now = self.clock()
+        if now < self.t0:
+            return None
+        return self.t0 + int((now-self.t0)/self.period)*self.period
+
+
+def guarded_driver(t0, period=0.031):
+    d, b, clock = driver()
+    d.repeat_monitor = Repeats(clock, t0, period)
+    d.repeat_guard_s, d.repeat_safe_s = 0.007, 0.026
+    return d, b, clock
+
+
+def test_release_right_after_a_repeat_waits_out_the_guard():
+    """11-09 三次卡键：松键落在自动重复后 0.2~4.4ms。刚重复过就等满 7ms 再松。"""
+    d, b, clock = guarded_driver(t0=1.0)
+    d.key_down("left")
+    clock.t = 1.0+3*0.031+0.001                      # 第 3 次重复后 1ms
+    d.key_up("left")
+    t_up = b.sent[-1][0]
+    assert b.sent[-1][1:] == ("LEFT", False)
+    assert 0.007 <= t_up-(1.0+3*0.031) <= 0.009 and d.guarded == 1
+
+
+def test_release_late_in_the_gap_waits_for_next_repeat():
+    d, b, clock = guarded_driver(t0=1.0)
+    d.key_down("left")
+    clock.t = 1.0+0.029                               # 离上次重复 29ms，下一次随时会来
+    d.key_up("left")
+    t_up = b.sent[-1][0]
+    assert 1.031+0.007 <= t_up <= 1.031+0.009          # 等下一次重复过去 7ms
+
+
+def test_release_in_the_safe_middle_or_without_repeat_is_immediate():
+    d, b, clock = guarded_driver(t0=1.0)
+    d.key_down("left")
+    clock.t = 1.0+0.015
+    d.key_up("left")
+    assert b.sent[-1] == (1.015, "LEFT", False) and d.guarded == 0
+    d.key_down("right"); clock.t = 0.5                 # 还没开始重复（按住不到半秒）
+    d2, b2, c2 = guarded_driver(t0=9.0)
+    d2.key_down("right"); c2.t = 1.0
+    d2.key_up("right")
+    assert b2.sent[-1] == (1.0, "RIGHT", False)
+
+
+def test_raw_monitor_tracks_last_repeat_of_esp32_keys_only():
+    from src.input.key_audit import RawKeyboardMonitor
+    raw = RawKeyboardMonitor()
+    raw._names = {11: r"\?\HID#VID_303A&PID_1001#x", 22: r"\?\HID#VID_046D&PID_C31C#y"}
+    raw.on_key(11, 0x4B, RawKeyboardMonitor.RI_KEY_E0, t=1.0)
+    assert raw.last_repeat("LEFT") is None
+    raw.on_key(11, 0x4B, RawKeyboardMonitor.RI_KEY_E0, t=1.5)          # 自动重复
+    raw.on_key(22, 0x4D, RawKeyboardMonitor.RI_KEY_E0, t=1.5)
+    raw.on_key(22, 0x4D, RawKeyboardMonitor.RI_KEY_E0, t=1.6)          # 别的键盘的重复不算
+    assert raw.last_repeat("left") == 1.5 and raw.last_repeat("RIGHT") is None
+    raw.on_key(11, 0x4B, RawKeyboardMonitor.RI_KEY_E0 | RawKeyboardMonitor.RI_KEY_BREAK, t=1.6)
+    assert raw.last_repeat("LEFT") is None

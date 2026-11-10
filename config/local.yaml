@@ -18,4 +18,4 @@ perception:
   mobs:
     accelerator: xpu
 input:
-  backend: esp32               # 11-09 新按法 SendInput 测试通过后切回硬件输入
+  backend: esp32
