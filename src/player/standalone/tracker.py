@@ -163,7 +163,7 @@ class StandaloneSelfTracker:
         else:
             feet = tuple(float(v) for v in feet)
             strong = source in ('nametag_text', 'nametag_feature_joint') or source.startswith('two_stage_identity_')
-            error = (0., 0.) if strong else (float(self.cfg.get('anchor_error_weak_px', 16)),)*2
+            error = (0., 0.) if strong else (float(self.cfg.get('anchor_error_weak_px', 6)),)*2
         if not (0 <= feet[0] < shape[1] and 0 <= feet[1] < shape[0]):
             return unusable('outside_frame', 'lost', diag)
         others = []

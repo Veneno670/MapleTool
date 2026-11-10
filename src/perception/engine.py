@@ -473,6 +473,15 @@ class PerceptionLoop(threading.Thread):
         self._live_in_range: frozenset = frozenset()
         self._empty_since = None
         self.mob_tracks = False          # 每次怪物识别都写一条轨迹记录（diagnostics.mob_tracks）
+        subscribe = getattr(observations, 'add_listener', None)
+        if subscribe is not None:
+            subscribe(self._on_frame)
+
+    def _on_frame(self):
+        """新帧一发布就处理，不等下一个轮询点（定时轮询平均多等半个周期，30 帧/秒时约 16ms）。
+        测谎降频期间不叫醒，仍按降频周期走。"""
+        if self._slow_period is None:
+            self._wake.set()
 
     @property
     def latest(self):
@@ -593,7 +602,8 @@ class PerceptionLoop(threading.Thread):
         t0 = time.perf_counter()
         while not self._halt.is_set():
             self._wake.clear()     # 先清再处理：处理期间来的叫醒不会丢
-            due = time.perf_counter()+(self._slow_period or self.period)
+            started = time.perf_counter()
+            due = started+(self._slow_period or self.period)
             try:
                 self._process_latest(time.perf_counter())
             except Exception as exc:
@@ -606,6 +616,10 @@ class PerceptionLoop(threading.Thread):
                 self._detection_count = self._tracking_count = 0
                 t0 = now
             self._wake.wait(max(0., due-time.perf_counter()))
+            # 被新帧提前叫醒时，两次处理至少隔半个周期：采集比跟踪频率快得多时不跟着翻倍
+            early = started+self.period/2-time.perf_counter()
+            if early > 0 and self._slow_period is None:
+                self._halt.wait(early)
 
     def stop(self):
         self._halt.set()

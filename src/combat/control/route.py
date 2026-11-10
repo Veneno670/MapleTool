@@ -212,7 +212,7 @@ class RouteMixin:
         pose = self._ground_pose if self._ground_pose is not None else self._get_pose()
         observed_at = max(now, time.perf_counter())  # M3 may publish a newer frame after this tick began.
         mm = getattr(pose, 'minimap', None)
-        confidence = self.cfg['perception'].get('self_tracking', {}).get('min_dot_confidence', .7)
+        confidence = self.cfg['perception'].get('self_tracking', {}).get('min_dot_confidence', .6)
         valid = (pose is not None and pose.ok and mm is not None and mm.ok
                  and not mm.ambiguous and not mm.offset_from_hold and mm.confidence >= confidence
                  and all(isinstance(v, (int, float)) and math.isfinite(v)
@@ -229,7 +229,7 @@ class RouteMixin:
         pose = (perception or {}).get('pose') or {}
         ts = (perception or {}).get('timestamp')
         mm = pose.get('minimap')
-        confidence = self.cfg['perception'].get('self_tracking', {}).get('min_dot_confidence', .7)
+        confidence = self.cfg['perception'].get('self_tracking', {}).get('min_dot_confidence', .6)
         trusted = mm is None or (not mm.get('ambiguous') and not mm.get('held')
                                  and float(mm.get('confidence', 1.)) >= confidence)
         valid = (pose.get('ok') and trusted and finite_position((pose.get('x'), pose.get('feet_y')))

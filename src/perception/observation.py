@@ -31,6 +31,11 @@ class ObservationStore:
     def __init__(self):
         self._lock = threading.Lock()
         self._latest: FrameObservation | None = None
+        self._listeners = []
+
+    def add_listener(self, callback):
+        """每发布一帧新观测就调用一次（在发布线程里调用，回调必须很快返回）。"""
+        self._listeners.append(callback)
 
     @property
     def latest(self) -> FrameObservation | None:
@@ -52,4 +57,6 @@ class ObservationStore:
             if self._latest and self._latest.packet.timestamp >= packet.timestamp:
                 return False
             self._latest = snapshot
+        for listener in list(self._listeners):
+            listener()
         return True

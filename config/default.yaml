@@ -310,7 +310,9 @@ perception:
   self_tracking:
     identity_policy: strict      # 帽子身份策略（参考实验端）：strict 严格·独立身份确认（身体部件/静止/轨迹证据，11-04 P18 实测更稳）；balanced 折中·单特征可定位
     min_dot_confidence: 0.6      # 黄点置信度下限：低于此值不发布攻击坐标；战斗/脱困也按它判断小地图是否可信
-    anchor_error_weak_px: 6.0    # 弱证据（估计位置）时的锚点误差（屏幕 px），决定他人排除半径
+    anchor_error_weak_px: 6.0    # 弱证据（只靠帽子特征看见）时的位置误差（屏幕 px）：攻击判定框按它内缩，他人排除半径按它放大
+    other_margin_px: 24          # 他人排除半径的固定余量（屏幕 px）：小地图红/橙点换算到画面后，这个半径内出现的人物不认作自己
+    stale_reset_s: 0.5           # 小地图连续不可信超过此时长才清掉已锁定的身份；偶尔一帧慢或黄点被挡不清（参考实验端：镜头先验 0.5s 过期）
   mobs:
     scale: 1.0               # Bundle原尺寸实景匹配；五种怪都有真实回放支持
     coarse_scale: 0.5        # 搜索画面金字塔比例

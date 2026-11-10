@@ -342,6 +342,48 @@ def test_detection_schedule_keeps_twelve_hz_with_quantized_frames(source_fps):
     assert 11.5 <= loop._detection_count/now <= 12.2
 
 
+def test_new_frame_wakes_the_loop_instead_of_waiting_for_the_poll_grid():
+    """新帧发布后马上处理：定时轮询平均要多等半个周期；测谎降频期间不被新帧叫醒。"""
+    import time
+    from src.perception.observation import ObservationStore
+
+    delays = []
+
+    class FakeEngine:
+        def process(self, observation, detect_mobs=True):
+            delays.append(time.perf_counter()-observation.packet.timestamp)
+            return SimpleNamespace(error="")
+
+        def close(self):
+            pass
+
+    class Store(ObservationStore):
+        def push(self):
+            with self._lock:
+                self._latest = SimpleNamespace(packet=SimpleNamespace(timestamp=time.perf_counter()))
+            for listener in list(self._listeners):
+                listener()
+
+    store = Store()
+    loop = PerceptionLoop(store, FakeEngine(), fps=12, tracking_fps=10)     # 轮询周期 100ms
+    loop.start()
+    try:
+        for _ in range(12):
+            time.sleep(.061)        # 与轮询栅格不同步的帧间隔
+            store.push()
+        time.sleep(.05)
+        assert len(delays) >= 10 and sorted(delays)[len(delays)//2] < .02
+        loop.set_lie_detector(True, tracking_fps=2)
+        time.sleep(.6)
+        seen = len(delays)
+        for _ in range(5):
+            time.sleep(.03)
+            store.push()
+        assert len(delays)-seen <= 1
+    finally:
+        loop.stop()
+
+
 def test_suspended_mob_detection_keeps_tracking_and_detects_right_after_resume():
     calls = []
 
