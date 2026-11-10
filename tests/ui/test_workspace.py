@@ -90,6 +90,24 @@ def test_beijing_filter_and_export(app, paths, monkeypatch):
     assert not w.export_btn.isEnabled()
 
 
+def test_diagnostics_log_redraw_is_deferred_and_throttled(app, paths):
+    """整表重画占着解释器锁、会拖慢识别线程：页面没显示时不画，显示时限频。"""
+    w = WorkspaceDiagnostics(paths)
+    w.accept_events([UiEvent(1791900000+i, 'combat', {'message': str(i)}) for i in range(5)])
+    assert len(w.history) == 5 and w.log.rowCount() == 0     # 没显示：只记历史
+    w.show(); app.processEvents()
+    try:
+        assert w.log.rowCount() == 5                         # 切到本页时补画
+        assert w.log.item(4, 3).toolTip() == '4'
+        w.RENDER_INTERVAL_S = 60.
+        w.accept_events([UiEvent(1791900010, 'combat', {'message': '新'})])
+        assert w.log.rowCount() == 5 and w._render_timer.isActive()   # 刚画过：排队，不立刻重画
+        w._flush()
+        assert w.log.rowCount() == 6
+    finally:
+        w.close()
+
+
 def test_diagnostics_filters_and_history_bound(app, paths):
     w = WorkspaceDiagnostics(paths)
     w.accept_events([UiEvent(1791900000, 'capture', {'message': str(i), 'level': 'INFO'}) for i in range(2002)])

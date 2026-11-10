@@ -4,12 +4,13 @@ from datetime import datetime, timezone, timedelta
 import json
 import math
 from pathlib import Path
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+import time
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit,
     QCheckBox, QTableWidgetItem, QStackedWidget, QFileDialog, QScrollArea, QHeaderView, QGridLayout, QFrame, QButtonGroup)
 from src.ui.workspace.widgets import surface, button, table, ToolCard
-from src.ui.workspace.widgets import label, heading, divider, Switch
+from src.ui.workspace.widgets import label, heading, divider
 from src.ui.icons import icon
 
 BEIJING = timezone(timedelta(hours=8), 'Asia/Shanghai')
@@ -43,9 +44,21 @@ def export_json(parent, data, default):
     return True
 
 
+LEVEL_COLORS = {'WARN': '#f6bf44', 'ERROR': '#fa6e81'}
+
+
 class WorkspaceDiagnostics(QWidget):
+    # 日志表整表重画的最短间隔。重画在界面主线程里占着解释器锁，识别线程这段时间只能等：
+    # 11-10 实机每来一条事件就重画 2000 行（约 40ms，一秒近十次），怪物识别均值 10→25ms、p95 到 85ms。
+    RENDER_INTERVAL_S = .5
+
     def __init__(self, paths, *, log_directory=None):
         super().__init__()
+        self._dirty = False
+        self._rendered_at = 0.
+        self._level_icons = {}
+        self._render_timer = QTimer(self); self._render_timer.setSingleShot(True)
+        self._render_timer.timeout.connect(self._flush)
         self.paths = paths
         self.log_directory=Path(log_directory) if log_directory is not None else paths.logs_dir
         self.history = deque(maxlen=2000)
@@ -110,7 +123,33 @@ class WorkspaceDiagnostics(QWidget):
             if len(self.history)==self.history.maxlen: self.evicted += 1
             self.history.append(e)
             if self.module.findText(e.kind)<0: self.module.addItem(e.kind)
-        self.render()
+        self._request_render()
+
+    def _request_render(self):
+        """有新事件：本页没显示就先记着，切到本页时再画；显示着也按 RENDER_INTERVAL_S 限频。"""
+        self._dirty = True
+        if not self.isVisible():
+            return
+        wait = self.RENDER_INTERVAL_S-(time.monotonic()-self._rendered_at)
+        if wait <= 0:
+            self.render()
+        elif not self._render_timer.isActive():
+            self._render_timer.start(int(wait*1000)+1)
+
+    def _flush(self):
+        if self._dirty and self.isVisible():
+            self.render()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._dirty:
+            self.render()
+
+    def _level_icon(self, color):
+        cached = self._level_icons.get(color)
+        if cached is None:      # icon() 每次都读 SVG 文件并渲染，逐行调用是重画里最贵的一步
+            cached = self._level_icons[color] = icon('circle-filled', color=color, size=12)
+        return cached
 
     def selected(self):
         result=[]
@@ -126,14 +165,23 @@ class WorkspaceDiagnostics(QWidget):
         return result
 
     def render(self,*_):
+        self._dirty = False
+        self._rendered_at = time.monotonic()
         pos=self.log.verticalScrollBar().value()
-        fill(self.log,[(beijing(e.timestamp)[11:19] if beijing(e.timestamp)!='未知' else '未知',level,e.kind,message) for e,level,message in self.selected()])
-        from PySide6.QtGui import QColor
-        for r,(_,level,_) in enumerate(self.selected()):
-            for c in range(self.log.columnCount()):
-                self.log.item(r,c).setToolTip(self.log.item(r,c).text())
-            self.log.item(r,1).setForeground(QColor({'WARN':'#f6bf44','ERROR':'#fa6e81'}.get(level,'#43dfc5')))
-            self.log.item(r,1).setIcon(icon('circle-filled',color={'WARN':'#f6bf44','ERROR':'#fa6e81'}.get(level,'#43dfc5'),size=12))
+        rows=self.selected()
+        self.log.setUpdatesEnabled(False)
+        try:
+            self.log.setRowCount(len(rows))
+            for r,(e,level,message) in enumerate(rows):
+                stamp=beijing(e.timestamp)
+                color=LEVEL_COLORS.get(level,'#43dfc5')
+                for c,value in enumerate((stamp[11:19] if stamp!='未知' else '未知',level,e.kind,message)):
+                    item=QTableWidgetItem(str(value)); item.setToolTip(str(value))
+                    if c==1:
+                        item.setForeground(QColor(color)); item.setIcon(self._level_icon(color))
+                    self.log.setItem(r,c,item)
+        finally:
+            self.log.setUpdatesEnabled(True)
         if self.follow.isChecked(): self.log.scrollToBottom()
         else: self.log.verticalScrollBar().setValue(pos)
         self.count.setText(f'显示 {self.log.rowCount()} 条 / 上限 2000 · 历史淘汰 {self.evicted} 条 · 输入丢弃 {self.dropped} 条')
