@@ -350,7 +350,7 @@ preview:
   fps: 15                     # 主界面预览刷新帧率：只用于看画面，不影响识别和控制（10-31 由 30 降到 15 省 CPU）
 
 perception:
-  fps: 12                     # 独立感知循环，目标 10~15 次/秒
+  fps: 12                     # 怪物识别次数/秒，目标 10~15。11-10 试过 24：实际 18.7 次，CPU +37%，出手反应没变快（74→78ms），已改回
   tracking_fps: 30            # 30 FPS 同帧预览；两次模板扫描之间按当前帧投影外推轨迹
   opencv_threads: 2           # OpenCV 全局线程数，兼顾测谎处理与小地图定位
   parallel_detection: true   # 同帧玩家/怪物检测并行；单个后台工作线程，合并后再跟踪
@@ -377,6 +377,8 @@ perception:
     match_threshold: 0.85    # 60帧标注对比：降低门限仍保持>95%精确率
     method: ccorr            # 实景对比后采用 CCORR+颜色门控，耗时较低
     nms_iou: 0.4             # 同60帧局部锚点：0.35吞掉相邻树桩；0.4仍重复0
+    nms_anchor_px: [12, 14]  # 同种怪落脚点横/纵相差这么多以内算同一只（攻击帧光效框大，IoU 去不掉；11-10 实测重复框差 2/10px，挨着的两只怪最近 24px）
+    actions: [stand, move, hit, die, jump, attack]  # 加载哪些动作的模板（前缀）。jump：独角狮刷新后立刻起跳；attack：会放攻击的怪不跟丢（攻击帧多，识别耗时约 +50%；重复框见 docs/guides/MOB_EVAL.md 待实测）
     proposal_mode: sparse_parts # 分散局部纹理直接提名，共享颜色索引替代逐模板整图扫描
     part_seeds: 8            # 树/蜗牛等全身分散Sobel峰；同60帧遮挡召回对比
     part_seeds_by_id:

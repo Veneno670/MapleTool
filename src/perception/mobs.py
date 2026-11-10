@@ -36,10 +36,18 @@ def iou(a_xywh, b_xywh) -> float:
     return intersection / union if union > 0 else 0.
 
 
-def nms(detections, threshold=0.35) -> list[MobDetection]:
+def _same_feet(a, b, anchor_px) -> bool:
+    """同一种怪、落脚点几乎重合：同一只怪被不同动作的模板各认了一次（如带大片光效的攻击帧框更大，IoU 去不掉）。"""
+    if anchor_px is None or a.mob_id != b.mob_id or a.anchor is None or b.anchor is None:
+        return False
+    return abs(a.anchor[0] - b.anchor[0]) <= anchor_px[0] and abs(a.anchor[1] - b.anchor[1]) <= anchor_px[1]
+
+
+def nms(detections, threshold=0.35, anchor_px=None) -> list[MobDetection]:
     kept = []
     for detection in sorted(detections, key=lambda d: d.score, reverse=True):
-        if all(iou(detection.bbox, old.bbox) <= threshold for old in kept):
+        if all(iou(detection.bbox, old.bbox) <= threshold and not _same_feet(detection, old, anchor_px)
+               for old in kept):
             kept.append(detection)
     return kept
 
@@ -370,7 +378,7 @@ class MobDetector:
                     continue
                 detections.append(MobDetection(template.mob_id, (float(bx), float(by), float(tw), float(th)),
                     float(visible), template.action, float(ts), (bx+template.origin[0], by+template.origin[1])))
-        return nms(detections, float(self.cfg.get("nms_iou", .35)))
+        return nms(detections, float(self.cfg.get("nms_iou", .35)), self._anchor_px())
 
     def _load(self, root, mob_id, errors):
         if not mob_id.isdigit():
@@ -384,7 +392,7 @@ class MobDetector:
                 if not isinstance(record, dict):
                     raise ValueError("帧记录必须为对象")
                 action = str(record["action"])
-                if not action.startswith(("stand", "move", "hit", "die")):
+                if not action.startswith(self._actions()):
                     continue
                 if action.startswith("die") and not self.cfg.get("include_death", True):
                     continue
@@ -445,6 +453,14 @@ class MobDetector:
                     self.asset_warnings.append(message)
                 else:
                     errors.append(message)
+
+    def _actions(self):
+        """要加载的动作（前缀匹配），见配置 perception.mobs.actions。"""
+        return tuple(str(a) for a in self.cfg.get("actions", ("stand", "move", "hit", "die", "jump", "attack")))
+
+    def _anchor_px(self):
+        value = self.cfg.get("nms_anchor_px")
+        return None if not value else (float(value[0]), float(value[1]))
 
     def _anchor(self, gray, mask):
         h, w = gray.shape
@@ -643,7 +659,7 @@ class MobDetector:
                             break
                 if detection is not None:
                     detections.append(detection)
-            return nms(detections, float(self.cfg.get("nms_iou", .35)))
+            return nms(detections, float(self.cfg.get("nms_iou", .35)), self._anchor_px())
         except (ValueError, TypeError, cv2.error) as exc:
             self.last_error = str(exc)
             return []

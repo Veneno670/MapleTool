@@ -283,3 +283,30 @@ def test_builder_retains_actual_bundle_metadata_and_rgba(tmp_path):
     frame = meta["frames"][0]
     assert frame["origin"] and frame["size"] and frame["png_sha256"]
     assert cv2.imread(str(tmp_path / "built/0130100" / frame["file"]), -1).shape[2] == 4
+
+
+from src.common.config import ROOT  # noqa: E402
+TEMPLATES = ROOT/"data/templates/mobs"
+
+
+def test_same_feet_duplicates_are_suppressed_but_stacked_mobs_kept():
+    from src.perception.mobs import MobDetection, nms
+    stand = MobDetection('5120001', (776., 406., 55., 57.), .9, 'stand', 0., (807., 462.))
+    attack = MobDetection('5120001', (751., 383., 93., 76.), .14, 'attack1', 0., (809., 452.))   # 同一只：落脚点差 2/10px
+    neighbour = MobDetection('5120001', (800., 406., 55., 57.), .8, 'stand', 0., (831., 462.))  # 挨着的另一只：差 24px
+    other = MobDetection('0130100', (751., 383., 93., 76.), .5, 'stand', 0., (809., 452.))     # 别的种类不算
+    assert len(nms([stand, attack], .4)) == 2                       # 只按 IoU 去不掉
+    kept = nms([stand, attack, neighbour, other], .4, (12., 14.))
+    assert kept == [stand, neighbour, other]
+
+
+def test_actions_config_controls_loaded_templates():
+    from src.common.config import load_config
+    from src.perception.mobs import MobDetector
+    cfg = {**load_config()['perception']['mobs'], 'exclude': []}
+    default = MobDetector(TEMPLATES, ['5120001'], cfg)
+    actions = {t.action for ts in default._animation_templates.values() for t in ts}
+    assert 'jump' in actions and 'attack1' in actions        # 默认：跳跃（刷新后起跳）+ 攻击（会放攻击的怪）
+    without = MobDetector(TEMPLATES, ['5120001'], {**cfg, 'actions': ['stand', 'move', 'hit', 'die']})
+    assert not any(t.action in ('jump', 'attack1') for ts in without._animation_templates.values() for t in ts)
+    assert not default.last_error and not without.last_error

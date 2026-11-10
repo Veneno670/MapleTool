@@ -22,7 +22,8 @@ def build_export(export: Path, output: Path) -> Path:
     frames = []
     for record in manifest["frames"]:
         action = record["action"]
-        if "error" in record or not action.startswith(("stand", "move", "hit", "die")):
+        # 跳跃、攻击也要：P18 独角狮刷新后立刻起跳，攻击动作长达 1.8 秒，缺模板这两段都认不出
+        if "error" in record or not action.startswith(("stand", "move", "hit", "die", "jump", "attack")):
             continue
         frame_id = str(record["frame"])
         if not action.isalnum() or not frame_id.isdigit():

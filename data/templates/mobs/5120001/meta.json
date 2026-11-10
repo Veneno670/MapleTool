@@ -146,6 +146,214 @@
       "png_sha256": "f267a54cbdd1268272bec7c3d0e82942f37bb226c0f7914d282fc321263d5a4f"
     },
     {
+      "file": "attack1_0.png",
+      "action": "attack1",
+      "frame": "0",
+      "origin": [
+        43.0,
+        66.0
+      ],
+      "size": [
+        87,
+        71
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/0",
+      "png_sha256": "6150fc5373ed4e45247572cd8b40072f3fa5611d5d362d1a755dc3699c072e9b"
+    },
+    {
+      "file": "attack1_1.png",
+      "action": "attack1",
+      "frame": "1",
+      "origin": [
+        46.0,
+        69.0
+      ],
+      "size": [
+        93,
+        76
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/1",
+      "png_sha256": "9168476e53d275a19c471aead4cfe7457c5b6cc9a1b6ffcaeb54a099f5a354d0"
+    },
+    {
+      "file": "attack1_2.png",
+      "action": "attack1",
+      "frame": "2",
+      "origin": [
+        79.0,
+        70.0
+      ],
+      "size": [
+        118,
+        81
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/2",
+      "png_sha256": "d86a6e98ba74e51742a569f6bac0886cab37a0f62d173b1b154ed0480c2592bf"
+    },
+    {
+      "file": "attack1_3.png",
+      "action": "attack1",
+      "frame": "3",
+      "origin": [
+        75.0,
+        70.0
+      ],
+      "size": [
+        113,
+        78
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/3",
+      "png_sha256": "7d644c6917b7bbfdbad27be9e52c5027726634f0c813bcae714f274d1a6529e7"
+    },
+    {
+      "file": "attack1_4.png",
+      "action": "attack1",
+      "frame": "4",
+      "origin": [
+        53.0,
+        66.0
+      ],
+      "size": [
+        93,
+        74
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/4",
+      "png_sha256": "7d0bbbcbd4acf889fba7747b2708f1e07aefce94ad48ea51a0581f2d85a5e1fa"
+    },
+    {
+      "file": "attack1_5.png",
+      "action": "attack1",
+      "frame": "5",
+      "origin": [
+        51.0,
+        70.0
+      ],
+      "size": [
+        92,
+        79
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/5",
+      "png_sha256": "543674e5bd4598a81b66d2e696f16c74df43c4c1aac00c8f5447ec5f6a1222f8"
+    },
+    {
+      "file": "attack1_6.png",
+      "action": "attack1",
+      "frame": "6",
+      "origin": [
+        53.0,
+        71.0
+      ],
+      "size": [
+        97,
+        79
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/6",
+      "png_sha256": "97b51152edcc989eba148b098b5ccec21372cd873e5ff6d4e091c9c4c0c29912"
+    },
+    {
+      "file": "attack1_7.png",
+      "action": "attack1",
+      "frame": "7",
+      "origin": [
+        63.0,
+        70.0
+      ],
+      "size": [
+        110,
+        78
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/7",
+      "png_sha256": "c6be5935e6a5cd7304639a045072066dffff9fa7162af9b4610d3bc670e55b92"
+    },
+    {
+      "file": "attack1_8.png",
+      "action": "attack1",
+      "frame": "8",
+      "origin": [
+        57.0,
+        70.0
+      ],
+      "size": [
+        105,
+        78
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/8",
+      "png_sha256": "9d795d44549e8f03bc1bdab2762a4369760933462f2c2767e4f1310e76cbc727"
+    },
+    {
+      "file": "attack1_9.png",
+      "action": "attack1",
+      "frame": "9",
+      "origin": [
+        47.0,
+        70.0
+      ],
+      "size": [
+        86,
+        77
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/9",
+      "png_sha256": "67ae2ad01b5046ee459b9567c71a60c561fe217902d6f82bb72b6d470ecdaf5f"
+    },
+    {
+      "file": "attack1_10.png",
+      "action": "attack1",
+      "frame": "10",
+      "origin": [
+        47.0,
+        68.0
+      ],
+      "size": [
+        84,
+        74
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/10",
+      "png_sha256": "5bd705b729196116ee1e00b039779f2ee714e1291b2ecc9675dc99dea8e8469a"
+    },
+    {
+      "file": "attack1_11.png",
+      "action": "attack1",
+      "frame": "11",
+      "origin": [
+        38.0,
+        51.0
+      ],
+      "size": [
+        68,
+        51
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/attack1/11",
+      "png_sha256": "e860368d2624d555472cb5d7bbbe681795ce34bd6e619fffc117f7194474590a"
+    },
+    {
+      "file": "jump_0.png",
+      "action": "jump",
+      "frame": "0",
+      "origin": [
+        30.0,
+        57.0
+      ],
+      "size": [
+        60,
+        57
+      ],
+      "death": false,
+      "source_path": "Mob/5120001/jump/0",
+      "png_sha256": "c128c1e52541bf216b3ea5b2148334357129e54898b3dffc53255d27505c316c"
+    },
+    {
       "file": "hit1_0.png",
       "action": "hit1",
       "frame": "0",
@@ -229,22 +437,22 @@
   "provenance": {
     "source": "E:\\冒险岛online\\mxdclassic\\Maplestory_Classic_Data\\StreamingAssets\\aa\\w",
     "map_id_context": "200010111",
-    "manifest_sha256": "8eae1e6bb3e2ef443a12795b10b7da6fa55c1e883d113092fb766782d8209eef",
+    "manifest_sha256": "a0d56e45a4382d88ea794b1fe3f77d9aae8c389477f760dc9721f01918770c32",
     "bundles": [
       {
         "file": "json_573635e18aaf09bb1af0a8f165b71c75.bundle",
-        "size": 57932717,
-        "sha256": "7c70da9ef9503d02fb3b549874f491fd31f92a2f04ccfdb4b7196d376829270c"
+        "size": 57926864,
+        "sha256": "3b8455b6ad23d3b5de0051ff999deeda9c98554c30e24785dce18e2a31c06108"
       },
       {
         "file": "json_27ed12ab55c4464ed5ddbff4c4ee817b.bundle",
         "size": 5253921,
-        "sha256": "5f31192e2b08169d3df74db19747b0bbcbdc9add06958e489f7afd8bdc4e84a1"
+        "sha256": "48f3cc28e71f7308fd1a4d6601811c89bad4de1d7c4514ba382b29397c96107c"
       },
       {
         "file": "spritesheet_d104d5b9c3cb56ae6277dcf61e4ee0aa.bundle",
-        "size": 541139105,
-        "sha256": "c17cac3ad57e44c5c00dc112b9cb4d77ba26f4e171549740cf56be762786d468"
+        "size": 541139108,
+        "sha256": "0077a4cf45f8a5fdc16119e6a0845282b7b782fa18f181e35b144560f2256a13"
       }
     ],
     "json_nodes": {
