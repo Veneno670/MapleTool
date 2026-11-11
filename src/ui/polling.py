@@ -93,8 +93,8 @@ class FramePoller(SnapshotPoller):
     def __init__(self, read_frame, fps=15):
         from types import SimpleNamespace
         # 预览只用于看画面，不影响识别和控制；10-31 默认降到 15 省 CPU
-        if fps not in (15, 30, 60):
-            raise ValueError('预览帧率须为 15、30 或 60')
+        if isinstance(fps, bool) or not isinstance(fps, (int, float)) or not 1 <= fps <= 60:
+            raise ValueError(f'预览帧率须为 1~60，当前为 {fps!r}')
         super().__init__(SimpleNamespace(snapshot=read_frame, drain_events=lambda limit: []),
                          timeout_s=.5, daemon=True)
         self.active = False

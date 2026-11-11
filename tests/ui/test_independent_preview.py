@@ -30,6 +30,22 @@ def test_raw_frame_does_not_read_perception_and_reuses_duplicate():
         backend.preview_frame()
 
 
+def test_frame_poller_accepts_every_performance_tier(app):
+    """2~5 档的预览帧率（12、10、6、4）曾被 15/30/60 的限制拒绝，选了这些档位主界面打不开。"""
+    from src.common.performance import tier_table
+    from src.ui.polling import FramePoller
+    for tier in tier_table({}):
+        fps = tier['rates'][-1]
+        poller = FramePoller(lambda: None, fps=fps)
+        try:
+            assert poller.timer.interval() == round(1000/fps)
+        finally:
+            poller.close()
+    for bad in (0, -5, 61, True, '15', None):
+        with pytest.raises(ValueError):
+            FramePoller(lambda: None, fps=bad)
+
+
 def test_frame_poller_discards_pending_frame_on_pause(app):
     from src.ui.polling import FramePoller
     entered, release = threading.Event(), threading.Event()
