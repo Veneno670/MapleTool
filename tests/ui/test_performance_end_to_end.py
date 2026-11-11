@@ -34,7 +34,7 @@ def test_choice_saved_in_the_panel_reaches_the_running_modules(app, tmp_path, mo
     panel.device.setCurrentIndex(panel.device.findData('cpu'))
     panel.accel.setCurrentIndex(panel.accel.findData('cpu'))
     panel.save()
-    assert '重启后生效' in panel.status.text() or '运行中：5 档' in panel.status.text()
+    assert '重启后生效' in panel.status.text() or '本次启动用的选择：5 档' in panel.status.text()
 
     # 1. 文件里写对了，别的本机设置原样保留
     saved = yaml.safe_load((config_dir/'local.yaml').read_text(encoding='utf-8'))
@@ -64,11 +64,12 @@ def test_choice_saved_in_the_panel_reaches_the_running_modules(app, tmp_path, mo
         assert state['yolo_device'] == {'requested': 'cpu', 'selected': 'cpu', 'actual': 'cpu', 'notice': ''}
         assert state['mob_accelerator'] == {'requested': 'cpu', 'actual': 'cpu'}
         assert core.status()['performance'] == state
-        # 面板的「实际生效」显示的就是这份状态
+        # 面板的「当前实际状态」显示的就是这份状态
         panel.set_snapshot(SimpleNamespace(system={'performance': state}))
-        text = panel.actual.text()
-        assert '5 档' in text and '怪物识别 5' in text and '处理器（CPU）' in text and '未生效' not in text
-        assert '关：' in text and '刷新点连续帧' in text.split('关：')[1]
+        text = panel.actual_text()
+        assert '5 档' in text and '怪物识别：5 次/秒' in text and '界面预览：4 帧/秒' in text
+        assert '测谎 YOLO：处理器（CPU）' in text and '未生效' not in text
+        assert '刷新点连续帧：关' in text and '怪物轨迹：关' in text
     finally:
         core.shutdown()
 
@@ -81,6 +82,10 @@ def test_panel_flags_a_device_that_did_not_take_effect(app):
         'collectors': {'mob_tracks': True, 'hp_bar_evidence': True, 'minimap_evidence': True, 'motion_video': True},
         'yolo_device': {'requested': 'cuda', 'selected': 'xpu', 'actual': 'xpu'},
         'mob_accelerator': {'requested': 'cuda', 'actual': 'cpu'}}}))
-    text = panel.actual.text()
+    text = panel.actual_text()
     assert text.count('未生效') == 2 and 'Intel 显卡' in text and '3 档' in text
-    assert '开：怪物轨迹、血条留证、小地图留证、异常录像' in text and '关：刷新点连续帧、评测集存帧' in text
+    for name in ('怪物轨迹', '血条留证', '小地图留证', '异常录像'):
+        assert f'{name}：开' in text
+    for name in ('刷新点连续帧', '评测集存帧'):
+        assert f'{name}：关' in text
+    assert panel.actual_cells['motion_video'].text() == '开'      # 没给录像帧率时不显示括号
