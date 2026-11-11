@@ -35,6 +35,9 @@ DUPLICATE_DIFF = 0.25
 CHROME_CHANGED = 20.0
 # 石盘内持续这么久没有任何图形，视为小游戏已结束
 MAX_EMPTY_SEC = 2.5
+# 相邻两次处理的帧时间相隔超过此值视为处理卡顿：中间没有观测，不计入「没有图形」的时长
+# （11-11 实机：首帧跟踪卡 2.85 秒，被误判为小游戏结束）
+STALL_GAP_SEC = 0.5
 # 配准使用的最大宽度，宽于此的石盘先缩小
 REGISTER_MAX_WIDTH = 1100
 # 残差参考帧至少早于当前帧这么久，使残差强度与采集帧率无关
@@ -322,7 +325,10 @@ class YoloShapeTracker:
             # 窗口尺寸变化，石盘位置失效
             self.reset()
             return TrackResult(frame.shape[1] * 0.5, frame.shape[0] * 0.5, 0.0, False)
-        dt = 1.0 / 30.0 if self._last_t is None else float(np.clip(t - self._last_t, 1e-3, 0.25))
+        gap = 0.0 if self._last_t is None else t - self._last_t
+        if gap > STALL_GAP_SEC and self._last_dets_t is not None:
+            self._last_dets_t += gap
+        dt = 1.0 / 30.0 if self._last_t is None else float(np.clip(gap, 1e-3, 0.25))
         self._last_t = t
         self._dt = dt
         self._measurement = None
