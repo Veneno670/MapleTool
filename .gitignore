@@ -1,5 +1,11 @@
 .venv/
-.runtime/
+# 运行输出不进库；只有从 Bundle 提取的职业技能目录（名称、范围）进库，换电脑不用重新提取
+.runtime/*
+!.runtime/m7/
+.runtime/m7/*
+!.runtime/m7/skills/
+.runtime/m7/skills/*
+!.runtime/m7/skills/catalog.json
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -22,7 +28,7 @@ config/.bark-*.tmp
 data/templates/players/
 tools/output/
 reference/
-data/maps/*/scene.png
+# 地图背景 scene.png 进库（换电脑不用重新从 Bundle 渲染）；拓扑缓存和拓扑示意图是本机生成物，不进库
 data/maps/*/topology*.png
 data/maps/*/topology.json
 data/maps/*/.importing
