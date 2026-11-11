@@ -14,6 +14,7 @@ Guarantees:
 from __future__ import annotations
 
 import enum
+import logging
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -23,6 +24,8 @@ import numpy as np
 
 from .realtime_tracker import CausalShapeTracker, TrackResult, TrackerConfig
 from .dialog_detector import DialogDetector, DialogDetectionResult
+
+log = logging.getLogger(__name__)
 
 
 class DetectorState(enum.Enum):
@@ -108,6 +111,20 @@ class LieDetectorStateMachine:
             self.state = new_state
             if self.on_state_change is not None:
                 self.on_state_change(old_state, new_state)
+
+    def _warm_up_tracker(self) -> None:
+        """提示框出现到石盘出现之间约 3 秒没有跟踪任务：在这里做一次真实推理，
+        进程内首次推理（长时间闲置后可达数秒）就不会落在石盘出现后的第一帧。"""
+        warm = getattr(self.tracker, 'warm_up', None)
+        if warm is None:
+            return
+        started = time.perf_counter()
+        try:
+            warm()
+        except Exception:
+            log.exception("测谎推理预热失败")
+            return
+        log.info("测谎推理预热 %.0fms", (time.perf_counter() - started) * 1000)
 
     @staticmethod
     def _check_dialog_rock_alive(frame: np.ndarray, dialog_roi: tuple[int, int, int, int] | None) -> bool:
@@ -331,6 +348,7 @@ class LieDetectorStateMachine:
                 d_res = self._scan_notice(frame, now)
                 if d_res.detected:
                     self._set_state(DetectorState.COUNTDOWN)
+                    self._warm_up_tracker()
                     self.countdown_start_time = now
                     self.dialog_last_seen_time = now
                     self.last_dialog_bbox = d_res.bbox

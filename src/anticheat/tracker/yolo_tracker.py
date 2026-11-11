@@ -24,6 +24,9 @@ from .phase_registration import PhaseRegistration
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_WEIGHTS = ROOT / "models" / "lie_yolo11s.pt"
+# 真实石盘截图（录像 20261110-041031 第 200 帧，含 16 个图形）。全零图检不出框，
+# 走不到 NMS 等后处理，进程内第一次真实推理仍要多花几十毫秒到数秒（11-11 实机 2.84s）
+WARMUP_ARENA = ROOT / "models" / "lie_warmup_arena.jpg"
 
 # 相位相关峰值低于此值视为背景跳切，此帧不使用残差判据
 MIN_SHIFT_RESPONSE = 0.3
@@ -89,6 +92,7 @@ class YoloShapeDetector:
     """YOLO 推理封装；同一权重与设备在进程内只加载一次。"""
 
     _models: dict[tuple[str, str], object] = {}
+    _warmed: set[tuple[str, str]] = set()
     _lock = threading.Lock()
 
     def __init__(self, config: YoloConfig | None = None) -> None:
@@ -136,10 +140,20 @@ class YoloShapeDetector:
             if model is None:
                 model = YOLO(str(weights))
                 # 首次推理含权重融合与内存分配，预热后游戏开始时不会卡顿
-                model.predict(np.zeros((480, 720, 3), np.uint8), imgsz=self.imgsz, device=device, verbose=False)
                 self._models[key] = model
         self.model = model
         self.weights = weights
+        if key not in self._warmed:
+            self.warm_up()
+            self._warmed.add(key)
+
+    def warm_up(self) -> int:
+        """用真实石盘图推理一次，返回检出框数。启动时调用一次；测谎倒计时开始时再调用一次，
+        把长时间闲置后的一次性开销放在倒计时里，而不是石盘出现后的第一帧。"""
+        image = cv2.imread(str(WARMUP_ARENA)) if WARMUP_ARENA.exists() else None
+        if image is None:
+            image = np.zeros((480, 720, 3), np.uint8)
+        return len(self.detect(image))
 
     def detect(self, image: np.ndarray) -> np.ndarray:
         """返回 (N, 5) 的 [x1, y1, x2, y2, conf]，坐标为输入图像像素。"""
@@ -168,6 +182,11 @@ class YoloShapeTracker:
         self.config = config or TrackerConfig()
         self.detector = detector or YoloShapeDetector()
         self.reset()
+
+    def warm_up(self) -> None:
+        warm = getattr(self.detector, 'warm_up', None)
+        if warm is not None:
+            warm()
 
     def reset(self) -> None:
         self._acquirer = BaselineTracker(self.config)

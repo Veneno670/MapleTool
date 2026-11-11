@@ -596,3 +596,28 @@ def test_mouse_trace_disabled_without_directory(tmp_path):
     assert follower.follow(1, 2)
     follower.end()
     assert not list(tmp_path.iterdir())
+
+
+def test_countdown_entry_warms_up_tracker_once_and_survives_failure(monkeypatch):
+    m = LieDetectorMonitor()
+    calls = []
+    monkeypatch.setattr(m.sm.tracker, 'warm_up', lambda: calls.append(1), raising=False)
+    _feed(m, _frame("normal.jpg"), 0.0, 1.0)
+    assert calls == []
+    _feed(m, _frame("dialog.jpg"), 1.0, 1.0)
+    assert m.state == DetectorState.COUNTDOWN and calls == [1]
+
+    m = LieDetectorMonitor()
+    def broken():
+        raise RuntimeError("boom")
+    monkeypatch.setattr(m.sm.tracker, 'warm_up', broken, raising=False)
+    _feed(m, _frame("dialog.jpg"), 0.0, 0.5)
+    _feed(m, _frame("minigame.jpg"), 0.5, 1.0)
+    assert m.state == DetectorState.ACTIVE
+
+
+def test_warmup_arena_sample_produces_detections():
+    pytest.importorskip('ultralytics')
+    from src.anticheat.tracker.yolo_tracker import WARMUP_ARENA, YoloShapeDetector
+    assert WARMUP_ARENA.exists()
+    assert YoloShapeDetector().warm_up() >= 5
