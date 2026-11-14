@@ -27,7 +27,8 @@ UNUSABLE = dict(identity='locked', seen=False, evidence='none', position='unusab
 
 
 @pytest.mark.parametrize('state,source,inset', [
-    (ESTIMATED, 'estimated', (9., 7.)), (WEAK, 'visual', (6., 6.)), (STRONG, 'visual', None),
+    # 遮挡估计：出手用的缩量按实测偏差分档（停稳 6/4px），不再直接用人物识别的搜索范围误差 (9, 7)
+    (ESTIMATED, 'estimated', (6., 4.)), (WEAK, 'visual', (6., 6.)), (STRONG, 'visual', None),
     (UNUSABLE, None, None)])
 def test_projection_and_attack_inset_follow_the_observation(tmp_path, monkeypatch, state, source, inset):
     calls = []

@@ -78,6 +78,8 @@ def _mob_track_record(snapshot, observation):
                      'feet_screen': _rounded(me.feet_screen)},
             'projection_source': snapshot.projection_source,
             'attack_box_world': _rounded(snapshot.attack.box_world),
+            'attack_inset': [_rounded(getattr(snapshot.attack, 'error_world', None)),
+                             getattr(snapshot.attack, 'inset_reason', None)],
             'mobs': rows}
 
 
@@ -247,6 +249,8 @@ class PerceptionEngine:
         self.mobs = MobDetector(Path(template_root) / "mobs", mob_ids,
                                 {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])})
         self.tracker = MobTracker(self.cfg.get("tracker", {}))
+        from src.perception.attack_inset import AttackInset
+        self.attack_inset = AttackInset(self.cfg.get("attack_inset"))
         self._projected = None
         self._last_mobs: tuple = ()
         self._process_lock = threading.RLock()
@@ -271,6 +275,7 @@ class PerceptionEngine:
             self._last_mobs = ()
             self.self_tracker.map_id = str(self.runtime_cfg.get('bot', {}).get('map_id', ''))
             self.self_tracker.reset('map_changed')
+            self.attack_inset.reset()
             if getattr(self, 'spawn_fade', None) is not None:
                 self.spawn_fade.reset()
 
@@ -378,9 +383,10 @@ class PerceptionEngine:
             projection = WorldProjection(self_obs.feet_screen, self_obs.feet_world, scale)
             feet_world = self_obs.feet_world
             projection_source = self_obs.position
-            # 强视觉锚点不带误差；弱证据与遮挡估计都按误差内缩攻击判定框（06A §10.2）
-            if not (self_obs.position == 'visual' and self_obs.evidence == 'strong'):
-                error_screen = self_obs.error_screen
+            # 强视觉锚点不带误差；弱证据按人物识别给的误差内缩；遮挡估计按实测偏差分档内缩
+            # （人物识别的 error_screen 是搜索范围、随看不见的时间增长，不能直接拿来缩攻击框）
+        self.attack_inset.observe(pkt.timestamp, observation.keys, pose)
+        error_screen, inset_reason = self.attack_inset.error(self_obs, pkt.timestamp)
         projected = projection is not None
         self._projected = projected
         fade = getattr(self, 'spawn_fade', None)
@@ -430,6 +436,7 @@ class PerceptionEngine:
                                  getattr(self.mobs, 'attack_overlap_area', 1500) *
                                  (projection.scale ** 2 if projected else 1),
                                  error_screen=error_screen)
+        attack = replace(attack, inset_reason=inset_reason)
         finished=time.perf_counter()
         timings=getattr(self,'timings',None)
         if timings is not None:

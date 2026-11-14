@@ -23,6 +23,7 @@ class AttackView:
     error_world: tuple | None = None        # 判定框内缩量（世界像素），来源是位置误差半宽
     polygon_world: tuple | None = None      # 攻击范围四个顶点（世界）；梯形技能按朝向近窄远宽，矩形技能为四角
     polygon_screen: tuple | None = None     # 同上，屏幕坐标（同帧标注画这个）
+    inset_reason: str | None = None         # 内缩档位（src/perception/attack_inset.py）：strong/weak/settled/just_stopped/moving/long_lost
 
     def brief(self):
         return asdict(self)

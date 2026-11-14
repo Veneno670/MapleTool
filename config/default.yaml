@@ -377,6 +377,15 @@ perception:
     anchor_energy_floor: 1   # 锚点最低梯度能量
     search_box: [0, 0, 1366, 690] # 整个主视口；顶部非 UI 区也会出现怪物
     include_death: true      # 死亡模板只更新动作，不刷新攻击新鲜度
+  attack_inset:              # 看不见人物（靠镜头推算位置）时，攻击判定框每边内缩多少（屏幕 px）。按 11-13 实测偏差分档，不再随看不见的时间增长（src/perception/attack_inset.py）
+    enabled: true            # false = 沿用人物识别给的搜索范围误差（旧行为：看不见越久缩得越多）
+    settled_px: 6            # 停稳超过 settle_s 才看不见（实测 p90 约 7）
+    just_stopped_px: 10      # 停下不到 settle_s 就看不见（松键后还会滑一小段、镜头还在跟，实测最多约 10）
+    moving_px: 20            # 最近 settle_s 内按过移动键或小地图位置变过（被撞退、落地；实测 p90 约 16）
+    long_lost_px: 20         # 看不见超过 long_lost_s（样本少，保守）
+    vertical_px: 4           # 纵向（实测 p99 2.8）
+    settle_s: 1.0
+    long_lost_s: 2.0
   spawn_fade:                # 淡入期识别：刷新的怪淡入时用灰度归一化相关提前认出（src/perception/spawn_fade.py，11-10 离线验证中位提前约 400ms）
     enabled: true
     threshold: 0.6           # 归一化相关门槛（离线：0.6 时 84/99 段提前、空画面误认约 1%）

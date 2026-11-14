@@ -28,8 +28,11 @@ def view_rect(perception, cfg):
         x0, y0 = projection.to_world((x, y))
         x1, y1 = projection.to_world((x+w, y+h))
         if self_obs.get('position') == 'estimated' and self_obs.get('error_screen'):
-            # 估计位置带误差：视野矩形四边按误差（屏幕 px × 比例）向内收缩，不能假装精确
-            ex, ey = (float(v) * projection.scale for v in self_obs['error_screen'])
+            # 估计位置带误差：视野矩形四边向内收缩，不能假装精确。优先用出手判定同一份按实测偏差分档的
+            # 缩量（attack.error_world，世界 px）；人物识别的 error_screen 是搜索范围，会随看不见的时间越涨越大
+            from src.common.skills import perception_inset
+            inset = perception_inset(perception) if (perception.get('attack') or {}).get('error_world') else None
+            ex, ey = inset if inset else (float(v) * projection.scale for v in self_obs['error_screen'])
             x0, x1, y0, y1 = x0+ex, x1-ex, y0+ey, y1-ey
             if x1 <= x0 or y1 <= y0:
                 return None
