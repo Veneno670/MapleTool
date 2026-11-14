@@ -202,3 +202,36 @@ def test_raw_monitor_tracks_last_repeat_of_esp32_keys_only():
     assert raw.last_repeat("left") == 1.5 and raw.last_repeat("RIGHT") is None
     raw.on_key(11, 0x4B, RawKeyboardMonitor.RI_KEY_E0 | RawKeyboardMonitor.RI_KEY_BREAK, t=1.6)
     assert raw.last_repeat("LEFT") is None
+
+
+def test_zero_length_direction_tap_is_held_to_minimum():
+    """11-12：后摇期间挂起的走路按键在动作取消后按下又立即松开（0ms），游戏漏了松开。"""
+    d, b, clock = driver()
+    clock.t = 5.0
+    d.key_down("left")
+    d.key_up("left")
+    d.key_down("right")
+    downs = [(t, k, v) for t, k, v in b.sent if k in ("LEFT", "RIGHT")]
+    assert downs[0] == (5.0, "LEFT", True)
+    assert downs[1][1:] == ("LEFT", False) and downs[1][0] >= 5.0 + d.min_direction_hold_s - 1e-9
+    assert downs[2][1:] == ("RIGHT", True) and downs[2][0] >= downs[1][0]
+    assert d.short_holds == 1
+
+
+def test_normal_direction_hold_is_not_delayed():
+    d, b, clock = driver()
+    d.key_down("right")
+    clock.t += 0.2
+    d.key_up("right")
+    assert b.sent[-1] == (0.2, "RIGHT", False) and d.short_holds == 0
+
+
+def test_min_hold_disabled_and_not_applied_to_other_keys():
+    d, b, clock = driver()
+    d.key_down("jump")
+    d.key_up("jump")
+    assert b.sent[-1] == (0.0, "ALT", False)
+    d.min_direction_hold_s = 0
+    d.key_down("left")
+    d.key_up("left")
+    assert b.sent[-1] == (0.0, "LEFT", False) and d.short_holds == 0

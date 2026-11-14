@@ -76,6 +76,7 @@ class ConsoleCore:
                                   gate=self._gate, exclusive=cfg["input"].get("exclusive_keys", True),
                                   overlap_s=float(cfg["combat"].get("walk_cast_release_ms", 0)) / 1000)
         self.driver.action_gap_s = float(cfg["combat"].get("cast_after_move_ms", 30)) / 1000
+        self.driver.min_direction_hold_s = float(cfg["input"].get("min_direction_hold_ms", 30)) / 1000
         if hasattr(self.driver.backend, "on_failure"):
             self.driver.backend.on_failure = self._on_input_failure
         self.key_audit = None

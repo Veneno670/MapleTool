@@ -258,6 +258,12 @@ class InputDriver:
         self.repeat_wait_max_s = 0.05
         self.guarded = 0
         self.guard_wait_s = 0.0
+        # 左右键最短按住时长（11-12）：施法后摇期间挂起的走路按键在动作已取消后才按下、随即松开，
+        # 形成 0ms 点按；游戏认了按下、漏了松开，人物一直往那边走直到掉下平台。
+        # 不足这个时长的松键先补足再松；30ms 与最短的主动点按（facing_tap_ms）一致。
+        self.min_direction_hold_s = 0.03
+        self._down_at: dict[str, float] = {}
+        self.short_holds = 0
         self._lock = threading.RLock()
         self.active: set[str] = set()
         self.facing = "right"      # D9：朝向 = 最后一次按下的左右键
@@ -355,6 +361,7 @@ class InputDriver:
             self._before_down(key)
             self.backend.send(physical, True)
             self.active.add(key)
+            self._down_at[key] = self._clock()
             self.overlap_stats.update(self.active)
             if key in ("left", "right"):
                 self.facing = key
@@ -388,12 +395,32 @@ class InputDriver:
 
     def _guard_note(self) -> str:
         with self._lock:
-            if not self.guarded:
-                return ""
-            return f"；松键避开自动重复 {self.guarded} 次，平均等 {self.guard_wait_s/self.guarded*1000:.1f}ms"
+            note = ""
+            if self.guarded:
+                note += f"；松键避开自动重复 {self.guarded} 次，平均等 {self.guard_wait_s/self.guarded*1000:.1f}ms"
+            if self.short_holds:
+                note += f"；方向键过短点按补足 {self.short_holds} 次"
+            return note
+
+    def _min_hold(self, key: str) -> None:
+        """左右键按下不足 min_direction_hold_s 就要松：不持锁补足剩余时长。"""
+        if key not in ("left", "right") or not self.min_direction_hold_s:
+            return
+        with self._lock:
+            since = self._down_at.get(key) if key in self.active else None
+        if since is None:
+            return
+        wait = since + self.min_direction_hold_s - self._clock()
+        if wait > 0:
+            with self._lock:
+                self.short_holds += 1
+            log.info("方向键 %s 只按了 %.1fms 就要松开，补足到 %.0fms",
+                     key, (self.min_direction_hold_s - wait) * 1000, self.min_direction_hold_s * 1000)
+            self._sleep(wait)
 
     def key_up(self, key: str) -> None:
         physical = self.physical(key)
+        self._min_hold(key)
         self._repeat_guard(key, physical)
         while True:
             with self._lock:
