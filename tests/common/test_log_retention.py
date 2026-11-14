@@ -126,7 +126,7 @@ from src.common import logging_setup as s
 s.setup_logging(Path(sys.argv[1]), config={'diagnostics': {'min_free_disk_gb': 0}})
 s._stdio.maxBytes=200
 s._stdio.backupCount=2
-archive=next(h for h in logging.getLogger().handlers if getattr(h, 'baseFilename', '').endswith('console.log') and 'run_logs' in h.baseFilename)
+archive=next(h for h in s.log_handlers() if getattr(h, 'baseFilename', '').endswith('console.log') and 'run_logs' in h.baseFilename)
 archive.maxBytes=200
 archive.backupCount=2
 for i in range(40):

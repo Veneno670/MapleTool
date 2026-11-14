@@ -795,7 +795,7 @@ class ConsoleCore:
     def _diagnostic_health(self):
         """Read existing state only; do not capture frames or run recognizers."""
         import shutil
-        from src.common.logging_setup import retention_status
+        from src.common.logging_setup import retention_status, writer_status
         import psutil
         process = getattr(self, '_diagnostic_process', None)
         if process is None:
@@ -810,6 +810,7 @@ class ConsoleCore:
                                'error': self.perception.last_error},
                 'timings': self.timings.summary(),
                 'log_storage': retention_status(),
+                'log_writer': writer_status(),
                 'process': {'cpu_percent': process.cpu_percent(),
                             **self._diagnostic_memory(process.memory_info()),
                             'threads': process.num_threads(), 'handles': process.num_handles()},
