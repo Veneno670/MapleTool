@@ -14,7 +14,7 @@ MapleTool 是面向 Windows 冒险岛怀旧服客户端的本地视觉定位、�
 | 地图路线 | 单平台（守站点，追怪 / 吃花两个开关，可限定工作范围）与多平台闭环、地图点选、平台顺序编辑、路线生成、逐段动作、离线演示、保存、载入和删除 |
 | 配置 | 角色独立配置、职业与技能、按键、移动参数、测谎设置、停止通知、角色模板截取 |
 | 诊断 | 日志筛选、搜索、导出、事件记录及各识别阶段的耗时统计 |
-| 工具记录 | 测谎记录、北京时间筛选、事件时间线、原始事件弹窗及记录导出；怪物识别评测集的抽帧、标注与评测入口；按电脑配置选的五个性能档位和测谎 YOLO 运行设备 |
+| 工具记录 | 测谎记录、北京时间筛选、事件时间线、原始事件弹窗及记录导出；按电脑配置选的五个性能档位和测谎 YOLO 运行设备 |
 | 运行核心 | 小地图定位、世界坐标转换、平台拓扑与路径规划、人物和怪物识别（含血条击杀确认、刷新淡入期识别）、巡逻与攻击状态机、统一脱困、测谎自动通关与恢复 |
 | 输入 | Windows SendInput 或 ESP32-S3 硬件键鼠（`input.backend`），按键审计与全局急停 |
 | 离线工具 | 游戏 Bundle 解析、地图导入与渲染、怪物模板生成、技能目录提取、怪物识别评测、长测日志汇总和自动化测试 |
@@ -163,7 +163,6 @@ MapleTool/
 │   └── launchers/          # 主 UI 辅助启动、调试与路线编辑器入口
 ├── tools/
 │   ├── render.py render_tool/  # 地图渲染工具
-│   ├── mob_eval/           # 怪物识别评测集：抽帧、标注页、评测
 │   └── spawn_fade/         # 刷新淡入识别的核对与报告
 ├── tests/                  # 按 src 包分目录（combat/、perception/、ui/ ……）；test_layering.py 检查依赖方向
 ├── docs/                   # 文档；索引见 docs/README.md
@@ -195,7 +194,7 @@ MapleTool/
 - [核心接口](docs/specs/INTERFACES.md)
 - [测谎模块接口](docs/specs/M6_INTERFACE.md)
 - [Bundle 解析与渲染](src/bundle_parser/README.md)
-- [怪物识别评测集](docs/guides/MOB_EVAL.md)
+- [怪物识别说明](docs/guides/MOB_DETECTION.md)
 - [ESP32 硬件输入固件](firmware/README.md)
 - [2026-10 代码结构整理记录](docs/plans/2026-10-29-code-structure-cleanup.md)
 

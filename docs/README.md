@@ -21,7 +21,7 @@
 | [开机前检查](guides/PRESTART_CHECKLIST.md) | 实机测试前逐项确认 |
 | [长测日志](guides/LONG_RUN_LOGGING.md) | 运行记录内容、容量预算与汇总命令 |
 | [低资源地图导入](guides/MAP_IMPORT_LOW_RESOURCE.md) | 图集格式兼容与导入资源约束 |
-| [怪物识别评测集](guides/MOB_EVAL.md) | 实机抽帧、预标注、标注校正页、精确率/召回率评测 |
+| [怪物识别说明](guides/MOB_DETECTION.md) | 怪物动作模板、攻击帧去重、淡入期识别的实测记录 |
 | [攻击判定框内缩](guides/ATTACK_INSET.md) | 看不见人物时攻击框缩多少、分档依据与实测数据 |
 
 ## specs/：现行规格、接口与需求

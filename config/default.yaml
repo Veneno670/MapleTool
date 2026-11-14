@@ -19,12 +19,6 @@ diagnostics:
     max_per_run: 2000
     limit_mb: 150
     linked_empty_every: 5      # 已关联上的空血条（判死成功）每 N 个存 1 个；未关联、有填充的全存
-  mob_eval_frames:             # 会话中低频存无损整帧到 .runtime/shots/mob_eval，做怪物识别评测集素材（tools/mob_eval）
-    enabled: true
-    interval_s: 30             # 定时存一帧（含空画面：误报主要出在背景）
-    change_interval_s: 10      # 某种怪数量与上一帧不同时额外存一帧（漏检/误报常表现为数量闪变），最短间隔
-    max_per_run: 300           # 单次启动最多张数（每张约 1.5MB）
-    limit_mb: 1024             # 目录总量上限，超出删最旧
   spawn_capture:               # 刷新点出现新怪时存刷新点附近（含起跳高度）的无损连续帧到 .runtime/shots/spawn_seq，验证淡入期识别用
     enabled: true
     pre_s: 1.5                 # 认出之前保留多久（只存识别帧，约每秒 12 张；内存每个可见刷新点约 2.5MB）
@@ -333,7 +327,7 @@ perception:
     method: ccorr            # 实景对比后采用 CCORR+颜色门控，耗时较低
     nms_iou: 0.4             # 同60帧局部锚点：0.35吞掉相邻树桩；0.4仍重复0
     nms_anchor_px: [12, 14]  # 同种怪落脚点横/纵相差这么多以内算同一只（攻击帧光效框大，IoU 去不掉；11-10 实测重复框差 2/10px，挨着的两只怪最近 24px）
-    actions: [stand, move, hit, die, jump, attack]  # 加载哪些动作的模板（前缀）。jump：独角狮刷新后立刻起跳；attack：会放攻击的怪不跟丢（攻击帧多，识别耗时约 +50%；重复框见 docs/guides/MOB_EVAL.md 待实测）
+    actions: [stand, move, hit, die, jump, attack]  # 加载哪些动作的模板（前缀）。jump：独角狮刷新后立刻起跳；attack：会放攻击的怪不跟丢（攻击帧多，识别耗时约 +50%；重复框见 docs/guides/MOB_DETECTION.md 待实测）
     proposal_mode: sparse_parts # 分散局部纹理直接提名，共享颜色索引替代逐模板整图扫描
     part_seeds: 8            # 树/蜗牛等全身分散Sobel峰；同60帧遮挡召回对比
     part_seeds_by_id:

@@ -20,7 +20,7 @@ ACCELERATOR_LABELS = {**DEVICE_LABELS, 'auto': '自动（有英伟达显卡才�
 ACTUAL_GROUPS = (
     ('识别频率', (('detection_fps', '怪物识别'), ('tracking_fps', '人物识别上限'),
                   ('localization_fps', '小地图定位'), ('preview_fps', '界面预览'))),
-    ('留证采集', (('mob_tracks', '怪物轨迹'), ('spawn_capture', '刷新点连续帧'), ('mob_eval_frames', '评测集存帧'),
+    ('留证采集', (('mob_tracks', '怪物轨迹'), ('spawn_capture', '刷新点连续帧'),
                   ('hp_bar_evidence', '血条留证'), ('minimap_evidence', '小地图留证'), ('motion_video', '异常录像'))),
     ('运行设备', (('yolo_device', '测谎 YOLO'), ('mob_accelerator', '怪物识别加速'))),
 )

@@ -468,20 +468,6 @@ def test_workspace_overlay_draws_chase_zone_in_its_own_color(tmp_path):
     assert any(list(drawn[y, x]) == [255, 200, 0] for y, x in changed[:200])
 
 
-def test_eval_frames_get_raw_detections_with_map_metadata(tmp_path):
-    e = engine(tmp_path)
-    e.runtime_cfg = {'bot': {'map_id': '200010111'}}
-    e.mobs.templates = [SimpleNamespace(mob_id='0130100'), SimpleNamespace(mob_id='0130100')]
-    calls = []
-    e.mob_eval_frames = SimpleNamespace(observe=lambda image, dets, ts, mode, extra: calls.append((dets, ts, mode, extra)))
-    e.process(observation())
-    e.process(observation(2.), detect_mobs=False)        # 只追踪不检测的帧不送
-    assert len(calls) == 1
-    dets, ts, mode, extra = calls[0]
-    assert dets[0].mob_id == '0130100' and ts == 1. and mode == 'patrol'
-    assert extra == {'frame_id': 10, 'map_id': '200010111', 'mob_ids': ['0130100'], 'feet_screen': [100., 60.]}
-
-
 def test_spawn_fade_detections_join_the_tracker_on_detection_frames(tmp_path):
     e = engine(tmp_path)
     e.mobs = SimpleNamespace(detect=lambda f, t: [], last_error="", attack_overlap_area=600)

@@ -329,7 +329,6 @@ class WorkspaceWindow(QMainWindow):
         if self._closed:return super().closeEvent(event)
         if not self.confirm_leave():event.ignore();return
         self.close_live()
-        self.tools.shutdown()
         if self.editor:self.editor.close()
         self._closed=True
         super().closeEvent(event)

@@ -240,8 +240,7 @@ class WorkspaceTools(QWidget):
         cl.addSpacing(20); row=QHBoxLayout(); row.addWidget(label('北京时间（UTC+8）','muted'),1)
         self.open_btn=button('打开工具',self.open_records,'arrow-right'); self.open_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft); self.open_btn.setMinimumWidth(156); self.open_btn.setObjectName('outline'); row.addWidget(self.open_btn); cl.addLayout(row)
         cards=QHBoxLayout(); cards.setSpacing(18); cards.addWidget(card)
-        cards.addWidget(self._mob_eval_card()); cards.addStretch(); hl.addLayout(cards)
-        cards=QHBoxLayout(); cards.setSpacing(18); cards.addWidget(self._performance_card()); cards.addStretch(); hl.addLayout(cards)
+        cards.addWidget(self._performance_card()); cards.addStretch(); hl.addLayout(cards)
         hl.addStretch(); self.stack.addWidget(home)
         detail=QWidget(); dl=QVBoxLayout(detail); dl.setContentsMargins(0,0,0,0); dl.setSpacing(16)
         row=heading('测谎识别模块','设置测谎处理方式，查看触发与巡逻恢复记录')
@@ -292,8 +291,6 @@ class WorkspaceTools(QWidget):
         rl.addWidget(self.video_btn)
         body.addWidget(left,65); body.addWidget(right,35)
         self.stack.addWidget(detail)
-        from src.ui.workspace.mob_eval_panel import MobEvalPanel
-        self.mob_eval=MobEvalPanel(lambda:self.stack.setCurrentIndex(0)); self.stack.addWidget(self.mob_eval)
         from src.ui.workspace.performance_panel import PerformancePanel
         self.performance=PerformancePanel(config_store,startup,lambda:self.stack.setCurrentIndex(0)); self.stack.addWidget(self.performance)
         self.show_section('测谎设置' if settings_panel is not None else '识别记录')
@@ -302,21 +299,6 @@ class WorkspaceTools(QWidget):
         self.refresh()
 
     def open_records(self): self.stack.setCurrentIndex(1); self.refresh()
-
-    def _mob_eval_card(self):
-        card,cl=surface(ToolCard); card.setAccessibleName('打开怪物识别标注'); card.activated.connect(self.open_mob_eval)
-        card.setFixedSize(510,200); cl.setContentsMargins(28,28,20,20)
-        tool_icon=label(''); tool_icon.setFixedSize(96,80); tool_icon.setPixmap(icon('photo',color='#00e1ce',size=80).pixmap(80,80))
-        tool_row=QHBoxLayout(); tool_row.addWidget(tool_icon); tool_text=QVBoxLayout(); tool_text.setSpacing(8)
-        tool_text.addWidget(label('怪物识别标注','section'))
-        tool_text.addWidget(label('启动或关闭标注服务，导入实机素材，评测怪物识别准确率。','muted'))
-        tool_row.addLayout(tool_text,1); cl.addLayout(tool_row); cl.addStretch()
-        cl.addSpacing(20); row=QHBoxLayout(); row.addWidget(label('本机 127.0.0.1','muted'),1)
-        self.mob_eval_btn=button('打开工具',self.open_mob_eval,'arrow-right'); self.mob_eval_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.mob_eval_btn.setMinimumWidth(156); self.mob_eval_btn.setObjectName('outline'); row.addWidget(self.mob_eval_btn); cl.addLayout(row)
-        return card
-
-    def open_mob_eval(self): self.stack.setCurrentIndex(2); self.mob_eval.refresh()
 
     def _performance_card(self):
         card,cl=surface(ToolCard); card.setAccessibleName('打开性能档位'); card.activated.connect(self.open_performance)
@@ -331,9 +313,7 @@ class WorkspaceTools(QWidget):
         self.performance_btn.setMinimumWidth(156); self.performance_btn.setObjectName('outline'); row.addWidget(self.performance_btn); cl.addLayout(row)
         return card
 
-    def open_performance(self): self.stack.setCurrentIndex(3); self.performance.refresh()
-
-    def shutdown(self): self.mob_eval.shutdown()
+    def open_performance(self): self.stack.setCurrentIndex(2); self.performance.refresh()
 
     def show_section(self, name):
         self.tab_buttons[name].setChecked(True)

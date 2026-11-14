@@ -57,7 +57,7 @@ def test_choice_saved_in_the_panel_reaches_the_running_modules(app, tmp_path, mo
         assert state['tier'] == 5
         assert (state['detection_fps'], state['tracking_fps'], state['localization_fps'], state['preview_fps']) == (5., 12., 15., 4)
         collectors = state['collectors']
-        assert not any(collectors[k] for k in ('spawn_capture', 'mob_eval_frames', 'hp_bar_evidence', 'minimap_evidence'))
+        assert not any(collectors[k] for k in ('spawn_capture', 'hp_bar_evidence', 'minimap_evidence'))
         assert collectors['motion_video'] is bool(before['diagnostics']['motion_video']['enabled'])
         if collectors['motion_video']:
             assert collectors['motion_video_fps'] == 3
@@ -86,6 +86,5 @@ def test_panel_flags_a_device_that_did_not_take_effect(app):
     assert text.count('未生效') == 2 and 'Intel 显卡' in text and '3 档' in text
     for name in ('怪物轨迹', '血条留证', '小地图留证', '异常录像'):
         assert f'{name}：开' in text
-    for name in ('刷新点连续帧', '评测集存帧'):
-        assert f'{name}：关' in text
+    assert '刷新点连续帧：关' in text
     assert panel.actual_cells['motion_video'].text() == '开'      # 没给录像帧率时不显示括号

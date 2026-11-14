@@ -128,8 +128,6 @@ class ConsoleCore:
         engine.timings = self.timings
         from src.common.hp_bar_evidence import from_config as hp_bar_evidence
         engine.hp_evidence = self.hp_bar_evidence = hp_bar_evidence(self.runtime, cfg)
-        from src.common.mob_eval_frames import from_config as mob_eval_frames
-        engine.mob_eval_frames = self.mob_eval_frames = mob_eval_frames(self.runtime, cfg)
         from src.common.spawn_capture import from_config as spawn_capture, spawn_points
         engine.spawn_capture = self.spawn_capture = spawn_capture(self.runtime, cfg, lambda: spawn_points(self.map_doc))
         fade_cfg = cfg.get("perception", {}).get("spawn_fade", {})
@@ -578,7 +576,6 @@ class ConsoleCore:
             'collectors': {
                 'mob_tracks': bool(getattr(self.perception, 'mob_tracks', False)),
                 'spawn_capture': getattr(self, 'spawn_capture', None) is not None,
-                'mob_eval_frames': getattr(self, 'mob_eval_frames', None) is not None,
                 'hp_bar_evidence': getattr(self, 'hp_bar_evidence', None) is not None,
                 'minimap_evidence': getattr(self, 'minimap_evidence', None) is not None,
                 'motion_video': video is not None,
@@ -870,7 +867,7 @@ class ConsoleCore:
             snapshots.save('core_shutdown', followup=True)
         for saver in (snapshots, getattr(self, 'connection_snapshots', None),
                       getattr(self, 'minimap_evidence', None), getattr(self, 'hp_bar_evidence', None),
-                      getattr(self, 'mob_eval_frames', None), getattr(self, 'spawn_capture', None)):
+                      getattr(self, 'spawn_capture', None)):
             if saver is not None and not saver.close():
                 log.error('截图后台写入未在时限内完成')
         media = getattr(self, 'detector_media', None)
