@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -15,6 +16,9 @@ from src.topology.builder import Physics
 from src.topology.model import Edge, TopologyGraph
 from src.common.activity import Activity
 from src.motion.preflight import before_ground_move, landing_threat
+
+
+log = logging.getLogger(__name__)
 
 
 class MotionAborted(RuntimeError):
@@ -72,6 +76,17 @@ class MotionParams:
     landing_clear_px: float = 120     # 落点区间：贴墙起跳从墙侧端点往里这么宽；其他跳跃在规划落点两侧各一半
     # 下跳落点离目标平台两端至少这么远（被怪击退 64–97px 也掉不下去）；0=照旧选离当前位置最近的点
     down_jump_land_margin_px: float = 0
+    # 平台内走位用瞬移（快速移动，只用水平）：0=关闭；角色没配 input.keys.teleport 也不用
+    teleport: float = 0
+    teleport_px: float = 150            # 20 级瞬移距离（11-14 实测 ≈151）
+    teleport_fall_margin_px: float = 100  # 朝瞬移方向是跌落边时，瞬移后还要留出一次击飞的距离（10-31 实测 64–97）
+    teleport_gap_ms: float = 700        # 两次瞬移按下间隔（11-14 实测 560ms 被吞、≥610 全成功）
+    teleport_lead_ms: float = 10        # 方向键先于瞬移键（0–20ms 不预走）
+    teleport_tap_ms: float = 60
+    teleport_confirm_s: float = .35     # 按键后这么久内要看到定位跳变（实测按键→跳变 45–80ms + 定位滞后）
+    # 跳变后先等这么久再按方向键：瞬移常直接落到怪旁边，战斗要等下一帧识别才叫停出手；
+    # 11-14 复测 43 次短按里 34 次是「瞬移→15ms 后按方向→15–30ms 后被叫停松开」
+    teleport_settle_s: float = .1
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
@@ -148,6 +163,8 @@ class MotionController:
         # 本次导航的终点（Navigator 设置）：最后一跳是下跳时直接在终点 x 上方跳
         self.goal_platform: int | None = None
         self.goal_x: float | None = None
+        self._last_teleport = float('-inf')
+        self.teleport_stats = {'used': 0, 'jumped': 0}
 
     def reset_narrow_retries(self) -> None:
         """每次导航开始/结束清空；掉到别的平台再回来时保留本次导航的档位。"""
@@ -274,7 +291,8 @@ class MotionController:
         t0 = self.clock()
         try:
             while self.clock() - t0 < limit:
-                x = self._pose().x
+                pose = self._pose()
+                x = pose.x
                 dx = target - x
                 if abs(dx) <= tol:
                     if not keep_direction:
@@ -284,6 +302,9 @@ class MotionController:
                 key, other = ("right", "left") if dx > 0 else ("left", "right")
                 self._release(other)
                 if abs(dx) > self.p.brake_distance + tol:
+                    if self.teleport_allowed(pose, target):
+                        self.teleport_toward(pose, target)
+                        continue
                     if key not in self.driver.active:
                         self.driver.key_down(key)
                     self._tick()
@@ -354,6 +375,79 @@ class MotionController:
                 break
             self._tick()
         return pose.x
+
+    # ---- 瞬移（快速移动） ----
+    def _end_is_fall(self, platform, end: float) -> bool:
+        """平台这一端是不是跌落边：端点处没有向上的墙挡着（向下的墙=悬崖，也算跌落）。"""
+        sy = platform.surface_y_at(end)
+        return sy is None or not any(abs(w.x1 - end) <= 2 and abs(w.x2 - end) <= 2
+                                     and min(w.y1, w.y2) <= sy - 20 and max(w.y1, w.y2) >= sy - 2
+                                     for w in getattr(self.graph, 'walls', ()))
+
+    def teleport_allowed(self, pose, target: float) -> bool:
+        """11-14 用户规则：只用水平瞬移；剩余距离够一次瞬移；朝瞬移方向离跌落边不足
+        150 + 一次击飞距离就不用（是墙的一端只留走位边距）；两次间隔 ≥ teleport_gap_ms；只能在地面。"""
+        if (not self.p.teleport or 'teleport' not in getattr(self.driver, 'keymap', {})
+                or pose.platform_id is None or pose.rope_id is not None
+                or self.clock() - self._last_teleport < self.p.teleport_gap_ms / 1000):
+            return False
+        platform = self.graph.platforms.get(pose.platform_id)
+        if platform is None:
+            return False
+        dx = target - pose.x
+        sign = 1 if dx > 0 else -1
+        # 按着方向键时定位落后于实际位置：按帧龄补上这段路，边距判断偏保守
+        key = 'right' if sign > 0 else 'left'
+        age = max(0., self.clock() - pose.t) if key in self.driver.active else 0.
+        x = pose.x + sign * self.walk_speed * age
+        if sign * (target - x) < self.p.teleport_px + self.p.walk_tolerance:
+            return False
+        end = platform.x_max if sign > 0 else platform.x_min
+        margin = self.p.teleport_fall_margin_px if self._end_is_fall(platform, end) else self.p.edge_margin
+        return sign * (end - x) >= self.p.teleport_px + margin
+
+    def teleport_toward(self, pose, target: float) -> bool:
+        """朝 target 瞬移一次：方向键先按 teleport_lead_ms 再点瞬移键，随后松方向键等定位跳变。
+        返回是否看到跳变；不论成败都计入间隔（被吞的按键游戏不报错）。调用方需要的话自己再按方向键。"""
+        sign = 1 if target > pose.x else -1
+        key, other = ('right', 'left') if sign > 0 else ('left', 'right')
+        x0 = pose.x
+        self._release(other)
+        # 瞬移会取消技能后摇（11-14 用户）：不等后摇做完，直接按方向+瞬移
+        cancel = getattr(self.driver, 'cancel_movement_hold', None)
+        in_recovery = bool(cancel) and self.driver.movement_hold_remaining() > 0
+        if in_recovery:
+            cancel()
+            self.teleport_stats['cancelled_recovery'] = self.teleport_stats.get('cancelled_recovery', 0) + 1
+        if key not in self.driver.active:
+            self.driver.key_down(key)
+            self.sleep(self.p.teleport_lead_ms / 1000)
+        self._last_teleport = self.clock()
+        self.teleport_stats['used'] += 1
+        try:
+            self._tap('teleport', self.p.teleport_tap_ms / 1000)
+        finally:
+            self._release(key)
+        t0 = self.clock()
+        while self.clock() - t0 < self.p.teleport_confirm_s:
+            if self.cancel.is_set():
+                # 11-14 实测 13 次：瞬移键已按，等跳变时战斗叫停（追到怪停步出手）
+                log.info('瞬移 %s P%s x %.0f 等跳变时被打断（累计 %d/%d）', key, pose.platform_id, x0,
+                         self.teleport_stats['jumped'], self.teleport_stats['used'])
+            p = self._pose_if_fresh()
+            if p is not None and sign * (p.x - x0) >= .6 * self.p.teleport_px:
+                self.teleport_stats['jumped'] += 1
+                log.info('瞬移 %s P%s x %.0f→%.0f 目标 %.0f%s（累计 %d/%d）', key, pose.platform_id, x0, p.x,
+                         target, '，取消后摇' if in_recovery else '',
+                         self.teleport_stats['jumped'], self.teleport_stats['used'])
+                t1 = self.clock()
+                while self.clock() - t1 < self.p.teleport_settle_s:
+                    self._tick()          # 期间战斗叫停（追到怪停步出手）就在这里退出，不再按方向键
+                return True
+            self._tick()
+        log.info('瞬移 %s P%s x %.0f 未见跳变%s（累计 %d/%d）', key, pose.platform_id, x0,
+                 '，后摇中' if in_recovery else '', self.teleport_stats['jumped'], self.teleport_stats['used'])
+        return False
 
     def _src_bounds(self, edge: Edge) -> tuple[float, float]:
         p = self.graph.platforms[edge.source]

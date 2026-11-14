@@ -290,6 +290,15 @@ class InputDriver:
         with self._lock:
             self._move_ready_at = max(self._move_ready_at, float(t))
 
+    def movement_hold_remaining(self) -> float:
+        """施法后摇还要等多久才允许按移动键（秒）。"""
+        return max(0., self._move_ready_at - self._clock()) if self.exclusive else 0.
+
+    def cancel_movement_hold(self) -> None:
+        """瞬移会取消技能后摇（11-14 用户）：马上要按方向+瞬移时解除等待。"""
+        with self._lock:
+            self._move_ready_at = 0.0
+
     def _wait_movement_ready(self, key: str) -> None:
         if not self.exclusive or key in self.active:
             return

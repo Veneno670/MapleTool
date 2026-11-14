@@ -83,12 +83,28 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
     limit = timeout or abs(target-pose.x)/motion.walk_speed*1.6+2.
     # 静止起步约100ms才动（F23）：至少按住该时长，避免短距离一下都不走。
     min_hold = max(p.pulse_on_ms/1000, .1)
-    start = motion.clock()
+    start = held_since = motion.clock()
     x0 = pose.x
     released = airborne = None
+    allowed = getattr(motion, 'teleport_allowed', None)
+    held = 0.
+
+    def arrived_by_teleport():
+        """瞬移落点已在滑行距离内：不再按方向键。11-14 实测瞬移后马上按下又松开（0~20ms，10 分钟 39 次），
+        要靠最短按住补足兜底——这种点按正是 ESP32 卡键的诱因，直接不按。"""
+        p2 = motion._pose()
+        return sign*(target-p2.x) <= coast.value, p2.x
+
     try:
         motion._release(other)
+        if allowed is not None and allowed(pose, target):
+            # 先瞬移再按方向键：刚放完技能还在后摇时，瞬移直接取消后摇（按方向键要等后摇做完）
+            motion.teleport_toward(pose, target)
+            done, released = arrived_by_teleport()
+            if done:
+                return _settled(motion, settle)
         motion.driver.key_down(key)
+        held_since = motion.clock()
         while motion.clock()-start < limit:
             pose = motion._pose()
             if pose.platform_id is None and pose.rope_id is None and source.x_min <= pose.x <= source.x_max:
@@ -103,8 +119,17 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
                     pose.platform_id != source.id
                     and not same_surface(motion.graph, source.id, pose.platform_id, pose.x, match_px)):
                 return False
+            if allowed is not None and allowed(pose, target):
+                # 瞬移后松了方向键：还没到就重新按下接着走，帧龄补偿从这里重新算
+                motion.teleport_toward(pose, target)
+                done, released = arrived_by_teleport()
+                if done:
+                    return _settled(motion, settle)
+                motion.driver.key_down(key)
+                held_since = motion.clock()
+                continue
             # 定位帧滞后：只补偿本段持续按键期间的帧龄。
-            age = max(0., min(motion.clock()-pose.t, motion.clock()-start))
+            age = max(0., min(motion.clock()-pose.t, motion.clock()-held_since))
             current = pose.x+sign*motion.walk_speed*age
             # 短距离须先看到定位确实起步再松键：按键短于起步延迟时一步都不走（实测P18上反复4次原地）。
             moved = sign*(pose.x-x0) >= min(STALL_PX, abs(target-x0)/2)
@@ -122,6 +147,13 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
         # 只用满速后松键的样本校准；短促起步的滑行明显更短。
         if held >= .4:
             coast.update(sign*(stopped-released))
+    return True
+
+
+def _settled(motion, settle):
+    """瞬移后不再走：需要停稳时等滑行结束（瞬移本身松键后也会滑一小段）。"""
+    if settle:
+        motion._wait_still()
     return True
 
 

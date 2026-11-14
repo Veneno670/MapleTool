@@ -1,0 +1,159 @@
+"""平台内走位用水平瞬移（11-14 用户规则）：距离够才用、离跌落边 150+击飞距离内不用、间隔 ≥700ms。"""
+
+import threading
+from dataclasses import replace
+
+from src.combat.sweep.motion import flow_walk
+from src.input.input_driver import InputDriver
+from src.motion.controller import MotionController
+from src.topology.builder import build_graph
+from tests.motion.test_motion import KEYS, MP, World
+from tests.topology.test_topology import DOC, PARAMS, PHYS
+
+TP_KEYS = {**KEYS, "teleport": "SPACE"}
+TP = replace(MP, teleport=1, teleport_px=150, teleport_fall_margin_px=100, teleport_gap_ms=700,
+             teleport_lead_ms=10, teleport_tap_ms=60, teleport_confirm_s=.35)
+
+
+class TeleportWorld(World):
+    """在地面上按着方向键按下瞬移键：水平瞬移 150px（走出平台就掉下去）。"""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.teleports = []
+
+    def send(self, physical, down):
+        name = {v: k for k, v in TP_KEYS.items()}[physical]
+        self.pending.append((self.t + self.input_latency, name, down))
+        self._apply_inputs(self.t)
+
+    def step(self, dt):
+        pressed = self.keys - self.prev_keys
+        d = ("right" in self.keys) - ("left" in self.keys)
+        if "teleport" in pressed and self.platform is not None and self.rope is None and d:
+            self.teleports.append((self.t, self.x))
+            self.x += d * 150
+            sy = self.platform.surface_y_at(self.x)
+            if sy is None:
+                self.platform, self.vy = None, 0.0
+        super().step(dt)
+
+
+def setup(x, params=TP, keys=TP_KEYS, exclusive=False):
+    g = build_graph(DOC, PHYS, PARAMS)          # P3：x 0..1000，左端跌落边、右端向上的墙
+    w = TeleportWorld(g, x, 500, params.input_latency_ms / 1000)
+    drv = InputDriver(keys, w, gate=lambda: True, exclusive=exclusive, sleep=w.sleep, clock=lambda: w.t)
+    mc = MotionController(drv, w.pose, g, PHYS.walk_speed, params, threading.Event(),
+                          clock=lambda: w.t, sleep=w.sleep, physics=PHYS)
+    return w, mc
+
+
+def test_long_walk_uses_teleport_and_still_converges():
+    w, mc = setup(100)
+    assert mc.walk_to_x(700)
+    assert abs(w.x - 700) <= 16 and w.platform is not None
+    assert w.teleports and mc.teleport_stats['jumped'] == len(w.teleports)
+    plain_w, plain = setup(100, replace(TP, teleport=0))
+    assert plain.walk_to_x(700)
+    assert not plain_w.teleports and w.t < plain_w.t
+
+
+def test_short_distance_walks():
+    w, mc = setup(300)
+    assert mc.walk_to_x(450)                  # 150 < 150 + 到达容差
+    assert not w.teleports
+
+
+def test_no_teleport_within_150_plus_knockback_of_a_fall_edge():
+    # P3 左端 x=0 是跌落边：往左离边 x，x=240 时 < 250 只能走
+    w, mc = setup(240)
+    assert mc.walk_to_x(40)
+    assert not w.teleports
+    w, mc = setup(600)
+    assert mc.walk_to_x(40)
+    assert w.teleports and all(x >= 250 for _t, x in w.teleports)
+    assert w.platform is not None
+
+
+def test_wall_end_only_keeps_the_walk_margin():
+    # P3 右端 x=1000 是向上的墙，掉不下去：离墙 240 也照样瞬移（150 + 走位边距 20）
+    w, mc = setup(760)
+    assert mc.walk_to_x(960)
+    assert w.teleports and w.platform is not None
+
+
+def test_teleports_are_spaced_by_the_gap():
+    w2, mc2 = setup(30)
+    assert mc2.walk_to_x(980, bounds=(0, 1000))
+    times = [t for t, _x in w2.teleports]
+    assert len(times) >= 2
+    assert all(b - a >= .7 - 1e-6 for a, b in zip(times, times[1:]))
+
+
+def test_no_teleport_key_or_disabled_means_walking():
+    w, mc = setup(100, keys=KEYS)
+    assert mc.walk_to_x(700) and not w.teleports
+    w, mc = setup(100, params=replace(TP, teleport=0))
+    assert mc.walk_to_x(700) and not w.teleports
+
+
+def test_flow_walk_teleports_then_keeps_walking():
+    w, mc = setup(100)
+    assert flow_walk(mc, 700, bounds=(0, 1000), settle=True)
+    assert w.teleports and w.platform is not None
+    assert abs(w.x - 700) <= 60
+
+
+def test_teleport_cancels_cast_recovery_instead_of_waiting():
+    # 11-14 用户：瞬移会取消技能后摇；刚放完技能（后摇 0.5s）要走远路时直接瞬移，不等后摇
+    w, mc = setup(100, exclusive=True)
+    mc.driver.hold_movement_until(w.t + .5)
+    assert flow_walk(mc, 700, bounds=(0, 1000))
+    assert w.teleports and w.teleports[0][0] < .2
+    assert mc.teleport_stats.get('cancelled_recovery') == 1
+    assert mc.driver.movement_hold_remaining() == 0
+
+
+def test_short_walk_still_waits_for_cast_recovery():
+    w, mc = setup(300, exclusive=True)
+    mc.driver.hold_movement_until(w.t + .5)
+    assert flow_walk(mc, 400, bounds=(0, 1000))
+    assert not w.teleports
+    assert w.t >= .5 and not mc.teleport_stats.get('cancelled_recovery')
+
+
+def test_no_direction_tap_when_teleport_lands_within_coast():
+    # 11-14 实测：瞬移落点离目标已在滑行距离内，还按下方向键又马上松开（0~20ms 点按，ESP32 卡键诱因）
+    w, mc = setup(100, exclusive=True)
+    assert flow_walk(mc, 265, bounds=(0, 1000), settle=True)
+    assert len(w.teleports) == 1
+    assert mc.driver.short_holds == 0
+    assert abs(w.x - 265) <= 40
+
+
+def test_engage_cancel_right_after_teleport_never_presses_direction():
+    # 11-14 复测：瞬移落到怪旁边，战斗在下一帧叫停出手；跳变后先等一帧，叫停时不再按方向键
+    w, mc = setup(100, exclusive=True)
+    original = mc.teleport_toward
+
+    def teleport_then_cancel(pose, target):
+        w_cancel_at = w.t + .12                 # 跳变后等待期内（模拟世界里跳变几乎即时）战斗叫停
+        orig_tick = mc._tick
+
+        def tick():
+            if w.t >= w_cancel_at:
+                mc.cancel.set()
+            orig_tick()
+        mc._tick = tick
+        try:
+            return original(pose, target)
+        finally:
+            mc._tick = orig_tick
+    mc.teleport_toward = teleport_then_cancel
+    try:
+        flow_walk(mc, 700, bounds=(0, 1000))
+    except Exception:
+        pass
+    assert len(w.teleports) == 1
+    assert mc.driver.short_holds == 0
+    assert not ({'left', 'right'} & mc.driver.active)

@@ -577,6 +577,14 @@ motion:                        # MotionController；起步/滑行由客户端 wa
   landing_clear: 1             # 就要起跳时落点附近有技能框够得着的怪：先停下清怪再跳；0=关闭
   landing_clear_px: 120        # 落点区间宽度（px）
   down_jump_land_margin_px: 80 # 下跳落点离目标平台两端至少 80px（10-31 P11→P18 落在离 P18 右端 18–26px，被推到 P20）；0=选离当前位置最近的点
+  teleport: 1                  # 平台内走位用水平瞬移（快速移动）；角色没配 input.keys.teleport 自动不用；0=关闭
+  teleport_px: 150             # 瞬移距离（20 级，11-14 实测 ≈151）
+  teleport_fall_margin_px: 80  # 朝瞬移方向是跌落边：瞬移后还要留一次击飞距离（150+80=230px 内不用；11-14 用户先从 100 略缩到 80）
+  teleport_gap_ms: 700         # 两次瞬移间隔（11-14 实测 560ms 被吞、≥610 全成功）
+  teleport_lead_ms: 10         # 方向键先于瞬移键
+  teleport_tap_ms: 60
+  teleport_confirm_s: 0.35     # 按键后等定位跳变的最长时间
+  teleport_settle_s: 0.1       # 跳变后等一帧识别再按方向键：落到怪旁边时战斗先叫停出手，免得方向键刚按就松
 
 # ---- 导航规划的额外代价（src/motion/route_risk.py）：路上的怪与动作实测额外耗时。只影响选路，不改拓扑 ----
 # 只在定点巡逻会话里生效（掉台回定点）；单平台、多平台、全图巡逻仍按理想耗时选路，照常去有怪的平台
