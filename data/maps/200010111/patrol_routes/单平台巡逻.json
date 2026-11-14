@@ -90,7 +90,7 @@
   "chase_on_platform": true,
   "flower": {
     "enabled": true,
-    "lead_s": 6,
+    "lead_s": 5,
     "x": -42.5
   }
 }
