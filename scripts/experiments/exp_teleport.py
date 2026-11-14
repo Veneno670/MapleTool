@@ -93,10 +93,24 @@ def settle_pose():
 
 
 def move_to(platform, x):
-    pose = get("/pose")
-    # 平台判定偶尔为空（定位脚点偏离表面），此时多半仍在原平台上，直接走位而不导航
-    if pose.get("platform") not in (platform, None):
-        post("/navigate", {"platform": platform, "x": x}, timeout=300)
+    # 平台判定偶尔为空（定位脚点偏离表面）：多读几次；仍为空就照常导航，
+    # 不能假定还在目标平台上（上下瞬移后人在别的平台，直接走位会走错层）
+    # 200000000 小地图纵向量化会让 P80 脚点低 20px+ → 平台空、导航直接失败；原地小跳/挪一步重读
+    for i in range(8):
+        pose = get("/pose")
+        if pose.get("platform") is not None:
+            break
+        nudge = [{"tap": "jump", "ms": 80}, {"wait": 900}] if i % 2 else \
+                [{"down": "right" if i % 4 == 0 else "left"}, {"wait": 120}, {"up": "right" if i % 4 == 0 else "left"}]
+        post("/actions", {"steps": nudge})
+        time.sleep(0.4)
+    if pose.get("platform") != platform:
+        r = post("/navigate", {"platform": platform, "x": x}, timeout=300)
+        if not r.get("ok"):
+            raise RuntimeError(f"导航到 P{platform} 失败: {r.get('reason')}")
+        pose = settle_pose()
+        if pose.get("platform") != platform:
+            raise RuntimeError(f"导航后不在 P{platform}（读到 {pose.get('platform')}）")
     post("/walk_to", {"x": x}, timeout=60)
 
 
