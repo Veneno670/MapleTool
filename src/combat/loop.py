@@ -58,6 +58,10 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self.caster = CastController(core.driver, self.cfg, wait=self._action_cancel.wait,
                                      ground_guard=self._grounded if self._get_pose else None,
                                      on_cast=lambda: self._wake.set())
+        # 11-15 ESP32 卡键跌落：游戏吞了方向键松开，程序没按键人物却一直走；补按一下重新同步
+        from src.input.phantom_key import PhantomKeyGuard
+        self._phantom = (PhantomKeyGuard(core.driver)
+                         if self.cfg['motion'].get('phantom_resync', 1) and hasattr(core.driver, 'tap') else None)
         self.fsm = self.patrol = None
         # 只保留全地图/单平台/多平台/定点四种巡逻，都由扫荡策略执行（2026-10 退役 dynamic、三锚点、静态巡逻）。
         self.mode = self.strategy = 'sweep'
@@ -285,6 +289,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             self._tick_profile = profile
             try:
                 perception, frame_fresh, valid, navigation = self._tick_observe(now)
+                self._phantom_tick(now)
                 self._return_tick(navigation, now)
                 checkpoint('perception_and_health')
                 if not self._tick_recovery(perception, frame_fresh, navigation, now):
@@ -305,6 +310,22 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             finally:
                 checkpoint('tail')
                 self._finish_tick_timing(now, started, cpu_started, profile, phases)
+
+    def _phantom_tick(self, now):
+        """程序没按左右键、人物却在平台上平稳朝一边走：游戏卡住了那个方向键，补按一下。"""
+        guard = getattr(self, '_phantom', None)
+        if guard is None or not self._get_pose:
+            return
+        pose = self._get_pose()
+        if pose is None or not pose.ok:
+            guard.reset()
+            return
+        key = guard.drift(now, pose.x, pose.platform_id, pose.rope_id, getattr(pose, 'raw_y', None))
+        if key is None:
+            return
+        guard.resync(key, now, f'没按方向键，人物在 P{pose.platform_id} 自己往{"左" if key == "left" else "右"}走')
+        self._record({'timestamp': now, 'kind': 'phantom_key_resync', 'key': key, 'reason': 'drift',
+                      'platform_id': pose.platform_id, 'x': round(pose.x, 1)})
 
     def _tick_gate(self, now):
         """急停/失焦门控，并回收已结束的动作线程。"""

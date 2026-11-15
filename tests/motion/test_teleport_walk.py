@@ -157,3 +157,78 @@ def test_engage_cancel_right_after_teleport_never_presses_direction():
     assert len(w.teleports) == 1
     assert mc.driver.short_holds == 0
     assert not ({'left', 'right'} & mc.driver.active)
+
+
+def test_direction_key_outlives_the_teleport_press_by_release_after():
+    # 11-15 ESP32：方向键和瞬移键同一毫秒松开，游戏吞了方向键松开 → 左键卡住跌落
+    w, mc = setup(100)
+    log = []
+    orig = w.send
+    w.send = lambda physical, down: (log.append((w.t, physical, down)), orig(physical, down))
+    assert mc.walk_to_x(700)
+    tp_down = next(t for t, k, d in log if k == 'SPACE' and d)
+    right_up = next(t for t, k, d in log if k == 'RIGHT' and not d and t > tp_down)
+    assert right_up - tp_down >= TP.teleport_release_after_s - 1e-6
+
+
+def test_direction_key_held_and_released_even_when_cancelled_mid_teleport():
+    # 被叫停打断（追到怪停步出手）时：战斗注入的 sleep 会抛出，方向键也要按满再松，且一定松开
+    from src.motion.controller import MotionAborted
+    w, mc = setup(100)
+    log = []
+    orig = w.send
+    w.send = lambda physical, down: (log.append((w.t, physical, down)), orig(physical, down))
+
+    def combat_sleep(dt):                 # 与 actions._motion_wait 一样：叫停就抛出
+        if mc.cancel.is_set():
+            raise MotionAborted('急停')
+        w.sleep(dt)
+    mc.sleep = combat_sleep
+    orig_tap = mc._tap
+
+    def tap_then_cancel(key, hold_s):
+        orig_tap(key, hold_s)
+        if key == 'teleport':
+            mc.cancel.set()               # 瞬移键刚松，战斗就叫停
+    mc._tap = tap_then_cancel
+    try:
+        mc.teleport_toward(w.pose(), 700)
+    except MotionAborted:
+        pass
+    tp_down = next(t for t, k, d in log if k == 'SPACE' and d)
+    right_up = [t for t, k, d in log if k == 'RIGHT' and not d]
+    assert right_up and right_up[0] - tp_down >= TP.teleport_release_after_s - 1e-6
+    assert 'right' not in mc.driver.active
+
+
+def test_stall_resyncs_the_opposite_key():
+    # 按住右键却不动（游戏卡着左键，左右抵消）：补按一次左键再中止
+    from src.motion.controller import MotionAborted
+    w, mc = setup(400, params=replace(TP, teleport=0, stall_s=1.2, stall_px=6))
+    log = []
+    orig = w.send
+    w.send = lambda physical, down: (log.append((w.t, physical, down)), orig(physical, down))
+    w.keys.add('left')                    # 游戏里左键被卡住
+    w.prev_keys.add('left')
+    try:
+        mc.walk_to_x(700, timeout=5)
+    except MotionAborted:
+        pass
+    assert any(k == 'LEFT' and d for _t, k, d in log)
+    assert any(k == 'LEFT' and not d for _t, k, d in log)
+    assert mc.teleport_stats.get('phantom_resync') == 1
+
+
+def test_failed_teleport_drifting_backwards_resyncs_the_stuck_key():
+    # 11-15 实录：游戏卡着左键，朝右瞬移连续不跳，人物反而一路往左走下 P18
+    w, mc = setup(600)
+    log = []
+    orig = w.send
+    w.send = lambda physical, down: (log.append((w.t, physical, down)), orig(physical, down))
+    w.keys.add('left')
+    w.prev_keys.add('left')
+    mc.walk_to_x(900, timeout=6)
+    assert mc.teleport_stats.get('phantom_resync', 0) >= 1
+    assert any(k == 'LEFT' and not d for _t, k, d in log)
+    assert 'left' not in w.keys                  # 补按后游戏里的左键松开了
+    assert w.platform is not None and abs(w.x - 900) <= 16

@@ -80,13 +80,17 @@ class MotionParams:
     teleport: float = 0
     teleport_px: float = 150            # 20 级瞬移距离（11-14 实测 ≈151）
     teleport_fall_margin_px: float = 100  # 朝瞬移方向是跌落边时，瞬移后还要留出一次击飞的距离（10-31 实测 64–97）
-    teleport_gap_ms: float = 700        # 两次瞬移按下间隔（11-14 实测 560ms 被吞、≥610 全成功）
+    teleport_gap_ms: float = 900        # 两次瞬移按下间隔（11-14 实测 560ms 被吞、≥610 全成功；11-15 用户调到 900）
     teleport_lead_ms: float = 10        # 方向键先于瞬移键（0–20ms 不预走）
     teleport_tap_ms: float = 60
     teleport_confirm_s: float = .35     # 按键后这么久内要看到定位跳变（实测按键→跳变 45–80ms + 定位滞后）
     # 跳变后先等这么久再按方向键：瞬移常直接落到怪旁边，战斗要等下一帧识别才叫停出手；
     # 11-14 复测 43 次短按里 34 次是「瞬移→15ms 后按方向→15–30ms 后被叫停松开」
     teleport_settle_s: float = .1
+    # 方向键至少按到瞬移键按下这么久之后才松：避开游戏执行瞬移那一帧（按键→跳变 45–80ms）
+    teleport_release_after_s: float = .12
+    # 疑似游戏卡住方向键时补按一下重新同步（按住一个方向却不动 → 补按反方向）；0=关闭
+    phantom_resync: float = 1
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
@@ -152,6 +156,8 @@ class MotionController:
         self.cancel = cancel
         self.clock = clock
         self.sleep = sleep
+        # 战斗会把 self.sleep 换成「叫停就抛出」的等待；必须等满的场合（瞬移后按住方向键）用原始的
+        self._raw_sleep = sleep
         self.narrow_jump_runup = narrow_jump_runup
         self.samples: list = []
         self._stall = None      # (按住的方向键, 起点 x, 起始时刻)
@@ -225,7 +231,33 @@ class MotionController:
             audit = getattr(getattr(self.driver, "backend", None), "audit", None)
             if audit is not None:
                 audit.snapshot(message)       # 11-07 卡方向键调查：记下程序/固件/Windows 三处按键状态
+            if len(held) == 1:
+                # 11-15 ESP32：游戏吞了反方向键的松开（左键卡住），按右键时左右抵消站着不动，
+                # 程序一松右键人物就往左走下平台。补按一下反方向让游戏重新认到它已松开。
+                other = 'left' if held[0] == 'right' else 'right'
+                self._resync_key(other, f'按住 {held[0]} 不动')
             raise MotionAborted(message)
+
+    def _resync_key(self, key: str, why: str) -> bool:
+        """疑似游戏卡住 key（吞了它的松开）：补按一次再松开，让游戏重新同步。失败不影响调用方的流程。"""
+        down, up = getattr(self.driver, 'key_down', None), getattr(self.driver, 'key_up', None)
+        if not getattr(self.p, 'phantom_resync', 1) or down is None or up is None:
+            return False
+        log.warning('%s，疑似游戏卡住 %s：补按一次重新同步', why, key)
+        stats = getattr(self, 'teleport_stats', None)
+        if stats is not None:
+            stats['phantom_resync'] = stats.get('phantom_resync', 0) + 1
+        sleep = getattr(self, '_raw_sleep', None) or time.sleep
+        try:
+            down(key)
+            try:
+                sleep(.05)
+            finally:
+                up(key)
+        except Exception:                 # 失焦松键等：不影响原来的中止 / 返回
+            log.exception('补按 %s 失败', key)
+            return False
+        return True
 
     def _tap(self, key: str, hold_s: float) -> None:
         self.driver.key_down(key)
@@ -422,32 +454,57 @@ class MotionController:
         if key not in self.driver.active:
             self.driver.key_down(key)
             self.sleep(self.p.teleport_lead_ms / 1000)
-        self._last_teleport = self.clock()
+        self._last_teleport = pressed = self.clock()
         self.teleport_stats['used'] += 1
+        jumped = False
         try:
             self._tap('teleport', self.p.teleport_tap_ms / 1000)
+            t0 = self.clock()
+            while self.clock() - t0 < self.p.teleport_confirm_s:
+                if self.cancel.is_set():
+                    # 11-14 实测 13 次：瞬移键已按，等跳变时战斗叫停（追到怪停步出手）
+                    log.info('瞬移 %s P%s x %.0f 等跳变时被打断（累计 %d/%d）', key, pose.platform_id, x0,
+                             self.teleport_stats['jumped'], self.teleport_stats['used'])
+                p = self._pose_if_fresh()
+                if p is not None and sign * (p.x - x0) >= .6 * self.p.teleport_px:
+                    self.teleport_stats['jumped'] += 1
+                    jumped = True
+                    log.info('瞬移 %s P%s x %.0f→%.0f 目标 %.0f%s（累计 %d/%d）', key, pose.platform_id, x0, p.x,
+                             target, '，取消后摇' if in_recovery else '',
+                             self.teleport_stats['jumped'], self.teleport_stats['used'])
+                    break
+                self._tick()
         finally:
-            self._release(key)
-        t0 = self.clock()
-        while self.clock() - t0 < self.p.teleport_confirm_s:
-            if self.cancel.is_set():
-                # 11-14 实测 13 次：瞬移键已按，等跳变时战斗叫停（追到怪停步出手）
-                log.info('瞬移 %s P%s x %.0f 等跳变时被打断（累计 %d/%d）', key, pose.platform_id, x0,
-                         self.teleport_stats['jumped'], self.teleport_stats['used'])
-            p = self._pose_if_fresh()
-            if p is not None and sign * (p.x - x0) >= .6 * self.p.teleport_px:
-                self.teleport_stats['jumped'] += 1
-                log.info('瞬移 %s P%s x %.0f→%.0f 目标 %.0f%s（累计 %d/%d）', key, pose.platform_id, x0, p.x,
-                         target, '，取消后摇' if in_recovery else '',
-                         self.teleport_stats['jumped'], self.teleport_stats['used'])
-                t1 = self.clock()
-                while self.clock() - t1 < self.p.teleport_settle_s:
-                    self._tick()          # 期间战斗叫停（追到怪停步出手）就在这里退出，不再按方向键
-                return True
-            self._tick()
-        log.info('瞬移 %s P%s x %.0f 未见跳变%s（累计 %d/%d）', key, pose.platform_id, x0,
-                 '，后摇中' if in_recovery else '', self.teleport_stats['jumped'], self.teleport_stats['used'])
-        return False
+            # 11-15 ESP32 卡键跌落：方向键和瞬移键同一毫秒松开（按下后 62ms，正是游戏执行瞬移那一帧），
+            # 游戏吞了这次方向键松开，人物一直往左走下 P18。方向键按到瞬移键按下 teleport_release_after_s
+            # 之后再松——被叫停打断时也一样（用原始 sleep：战斗注入的等待叫停时会抛出，跳过松键）
+            try:
+                wait = pressed + self.p.teleport_release_after_s - self.clock()
+                if wait > 0:
+                    self._raw_sleep(wait)
+            finally:
+                self._release(key)
+        if not jumped:
+            log.info('瞬移 %s P%s x %.0f 未见跳变%s（累计 %d/%d）', key, pose.platform_id, x0,
+                     '，后摇中' if in_recovery else '', self.teleport_stats['jumped'], self.teleport_stats['used'])
+            # 11-15 ESP32：游戏卡着反方向键，朝右连按 4 次瞬移都没跳，人物反而一路往左走下平台。
+            # 方向键松开后看 0.25s：卡着的反方向键会把人物往回带
+            start_pose = self._pose_if_fresh()
+            moved_back = 0.
+            if getattr(self.p, 'phantom_resync', 1) and start_pose is not None:
+                t2 = self.clock()
+                while self.clock() - t2 < .25:
+                    self._raw_sleep(1.0 / self.p.loop_hz)
+                    p = self.get_pose()
+                    if p is not None and p.ok and p.platform_id is not None:
+                        moved_back = max(moved_back, -sign * (p.x - start_pose.x))
+            if moved_back >= 15:
+                self._resync_key(other, f'瞬移 {key} 没跳反而往回走了 {moved_back:.0f}px')
+            return False
+        t1 = self.clock()
+        while self.clock() - t1 < self.p.teleport_settle_s:
+            self._tick()          # 期间战斗叫停（追到怪停步出手）就在这里退出，不再按方向键
+        return True
 
     def _src_bounds(self, edge: Edge) -> tuple[float, float]:
         p = self.graph.platforms[edge.source]
