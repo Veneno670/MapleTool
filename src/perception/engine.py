@@ -226,6 +226,11 @@ class PerceptionSnapshot:
         return image
 
 
+def root_runtime(template_root) -> Path:
+    """data/templates → 仓库根下的 .runtime（测试里 template_root 在临时目录，缓存也跟着落在临时目录）。"""
+    return Path(template_root).resolve().parents[1]/'.runtime'
+
+
 class PerceptionEngine:
     def __init__(self, template_root: Path, mob_ids, cfg: dict):
         self.cfg = cfg.get("perception", {})
@@ -242,10 +247,21 @@ class PerceptionEngine:
             directory=(root/relative).resolve() if relative else expected
             if not directory.is_relative_to(expected):raise ValueError('角色模板路径越界')
         # 人物识别的门面（06A §10.1）；self.tracker 是怪物跟踪器，名字不能复用。
-        self.self_tracker = StandaloneSelfTracker(directory, self.cfg.get("self_tracking", {}),
-                                                  float(self.cfg.get("screen_to_world", 1.)),
-                                                  self.cfg.get("exclude", []),
-                                                  map_id=cfg.get('bot', {}).get('map_id', ''))
+        tracking_cfg = self.cfg.get("self_tracking", {})
+        backend = str(tracking_cfg.get('backend', 'standalone'))
+        if backend == 'tracking':
+            # 2026-11 重写的识别器（docs/specs/PLAYER_RECOGNITION_REWRITE.md）；学到的勋章模板、外貌样本按角色模板目录存盘
+            from src.player.tracking.tracker import SelfTracker
+            self.self_tracker = SelfTracker(directory, tracking_cfg, float(self.cfg.get("screen_to_world", 1.)),
+                                            self.cfg.get("exclude", []), map_id=cfg.get('bot', {}).get('map_id', ''),
+                                            cache_dir=root_runtime(template_root)/'player_cache'/directory.name)
+        elif backend == 'standalone':
+            self.self_tracker = StandaloneSelfTracker(directory, tracking_cfg,
+                                                      float(self.cfg.get("screen_to_world", 1.)),
+                                                      self.cfg.get("exclude", []),
+                                                      map_id=cfg.get('bot', {}).get('map_id', ''))
+        else:
+            raise ValueError(f'perception.self_tracking.backend 只能是 standalone 或 tracking，当前为 {backend}')
         self.mobs = MobDetector(Path(template_root) / "mobs", mob_ids,
                                 {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])})
         self.tracker = MobTracker(self.cfg.get("tracker", {}))
