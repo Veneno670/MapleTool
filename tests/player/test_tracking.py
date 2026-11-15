@@ -140,7 +140,7 @@ def test_appearance_corrects_a_facing_offset_measured_on_named_frames():
     left = np.full((300, 400), 90, np.uint8)
     left[140:176, 188:220] = cv2.cvtColor(cv2.flip(feature, 1), cv2.COLOR_BGR2GRAY)  # 实际比镜像位置偏右 6px
     for k in range(12):
-        cue.learn(None, left, (200., 200.), 'strong', 'name', float(k), (), True)
+        cue.learn(None, left, (200., 200.), "strong", "name", float(k), (), True)
     assert cue.sides['left']['offset'] == (-12., -60.) and cue.dirty
     assert cue.locate(None, left, (200., 200.), (2., 2.), ()) == (200., 200.)
 

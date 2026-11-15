@@ -29,6 +29,7 @@ class MedalCue:
     STRONG = 12.                # 中值笔画强度超过它才算这一行的像素
     CELL = (26, 9)              # 整行切成小格分别匹配：宠物名牌盖住上半、藤蔓盖住一段时，剩下的格子仍能投票
     NEED, THRESHOLD = 3, .80
+    CHECK_GAP_S = .25
     MARGIN = (14., 8.)
 
     def __init__(self, plate_shape, name_to_feet):
@@ -40,6 +41,7 @@ class MedalCue:
         self._samples, self._places, self._last_sample = [], [], None
         self.checks = [0, 0]        # 读到名字时顺便核对：[核对次数, 对上次数]
         self.unverified = False     # 模板是从存盘读回来的，还没在本次运行里核对过
+        self._last_check = None
         self.dirty = False          # 有新学到的内容待存盘
 
     def reset(self):
@@ -72,6 +74,10 @@ class MedalCue:
         if evidence != 'strong':
             return
         if self.parts is not None:
+            # 核对已有模板不用每帧做：实机每秒约 24 帧，读到名字的帧里每 CHECK_GAP_S 核对一次就够
+            if self._last_check is not None and 0 <= timestamp-self._last_check < self.CHECK_GAP_S:
+                return
+            self._last_check = timestamp
             found = self.locate(frame, gray, feet, (0., 0.), ())
             self.checks[0] += 1
             self.checks[1] += found is not None and abs(found[0]-feet[0]) <= 2 and abs(found[1]-feet[1]) <= 2

@@ -17,6 +17,7 @@ class AppearanceCue:
     MAX_SAMPLES = 6          # 每个朝向最多留这么多张自动样本
     CAST_GUARD_S = .7        # 松开攻击键后这么久内不采样（特效还在）
     MARGIN = (10., 8.)
+    LEARN_GAP_S = .25
 
     def __init__(self, feature_bgr, mask, offset, facing):
         """offset: 特征框左上角相对脚点的偏移（按截取时的朝向）；另一朝向按脚点左右镜像。"""
@@ -33,7 +34,7 @@ class AppearanceCue:
                          samples=[self._gray(flipped if right else feature_bgr)]),
         }
         self.size = (w, h)
-        self._last_attack = None
+        self._last_attack = self._last_learn = None
         self.dirty = False
 
     def state(self):
@@ -60,7 +61,7 @@ class AppearanceCue:
         return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
 
     def reset(self):
-        self._last_attack = None
+        self._last_attack = self._last_learn = None
 
     def _score_at(self, gray, feet, side, radius=1):
         w, h = self.size
@@ -80,6 +81,9 @@ class AppearanceCue:
             self._last_attack = timestamp
         if evidence != 'strong' or (self._last_attack is not None and timestamp-self._last_attack < self.CAST_GUARD_S):
             return
+        if self._last_learn is not None and 0 <= timestamp-self._last_learn < self.LEARN_GAP_S:
+            return          # 校正偏移、收新样本不用每帧做
+        self._last_learn = timestamp
         self._calibrate(gray, feet)
         scored = {name: self._score_at(gray, feet, side) for name, side in self.sides.items()}
         scored = {k: v for k, v in scored.items() if v is not None}
