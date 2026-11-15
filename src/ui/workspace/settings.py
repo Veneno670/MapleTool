@@ -22,6 +22,13 @@ KEYS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") | {
     "LEFT", "RIGHT", "UP", "DOWN", "ALT", "CTRL", "SHIFT", "SPACE",
     *("F" + str(i) for i in range(1, 13))}
 LIE_KEYS = ('enabled', 'solve', 'resume', 'delay', 'record_video', 'alert_sound', 'sound_path', 'sound_device')
+# 「快速移动」是法师系二转技能（2101002 / 2201002 / 2301001），一转魔法师和其他职业都没有
+TELEPORT_JOBS = frozenset({'法师（火，毒）', '巫师（火，毒）', '魔导师（火，毒）',
+                           '法师（冰，雷）', '巫师（冰，雷）', '魔导师（冰，雷）', '牧师', '祭司', '主教'})
+
+
+def has_teleport(job):
+    return str(job or '').strip() in TELEPORT_JOBS
 
 
 def merge(base, extra):
@@ -98,11 +105,19 @@ class WorkspaceSettings(QWidget):
         self.attack=QLineEdit(); self.jump=QLineEdit()
         self.speed=QSpinBox(); self.speed.setRange(1,300); self.speed.setSuffix('  %')
         self.power=QSpinBox(); self.power.setRange(1,300); self.power.setSuffix('  %')
+        # 快速移动（瞬移）：按键 + 开关，和攻击、跳跃按键排在同一行；随角色保存
+        self.teleport=QLineEdit(); self.teleport.setPlaceholderText('未设置')
+        self.teleport_enabled=Switch('使用快速移动')
         for items in [(('攻击按键','attack',self.attack),('跳跃按键','jump',self.jump)),(('移动速度','speed',self.speed),('跳跃力','power',self.power))]:
             row=QHBoxLayout(); row.setSpacing(14)
             for title,key,widget in items:
-                col=QVBoxLayout(); col.setSpacing(4); col.addWidget(label(title)); col.addWidget(widget); row.addLayout(col); self.fields[key]=widget
+                col=QVBoxLayout(); col.setSpacing(4); col.addWidget(label(title)); col.addWidget(widget); row.addLayout(col,1); self.fields[key]=widget
                 if key in ('speed','power'):col.addWidget(label('相对于游戏默认'+('移动速度' if key=='speed' else '跳跃力')+'的百分比','muted'))
+            if items[0][1]=='attack':
+                col=QVBoxLayout(); col.setSpacing(4)
+                head=QHBoxLayout(); head.setContentsMargins(0,0,0,0); head.addWidget(label('快速移动')); head.addStretch(); head.addWidget(self.teleport_enabled)
+                col.addLayout(head); col.addWidget(self.teleport); row.addLayout(col,1)
+                self.fields['teleport']=self.teleport; self.fields['teleport_enabled']=self.teleport_enabled
             ll.addLayout(row)
             if items[0][1]=='attack':ll.addSpacing(8)
         ll.addStretch()
@@ -353,6 +368,9 @@ class WorkspaceSettings(QWidget):
         c = self.startup
         return dict(character=c.get('character', {}).get('name', '林皇'), job=c.get('character',{}).get('job','法师（冰，雷）'), skill=c.get('combat',{}).get('skill','thunderbolt'),
             attack=c.get('input', {}).get('keys', {}).get('attack', 'A'), jump=c.get('input', {}).get('keys', {}).get('jump', 'ALT'),
+            teleport=c.get('input', {}).get('keys', {}).get('teleport', '') or '',
+            teleport_enabled=(bool(c.get('motion', {}).get('teleport', 0)) and bool(c.get('input', {}).get('keys', {}).get('teleport'))
+                              and has_teleport(c.get('character', {}).get('job', '法师（冰，雷）'))),
             speed=c.get('physics', {}).get('speed_percent', 108), power=c.get('physics', {}).get('jump_percent', 100),
             focus_auto_return=c.get('combat', {}).get('focus_auto_return', False),
             motion_video=c.get('diagnostics', {}).get('motion_video', {}).get('enabled', True),
@@ -367,6 +385,8 @@ class WorkspaceSettings(QWidget):
     def values(self):
         return dict(character=self.character.currentText().strip(), job=self.job.currentText(), skill=self.skill.currentData(),
             attack=self.attack.text().strip().upper(), jump=self.jump.text().strip().upper(), speed=self.speed.value(),
+            teleport=self.teleport.text().strip().upper(),
+            teleport_enabled=self.teleport_enabled.isChecked() and has_teleport(self.job.currentText()),
             focus_auto_return=self.focus_auto_return.isChecked(),
             motion_video=self.motion_video.isChecked(),
             hardware_input=self.hardware_input.isChecked(),
@@ -380,6 +400,14 @@ class WorkspaceSettings(QWidget):
         return self.saved is not None and (self.values() != self.saved or getattr(self,'_profile_selection_pending',False))
 
     def changed(self, *_):
+        mage=has_teleport(self.job.currentText())
+        self.teleport.setEnabled(mage); self.teleport_enabled.setEnabled(mage)
+        if not mage and self.teleport_enabled.isChecked():
+            self.teleport_enabled.blockSignals(True); self.teleport_enabled.setChecked(False); self.teleport_enabled.blockSignals(False)
+        tip=('快速移动按键与开关：平台内走远路时自动水平瞬移 150px；朝前离跌落边不足 230px 不用' if mage else
+             '快速移动只有法师系二转后才有（法师 / 巫师 / 魔导师、牧师 / 祭司 / 主教）')
+        self.teleport.setToolTip(tip); self.teleport_enabled.setToolTip(tip)
+        self.teleport.setPlaceholderText('未设置' if mage else '当前职业没有')
         self.solve.setEnabled(self.enabled.isChecked()); self.resume.setEnabled(self.enabled.isChecked())
         self.delay.setEnabled(self.enabled.isChecked() and self.resume.isChecked())
         self.record_video.setEnabled(self.enabled.isChecked()); self.alert_sound.setEnabled(self.enabled.isChecked())
@@ -403,7 +431,8 @@ class WorkspaceSettings(QWidget):
                 data = json.loads(raw)
                 if not isinstance(data,dict):raise ValueError('草稿必须是对象')
                 data.pop('localization_backend',None)  # 旧草稿：识别模块开关已移除
-                for key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return','motion_video','hardware_input'):
+                for key in ('record_video','alert_sound','sound_path','sound_device','focus_auto_return','motion_video','hardware_input',
+                            'teleport','teleport_enabled'):
                     data.setdefault(key,self.defaults()[key])
                 self.validate(data)
                 self.saved.update(data)
@@ -444,6 +473,14 @@ class WorkspaceSettings(QWidget):
             if not skill or skill['job']!=values['job'] or not skill.get('range'):raise ValueError('职业和技能不匹配或范围数据缺失')
         keys = self.startup.get('input', {}).get('keys', {})
         selected = [keys.get(k, k.upper()) for k in ('left','right','up','down')] + [values['attack'], values['jump']]
+        if not isinstance(values['teleport'], str) or type(values['teleport_enabled']) is not bool:
+            raise ValueError('快速移动设置无效')
+        if values['teleport']:
+            selected.append(values['teleport'])
+        elif values['teleport_enabled']:
+            raise ValueError('使用快速移动需要先设置快速移动按键')
+        if values['teleport_enabled'] and not has_teleport(values['job']):
+            raise ValueError('当前职业没有快速移动（只有法师系二转后才有）')
         if any(k not in KEYS for k in selected) or len(set(selected)) != len(selected): raise ValueError('按键无效或重复')
         for k in ('speed', 'power'):
             if type(values[k]) is not int or not 1 <= values[k] <= 300: raise ValueError('移动参数超出范围')

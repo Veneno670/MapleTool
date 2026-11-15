@@ -110,6 +110,15 @@ class LiveConfigStore:
                     if not isinstance(node[part],dict): raise ValueError('配置分组类型错误：'+part)
                     node=node[part]
                 node[path[-1]]=copy.deepcopy(values[key])
+            if 'teleport' in values:
+                # 快速移动：按键留空即不配置（没有该技能的角色）；开关写成 motion.teleport 1/0，随角色
+                keys=profile.setdefault('input',{}).setdefault('keys',{})
+                if not isinstance(keys,dict):raise ValueError('配置分组类型错误：keys')
+                if values['teleport']:keys['teleport']=values['teleport']
+                else:keys.pop('teleport',None)
+                motion=profile.setdefault('motion',{})
+                if not isinstance(motion,dict):raise ValueError('配置分组类型错误：motion')
+                motion['teleport']=1 if values.get('teleport_enabled') and values['teleport'] else 0
             from src.ui.skill_catalog import SkillCatalog
             from src.common.skills import wz_runtime_skill
             skill=SkillCatalog(self.root).skill(values['skill'])

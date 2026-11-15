@@ -263,3 +263,54 @@ def test_app_icon_loads_with_small_and_large_sizes(app):
     use_app_icon(app)
     sizes = {size.width() for size in app.windowIcon().availableSizes()}
     assert {16, 32, 256} <= sizes
+
+
+def test_teleport_key_and_switch_saved_per_character(app, paths, tmp_path):
+    from src.ui.character_profiles import CharacterProfiles
+    from src.ui.live_config import LiveConfigStore
+    from src.ui.workspace.settings import WorkspaceSettings
+    root = base_root(tmp_path)
+    profiles = CharacterProfiles(root)
+    readable_capture(profiles)
+    startup = load_config(root/'config')
+    settings = WorkspaceSettings(paths, startup, store=LiveConfigStore(root, startup=startup))
+    assert settings.isAncestorOf(settings.teleport) and settings.isAncestorOf(settings.teleport_enabled)
+    assert settings.teleport.isEnabled() and not settings.teleport_enabled.isChecked()
+    # 打开开关却没填按键：拒绝保存
+    settings.teleport_enabled.setChecked(True)
+    settings.save()
+    assert '快速移动按键' in settings.message.text() and settings.dirty
+    # 和攻击键重复：拒绝
+    settings.teleport.setText('A')
+    settings.save()
+    assert '重复' in settings.message.text()
+    settings.teleport.setText('space')
+    settings.save_btn.click()
+    assert not settings.dirty and settings.restart_pending
+    cfg = load_config(root/'config')
+    assert cfg['input']['keys']['teleport'] == 'SPACE' and cfg['motion']['teleport'] == 1
+    # 关掉并清空按键：角色配置里删掉瞬移键，开关写 0
+    settings.teleport_enabled.setChecked(False)
+    settings.teleport.setText('')
+    settings.save()
+    profile = profiles.read('林皇')
+    assert 'teleport' not in profile['input']['keys'] and profile['motion']['teleport'] == 0
+    settings.close()
+
+
+def test_teleport_only_for_mage_second_jobs(app, paths, tmp_path):
+    from src.ui.character_profiles import CharacterProfiles
+    from src.ui.live_config import LiveConfigStore
+    from src.ui.workspace.settings import WorkspaceSettings, has_teleport
+    assert has_teleport('巫师（冰，雷）') and has_teleport('主教') and has_teleport('法师（火，毒）')
+    assert not has_teleport('魔法师') and not has_teleport('猎人') and not has_teleport('')
+    root = base_root(tmp_path)
+    readable_capture(CharacterProfiles(root))
+    startup = load_config(root/'config')
+    settings = WorkspaceSettings(paths, startup, store=LiveConfigStore(root, startup=startup))
+    settings.teleport.setText('SPACE'); settings.teleport_enabled.setChecked(True)
+    settings.job.addItem('猎人'); settings.job.setCurrentText('猎人')
+    assert not settings.teleport.isEnabled() and not settings.teleport_enabled.isEnabled()
+    assert not settings.teleport_enabled.isChecked() and settings.values()['teleport_enabled'] is False
+    assert '法师系' in settings.teleport.toolTip() and settings.teleport.placeholderText() == '当前职业没有'
+    settings.close()
