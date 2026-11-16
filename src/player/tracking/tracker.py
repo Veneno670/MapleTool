@@ -39,8 +39,6 @@ DEFAULTS = {
     'hold_error_px': 3.,        # 停稳后保持时对外报告的误差下限
     'moving_error_px': 16.,     # 在动且没有视觉证据时的横向误差（没有量化步长时用）
     'vertical_error_px': 4.,
-    'continuity_s': .5,         # 上一次看见后这么久内，先在那个位置附近找
-    'continuity_px_per_s': 250.,    # 这段时间里人物最多挪多远（走路约 130px/s，留出被撞开的余量）
     'lost_after_s': 8.,         # 镜头对不上、又一直没有任何视觉证据，超过这么久算丢失
 }
 
@@ -176,7 +174,6 @@ class SelfTracker:
         self._stale_since = None
         self._next_full_search = 0.
         self._last_feet = None
-        self._seen_world = self._seen_at = None      # 上一次由视觉证据确定的世界坐标及时刻
         for cue in getattr(self, 'cues', ()):
             cue.reset()
 
@@ -273,41 +270,18 @@ class SelfTracker:
             if world is not None:
                 predicted = camera.screen_of(world, offset)
 
-        # 到哪里找视觉证据。先看“刚才看见的地方附近”：实机每秒约 24 帧，人物一帧只挪几像素，
-        # 小地图推算的位置则有一格的量化误差，被撞开、瞬移后滤波还会滞后。两处都找，先找前者。
-        # （起因是 2026-11-16 09:48 一段 22 秒没看见人物，当时误判成黄点被队友的点干扰；
-        #   后经用户确认是开着游戏内窗口：按键被吞、人物被怪撞来撞去、窗口挡住了人物。那种情况这里也救不了。）
-        candidates = []
-        if (self._locked and offset is not None and self._seen_world is not None and source != 'hold'
-                and 0 <= timestamp-self._seen_at <= float(self.cfg['continuity_s'])):
-            reach = min(60., float(self.cfg['continuity_px_per_s'])*(timestamp-self._seen_at)+8.)
-            point = camera.screen_of(self._seen_world, offset)
-            if predicted is None or abs(point[0]-predicted[0]) > 6 or abs(point[1]-predicted[1]) > 6:
-                candidates.append((point, (reach, reach)))
-        if predicted is not None:
-            candidates.append((predicted, error))
-
         # 视觉证据：名字 → 其他线索
         feet = evidence = reason = None
         body_box = None
-        hit = None
-        for point, spread in candidates:
-            hit = self._read_name_near(frame, point, spread)
-            if hit is not None:
-                break
-        if hit is None:
-            hit = self._search_name(frame, predicted is not None, timestamp)
+        hit = self._read_name(frame, predicted, error, timestamp, shape)
         if hit is not None:
             feet = (hit.x+self.name_to_feet[0], hit.y+self.name_to_feet[1])
             evidence, reason = 'strong', 'name'
-        elif self._locked:
+        elif self._locked and predicted is not None:
             for cue in self.cues:
-                for point, spread in candidates:
-                    found = cue.locate(frame, gray, point, spread, blocked)
-                    if found is not None:
-                        feet, evidence, reason = found, 'weak', cue.name
-                        break
-                if feet is not None:
+                found = cue.locate(frame, gray, predicted, error, blocked)
+                if found is not None:
+                    feet, evidence, reason = found, 'weak', cue.name
                     break
         if feet is not None and not (0 <= feet[0] < shape[1] and 0 <= feet[1] < shape[0]):
             feet = None
@@ -333,8 +307,6 @@ class SelfTracker:
             self._last_position_at = timestamp
             self._last_feet = feet
             cue_error = (0., 0.) if evidence == 'strong' else (float(self.cfg['cue_error_px'].get(reason, 6.)),)*2
-            if offset is not None:      # 空中也记：跳起来时可以接着在附近找
-                self._seen_world, self._seen_at = camera.world_of(feet, offset), timestamp
             if offset is not None and grounded:
                 self._world, self._error = camera.world_of(feet, offset), cue_error
                 if settled and evidence == 'strong':
@@ -372,24 +344,23 @@ class SelfTracker:
                                diag={'backend': 'tracking', **diag})
 
     # ---- 名字 ----
-    def _read_name_near(self, frame, predicted, error):
+    def _read_name(self, frame, predicted, error, timestamp, shape):
         th, tw = self.reader.shape
-        mx, my = self.cfg['name_margin_px']
-        half = (max(float(mx), error[0]+12.), max(float(my), error[1]+10.))
-        origin = (predicted[0]-self.name_to_feet[0], predicted[1]-self.name_to_feet[1])
-        hits = self.reader.read(frame, (origin[0]-half[0], origin[1]-half[1], tw+2*half[0], th+2*half[1]))
-        return min(hits, key=lambda h: abs(h.x-origin[0])+abs(h.y-origin[1])) if hits else None
-
-    def _search_name(self, frame, has_prediction, timestamp):
-        """全屏找：未锁定时用来首次锁定；锁定后隔一段时间核对一次，防止估计悄悄跑偏。"""
-        th, tw = self.reader.shape
-        tracking = self._locked and has_prediction
+        if predicted is not None:
+            mx, my = self.cfg['name_margin_px']
+            half = (max(float(mx), error[0]+12.), max(float(my), error[1]+10.))
+            origin = (predicted[0]-self.name_to_feet[0], predicted[1]-self.name_to_feet[1])
+            hits = self.reader.read(frame, (origin[0]-half[0], origin[1]-half[1], tw+2*half[0], th+2*half[1]))
+            if hits:
+                return min(hits, key=lambda h: abs(h.x-origin[0])+abs(h.y-origin[1]))
+        # 全屏找：未锁定时用来首次锁定；锁定后隔一段时间核对一次，防止估计悄悄跑偏
+        tracking = self._locked and predicted is not None
         interval = self.cfg['recheck_interval_s'] if tracking else self.cfg['acquire_interval_s']
         # 勋章行或外貌刚确认过位置时不用急着全屏核对（一次约 13ms），拉长到 recheck_seen_interval_s
         if tracking and self._last_seen is not None and timestamp-self._last_seen < float(self.cfg['recheck_interval_s']):
             interval = self.cfg['recheck_seen_interval_s']
         recent = self._last_strong is not None and timestamp-self._last_strong < float(interval)
-        if timestamp < self._next_full_search or (tracking and recent):
+        if timestamp < self._next_full_search or (self._locked and predicted is not None and recent):
             return None
         self._next_full_search = timestamp+float(interval)
         hits = self.reader.read(frame, None, limit=3)

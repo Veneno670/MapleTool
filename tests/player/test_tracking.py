@@ -171,7 +171,7 @@ def stage(tmp_path):
     tracker = SelfTracker(templates, {}, 1., [], map_id='m1', maps_root=maps, clock=lambda: clock[0])
     assert tracker.ready, tracker.missing
 
-    def step(now, offset, world_x, *, name=True, keys=(), reported_x=None, **kw):
+    def step(now, offset, world_x, *, name=True, keys=(), **kw):
         """人物站在世界 (world_x, 地面)；镜头在 offset；name=False 表示名字被挡住。"""
         feet_world = (world_x, 500+ORIGIN[1])
         frame = render(scene, offset)
@@ -180,8 +180,7 @@ def stage(tmp_path):
             x, y = int(feet[0]-tracker.name_to_feet[0]), int(feet[1]-tracker.name_to_feet[1])
             frame[y:y+20, x:x+72] = plate()
         clock[0] = now
-        seen = tracker.update(frame, world_pose(now, world_x if reported_x is None else reported_x, feet_world[1], **kw),
-                              SimpleNamespace(session=1),
+        seen = tracker.update(frame, world_pose(now, world_x, feet_world[1], **kw), SimpleNamespace(session=1),
                               now, int(now*100), keys=keys)
         return seen, feet
     yield tracker, step
@@ -283,14 +282,3 @@ def test_engine_selects_the_backend_from_config(tmp_path):
     cfg['perception']['self_tracking']['backend'] = 'nope'
     with pytest.raises(ValueError):
         PerceptionEngine(root, [], cfg)
-
-
-def test_a_jumping_minimap_dot_does_not_lose_a_player_who_is_still_visible(stage):
-    """小地图坐标一时不准（量化、滤波滞后）而人物其实没动：应当在刚才看见的位置附近继续认到。"""
-    tracker, step = stage
-    step(1., (600, 200), 280)
-    step(1.5, (600, 200), 280)
-    for k in range(8):
-        seen, feet = step(1.6+k*.05, (600, 200), 280, reported_x=280+(70 if k % 2 else -60))
-        assert (seen.position, seen.reason) == ('visual', 'name'), k
-        assert seen.feet_screen == pytest.approx(feet)
