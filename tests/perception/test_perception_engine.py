@@ -251,7 +251,7 @@ def test_startup_log_names_constructed_recognizers(tmp_path):
     core = ConsoleCore(cfg, input_backend=SimpleNamespace(send=lambda key, down: None))
     try:
         summary = core.localization_summary()
-        assert '小地图=StandaloneMinimap，' in summary and '人物=StandaloneSelfTracker，' in summary
+        assert '小地图=StandaloneMinimap，' in summary and '人物=SelfTracker，' in summary
     finally:
         core.shutdown()
 

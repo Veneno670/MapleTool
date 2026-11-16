@@ -248,7 +248,7 @@ class PerceptionEngine:
             if not directory.is_relative_to(expected):raise ValueError('角色模板路径越界')
         # 人物识别的门面（06A §10.1）；self.tracker 是怪物跟踪器，名字不能复用。
         tracking_cfg = self.cfg.get("self_tracking", {})
-        backend = str(tracking_cfg.get('backend', 'standalone'))
+        backend = str(tracking_cfg.get('backend', 'tracking'))
         if backend == 'tracking':
             # 2026-11 重写的识别器（docs/specs/PLAYER_RECOGNITION_REWRITE.md）；学到的勋章模板、外貌样本按角色模板目录存盘
             from src.player.tracking.tracker import SelfTracker

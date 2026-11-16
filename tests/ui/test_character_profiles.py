@@ -93,7 +93,7 @@ def test_runtime_template_resolution_uses_startup_snapshot_not_later_profile(tmp
     try:
         assert engine.self_tracker.ready, engine.self_tracker.missing
         # The first capture is retained and used by the already selected configuration.
-        assert engine.self_tracker.bridge.source.resolve() == original.resolve()
+        assert engine.self_tracker.directory.resolve() == original.resolve()
         assert original.exists()
     finally:
         engine.close()

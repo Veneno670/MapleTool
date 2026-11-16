@@ -159,6 +159,8 @@ def test_engine_builds_standalone_tracker_and_follows_map_change(tmp_path):
     from src.perception.engine import PerceptionEngine
     cfg = load_config()
     cfg['character'] = {}
+    # 默认已是重写后的识别器；旧识别器留作后备，要显式选择
+    cfg['perception']['self_tracking'] = dict(cfg['perception'].get('self_tracking', {}), backend='standalone')
     capture(tmp_path/'player')
     engine = PerceptionEngine(tmp_path, [], cfg)
     try:
