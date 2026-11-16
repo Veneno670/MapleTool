@@ -27,7 +27,7 @@ from src.window.window_manager import WindowManager
 from src.world.localizer import Localizer
 from src.perception.observation import ObservationStore
 from src.perception.engine import PerceptionEngine, PerceptionLoop
-from src.perception.mobs import MobDetector
+from src.perception.mob_yolo import build_mob_detector, mob_backend
 from src.combat.loop import CombatLoop
 from src.anticheat.detector import AntiCheatLoop, DetectionEvent, LieDetectorMonitor
 from src.anticheat.mouse import MouseFollower
@@ -260,9 +260,10 @@ class ConsoleCore:
         previous = str(self.cfg["bot"]["map_id"])
         try:
             loaded = self._load_map(map_id)
-            mobs = MobDetector(ROOT / "data/templates" / "mobs", self._mob_ids(loaded["doc"]),
-                               {**self.cfg.get("perception", {}).get("mobs", {}),
-                                "exclude": self.cfg.get("perception", {}).get("exclude", [])})
+            mobs = build_mob_detector(ROOT / "data/templates" / "mobs", self._mob_ids(loaded["doc"]),
+                                      {**self.cfg.get("perception", {}).get("mobs", {}),
+                                       "exclude": self.cfg.get("perception", {}).get("exclude", [])},
+                                      map_id=map_id)
             # 巡逻会话与导航动作都持有执行锁；拿到锁即保证没有动作在用旧地图
             if not self.executor._busy.acquire(blocking=False):
                 log.info("巡逻/动作进行中，暂不切换到地图 %s", map_id)
@@ -583,7 +584,10 @@ class ConsoleCore:
             'yolo_device': {'requested': yolo_device(self.cfg), 'selected': self.yolo_device,
                             'actual': getattr(detector, 'device', None), 'notice': self.yolo_device_notice},
             'mob_accelerator': {'requested': str(self.cfg.get('perception', {}).get('mobs', {}).get('accelerator', 'cpu')),
-                                'actual': getattr(getattr(engine, 'mobs', None), 'accelerator', None)}}
+                                'actual': getattr(getattr(engine, 'mobs', None), 'accelerator', None)},
+            'mob_backend': {'requested': str(self.cfg.get('perception', {}).get('mobs', {}).get('backend', 'template')),
+                            'actual': mob_backend(getattr(engine, 'mobs', None)),
+                            'device': getattr(getattr(engine, 'mobs', None), 'device', None)}}
 
     def status(self) -> dict:
         from src.common.logging_setup import retention_status

@@ -16,13 +16,16 @@ ACCELERATORS = ('cpu', 'auto', 'cuda', 'xpu')
 ROW_HEIGHT = 30
 COLUMN_WIDTHS = (120, 104, 132, 112, 104, 230, 0)      # 档位、四个频率、留证采集；最后一列「适用」占剩余宽度
 ACCELERATOR_LABELS = {**DEVICE_LABELS, 'auto': '自动（有英伟达显卡才用显卡）'}
+# 怪物识别方式（perception.mobs.backend）；YOLO 只在 data/models/mobs/<地图编号>/ 有权重的地图上生效，其余地图自动用模板匹配
+BACKENDS = ('template', 'yolo')
+BACKEND_LABELS = {'template': '模板匹配', 'yolo': 'YOLO（有权重的地图）'}
 # 「当前实际状态」三栏：(栏名, ((状态键, 显示名), …))
 ACTUAL_GROUPS = (
     ('识别频率', (('detection_fps', '怪物识别'), ('tracking_fps', '人物识别上限'),
                   ('localization_fps', '小地图定位'), ('preview_fps', '界面预览'))),
     ('留证采集', (('mob_tracks', '怪物轨迹'), ('spawn_capture', '刷新点连续帧'),
                   ('hp_bar_evidence', '血条留证'), ('minimap_evidence', '小地图留证'), ('motion_video', '异常录像'))),
-    ('运行设备', (('yolo_device', '测谎 YOLO'), ('mob_accelerator', '怪物识别加速'))),
+    ('运行设备', (('yolo_device', '测谎 YOLO'), ('mob_accelerator', '怪物识别加速'), ('mob_backend', '怪物识别方式'))),
 )
 ACTUAL_ROW_HEIGHT, ACTUAL_ROWS = 22, 4
 
@@ -35,6 +38,7 @@ class PerformancePanel(QWidget):
         self.running_tier = self._tier_of(self.startup)
         self.running_device = str((self.startup.get('anticheat') or {}).get('yolo_device', 'auto'))
         self.running_accel = self._accel_of(self.startup, 'cpu')
+        self.running_backend = self._backend_of(self.startup, 'template')
         self.setStyleSheet('QLabel#section {font-size:18px;} QLabel#muted {font-size:12px;}'
                            'QLabel#cell {font-size:14px;} QLabel#head {font-size:12px;color:#8fb0c0;}'
                            'QRadioButton {font-size:14px;spacing:10px;} QRadioButton:checked {color:#43e5ce;font-weight:600;}'
@@ -103,8 +107,13 @@ class PerformancePanel(QWidget):
             '怪物识别加速', '怪物识别里最费时的一步（整帧颜色索引）可以放到显卡上算，结果与处理器逐位相同。'
             '处理器弱、有独立显卡的电脑建议开；显存紧张或与测谎抢显卡时改回处理器。', '怪物识别加速设备',
             ACCELERATORS, ACCELERATOR_LABELS)
+        line = QFrame(); line.setObjectName('rowline'); line.setFixedWidth(1); halves.addWidget(line)
+        self.backend, self.backend_state = device_half(
+            '怪物识别方式', 'YOLO 认得出半透明淡入、被柱子挡住的怪；只在有权重的地图上用，其他地图自动用模板匹配。'
+            '效果不好（追着宠物或其他玩家跑）就改回模板匹配。', '怪物识别方式', BACKENDS, BACKEND_LABELS)
         self.device.currentIndexChanged.connect(self._describe_device)
         self.accel.currentIndexChanged.connect(self._describe_device)
+        self.backend.currentIndexChanged.connect(self._describe_device)
         outer.addWidget(box)
 
         # 当前实际状态：三栏、一行一项；每栏最多 ACTUAL_ROWS 行，放不下的接着排到右边一列
@@ -150,10 +159,21 @@ class PerformancePanel(QWidget):
         value = str((mobs or {}).get('accelerator', default) or default).lower()
         return value if value in ACCELERATORS else default
 
+    @staticmethod
+    def _backend_of(cfg, default):
+        mobs = (cfg.get('perception') or {}).get('mobs') if isinstance(cfg.get('perception'), dict) else None
+        value = str((mobs or {}).get('backend', default) or default).lower()
+        return value if value in BACKENDS else default
+
+    @staticmethod
+    def _yolo_maps():
+        from src.perception.mob_yolo import MODELS_DIR
+        return sorted(p.parent.name for p in MODELS_DIR.glob('*/meta.json'))
+
     def _saved(self):
         """local.yaml 里保存的选择（可能比运行中的新：保存后还没重启）。"""
         if not self.store:
-            return self.running_tier, self.running_device, self.running_accel
+            return self.running_tier, self.running_device, self.running_accel, self.running_backend
         try:
             data = yaml.safe_load(self.store.read().decode('utf-8')) or {}
         except (OSError, ValueError, yaml.YAMLError):
@@ -161,14 +181,16 @@ class PerformancePanel(QWidget):
         data = data if isinstance(data, dict) else {}
         tier = self._tier_of(data) if 'performance' in data else self.running_tier
         device = str((data.get('anticheat') or {}).get('yolo_device', self.running_device))
-        return tier, device if device in YOLO_DEVICES else 'auto', self._accel_of(data, self.running_accel)
+        return (tier, device if device in YOLO_DEVICES else 'auto', self._accel_of(data, self.running_accel),
+                self._backend_of(data, self.running_backend))
 
     def _load_saved(self):
-        tier, device, accel = self._saved()
-        self.saved_tier, self.saved_device, self.saved_accel = tier, device, accel
+        tier, device, accel, backend = self._saved()
+        self.saved_tier, self.saved_device, self.saved_accel, self.saved_backend = tier, device, accel, backend
         self.radios[tier].setChecked(True)
         self.device.setCurrentIndex(max(0, self.device.findData(device)))
         self.accel.setCurrentIndex(max(0, self.accel.findData(accel)))
+        self.backend.setCurrentIndex(max(0, self.backend.findData(backend)))
         self.save_btn.setEnabled(bool(self.store))
         self._describe_device(); self._describe_status()
 
@@ -184,7 +206,16 @@ class PerformancePanel(QWidget):
                 self._available = {'cpu': (True, ''), 'cuda': (False, str(exc)), 'xpu': (False, str(exc))}
         self._describe_device()
 
+    def _describe_backend(self):
+        if self.backend.currentData() != 'yolo':
+            self.backend_state.setText('不用 YOLO')
+            return
+        maps = self._yolo_maps()
+        self.backend_state.setText(('有权重的地图：' + '、'.join(maps) + '；其他地图用模板匹配') if maps
+                                   else '还没有任何地图的权重，保存后仍会用模板匹配')
+
     def _describe_device(self, *_):
+        self._describe_backend()
         name = self.device.currentData()
         available = self._available
         if available is None:
@@ -238,8 +269,21 @@ class PerformancePanel(QWidget):
             fps = collectors.get('motion_video_fps') if key == 'motion_video' and on else None
             show(key, ('开' if on else '关') + (f'（{fps:g} 帧/秒）' if fps else ''), '#43e5ce' if on else '#7f97a5')
         for key, _ in ACTUAL_GROUPS[2][1]:
+            if key == 'mob_backend':
+                continue
             text, fell_back = device(state.get(key) or {})
             show(key, text, '#f0b35a' if fell_back else '#d9e6ee')
+        backend = state.get('mob_backend') or {}
+        actual = backend.get('actual')
+        if actual is None:
+            show('mob_backend', '—')
+        else:
+            text = BACKEND_LABELS.get(actual, actual).split('（')[0]
+            if actual == 'yolo' and backend.get('device'):
+                text += f"（{DEVICE_LABELS.get(str(backend['device']).split(':')[0], backend['device'])}）"
+            fell_back = backend.get('requested') == 'yolo' and actual != 'yolo'
+            show('mob_backend', text + ('（配置的是 YOLO，当前地图没有权重或加载失败）' if fell_back else ''),
+                 '#f0b35a' if fell_back else '#d9e6ee')
 
     def actual_text(self):
         """「当前实际状态」里的全部文字，一行一项（测试和导出用）。"""
@@ -252,12 +296,13 @@ class PerformancePanel(QWidget):
         if not self.store:
             self.status.setText('界面预览 · 未接入正式配置，不能保存')
             return
-        chosen = (self.group.checkedId(), self.device.currentData(), self.accel.currentData())
+        chosen = (self.group.checkedId(), self.device.currentData(), self.accel.currentData(), self.backend.currentData())
         running = (f'本次启动用的选择：{self.running_tier} 档 · 测谎 YOLO {DEVICE_LABELS.get(self.running_device, self.running_device)}'
-                   f' · 怪物识别加速 {DEVICE_LABELS.get(self.running_accel, self.running_accel)}')
-        if chosen != (self.saved_tier, self.saved_device, self.saved_accel):
+                   f' · 怪物识别加速 {DEVICE_LABELS.get(self.running_accel, self.running_accel)}'
+                   f' · 怪物识别 {BACKEND_LABELS.get(self.running_backend, self.running_backend)}')
+        if chosen != (self.saved_tier, self.saved_device, self.saved_accel, self.saved_backend):
             self.status.setText(running + ' · 有未保存的修改')
-        elif chosen != (self.running_tier, self.running_device, self.running_accel):
+        elif chosen != (self.running_tier, self.running_device, self.running_accel, self.running_backend):
             self.status.setText(running + ' · 已保存，重启后生效')
         else:
             self.status.setText(running)
@@ -266,11 +311,13 @@ class PerformancePanel(QWidget):
         if not self.store:
             return
         tier, device, accel = self.group.checkedId(), self.device.currentData(), self.accel.currentData()
+        backend = self.backend.currentData()
         try:
             self.store.save_machine({('performance', 'tier'): int(tier), ('anticheat', 'yolo_device'): device,
-                                     ('perception', 'mobs', 'accelerator'): accel})
+                                     ('perception', 'mobs', 'accelerator'): accel,
+                                     ('perception', 'mobs', 'backend'): backend})
         except (OSError, ValueError) as exc:
             self.status.setText('保存失败：' + str(exc))
             return
-        self.saved_tier, self.saved_device, self.saved_accel = tier, device, accel
+        self.saved_tier, self.saved_device, self.saved_accel, self.saved_backend = tier, device, accel, backend
         self._describe_status()

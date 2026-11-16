@@ -37,7 +37,7 @@ def test_panel_shows_running_choice_and_saves_to_local_config(app):
     panel.save()
     assert panel.accel.currentData() == 'cpu' and '不用显卡' in panel.accel_state.text()
     assert store.saved == [{('performance', 'tier'): 4, ('anticheat', 'yolo_device'): 'cuda',
-                            ('perception', 'mobs', 'accelerator'): 'cpu'}]
+                            ('perception', 'mobs', 'accelerator'): 'cpu', ('perception', 'mobs', 'backend'): 'template'}]
     assert '重启后生效' in panel.status.text() and '本次启动用的选择：1 档' in panel.status.text()
     # 保存后还没重启就再打开：显示已保存的选择，仍提示运行中的是旧档位
     again = PerformancePanel(store, {'performance': {'tier': 1}}, probe=lambda: AVAILABLE)
@@ -99,3 +99,27 @@ def test_tools_home_opens_the_performance_page(app, paths):
     tools.performance._probe = lambda: AVAILABLE
     tools.open_performance()
     assert tools.stack.currentWidget() is tools.performance and tools.performance.group.checkedId() == 2
+
+
+def test_mob_backend_is_chosen_in_the_panel(app):
+    store = Store({'perception': {'mobs': {'backend': 'yolo'}}})
+    panel = PerformancePanel(store, {'perception': {'mobs': {'backend': 'template'}}}, probe=lambda: AVAILABLE)
+    panel.refresh()
+    assert panel.backend.currentData() == 'yolo' and '200010111' in panel.backend_state.text()
+    assert '重启后生效' in panel.status.text() and '怪物识别 模板匹配' in panel.status.text()
+    panel.backend.setCurrentIndex(panel.backend.findData('template'))
+    assert panel.backend_state.text() == '不用 YOLO' and '未保存' in panel.status.text()
+    panel.save()
+    assert store.data['perception']['mobs']['backend'] == 'template'
+
+
+def test_actual_backend_flags_a_yolo_choice_that_fell_back(app):
+    panel = PerformancePanel(None, {})
+    base = {'tier': 1, 'detection_fps': 12., 'tracking_fps': 30., 'localization_fps': 30., 'preview_fps': 15,
+            'collectors': {}, 'yolo_device': {}, 'mob_accelerator': {}}
+    panel.set_snapshot(type('S', (), {'system': {'performance': {**base,
+        'mob_backend': {'requested': 'yolo', 'actual': 'yolo', 'device': 'xpu'}}}})())
+    assert panel.actual_cells['mob_backend'].text() == 'YOLO（Intel 显卡（XPU））'
+    panel.set_snapshot(type('S', (), {'system': {'performance': {**base, 'tier': 2,
+        'mob_backend': {'requested': 'yolo', 'actual': 'template', 'device': None}}}})())
+    assert '模板匹配' in panel.actual_cells['mob_backend'].text() and '没有权重' in panel.actual_cells['mob_backend'].text()

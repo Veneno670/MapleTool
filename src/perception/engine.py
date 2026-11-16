@@ -14,7 +14,6 @@ import cv2
 import numpy as np
 
 from src.perception.attack import AttackView, evaluate_attack
-from src.perception.mobs import MobDetector
 from src.perception.observation import FrameObservation
 from src.perception.projection import WorldProjection
 from src.perception.hp_bars import find_hp_bars
@@ -262,8 +261,10 @@ class PerceptionEngine:
                                                       map_id=cfg.get('bot', {}).get('map_id', ''))
         else:
             raise ValueError(f'perception.self_tracking.backend 只能是 standalone 或 tracking，当前为 {backend}')
-        self.mobs = MobDetector(Path(template_root) / "mobs", mob_ids,
-                                {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])})
+        from src.perception.mob_yolo import build_mob_detector
+        self.mobs = build_mob_detector(Path(template_root) / "mobs", mob_ids,
+                                       {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])},
+                                       map_id=cfg.get('bot', {}).get('map_id', ''))
         self.tracker = MobTracker(self.cfg.get("tracker", {}))
         from src.perception.attack_inset import AttackInset
         self.attack_inset = AttackInset(self.cfg.get("attack_inset"))

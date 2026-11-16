@@ -1,0 +1,11 @@
+{
+  "map_id": "200010111",
+  "weights": "model.pt",
+  "imgsz": 800,
+  "mob_classes": {"0": "5120001"},
+  "death_classes": {"2": "5120001"},
+  "ignored_classes": {"1": "主角色"},
+  "death": "model",
+  "source": "WZ_YOLO_Suite_v1_4 runs/detect_20261117_010729（合成图 100 张，yolo11n，去掉 hit1、死亡=die1:0/1）",
+  "notes": "1205 张实机：死亡类认出 445/466、活怪误判死亡 3；活怪类漏 33，但粉色光环玩家等误认比 005116 多（新增框约三成）。主角色类不当成怪"
+}

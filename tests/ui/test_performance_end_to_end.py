@@ -33,13 +33,15 @@ def test_choice_saved_in_the_panel_reaches_the_running_modules(app, tmp_path, mo
     panel.radios[5].setChecked(True)
     panel.device.setCurrentIndex(panel.device.findData('cpu'))
     panel.accel.setCurrentIndex(panel.accel.findData('cpu'))
+    assert panel.backend.currentData() == 'yolo'                # 默认 YOLO
+    panel.backend.setCurrentIndex(panel.backend.findData('template'))
     panel.save()
     assert '重启后生效' in panel.status.text() or '本次启动用的选择：5 档' in panel.status.text()
 
     # 1. 文件里写对了，别的本机设置原样保留
     saved = yaml.safe_load((config_dir/'local.yaml').read_text(encoding='utf-8'))
     assert saved == {**LOCAL, 'performance': {'tier': 5}, 'anticheat': {'yolo_device': 'cpu'},
-                     'perception': {'mobs': {'accelerator': 'cpu'}}}
+                     'perception': {'mobs': {'accelerator': 'cpu', 'backend': 'template'}}}
 
     # 2. 重新加载（相当于重启）后配置按档位生效
     cfg = load_config(config_dir)
@@ -63,6 +65,7 @@ def test_choice_saved_in_the_panel_reaches_the_running_modules(app, tmp_path, mo
             assert collectors['motion_video_fps'] == 3
         assert state['yolo_device'] == {'requested': 'cpu', 'selected': 'cpu', 'actual': 'cpu', 'notice': ''}
         assert state['mob_accelerator'] == {'requested': 'cpu', 'actual': 'cpu'}
+        assert state['mob_backend'] == {'requested': 'template', 'actual': 'template', 'device': None}
         assert core.status()['performance'] == state
         # 面板的「当前实际状态」显示的就是这份状态
         panel.set_snapshot(SimpleNamespace(system={'performance': state}))
