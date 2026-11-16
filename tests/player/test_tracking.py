@@ -286,7 +286,7 @@ def test_engine_selects_the_backend_from_config(tmp_path):
 
 
 def test_a_jumping_minimap_dot_does_not_lose_a_player_who_is_still_visible(stage):
-    """队友的点挨着黄点时小地图坐标会来回跳；人物其实没动，应当在刚才看见的位置附近继续认到。"""
+    """小地图坐标一时不准（量化、滤波滞后）而人物其实没动：应当在刚才看见的位置附近继续认到。"""
     tracker, step = stage
     step(1., (600, 200), 280)
     step(1.5, (600, 200), 280)

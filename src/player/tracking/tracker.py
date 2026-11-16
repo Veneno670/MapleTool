@@ -274,8 +274,9 @@ class SelfTracker:
                 predicted = camera.screen_of(world, offset)
 
         # 到哪里找视觉证据。先看“刚才看见的地方附近”：实机每秒约 24 帧，人物一帧只挪几像素，
-        # 这比小地图推算的位置可靠——2026-11-16 实机里队友的点紧挨着黄点时，小地图坐标在两处来回跳
-        # 40~80 单位，只按小地图去找，22 秒里一次都没找到人物（人物其实站着没动）。
+        # 小地图推算的位置则有一格的量化误差，被撞开、瞬移后滤波还会滞后。两处都找，先找前者。
+        # （起因是 2026-11-16 09:48 一段 22 秒没看见人物，当时误判成黄点被队友的点干扰；
+        #   后经用户确认是开着游戏内窗口：按键被吞、人物被怪撞来撞去、窗口挡住了人物。那种情况这里也救不了。）
         candidates = []
         if (self._locked and offset is not None and self._seen_world is not None and source != 'hold'
                 and 0 <= timestamp-self._seen_at <= float(self.cfg['continuity_s'])):
