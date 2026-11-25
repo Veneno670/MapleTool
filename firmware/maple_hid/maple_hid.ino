@@ -18,6 +18,7 @@
 #include "USB.h"
 #include "USBHIDKeyboard.h"
 #include "USBHIDMouse.h"
+#include "usb_identity.h"
 
 static const uint8_t FW_VERSION = 2;
 static const uint32_t BAUD = 921600;
@@ -212,9 +213,67 @@ static void feed(uint8_t b) {
   }
 }
 
+// ---- USB 身份（见 usb_identity.h）----
+// 设备描述符和字符串描述符都在核心里是弱符号，这里整份换掉：
+// - 设备描述符：设备类 0/0/0（核心默认 0xEF 复合设备），不带序列号（核心传空串时会退回用芯片 MAC）；
+// - 字符串：核心把配置名、接口名写死成 "TinyUSB Device"/"TinyUSB HID"，没有接口可改，统一回产品名。
+static const tusb_desc_device_t kDeviceDescriptor = {
+  .bLength = sizeof(tusb_desc_device_t),
+  .bDescriptorType = TUSB_DESC_DEVICE,
+  .bcdUSB = 0x0200,
+  .bDeviceClass = 0x00,
+  .bDeviceSubClass = 0x00,
+  .bDeviceProtocol = 0x00,
+  .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
+  .idVendor = MAPLE_USB_VID,
+  .idProduct = MAPLE_USB_PID,
+  .bcdDevice = MAPLE_USB_BCD_DEVICE,
+  .iManufacturer = 0x01,
+  .iProduct = 0x02,
+  .iSerialNumber = 0x00,
+  .bNumConfigurations = 0x01,
+};
+
+// 写成 extern "C" { } 块：Arduino 自动生成函数原型时会把 "extern \"C\" uint8_t const *" 拼坏
+extern "C" {
+const uint8_t *tud_descriptor_device_cb(void) {
+  return (const uint8_t *)&kDeviceDescriptor;
+}
+
+const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
+  (void)langid;
+  static uint16_t desc[64];
+  uint8_t count;
+  if (index == 0) {
+    desc[1] = 0x0409;  // 英语（美国）
+    count = 1;
+  } else {
+    const char *s = index == 1 ? MAPLE_USB_MANUFACTURER : MAPLE_USB_PRODUCT;
+    count = (uint8_t)min(strlen(s), sizeof(desc) / sizeof(desc[0]) - 1);
+    for (uint8_t i = 0; i < count; i++) {
+      desc[1 + i] = (uint8_t)s[i];
+    }
+  }
+  desc[0] = (uint16_t)((TUSB_DESC_STRING << 8) | (2 * count + 2));
+  return desc;
+}
+}  // extern "C"
+
 void setup() {
   Serial.setRxBufferSize(1024);
   Serial.begin(BAUD);
+  // 设备描述符已整份换掉；这几项仍要设：核心用它们拼配置描述符（供电方式、电流），名字也保持一致
+  USB.VID(MAPLE_USB_VID);
+  USB.PID(MAPLE_USB_PID);
+  USB.firmwareVersion(MAPLE_USB_BCD_DEVICE);
+  USB.manufacturerName(MAPLE_USB_MANUFACTURER);
+  USB.productName(MAPLE_USB_PRODUCT);
+  USB.serialNumber(MAPLE_USB_PRODUCT);  // 不会发出去（iSerialNumber=0）；非空才不去读 MAC
+  USB.usbClass(0x00);
+  USB.usbSubClass(0x00);
+  USB.usbProtocol(0x00);
+  USB.usbAttributes(TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP);  // 总线供电 + 远程唤醒，和普通键盘一样
+  USB.usbPower(MAPLE_USB_POWER_MA);
   keyboard.begin();
   mouse.begin();
   USB.begin();
