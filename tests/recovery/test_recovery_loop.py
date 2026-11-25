@@ -103,7 +103,7 @@ def test_unexpected_rope_does_not_stop(tmp_path):
 def test_takeover_cancels_releases_and_blocks_the_original_task(tmp_path):
     loop, core = setup_return(tmp_path)
     released = []
-    loop.caster.release = lambda: released.append(1)
+    loop.caster.release = lambda *a: released.append(1)
     try:
         t = time.perf_counter()
         tick(loop, core, t)

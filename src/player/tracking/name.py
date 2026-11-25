@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import cv2
 
-from src.player.standalone.vendor.player_name_identity import NameplateIdentity
+from src.player.tracking.nameplate_identity import NameplateIdentity
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,7 @@
 """CombatLoop 的全地图巡逻（扫荡）：路线准备、主环/塔楼推进、自适应塔楼、走着遇怪停步出手与解卡。"""
 import logging
 import threading
+import time
 
 from src.combat.action_result import action_cancelled
 from src.combat.approach import cast_reposition_x
@@ -290,6 +291,8 @@ class SweepMixin:
     def _stop_for_cast(self, now):
         """行走中遇怪要不要停下出手：扫荡、回站点、吃花、下降链途中都停（11-08 用户：不清掉身边的怪
         就容易被撞飞）。只有停下后按住技能超过 max_stop_s 仍没打完，才在随后 max_stop_s 内先走不停。"""
+        if self._owner == 'flower' and getattr(self, '_flower_urgent', False):
+            return False                 # 快放花赶回吃花位：途中不停下打怪（11-18 用户）
         return (not self._action_cancel.is_set()
                 and (self._sweep_no_stop_until is None or now >= self._sweep_no_stop_until))
 
@@ -303,6 +306,8 @@ class SweepMixin:
         if single is not None and single.state == 'recenter':
             goal = single.anchor_x
         elif single is not None and single.state == 'flower' and single.flower_point is not None:
+            if single.flower_arrived and not (self.worker is not None and self._owner == 'flower'):
+                return None          # 已在吃花位等花、没在走：框里的怪不分前后都打（11-18：原来偏开 10px 就不打身后的怪）
             goal = single.flower_point.x
         elif self.worker is not None and self._owner == 'sweep' and self._action_kind == 'navigate':
             held = {'left', 'right'} & self.core.driver.active
@@ -325,14 +330,12 @@ class SweepMixin:
     def _sweep_tick(self, perception, now):
         """蛇形扫荡：范围外怪只记录不追；平地行走中直接施法，不取消移动、不设额度。"""
         self._sweep_observe(perception, now)
-        skill = self.cfg['skills'][self.caster.skill_name]
-        if (self.cfg['sweep'].get('skill_generalization', False)
-                or skill.get('needs_facing') or skill.get('range_source') == 'wz'):
-            from src.combat.sweep.skills import sweep_cast_view
-            held = {'left', 'right'} & self.core.driver.active
-            moving = self._sweep_walking(perception)
-            direction = next(iter(held)) if moving and len(held) == 1 else None
-            perception = sweep_cast_view(perception, self.cfg, direction)
+        # 按 combat.skill 重算技能框（11-18 删了 skill_generalization 对照开关）
+        from src.combat.sweep.skills import sweep_cast_view
+        held = {'left', 'right'} & self.core.driver.active
+        moving = self._sweep_walking(perception)
+        direction = next(iter(held)) if moving and len(held) == 1 else None
+        perception = sweep_cast_view(perception, self.cfg, direction)
         pose, cfg = perception['pose'], self.cfg['sweep']
         point = self.sweep.current
         holding = (len(self.sweep.main) == 1 and self.sweep.phase == 'main' and self.worker is None
@@ -369,7 +372,7 @@ class SweepMixin:
             from src.combat.recovery_clear import on_path
             targets = on_path(in_range, pose['x'], route_dir, float(self.cfg['combat'].get('path_behind_px', 10)))
             if self.caster.holding and not targets:
-                self.caster.release()        # 前方的怪打完了，只剩身后的：松开技能接着走
+                self.caster.release('only_behind')        # 前方的怪打完了，只剩身后的：松开技能接着走
         if pose.get('grounded') is True or self._sweep_ungrounded_since is None:
             self._sweep_ungrounded_since = now
         castable = (targets and self.caster.ready(now) and not vertical
@@ -379,7 +382,7 @@ class SweepMixin:
         # 11-08 用户要求按手动习惯：移动和攻击不长时间同时按住。
         # 走着遇怪（cast_while_walking）：立刻按住技能键，同时取消行走，方向键随即松开（walk_cast_release_ms 默认 0），
         # 技能键一直按着，直到技能框里没怪；之后等施法后摇做完再走。关掉则先停稳再出手。
-        dead = getattr(self, '_dead_tracks', {})     # 将死的怪偶尔被读回活怪：不为它停步（11-04）
+        dead = getattr(self, '_dead_tracks', {})     # 本拍识别层确认死亡的怪：不为它停步
         walk_cast = (castable and grounded and self.cfg['combat'].get('cast_while_walking', True)
                      and walking and any(m.get('track_id') not in dead for m in targets)
                      and bool({'left', 'right'} & self.core.driver.active)   # 点按间隙方向键没按着：走下面的先停再打
@@ -411,6 +414,8 @@ class SweepMixin:
         moves = self._anchor_tick(perception, now, in_range) if self._single else True
         if moves and now < getattr(self, '_anchor_walk_retry_at', 0.):
             moves = False      # 刚在定点平台上走不动：先站着打怪，稍后再走
+        if moves and time.perf_counter() < getattr(self, '_walk_retry_at', 0.):
+            moves = False      # 走路一步没走就失败（被撞飞、定位暂时没平台）：稍后再派，免得空转（11-25 19:40:13 空转 824 次）
         if moves and self.caster.holding and not self._may_move_while_attacking(now):
             moves = False      # 按手动习惯：技能按着时不起步，打完（技能框里没怪、松开技能）再走
         if self.worker is None and self._sweep_hold_until is None and moves:

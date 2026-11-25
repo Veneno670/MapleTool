@@ -26,6 +26,22 @@ class SinglePlatformPatrol:
         # 两者分开，被撞开五六十 px 就原地接着打，不来回小步调整（±50px 容差时回站点短行走占 31%）
         self.return_px = max(float(plan.tolerance_px or 0.),
                              float(cfg['patrol_route'].get('anchor', {}).get('return_trigger_px', 80.)))
+        stand_clear = getattr(plan, 'stand_clear_px', None)
+        if stand_clear is not None:
+            # 11-18：自动站点挪开了刷新点，被撞到刷新点旁边也要走回来，否则一直站在刷新点上
+            self.return_px = max(float(plan.tolerance_px or 0.), min(self.return_px, float(stand_clear)))
+        # 吃花位的等待半径（11-18 用户）：到过吃花位以后，被撞开这么远以内仍算在吃花位、原地接着打；
+        # 神圣祈祷范围是祭司左右各 300px，长测里被撞开 100px 以内占 77%，离估算的范围边缘还留约 20px
+        flower_cfg = {**(cfg['patrol_route'].get('flower') or {}), **(getattr(plan, 'flower', None) or {})}
+        self.flower_stay_px = float(flower_cfg.get('stay_px') or 100.)
+        self.flower_arrived = False     # 本次吃花已经到过吃花位（之后是「在点上等」，不再是「去的路上」）
+        # 追完怪按刷新节拍决定回不回站点（11-18）
+        anchor_cfg = cfg['patrol_route'].get('anchor', {})
+        self.wave_wait = bool(anchor_cfg.get('wave_wait', True))
+        self.wave_settle_s = float(anchor_cfg.get('wave_settle_s', .8))
+        self.wave_walk_margin_s = float(anchor_cfg.get('wave_walk_margin_s', .5))
+        self.walk_speed = float(cfg.get('physics', {}).get('walk_speed') or 130.)
+        self.recenter_after = 0.
         self.session = ChaseSession(cfg)
         from src.combat.waves import WaveClock
         self.waves = WaveClock(self.opts['respawn_s'])     # 清残怪：快到刷新时放宽追怪的各种等待（11-09）
@@ -67,6 +83,8 @@ class SinglePlatformPatrol:
         if state == self.state:
             return
         previous, self.state, self.since = self.state, state, now
+        if state == 'flower':
+            self.flower_arrived = False
         if state == 'recenter':
             self.recenters += 1
         elif state == 'chase':
@@ -112,9 +130,36 @@ class SinglePlatformPatrol:
             return False
         return abs(x-point.x) <= self.plan.flower_tolerance_px
 
-    def _after_chase(self, x):
-        """追完已在站点容差内就直接站定（11-04 实测：85 次追完有 41 次已在容差内，仍派了一小段回站点的行走）。"""
-        return 'hold' if self.anchor_on and self.at_point(x, self.return_px) else self.home_state
+    def flower_waiting(self, x):
+        """已经到过吃花位、正在等花，且离吃花位不超过等待半径（被撞开也还在神圣祈祷范围里）。"""
+        point = self.flower_point
+        if self.state != 'flower' or not self.flower_arrived or point is None or x is None or not math.isfinite(x):
+            return False
+        return abs(x-point.x) <= max(self.flower_stay_px, float(self.plan.flower_tolerance_px or 0.))
+
+    def _after_chase(self, x, now=None):
+        """追完已在站点容差内就直接站定（11-04 实测：85 次追完有 41 次已在容差内，仍派了一小段回站点的行走）。
+
+        11-18：追完离站点远、但下一波刷新比走回去还快到时，原地等这一波（新怪多半又要追），刷出来过 wave_settle_s
+        还没有要追的才回站点。11-17 长测追完回站点 4051 次，有 26% 走到一半来了新怪又掉头。"""
+        if not self.anchor_on or self.at_point(x, self.return_px):
+            return 'hold' if self.anchor_on else self.home_state
+        left = self.waves.time_to_next(now) if now is not None and self.wave_wait else None
+        if left is not None and self.anchor_x is not None and math.isfinite(x):
+            walk_s = abs(x-self.anchor_x)/self.walk_speed+self.wave_walk_margin_s
+            if left <= walk_s:
+                self.recenter_after = now+left+self.wave_settle_s
+                self.events.append({'timestamp': now, 'kind': 'recenter_wait', 'x': round(x, 1),
+                                    'wave_in_s': round(left, 2), 'walk_s': round(walk_s, 2)})
+                return 'hold'
+        return self.home_state
+
+    def _note_hurt_stay(self, now, x):
+        """因附近有残怪而没回站点：每段只记一次事件（hurt_stay），用来统计。"""
+        if now-getattr(self, '_hurt_stay_at', -1e9) > 1.:
+            self.hurt_stays = getattr(self, 'hurt_stays', 0)+1
+            self.events.append({'timestamp': now, 'kind': 'hurt_stay', 'state': self.state, 'x': round(x, 1)})
+        self._hurt_stay_at = now
 
     def _leave_chase(self, now, reason, record=True):
         if self.chase_started is not None and record:
@@ -139,9 +184,12 @@ class SinglePlatformPatrol:
         return ('walk', plan.goal_x, CHASE_OWNER)
 
     def update(self, now, *, on_platform, x, engaged, busy, cancellable=False, owner=None,
-               chase_plan=None, flower_due=False, blind_step=None, urgent=False):
+               chase_plan=None, flower_due=False, blind_step=None, urgent=False, flower_urgent=False,
+               hurt_near=False):
         """每 tick 调用一次。chase_plan 为本拍算出的追击落点（追击关时传 None）；flower_due 为吃花是否到时；
-        blind_step 为盲区退步的落点 x（只在站点上站着、没怪可打时由战斗循环给出）。"""
+        flower_urgent 为是否快放花了（必须回到吃花位，不管框里的怪）；
+        blind_step 为盲区退步的落点 x（只在站点上站着、没怪可打时由战斗循环给出）；
+        hurt_near：同层附近有挨过打还活着的怪（残怪）——不收工追击、不回站点，先等它回来或去补完。"""
         if self.state == 'hold':
             self.hold_s += max(0., now-self._last_update)
         self._last_update = now
@@ -164,13 +212,27 @@ class SinglePlatformPatrol:
                 if self.state == 'chase':
                     self._leave_chase(now, 'flower')
                 self._enter('flower', now, 'flower_due')
+            if self.at_flower(x):
+                self.flower_arrived = True
             if busy or self.at_flower(x):
                 return None
-            return ('walk', point.x, FLOWER_OWNER)
+            if not self.flower_arrived:
+                return ('walk', point.x, FLOWER_OWNER)
+            # 在吃花位等花时被撞开（11-18 用户：被撞飞先打怪，不急着移动；有瞬移，回去很快）：
+            # 等待半径以内原地接着打；超出后等框里的怪打完、idle_s 内没再打才回去；快放花时不管怪直接回
+            if self.flower_waiting(x):
+                return None
+            if flower_urgent:
+                return ('walk', point.x, FLOWER_OWNER)
+            idle = not engaged and (self.last_engaged is None or now-self.last_engaged >= self.idle_s)
+            return ('walk', point.x, FLOWER_OWNER) if idle else None
         if self.state == 'flower':
             if busy:
                 return 'cancel' if cancellable else None
-            self._enter('hold' if self.anchor_on and self.at_point(x, self.return_px) else self.home_state, now, 'flower_done')
+            # 吃完花附近还有残怪：先站定打完（hold 里 hurt_near 不会回站点），不直接走回站点
+            # （11-25 22:12：有残怪仍回站点的 16 次里 7 次是吃完花就走）
+            stay = (self.anchor_on and self.at_point(x, self.return_px)) or (hurt_near and self.anchor_on)
+            self._enter('hold' if stay else self.home_state, now, 'flower_done')
 
         # ---- 被撞出追怪范围：不管框里有没有怪，走回站点（11-04 长测：站着打、被连续撞退 13 秒掉下左边缘）；
         #      途中只打路线前方的怪、打完接着走，身后的不打（11-08）----
@@ -206,7 +268,7 @@ class SinglePlatformPatrol:
                     return 'cancel' if cancellable and owner == CHASE_OWNER else None
                 self.chase_failed += 1
                 self._leave_chase(now, 'timeout')
-                self._enter(self._after_chase(x), now, 'chase_timeout')
+                self._enter(self._after_chase(x, now), now, 'chase_timeout')
                 return None
             if busy:
                 # 只有怪跑得比原落点更远、且这段已走了一阵才重派；落点变近交给进框即停，避免频繁松按方向键
@@ -233,8 +295,11 @@ class SinglePlatformPatrol:
                 return self._start_chase(plan, x, now, 'mob_on_platform', urgent)
             quiet = self.last_engaged is None or now-self.last_engaged >= self.idle_s
             if quiet and now-self.since >= self.idle_s and self.session.arrived_at is None:
+                if hurt_near:
+                    self._note_hurt_stay(now, x)
+                    return None
                 self._leave_chase(now, 'done')
-                self._enter(self._after_chase(x), now, 'chase_done')
+                self._enter(self._after_chase(x, now), now, 'chase_done')
             return None
 
         if (chase_plan is not None and self.plan.chase and not engaged
@@ -248,10 +313,13 @@ class SinglePlatformPatrol:
             if not busy and self.at_point(x):
                 self._enter('hold', now, 'arrived')
             return None
-        if self.state == 'hold' and not busy and not self.at_point(x, self.return_px) and now >= self.blind_until:
+        if (self.state == 'hold' and not busy and not self.at_point(x, self.return_px) and now >= self.blind_until
+                and now >= self.recenter_after):
             idle = not engaged and (self.last_engaged is None or now-self.last_engaged >= self.idle_s)
             # 追怪关：被撞开就立刻走回站点，路上前方有怪停步打完再走（用户 11-03、11-08）；追怪开时先把眼前的怪打完
-            if idle or not self.plan.chase:
+            if idle and hurt_near and self.plan.chase:
+                self._note_hurt_stay(now, x)
+            elif idle or not self.plan.chase:
                 self._enter('recenter', now, 'drifted')
         return None
 

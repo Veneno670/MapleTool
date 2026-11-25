@@ -99,7 +99,8 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._buff_read_at = None
         self._chase_zone = None           # 总览标注的追怪范围（世界坐标），见 _chase_zone_view
         self._step_drop = None            # 掉到合并小台阶的 (平台, 时刻)，见 _merged_step_watch
-        self._dead_tracks = {}            # 单平台：见过死亡的怪轨迹 → 时刻，见 _anchor_tick
+        self._dead_tracks = {}            # 单平台：本拍确认死亡的怪轨迹 → 时刻，见 _anchor_tick
+        self._hurt = {}                   # 残怪：技能按着时在攻击框里的活怪 → 最近一次挨打时刻，见 _anchor_tick
         self.route_source = None
         self._patrol_leg = self._patrol_off_since = None
         self._patrol_off_count, self._patrol_last_off = 0, None
@@ -216,6 +217,8 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._record({'timestamp': now, 'kind': 'heartbeat',
             'anchor': self._single.state if self._single is not None else None,
             'platform': nav.get('platform'), 'x': nav.get('x'),
+            'visual': nav.get('visual'),                      # 11-18：定位是不是镜头坐标
+            'minimap_x': None if nav.get('minimap_x') is None else round(nav['minimap_x'], 1),
             'self': {k: me.get(k) for k in ('identity', 'position', 'reason')},
             'grounded': perception.get('pose', {}).get('grounded'),
             'mobs': len(mobs), 'in_range': sum(1 for m in mobs if m.get('in_range')),
@@ -282,7 +285,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             self._tick_gate(now)
             checkpoint('gate_and_worker')
             if not self.running or self.paused:
-                self.caster.release()
+                self.caster.release('stopped_or_paused')
                 return
             profile = ({'thread_id': threading.get_ident(), 'phase': 'perception_and_health',
                         'sections': {}} if profile_enabled else None)
@@ -422,7 +425,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             if not self.running:
                 return False
         if not valid:
-            self.caster.release()
+            self.caster.release('perception_invalid')
             # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
             if self.worker and now-self._action_started >= self._action_timeout:
                 self._cancel_action('action_timeout')
@@ -439,9 +442,16 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             not bool({'jump', 'up', 'down'} & self.core.driver.active)
             and (self.worker is None or self._action_kind == 'walk')
             and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)))
+        if self.caster.holding:
+            # 技能按着时框里的活怪算挨过打（打不死一击时据此优先补完残怪，见 chase.plan_chase）
+            for m in perception.get('mobs', []):
+                if (m.get('in_range') and m.get('fresh') and isinstance(m.get('track_id'), int)
+                        and not str(m.get('action', '')).startswith('die')):
+                    self._hurt[m['track_id']] = now
         if held_since is not None and not self.caster.holding:
             # 出手提速度量：怪全没了到松键（继续走）用了多久
             self._record({'timestamp': now, 'kind': 'cast_release', 'held_s': round(now-held_since, 3),
+                          'reason': getattr(self.caster, 'last_release_reason', None),
                           'release_delay_s': release_latency(perception, now)})
         # 此父区间包含事件输出子区间；诊断时不能把两层耗时直接相加。
         with self._measure_tick('kill_observation'):

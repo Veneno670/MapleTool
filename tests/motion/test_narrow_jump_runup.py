@@ -14,7 +14,7 @@ from src.topology.cache import load_or_build
 from tests.motion.test_motion import World, KEYS
 
 
-def scene(direction='right', x=671., enabled=True):
+def scene(direction='right', x=671.):
     cfg = load_config()
     graph = deepcopy(load_or_build(Path('data/maps/106000130'), Physics.from_cfg(cfg['physics']),
                                   BuildParams.from_cfg(cfg['topology'])))
@@ -35,7 +35,6 @@ def scene(direction='right', x=671., enabled=True):
     motion = MotionController(driver, world.pose, graph, cfg['physics']['walk_speed'], params,
                               cancel, clock=lambda: world.t, sleep=world.sleep,
                               physics=Physics.from_cfg(cfg['physics']))
-    motion.narrow_jump_runup = enabled
     events = []
     driver.add_listener(lambda key, down, ts: events.append(
         (key, down, world.t, world.x, world.platform.id if world.platform else None)))
@@ -52,13 +51,6 @@ def test_real_narrow_window_launches_before_source_edge_and_lands(direction, x):
     source = motion.graph.platforms[6]
     assert launch[4] == 6
     assert source.x_min+motion.p.takeoff_edge_px <= launch[3] <= source.x_max-motion.p.takeoff_edge_px
-    assert not motion.driver.active
-
-
-def test_disabling_running_alignment_preserves_original_narrow_failure():
-    world, motion, _, edge, events = scene(enabled=False)
-    result = motion.execute(edge)
-    assert not result.ok and result.reason == '走不到起跳点'
     assert not motion.driver.active
 
 
@@ -114,21 +106,6 @@ def test_quantization_offset_launches_on_source_and_lands(direction, bias):
     source = motion.graph.platforms[6]
     assert source.x_min < launch[3] < source.x_max
     assert not motion.driver.active
-
-
-def test_ordinary_jump_keeps_identical_input_sequence_with_flag_enabled():
-    from tests.motion.test_motion import setup
-    records = []
-    for enabled in (False, True):
-        graph, world, motion, _ = setup(200., 440.)
-        motion.narrow_jump_runup = enabled
-        edge = next(e for e in graph.edges if e.source == world.platform.id
-                    and e.action == 'jump' and e.direction == 'right')
-        events = []
-        motion.driver.add_listener(lambda key, down, ts: events.append((key, down, world.t)))
-        result = motion.execute(edge)
-        records.append((result.ok, result.landed, events))
-    assert records[0] == records[1]
 
 
 def test_missed_window_aborts_without_pressing_jump():

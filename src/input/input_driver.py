@@ -45,38 +45,16 @@ class INPUT(ctypes.Structure):
 
 
 class SendInputBackend:
-    """``gap_ms`` / ``repeat`` 仅用于 11-08 卡方向键验证实验，平时都关闭。
+    """前台 SendInput 扫描码注入。11-08 卡方向键对照实验用过的相邻按键间隔、模拟自动重复已删（11-18）。"""
 
-    - ``gap_ms``：让相邻两次「改变按键状态」的输入至少间隔这么久，模拟 ESP32 每个 USB 报告约 1ms 的节奏；
-      对未按下键补发的松开（release_all）不计入、不等待。
-    - ``repeat``：(延迟秒, 间隔秒)，模拟 Windows 只给硬件键盘做的自动重复：最后按下的那个键按住超过延迟后，
-      每隔一段时间补发一次「按下」；它一松开就停，其他仍按着的键不会接着重复（与硬件键盘一致）。
-    """
-
-    def __init__(self, gap_ms: float = 0.0, clock: Callable[[], float] = time.perf_counter,
-                 send_input=None, repeat: tuple[float, float] | None = None, autostart: bool = True):
+    def __init__(self, send_input=None):
         if send_input is None:
             send_input = ctypes.WinDLL("user32", use_last_error=True).SendInput
             send_input.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
             send_input.restype = wintypes.UINT
         self._send = send_input
-        self.gap_s = max(0.0, float(gap_ms)) / 1000.0
-        self._clock = clock
-        self._last_change: float | None = None
-        self.down: set[str] = set()        # 已按下未松开的物理键名（按键核对用）
-        self.audit = None
-        self.repeat = (float(repeat[0]), float(repeat[1])) if repeat else None
-        self.repeats = 0                   # 已补发的自动重复次数
-        self._repeat_key: tuple[str, str] | None = None   # (键名, 配置里的物理键)
-        self._repeat_due = 0.0
-        self._cond = threading.Condition(threading.RLock())
-        self._closed = False
-        self._thread = None
-        if self.repeat and autostart:
-            self._thread = threading.Thread(target=self._repeat_loop, name="SendInputRepeat", daemon=True)
-            self._thread.start()
 
-    def _inject(self, physical: str, down: bool) -> None:
+    def send(self, physical: str, down: bool) -> None:
         scan, extended = lookup(physical)
         flags = KEYEVENTF_SCANCODE | (0 if down else KEYEVENTF_KEYUP)
         if extended:
@@ -86,67 +64,8 @@ class SendInputBackend:
         if self._send(1, ctypes.byref(inp), ctypes.sizeof(INPUT)) != 1:
             raise ctypes.WinError(ctypes.get_last_error())
 
-    def send(self, physical: str, down: bool) -> None:
-        lookup(physical)
-        name = str(physical).strip().upper()
-        with self._cond:
-            changes = (name not in self.down) if down else (name in self.down)
-            if self.gap_s and changes and self._last_change is not None:
-                until = self._last_change + self.gap_s
-                while self._clock() < until:      # 间隔只有 1~2ms，sleep 精度不够，自旋等待
-                    time.sleep(0)
-            self._inject(physical, down)
-            if changes:
-                self._last_change = self._clock()
-            if down:
-                self.down.add(name)
-            else:
-                self.down.discard(name)
-            if self.repeat and changes:
-                if down:
-                    self._repeat_key = (name, physical)
-                    self._repeat_due = self._clock() + self.repeat[0]
-                elif self._repeat_key and self._repeat_key[0] == name:
-                    self._repeat_key = None
-                self._cond.notify_all()
-
-    def _repeat_step(self, now: float) -> float | None:
-        """到点就补发一次重复；返回距下一次还要等多久（None = 没有键在重复）。"""
-        with self._cond:
-            if self._repeat_key is None:
-                return None
-            if now < self._repeat_due:
-                return self._repeat_due - now
-            self._inject(self._repeat_key[1], True)
-            self.repeats += 1
-            self._repeat_due = max(self._repeat_due + self.repeat[1], now + self.repeat[1] / 2)
-            return self._repeat_due - now
-
-    def _repeat_loop(self) -> None:
-        # 没有键在重复时用条件变量等 send() 唤醒；有键时用 time.sleep 定时（Windows 上是高精度定时器，
-        # 条件变量的超时只有约 15ms 精度，会让重复间隔在 31/46ms 间跳）。
-        while True:
-            with self._cond:
-                if self._closed:
-                    return
-                try:
-                    wait = self._repeat_step(self._clock())
-                except OSError:
-                    log.exception("模拟自动重复发送失败")
-                    self._repeat_key, wait = None, None
-                if wait is None:
-                    self._cond.wait()
-                    continue
-            time.sleep(min(wait, 0.05))
-
     def close(self) -> None:
-        with self._cond:
-            self._closed = True
-            self._repeat_key = None
-            self._cond.notify_all()
-        if self._thread is not None:
-            self._thread.join(timeout=1.0)
-            log.info("模拟自动重复：本次运行共补发 %d 次按下", self.repeats)
+        pass
 
 
 class InputBlocked(RuntimeError):
@@ -159,67 +78,6 @@ KeyListener = Callable[[str, bool, float], None]
 
 # 移动类逻辑键：方向、跳跃、瞬移。其余（攻击、技能）是动作键。
 MOVEMENT_KEYS = frozenset({"left", "right", "up", "down", "jump", "teleport"})
-
-
-class OverlapStats:
-    """多键同时按住的统计（11-08）：每种组合的次数、平均和最长时长，定期写一行日志。
-
-    「异常」：技能键和移动键同时按住超过 ``abnormal_s``（走着出手正常几毫秒内就松方向键），或带技能键的三键及以上。
-    只有移动键的组合（方向+跳跃、下+跳、跳上绳的 方向+上+跳）是跳台、下跳、抓绳的正常操作，不算
-    （11-09 跌落回位时 jump+left+up 被误报）。"""
-
-    def __init__(self, clock: Callable[[], float], report_s: float = 600.0, abnormal_s: float = 0.08,
-                 warn_limit: int = 20):
-        self.clock, self.report_s, self.abnormal_s, self.warn_limit = clock, float(report_s), float(abnormal_s), warn_limit
-        self._combo: frozenset[str] = frozenset()
-        self._since = 0.0
-        self.window: dict[frozenset, list] = {}
-        self.total: dict[frozenset, list] = {}
-        self.abnormal = self.window_abnormal = 0
-        self._report_at = clock() + self.report_s
-
-    def is_abnormal(self, combo: frozenset, seconds: float) -> bool:
-        action = bool(combo - MOVEMENT_KEYS)
-        mixed = action and bool(combo & MOVEMENT_KEYS)
-        return action and (len(combo) >= 3 or (mixed and seconds > self.abnormal_s))
-
-    def update(self, active: set[str]) -> None:
-        """持锁调用：按键集合变化后调用一次。"""
-        now = self.clock()
-        combo = frozenset(active)
-        if combo == self._combo:
-            return
-        if len(self._combo) >= 2:
-            seconds = max(0.0, now - self._since)
-            for table in (self.window, self.total):
-                entry = table.setdefault(self._combo, [0, 0.0, 0.0])
-                entry[0] += 1
-                entry[1] += seconds
-                entry[2] = max(entry[2], seconds)
-            if self.is_abnormal(self._combo, seconds):
-                self.abnormal += 1
-                self.window_abnormal += 1
-                if self.abnormal <= self.warn_limit:
-                    log.warning("按键重叠异常：%s 同时按住 %.0fms（第 %d 次）", "+".join(sorted(self._combo)),
-                                seconds * 1000, self.abnormal)
-        self._combo, self._since = combo, now
-        if now >= self._report_at:
-            self.report("近 %.0f 分钟" % (self.report_s / 60), self.window, self.window_abnormal)
-            self.window, self.window_abnormal = {}, 0
-            self._report_at = now + self.report_s
-
-    @staticmethod
-    def describe(table: dict) -> str:
-        if not table:
-            return "无"
-        rows = sorted(table.items(), key=lambda kv: -kv[1][0])
-        return "；".join(f"{'+'.join(sorted(k))} {n} 次 平均 {total / n * 1000:.0f}ms 最长 {peak * 1000:.0f}ms"
-                        for k, (n, total, peak) in rows)
-
-    def report(self, label: str, table: dict, abnormal: int) -> None:
-        note = getattr(self, "note", None)
-        log.info("按键重叠统计（%s）：%s；异常 %d 次%s", label, self.describe(table), abnormal,
-                 note() if note else "")
 
 
 class InputDriver:
@@ -249,9 +107,7 @@ class InputDriver:
         self._action_down_at = None   # 走着按下技能键的时刻（overlap_s > 0 时方向键至少再按这么久才松）
         self.overlap_s, self.max_overlap_s = float(overlap_s), float(max_overlap_s)
         self.overlaps = 0          # 兜底松键的次数（理应一直是 0）
-        self.overlap_stats = OverlapStats(clock)
-        self.overlap_stats.note = self._guard_note
-        # 松方向键避开 Windows 自动重复（11-09）：repeat_monitor 是 key_audit.RawKeyboardMonitor（只 ESP32 时有）
+        # 松方向键避开 Windows 自动重复（11-09）：repeat_monitor 是 raw_keyboard.RawKeyboardMonitor（只 ESP32 时有）
         self.repeat_monitor = None
         self.repeat_guard_s = 0.007
         self.repeat_safe_s = 0.026      # 重复间隔最短约 29ms，减去发键到达约 2ms 和余量
@@ -264,6 +120,7 @@ class InputDriver:
         self.min_direction_hold_s = 0.03
         self._down_at: dict[str, float] = {}
         self.short_holds = 0
+        self.holds = None          # humanize.HoldSampler：点按时长随机（input.humanize）；None=固定值
         self._lock = threading.RLock()
         self.active: set[str] = set()
         self.facing = "right"      # D9：朝向 = 最后一次按下的左右键
@@ -320,7 +177,6 @@ class InputDriver:
         for other in sorted(keys):
             self.backend.send(self.keymap[other], False)
             self.active.discard(other)
-            self.overlap_stats.update(self.active)
             self._emit(other, False)
 
     def _before_down(self, key: str) -> None:
@@ -371,7 +227,6 @@ class InputDriver:
             self.backend.send(physical, True)
             self.active.add(key)
             self._down_at[key] = self._clock()
-            self.overlap_stats.update(self.active)
             if key in ("left", "right"):
                 self.facing = key
         self._emit(key, True)
@@ -402,15 +257,6 @@ class InputDriver:
                 self.guarded += 1
                 self.guard_wait_s += waited
 
-    def _guard_note(self) -> str:
-        with self._lock:
-            note = ""
-            if self.guarded:
-                note += f"；松键避开自动重复 {self.guarded} 次，平均等 {self.guard_wait_s/self.guarded*1000:.1f}ms"
-            if self.short_holds:
-                note += f"；方向键过短点按补足 {self.short_holds} 次"
-            return note
-
     def _min_hold(self, key: str) -> None:
         """左右键按下不足 min_direction_hold_s 就要松：不持锁补足剩余时长。"""
         if key not in ("left", "right") or not self.min_direction_hold_s:
@@ -419,13 +265,16 @@ class InputDriver:
             since = self._down_at.get(key) if key in self.active else None
         if since is None:
             return
-        wait = since + self.min_direction_hold_s - self._clock()
-        if wait > 0:
+        held = self._clock() - since
+        if held < self.min_direction_hold_s:
+            # 11-25：原来都补到正好 30ms（每小时约 60 次同一个数）；开了 input.humanize 时补到随机时长，不低于 30ms
+            target = self.min_direction_hold_s
+            if self.holds is not None:
+                target = max(target, self.holds.seconds("min_direction", target))
             with self._lock:
                 self.short_holds += 1
-            log.info("方向键 %s 只按了 %.1fms 就要松开，补足到 %.0fms",
-                     key, (self.min_direction_hold_s - wait) * 1000, self.min_direction_hold_s * 1000)
-            self._sleep(wait)
+            log.info("方向键 %s 只按了 %.1fms 就要松开，补足到 %.0fms", key, held * 1000, target * 1000)
+            self._sleep(since + target - self._clock())
 
     def key_up(self, key: str) -> None:
         physical = self.physical(key)
@@ -439,7 +288,6 @@ class InputDriver:
                     if key in MOVEMENT_KEYS and key in self.active:
                         self._move_up_at = self._clock()
                     self.active.discard(key)
-                    self.overlap_stats.update(self.active)
                     break
             self._sleep(min(wait, self.overlap_s))    # 不持锁等，急停 / 失焦松键不受影响
         self._emit(key, False)
@@ -460,17 +308,24 @@ class InputDriver:
             if released & MOVEMENT_KEYS:
                 self._move_up_at = self._clock()
             self.active.clear()
-            self.overlap_stats.update(self.active)
         for key in released:
             self._emit(key, False)
 
-    def log_overlaps(self) -> None:
-        """收工时写一行本次运行的累计重叠统计。"""
+    def log_stats(self) -> None:
+        """收工时写一行本次运行的按键兜底统计（理应都很少）。"""
         with self._lock:
-            stats = self.overlap_stats
-            stats.report("本次运行累计", stats.total, stats.abnormal)
+            parts = [f"按键互斥兜底松键 {self.overlaps} 次", f"方向键过短点按补足 {self.short_holds} 次"]
+            if self.guarded:
+                parts.append(f"松键避开自动重复 {self.guarded} 次，平均等 {self.guard_wait_s/self.guarded*1000:.1f}ms")
+        log.info("按键统计（本次运行）：%s", "；".join(parts))
+        holds = getattr(self, 'holds', None)
+        if holds is not None and hasattr(holds, 'summary'):
+            import json
+            log.info("点按时长统计（本次运行，毫秒）：%s", json.dumps(holds.summary(), ensure_ascii=False))
 
-    def tap(self, key: str, hold_s: float = 0.05) -> None:
+    def tap(self, key: str, hold_s: float | None = None) -> None:
+        if hold_s is None:
+            hold_s = self.holds.seconds("tap", 0.05) if self.holds is not None else 0.05
         self.key_down(key)
         try:
             time.sleep(hold_s)

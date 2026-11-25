@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 DEFAULTS = {'enabled': False, 'lead_s': 15., 'max_wait_s': 30., 'retry_s': 20., 'absent_wait_s': 125.,
-            'tolerance_px': None,
+            'tolerance_px': None, 'stay_px': 100., 'return_before_s': 5.,
             'refresh_low_s': 25., 'refresh_high_s': 90., 'confirm_reads': 2, 'duration_s': 120.,
             'probe_interval_s': 150., 'probe_wait_s': 30.}
 

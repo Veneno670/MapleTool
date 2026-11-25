@@ -1,6 +1,6 @@
 """角色模板截取用的掩码工具：帽子多边形掩码、整身 GrabCut 前景。
 
-模板的读取与识别在 ``src.player.standalone.templates``。
+截取时的名牌、帽子检查（nametag_problem / feature_problem）也在这里；识别在 ``src.player.tracking``。
 """
 
 from __future__ import annotations
@@ -79,3 +79,31 @@ def foreground_mask(image: np.ndarray, rect) -> np.ndarray:
         return np.zeros((h, w), np.uint8)
     fg = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
     return np.ascontiguousarray(fg[y-y0:y-y0+h, x-x0:x-x0+w])
+
+
+def nametag_problem(plate, text_box=None):
+    """Capture-time nameplate check (reference lab: glyphs must extract on save)."""
+    h, w = plate.shape[:2]
+    if w < 48 or h < 8:
+        return f'名牌框 {w}×{h}px 太小：至少 48×8px，左右多框一些名牌底色'
+    if h > 55 or w < h*2:
+        return '名牌框太高：只框名牌那一条，不要带上勋章/称号、公会或人物身体'
+    from src.player.tracking.nameplate_identity import NameplateIdentity
+    try:
+        identity = NameplateIdentity(plate, text_box)
+    except ValueError as exc:
+        return str(exc)
+    if identity.gray is None:
+        return ('提取不到名字字形：确认名字清晰、没有被遮挡，'
+                + ('名字文字框只框住名字文字' if text_box else '名牌框只含名字这一条'))
+    return None
+
+
+def feature_problem(patch, mask):
+    """Capture-time hat check (reference lab): enough masked pixels and texture."""
+    if int(np.count_nonzero(mask)) < 80:
+        return '帽子圈选太小：至少需要 80 个有效像素'
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    if float(cv2.meanStdDev(gray, mask=(mask > 0).astype(np.uint8))[1][0, 0]) < 4:
+        return '圈选的部位没有足够纹理：不要只圈一块纯色，请圈清晰、稳定、较独特的帽子或人物特征'
+    return None

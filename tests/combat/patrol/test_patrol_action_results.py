@@ -96,3 +96,28 @@ def test_real_failures_still_reach_recovery_and_learning(tmp_path, reason):
         assert costs.record_hop.call_args.args[-1] is False
     finally:
         loop.stop_session()
+
+
+@pytest.mark.parametrize('walked_s', [0., .2])
+def test_walk_that_fails_without_a_step_sets_retry_backoff(tmp_path, walked_s):
+    """一步没走就失败才设冷却（防空转重派）；走了一段才失败的照常立即重派。"""
+    import time
+    loop, core = scene(tmp_path)
+    try:
+        loop._submit = CombatLoop._submit.__get__(loop)
+
+        def walk(*args, **kwargs):
+            time.sleep(walked_s)
+            return False
+        core.motion.walk_to_x = walk
+        before = time.perf_counter()
+        loop._submit(CombatAction('walk', 1, 500.), 'sweep', 100.)
+        loop.worker.join(2)
+        retry_at = getattr(loop, '_walk_retry_at', 0.)
+        if walked_s:
+            assert retry_at < before
+        else:
+            assert retry_at > before
+        loop._poll_worker(101.)
+    finally:
+        loop.stop_session()

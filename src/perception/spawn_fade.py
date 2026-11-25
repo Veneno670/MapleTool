@@ -40,6 +40,19 @@ DEFAULTS = {
 }
 
 
+def spawn_points(map_doc) -> list[tuple[float, float, str]]:
+    """地图 life 里的怪物刷新点：(x, 落脚高度 cy, 怪物 ID)。"""
+    points = []
+    for life in (map_doc or {}).get('life', []):
+        if life.get('type') != 'm':
+            continue
+        try:
+            points.append((float(life['x']), float(life.get('cy', life.get('y'))), str(life['id']).zfill(7)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return points
+
+
 @dataclass(frozen=True)
 class _Template:
     mob_id: str

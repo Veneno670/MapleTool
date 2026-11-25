@@ -12,7 +12,7 @@ import pytest
 
 from src.common.config import ROOT, load_config
 from src.minimap.tracker import MinimapParams
-from src.player.standalone.minimap import StandaloneMinimap
+from src.minimap.standalone import StandaloneMinimap
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures' / 'minimap_evidence'
 CASES = json.loads((FIXTURES / 'cases.json').read_text(encoding='utf-8'))

@@ -3,6 +3,7 @@ import time
 import threading
 
 from src.common.skills import cast_interval_s
+from src.input.humanize import hold_s
 from src.combat.targeting import live_mobs, can_attack
 
 
@@ -47,6 +48,8 @@ class CastController:
         self._held_key = None
         self._held_skill = None
         self._held_since = None         # 按住技能键的时刻（估算施法后摇用）
+        self._airborne_since = None     # 按着技能时短暂离地（被撞击退）的起点，见 maintain
+        self.knockback_hold_s = float(cfg['combat'].get('knockback_hold_s', .5))
         self._lock = threading.RLock()
 
     @property
@@ -76,14 +79,17 @@ class CastController:
         elapsed = max(0., released-since)
         hold(released + period - elapsed % period)
 
-    def release(self):
+    def release(self, reason: str = 'other'):
+        """reason 记进 cast_release 事件，说明按住的技能为什么松开（11-25 打不死一击时松键偏多，要分清原因）。"""
         with self._lock:
             if self._held_key is not None:
+                self.last_release_reason = reason
                 self.driver.key_up(self._held_key)
                 self.released_at = self.clock()
                 self._hold_movement(self._held_since, self.released_at)
             self._held_key = self._held_skill = None
             self._held_since = None
+            self._airborne_since = None
 
     def maintain(self, perception, allowed=True):
         """Revalidate a held key each observation; never invent repeated casts."""
@@ -107,10 +113,26 @@ class CastController:
                 targets = []
             else:
                 targets = [m for m in targets if m.get('in_range')]
-            if (not self.hold_mode or not allowed or self._held_skill != self.skill_name
-                    or not can_attack(perception) or not targets
-                    or (self.ground_guard is not None and not self.ground_guard())):
-                self.release()
+            reason = ('mode' if not self.hold_mode or self._held_skill != self.skill_name
+                      else 'not_allowed' if not allowed          # 跳/上/下键按着、非行走动作在跑、要挪位置
+                      else 'cannot_attack' if not can_attack(perception)
+                      else 'no_target' if not targets            # 内缩命中范围里（需朝向时只算面前）没有活怪
+                      else 'not_grounded' if self.ground_guard is not None and not self.ground_guard()
+                      else None)
+            airborne = reason in ('cannot_attack', 'not_grounded') and pose.get('rope') is None
+            if airborne:
+                # 被怪撞得击退、小跳一下（11-25：闪空时人被横推中位 33px、脚底高约 17px，旁边有怪）：手动时手指还按着，
+                # 落地就接着放。knockback_hold_s 内不松键；松了再按要等落地确认和下一次决策，约 400ms。
+                # 244 次「不能出手」松键里真正长时间离地的只有 39 次。
+                now = self.clock()
+                if self._airborne_since is None:
+                    self._airborne_since = now
+                if now - self._airborne_since < self.knockback_hold_s:
+                    return
+            else:
+                self._airborne_since = None
+            if reason is not None:
+                self.release(reason)
 
     def ready(self, now=None):
         if self.hold_mode:
@@ -163,7 +185,7 @@ class CastController:
             if direction is None and facing != self.driver.facing:
                 self.driver.key_down(facing)
                 try:
-                    if self.wait(self.cfg['combat']['facing_tap_ms']/1000):
+                    if self.wait(hold_s(self.driver, 'facing', self.cfg['combat']['facing_tap_ms']/1000)):
                         return {'ok': False, 'reason': 'cancelled'}
                 finally:
                     self.driver.key_up(facing)
@@ -188,7 +210,7 @@ class CastController:
         try:
             if self.on_cast is not None:
                 self.on_cast()
-            self.wait(self.cfg['combat']['attack_ms']/1000)
+            self.wait(hold_s(self.driver, 'attack', self.cfg['combat']['attack_ms']/1000))
         finally:
             self.driver.key_up(key)
             self._hold_movement(self.last_cast_time, self.clock())

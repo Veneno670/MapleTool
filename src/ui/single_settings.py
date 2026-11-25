@@ -325,8 +325,17 @@ class SingleSettings(QFrame):
         lo, hi = summary["bounds"]
         lines = [f"工作范围 {lo:g} ↔ {hi:g}（{hi-lo:g} px）" + ("，平台超长已自动限定" if summary.get("range_auto") else "")]
         tol = f"{summary['tolerance_px']:g} px" + ("（自动）" if summary.get("auto_tolerance") else "")
-        source = "刷新点中点" if summary.get("point_source") == "spawn_center" else self._offset_text(summary["x"]).strip("（）")
+        point_source = summary.get("point_source")
+        if point_source == "spawn_center":
+            source = "刷新点中点"
+        elif point_source == "spawn_avoid":
+            moved = summary["x"]-(summary.get("spawn_center_x") or summary["x"])
+            source = f"刷新点中点压在刷新点上，挪开 {moved:+.0f} px，离刷新点 {summary.get('spawn_clearance_px') or 0:g} px"
+        else:
+            source = self._offset_text(summary["x"]).strip("（）")
         lines.append(f"站点 X {summary['x']:g}" + (f"（{source}）" if source else "") + f" · 容差 ±{tol}")
+        if summary.get("station_note"):
+            lines.append("注意：" + summary["station_note"])
         if summary.get("flower_x") is not None:
             lines.append(f"吃花位 X {summary['flower_x']:g}{self._offset_text(summary['flower_x'])}")
         lines.append(f"追怪范围 {left:g} ↔ {right:g}，没怪回站点" if summary.get("chase_on_platform")

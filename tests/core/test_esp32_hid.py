@@ -283,3 +283,18 @@ def test_core_uses_hardware_mouse_only_with_esp32(tmp_path):
         assert type(core.mouse.backend) is Win32Mouse
     finally:
         core.shutdown()
+
+
+def test_firmware_usb_identity_matches_host_config():
+    """11-25：固件换了 VID/PID，上位机靠 input.esp32.usb_id 在 Raw Input 里认 ESP32 键盘，两边要一致。"""
+    import re
+    import yaml
+    from src.common.config import ROOT
+    from src.input.raw_keyboard import ESP32_VID
+    header = (ROOT / "firmware/maple_hid/usb_identity.h").read_text(encoding="utf-8")
+    vid = int(re.search(r"MAPLE_USB_VID\s+0x([0-9A-Fa-f]{4})", header).group(1), 16)
+    pid = int(re.search(r"MAPLE_USB_PID\s+0x([0-9A-Fa-f]{4})", header).group(1), 16)
+    expected = f"VID_{vid:04X}&PID_{pid:04X}"
+    cfg = yaml.safe_load((ROOT / "config/default.yaml").read_text(encoding="utf-8"))
+    assert cfg["input"]["esp32"]["usb_id"] == expected == ESP32_VID
+    assert "Espressif" not in header.split("#pragma once")[1] and "ESP32" not in header.split("#pragma once")[1]

@@ -6,6 +6,8 @@ import threading
 class GroundMonitor:
     def __init__(self, cfg):
         self.confirm_s = cfg['motion']['land_confirm_ms']/1000
+        # 11-18：定位是镜头坐标时脚底贴着平台表面才有平台，跳跃顶点不会误读，落地确认缩短
+        self.visual_confirm_s = float(cfg['motion'].get('visual_land_confirm_ms', 60))/1000
         self.stale_s = min(cfg['motion']['pose_timeout'], cfg['perception']['stale_s'])
         self._lock = threading.Lock()
         self._vertical = set()
@@ -33,10 +35,11 @@ class GroundMonitor:
             if not valid:
                 self._signature = self._start = self._last_t = None
                 return False
-            signature = (pose.platform_id, round(pose.raw_y))
+            visual = bool(getattr(pose, 'visual', False))
+            signature = (pose.platform_id, 'visual') if visual else (pose.platform_id, round(pose.raw_y))
             if (signature != self._signature or self._last_t is None
                     or not 0 <= pose.t-self._last_t <= self.stale_s):
                 self._signature, self._start = signature, pose.t
             self._last_t = pose.t
             # 使用定位帧时间；同一帧被重复读取不会累计落地时长。
-            return pose.t-self._start >= self.confirm_s
+            return pose.t-self._start >= (self.visual_confirm_s if visual else self.confirm_s)

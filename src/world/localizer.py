@@ -1,19 +1,23 @@
-"""帧 → 世界位姿：小地图 canvas 坐标 → 世界坐标 → 水平 Kalman → 平台 / 梯绳吸附。"""
+"""帧 → 世界位姿：小地图 canvas 坐标 → 世界坐标 → 水平 Kalman → 平台 / 梯绳吸附。
+
+11-18：人物识别看得见人物、镜头也对上 scene.png 时，同一帧的镜头世界坐标（像素级、约 1 帧延迟）
+经 ``apply_visual`` 代替小地图坐标发布（``Pose.visual``）；看不见或这张地图没有 scene.png 时仍发布小地图位姿。
+"""
 
 from __future__ import annotations
 
 import json
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 from src.minimap.tracker import MinimapParams, MinimapResult
-from src.player.standalone.minimap import StandaloneMinimap
-from src.player.standalone.others import StandaloneOthers
+from src.minimap.standalone import StandaloneMinimap
+from src.minimap.others import StandaloneOthers
 from src.topology.model import TopologyGraph
 from src.world.filter import InputAwareHorizontalKalman, KalmanParams
 
@@ -64,6 +68,10 @@ class Pose:
     minimap: MinimapResult | None = None
     others: tuple = ()               # 同帧其他玩家/队友点位（src.player.OtherDot）
     step: tuple[float, float] | None = None   # 小地图单像素对应的世界尺寸（量化步长）
+    visual: bool = False             # x / 平台 / 绳来自人物识别的镜头世界坐标（11-18）
+    visual_y: float | None = None    # 镜头坐标的脚底高度：不吸附平台，空中、绳上也是真实高度
+    minimap_x: float | None = None   # 纯小地图（Kalman 后）的 x，visual 时 x 已换成镜头坐标
+    minimap_feet_y: float | None = None
 
     def brief(self) -> dict:
         m = self.minimap
@@ -73,6 +81,8 @@ class Pose:
             "x": None if self.x is None else round(self.x, 1),
             "feet_y": None if self.feet_y is None else round(self.feet_y, 1),
             "platform": self.platform_id, "rope": self.rope_id,
+            "visual": self.visual, "visual_y": None if self.visual_y is None else round(self.visual_y, 1),
+            "minimap_x": None if self.minimap_x is None else round(self.minimap_x, 1),
             "step": None if self.step is None else [round(self.step[0], 3), round(self.step[1], 3)],
             "others": [dot.brief() for dot in self.others],
             "minimap": None if m is None else {
@@ -120,6 +130,20 @@ class Localizer:
             self.geo.step[0])
         self._lock = threading.Lock()
         self.latest: Pose | None = None
+        vcfg = lcfg.get('visual') or {}
+        self.visual_enabled = bool(vcfg.get('enabled', True))
+        self.visual_platform_px = float(vcfg.get('platform_tolerance_px', 6.))
+        self.visual_rope_px = float(vcfg.get('rope_tolerance_px', 10.))
+        self.visual_hold_s = float(vcfg.get('hold_s', .3))      # 最近这么久内有过视觉坐标：先等同一帧的视觉结果
+        self.visual_wait_s = float(vcfg.get('wait_s', .12))     # 等不到（这帧没识别、看不见）就发布小地图位姿
+        self._pending: Pose | None = None
+        self._last_fix_t: float | None = None
+        # 11-18 素材回放：约 0.3% 的帧镜头脚底单帧偏高约 20px（多是读名字读偏了一行），小地图却一直在平台上。
+        # 小地图说在平台上、镜头说离地时，要连续 air_confirm_frames 帧都离地才信（真跳跃只晚约 1 帧）
+        self.visual_air_confirm = int(vcfg.get('air_confirm_frames', 2))
+        self._air_streak = 0
+        # 实测统计（health 每 5 秒一条）：发布了多少视觉 / 小地图位姿，单帧离地被压下多少次、确认起跳多少次
+        self.counters = {'visual': 0, 'minimap': 0, 'air_glitch': 0, 'air_confirmed': 0, 'platform_disagree': 0}
 
     def on_key(self, key: str, down: bool, t: float, active: set[str] | None = None) -> None:
         """InputDriver 监听回调：左右键决定 Kalman 控制方向。"""
@@ -195,9 +219,63 @@ class Localizer:
                         self.kalman.x, self.kalman.v = x, 0.0
             pose = Pose(True, "", t, raw_x, raw_y, x, feet,
                         platform.id if platform else None, rope.id if rope else None, mres,
-                        self._others(frame, mres, t), self.geo.step)
-        self.latest = pose
+                        self._others(frame, mres, t), self.geo.step, minimap_x=x, minimap_feet_y=feet)
+        with self._lock:
+            self._pending = pose
+            latest = self.latest
+            waiting = (self.visual_enabled and pose.ok and self._last_fix_t is not None
+                       and t-self._last_fix_t <= self.visual_hold_s)
+            if not waiting or latest is None or t-latest.t > self.visual_wait_s:
+                self.latest = pose
+                self.counters['minimap'] += 1
         return pose
+
+    def stats(self) -> dict:
+        with self._lock:
+            return dict(self.counters, enabled=self.visual_enabled)
+
+    def apply_visual(self, obs) -> Pose | None:
+        """人物识别处理完与 update() 同一帧后调用：有镜头世界坐标就用它重算位置并发布；没有就发布小地图位姿。"""
+        if not self.visual_enabled:
+            return None
+        with self._lock:
+            pending = self._pending
+            if pending is None or not pending.ok or getattr(obs, 'ts', None) != pending.t:
+                return None
+            world = getattr(obs, 'world_camera', None)
+            if world is None:
+                if self.latest is None or self.latest.t < pending.t:
+                    self.latest = pending
+                    self.counters['minimap'] += 1
+                return None
+            self._last_fix_t = pending.t
+            refined = self._refine(pending, float(world[0]), float(world[1]))
+            self.latest = refined
+            self.counters['visual'] += 1
+            if refined.platform_id != pending.platform_id:
+                self.counters['platform_disagree'] += 1
+            return refined
+
+    def _refine(self, pose: Pose, x: float, y: float) -> Pose:
+        """镜头坐标下的平台 / 绳归属：脚底离平台表面 visual_platform_px 以内才算站着（空中顶点不会误读成上层平台）。"""
+        platform = self.graph.locate(x, y, self.visual_platform_px)
+        if platform is None and pose.platform_id is not None:
+            self._air_streak += 1
+            if self._air_streak < self.visual_air_confirm:
+                platform = self.graph.platforms.get(pose.platform_id)     # 先按小地图的平台算，下一帧还离地才算起跳
+                self.counters['air_glitch'] += 1
+            elif self._air_streak == self.visual_air_confirm:
+                self.counters['air_confirmed'] += 1
+        else:
+            self._air_streak = 0
+        rope = None
+        if platform is None:
+            near = [r for r in self.graph.ropes
+                    if abs(r.x-x) <= self.visual_rope_px and r.y1-20 <= y <= r.y2+20]
+            rope = min(near, key=lambda r: abs(r.x-x)) if near else None
+        feet = platform.surface_y_at(min(max(x, platform.x_min), platform.x_max)) if platform else y
+        return replace(pose, x=x, feet_y=feet, platform_id=platform.id if platform else None,
+                       rope_id=rope.id if rope else None, visual=True, visual_y=y)
 
     def _others(self, frame: np.ndarray, mres: MinimapResult, t: float) -> tuple:
         """本帧其他玩家/队友点位；黄点失败时没有可用排他证据，返回空元组。"""

@@ -311,7 +311,7 @@ def test_config_section_present():
     cfg = load_config()['patrol_route']
     assert cfg['pick_above_px'] == 20 and cfg['pick_below_px'] == 80
     assert cfg['routes_dir'] == 'patrol_routes'
-    assert cfg['off_route_confirm_s'] == .5 and cfg['rejoin_nearest'] is True
+    assert cfg['off_route_confirm_s'] == .5
 
 
 # ---- 多平台环线：方向DP与可达性（规格§4.3） ----

@@ -147,6 +147,9 @@ class SelfObservation:
     last_strong_ts: float | None = None
     reason: str = ''
     diag: dict = field(default_factory=dict)
+    # 11-18：镜头对上 scene.png 时，由本帧看见的脚点直接换算出的世界坐标（像素级，空中、绳上也有）；
+    # 定位用它代替小地图坐标，移动控制据此淘汰为小地图精度加的等待。只在 position == 'visual' 时有
+    world_camera: tuple[float, float] | None = None
 
     def __post_init__(self):
         if not finite(self.ts):
@@ -171,6 +174,10 @@ class SelfObservation:
             object.__setattr__(self, 'feet_world', _pair(self.feet_world, '世界脚底'))
             object.__setattr__(self, 'error_screen',
                                _pair(self.error_screen, '屏幕误差', nonnegative=True))
+        if self.world_camera is not None:
+            if self.position != 'visual':
+                raise ValueError('镜头世界坐标只在本帧看见自己时才有')
+            object.__setattr__(self, 'world_camera', _pair(self.world_camera, '镜头世界坐标'))
         # 不变量 3：直接视觉位置必须本帧看见
         if self.position == 'visual' and not self.seen:
             raise ValueError('visual 位置要求本帧看见自己')
@@ -207,6 +214,7 @@ class SelfObservation:
         return {'ts': self.ts, 'frame_id': self.frame_id, 'identity': self.identity,
                 'seen': self.seen, 'evidence': self.evidence, 'position': self.position,
                 'feet_screen': _rounded(self.feet_screen), 'feet_world': _rounded(self.feet_world),
+                'world_camera': _rounded(self.world_camera),
                 'error_screen': _rounded(self.error_screen),
                 'nametag_box': _rounded(self.nametag_box), 'body_box': _rounded(self.body_box),
                 'others': [r.brief() for r in self.others],

@@ -16,7 +16,7 @@ DEFAULTS = {'max_chase_px': None, 'respawn_s': 7., 'stand_px': 80., 'min_walk_px
             'near_wait_s': 1., 'far_gap_px': 150., 'replan_px': 120.,
             'replan_after_s': 1., 'commit_s': 1.5, 'cooldown_s': 1., 'engage_hold_s': 1.,
             'arrive_grace_s': 1., 'max_failures': 3, 'unreachable_s': 60., 'idle_s': 1., 'edge_return_px': 30.,
-            'wave_clear': True, 'wave_urgent_s': 2.}
+            'wave_clear': True, 'wave_urgent_s': 2., 'hurt_s': 4., 'hurt_stay_px': 200.}
 
 
 def chase_settings(cfg):
@@ -48,9 +48,10 @@ class ChasePlan:
     walk_s: float
     targets: tuple
     gap_px: float = 0.      # 最近的目标离技能框边多远（按预测位置）；够远时不必站着等它自己走过来
+    hurt: int = 0           # 落点能打到的残怪（挨过打还没死）数
 
     def brief(self, x):
-        return {'goal_x': round(self.goal_x, 1), 'hits': self.hits, 'walk_s': round(self.walk_s, 2),
+        return {'goal_x': round(self.goal_x, 1), 'hits': self.hits, 'hurt': self.hurt, 'walk_s': round(self.walk_s, 2),
                 'gap_px': round(self.gap_px, 1),
                 'direction': 'right' if self.goal_x > x else 'left',
                 'targets': [{'track_id': t.track_id, 'x': round(t.x, 1), 'x_pred': round(t.x_pred, 1),
@@ -78,10 +79,12 @@ def mob_velocity(mob, now, cfg):
 
 
 def plan_chase(perception, platform, bounds, cfg, *, now=None, home_x=None, unreachable=frozenset(),
-               round_trip=False, near_ok=True, dead=frozenset()):
+               round_trip=False, near_ok=True, dead=frozenset(), hurt=frozenset()):
     """返回 (ChasePlan | None, 原因)。bounds 为本平台允许站的区间（清怪端点）；原因用于 chase_skip。
     round_trip：定点开时追完要走回定点，最远距离按往返算。
-    near_ok=False 时，目标离技能框边不到 near_gap_px 就先不追（原因 near）：多半一迈步就进框，走出来只是一小步。"""
+    near_ok=False 时，目标离技能框边不到 near_gap_px 就先不追（原因 near）：多半一迈步就进框，走出来只是一小步。
+    hurt：挨过打还没死的怪（残怪）。落点先比能打到几只残怪，再比总数——打不死一击时别丢下打了一半的怪去打新怪
+    （11-25 实测 29 次场上有残怪的追怪里 16 次追了别的怪，残怪离人中位 92px）。"""
     opts = chase_settings(cfg)
     limit = max_chase_distance(cfg, round_trip)
     pose = (perception or {}).get('pose', {})
@@ -141,12 +144,13 @@ def plan_chase(perception, platform, bounds, cfg, *, now=None, home_x=None, unre
         hits = coverage_at(shifted, cx, y, skill, inset)
         if not hits:
             continue
-        key = (-hits, abs(cx-x)/speed, abs(cx-home))
+        hurt_hits = coverage_at([s for s in shifted if s['track_id'] in hurt], cx, y, skill, inset) if hurt else 0
+        key = (-hurt_hits, -hits, abs(cx-x)/speed, abs(cx-home))
         if best is None or key < best[0]:
-            best = (key, cx, hits)
+            best = (key, cx, hits, hurt_hits)
     if best is None:
         return None, 'no_cover'
-    _, goal, hits = best
+    _, goal, hits, hurt_hits = best
     if abs(goal-x) < opts['min_walk_px']:
         return None, 'close'                 # 太短的一步不走：等怪自己过来或下次一起走
     targets = tuple(ChaseTarget(m['track_id'], mx, mx+dx, vx) for m, mx, dx, vx in candidates
@@ -155,7 +159,7 @@ def plan_chase(perception, platform, bounds, cfg, *, now=None, home_x=None, unre
     gap = min(abs(t.x_pred-x) for t in targets)-reach if targets else 0.
     if not near_ok and targets and gap < opts['near_gap_px']:
         return None, 'near'
-    return ChasePlan(goal, hits, abs(goal-x)/speed, targets, gap), 'ok'
+    return ChasePlan(goal, hits, abs(goal-x)/speed, targets, gap, hurt_hits), 'ok'
 
 
 class ChaseSession:

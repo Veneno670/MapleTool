@@ -90,6 +90,21 @@ def test_teleports_are_spaced_by_the_gap():
     assert all(b - a >= .7 - 1e-6 for a, b in zip(times, times[1:]))
 
 
+def test_random_teleport_gap_is_respected_and_varies():
+    """11-25：input.humanize.teleport_gap（毫秒）每按一次瞬移就随机取下一次的间隔。"""
+    import random
+    from src.input.humanize import HoldSampler
+    gaps = []
+    for seed in range(6):
+        w, mc = setup(30)
+        mc.driver.holds = HoldSampler({"teleport_gap": [800, 900, 1100]}, rng=random.Random(seed))
+        assert mc.walk_to_x(980, bounds=(0, 1000))
+        times = [t for t, _x in w.teleports]
+        gaps += [b - a for a, b in zip(times, times[1:])]
+    assert gaps and min(gaps) >= .8 - 1e-6
+    assert len({round(g, 2) for g in gaps}) > 1
+
+
 def test_no_teleport_key_or_disabled_means_walking():
     w, mc = setup(100, keys=KEYS)
     assert mc.walk_to_x(700) and not w.teleports

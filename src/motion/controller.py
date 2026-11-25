@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from src.input.humanize import hold_s
 from src.input.input_driver import InputBlocked, InputDriver
 from src.topology.builder import Physics
 from src.topology.model import Edge, TopologyGraph
@@ -91,6 +93,11 @@ class MotionParams:
     teleport_release_after_s: float = .12
     # 疑似游戏卡住方向键时补按一下重新同步（按住一个方向却不动 → 补按反方向）；0=关闭
     phantom_resync: float = 1
+    # 11-18：定位是镜头坐标（Pose.visual，像素级、约 1 帧延迟）时，为小地图精度加的等待缩短到这些值
+    visual_land_confirm_ms: float = 60   # 落地确认（小地图要 300ms：跳跃顶点会误读成上层平台，F28）
+    visual_still_ms: float = 80          # 停稳判定（小地图 200ms）
+    visual_still_px: float = 1.5
+    visual_release_lead_ms: float = 40   # 松键前瞻的定位滞后（小地图约 100ms，F31/F35）
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
@@ -128,7 +135,8 @@ KNOCKBACK_HOLD_S = .35   # 目标平台读数连续这么久才算「到达过�
 def reached_then_lost(samples, target) -> bool:
     """轨迹里目标平台读数是否连续持续 KNOCKBACK_HOLD_S 以上（10-31：P19→P18 落上 P18 后 0.5s 被怪击退回 P19）。"""
     since = None
-    for t, _x, _y, pid, _rope, _keys in samples:
+    for sample in samples:
+        t, pid = sample[0], sample[3]
         if pid != target:
             since = None
         elif since is None:
@@ -144,7 +152,6 @@ class MotionController:
                  climb_speed: float = 100.0,
                  clock: Callable[[], float] = time.perf_counter,
                  sleep: Callable[[float], None] = time.sleep,
-                 narrow_jump_runup: bool = True,
                  physics: Physics | None = None):
         self.driver = driver
         self.phys = physics
@@ -158,7 +165,6 @@ class MotionController:
         self.sleep = sleep
         # 战斗会把 self.sleep 换成「叫停就抛出」的等待；必须等满的场合（瞬移后按住方向键）用原始的
         self._raw_sleep = sleep
-        self.narrow_jump_runup = narrow_jump_runup
         self.samples: list = []
         self._stall = None      # (按住的方向键, 起点 x, 起始时刻)
         self._narrow_retries: dict[int, int] = {}
@@ -170,7 +176,10 @@ class MotionController:
         self.goal_platform: int | None = None
         self.goal_x: float | None = None
         self._last_teleport = float('-inf')
+        self._teleport_gap_s = 0.0      # 这次瞬移之后到下一次的间隔（按下时随机取，input.humanize.teleport_gap）
         self.teleport_stats = {'used': 0, 'jumped': 0}
+        # 11-18 实测统计：绳顶出绳走视觉确认 / 视觉中途丢了退回原办法 / 走原办法（小地图）的次数
+        self.rope_exit_stats = {'visual': 0, 'visual_fallback': 0, 'minimap': 0}
 
     def reset_narrow_retries(self) -> None:
         """每次导航开始/结束清空；掉到别的平台再回来时保留本次导航的档位。"""
@@ -182,9 +191,17 @@ class MotionController:
         return None if completed is None else max(0, self._narrow_retry_limits[edge.id] - completed)
 
     # ---- 基础 ----
+    def _visual(self) -> bool:
+        """当前定位是不是人物识别的镜头坐标（11-18）。"""
+        pose = self.get_pose()
+        return bool(pose is not None and getattr(pose, 'visual', False))
+
+    def _lag_ms(self) -> float:
+        return self.p.visual_release_lead_ms if self._visual() else self.p.release_lead_ms
+
     def _lead(self) -> float:
         """松键前瞻距离：定位滞后 + 发键生效延迟期间以走速移动的距离。"""
-        return self.walk_speed * (self.p.release_lead_ms + self.p.input_latency_ms) / 1000
+        return self.walk_speed * (self._lag_ms() + self.p.input_latency_ms) / 1000
 
     def _tick(self) -> None:
         if self.cancel.is_set():
@@ -200,7 +217,9 @@ class MotionController:
                 if not self.samples or self.clock() - self.samples[-1][0] >= 0.1:
                     self.samples.append((round(self.clock(), 3), round(pose.x, 1),
                                          round(pose.raw_y, 1), pose.platform_id, pose.rope_id,
-                                         ",".join(sorted(self.driver.active))))
+                                         ",".join(sorted(self.driver.active)),
+                                         int(bool(getattr(pose, 'visual', False))),
+                                         None if getattr(pose, 'visual_y', None) is None else round(pose.visual_y, 1)))
                 self._check_stall(pose)
                 return pose
             if self.clock() - t0 > self.p.pose_timeout:
@@ -228,9 +247,6 @@ class MotionController:
         elif now - self._stall[2] >= self.p.stall_s:
             self._stall = None
             message = f"按住{'/'.join(held)} {self.p.stall_s:.1f}s 不动（撞墙或卡住）"
-            audit = getattr(getattr(self.driver, "backend", None), "audit", None)
-            if audit is not None:
-                audit.snapshot(message)       # 11-07 卡方向键调查：记下程序/固件/Windows 三处按键状态
             if len(held) == 1:
                 # 11-15 ESP32：游戏吞了反方向键的松开（左键卡住），按右键时左右抵消站着不动，
                 # 程序一松右键人物就往左走下平台。补按一下反方向让游戏重新认到它已松开。
@@ -288,6 +304,18 @@ class MotionController:
         while self.clock() - t0 < (timeout or self.p.land_timeout):
             pose = self._pose()
             pid = pose.platform_id
+            if getattr(pose, 'visual', False):
+                # 镜头坐标：脚底贴着平台表面才有 platform_id，顶点不会误读；同一平台连续 visual_land_confirm_ms 即落地
+                if pid is not None and pid != exclude:
+                    key = (pid, 'visual')
+                    if key != last:
+                        last, start = key, pose.t
+                    elif pose.t - start >= self.p.visual_land_confirm_ms / 1000:
+                        return pid
+                else:
+                    last = None
+                self._tick()
+                continue
             if pid is not None and pid != exclude:
                 key = (pid, round(pose.raw_y))
                 if key != last:
@@ -401,9 +429,10 @@ class MotionController:
         ref_x, ref_t = pose.x, pose.t
         while self.clock() - t0 < timeout:
             pose = self._pose()
-            if abs(pose.x - ref_x) >= 2.0:
+            visual = getattr(pose, 'visual', False)
+            if abs(pose.x - ref_x) >= (self.p.visual_still_px if visual else 2.0):
                 ref_x, ref_t = pose.x, pose.t
-            elif pose.t - ref_t >= self.p.still_ms / 1000:
+            elif pose.t - ref_t >= (self.p.visual_still_ms if visual else self.p.still_ms) / 1000:
                 break
             self._tick()
         return pose.x
@@ -421,7 +450,7 @@ class MotionController:
         150 + 一次击飞距离就不用（是墙的一端只留走位边距）；两次间隔 ≥ teleport_gap_ms；只能在地面。"""
         if (not self.p.teleport or 'teleport' not in getattr(self.driver, 'keymap', {})
                 or pose.platform_id is None or pose.rope_id is not None
-                or self.clock() - self._last_teleport < self.p.teleport_gap_ms / 1000):
+                or self.clock() - self._last_teleport < (self._teleport_gap_s or self.p.teleport_gap_ms / 1000)):
             return False
         platform = self.graph.platforms.get(pose.platform_id)
         if platform is None:
@@ -451,14 +480,21 @@ class MotionController:
         if in_recovery:
             cancel()
             self.teleport_stats['cancelled_recovery'] = self.teleport_stats.get('cancelled_recovery', 0) + 1
+        lead = None
         if key not in self.driver.active:
             self.driver.key_down(key)
-            self.sleep(self.p.teleport_lead_ms / 1000)
+            lead = hold_s(self.driver, "teleport_lead", self.p.teleport_lead_ms / 1000)
+            self.sleep(lead)
+        previous = getattr(self, '_last_teleport', None)
         self._last_teleport = pressed = self.clock()
+        # 11-25：连续瞬移的间隔原来都贴着 900ms，改成每次随机（最短不低于 610ms，再快会被吞）
+        self._teleport_gap_s = hold_s(self.driver, 'teleport_gap', self.p.teleport_gap_ms / 1000)
         self.teleport_stats['used'] += 1
         jumped = False
+        tap = hold_s(self.driver, 'teleport', self.p.teleport_tap_ms / 1000)
+        landed_x = None
         try:
-            self._tap('teleport', self.p.teleport_tap_ms / 1000)
+            self._tap('teleport', tap)
             t0 = self.clock()
             while self.clock() - t0 < self.p.teleport_confirm_s:
                 if self.cancel.is_set():
@@ -468,7 +504,7 @@ class MotionController:
                 p = self._pose_if_fresh()
                 if p is not None and sign * (p.x - x0) >= .6 * self.p.teleport_px:
                     self.teleport_stats['jumped'] += 1
-                    jumped = True
+                    jumped, landed_x = True, p.x
                     log.info('瞬移 %s P%s x %.0f→%.0f 目标 %.0f%s（累计 %d/%d）', key, pose.platform_id, x0, p.x,
                              target, '，取消后摇' if in_recovery else '',
                              self.teleport_stats['jumped'], self.teleport_stats['used'])
@@ -484,6 +520,15 @@ class MotionController:
                     self._raw_sleep(wait)
             finally:
                 self._release(key)
+                # 每次瞬移一行结构化记录（实测核对：连续瞬移间隔、方向键领先、瞬移键按住时长，11-25）
+                log.info('瞬移记录 %s', json.dumps({
+                    't': round(pressed, 3), 'dir': key, 'platform': pose.platform_id, 'x0': round(x0, 1),
+                    'target': round(target, 1), 'jumped': jumped,
+                    'x1': None if landed_x is None else round(landed_x, 1),
+                    'since_prev_s': None if previous is None else round(pressed - previous, 3),
+                    'gap_s': round(self._teleport_gap_s, 3), 'lead_ms': None if lead is None else round(lead * 1000, 1),
+                    'tap_ms': round(tap * 1000, 1), 'in_recovery': in_recovery,
+                    'interrupted': self.cancel.is_set()}, ensure_ascii=False))
         if not jumped:
             log.info('瞬移 %s P%s x %.0f 未见跳变%s（累计 %d/%d）', key, pose.platform_id, x0,
                      '，后摇中' if in_recovery else '', self.teleport_stats['jumped'], self.teleport_stats['used'])
@@ -624,7 +669,7 @@ class MotionController:
             return None, "起跳区间离平台端点太近"
         if self._pose().platform_id != edge.source:
             return None, "起跳源平台已改变"
-        running = self.narrow_jump_runup and b-a < self.p.min_tolerance
+        running = b-a < self.p.min_tolerance        # 窄窗口助跑起跳（11-18 删了 narrow_jump_runup 对照开关）
         self.activity.swap('takeoff_align')
         aligned = False
         if running:
@@ -691,7 +736,7 @@ class MotionController:
             self.sleep(self.p.pre_run_ms / 1000)
         base = self._pose()
         jumped = self.clock()
-        self._tap("jump", 0.08)
+        self._tap("jump", hold_s(self.driver, "jump", 0.08))
         if not self._left_ground(edge, base, jumped):
             self._release(key)
             raise JumpSwallowed()
@@ -943,7 +988,7 @@ class MotionController:
                 return None, '清怪后走不到下跳区间'
         self.driver.key_down("down")
         self.sleep(0.06)
-        self._tap("jump", 0.1)
+        self._tap("jump", hold_s(self.driver, "down_jump", 0.1))
         self.sleep(0.25)
         self._release("down")
         return self.wait_landing(timeout=edge.cost + 1.5, exclude=edge.source), ""
@@ -966,6 +1011,19 @@ class MotionController:
             # 已经在绳上，继续按住方向只会到顶出绳/到底落地，所以暂时没有定位也照爬，直到读到平台或超时。
             pose = self._pose_if_fresh()
             if pose is not None and pose.rope_id is None and pose.platform_id is not None:
+                if key == "up" and getattr(pose, 'visual', False):
+                    # 11-18：镜头坐标下脚底已经贴着平台表面（挂在绳顶时脚底在表面下方），确认已爬上台子：
+                    # 不用再多按 rope_exit_ms 的↑、也不用左右试走确认离绳（F27 是小地图量化才分不出来）
+                    self._release(key)
+                    landed = self.wait_landing(timeout=1.0)
+                    if landed is not None and getattr(self.get_pose(), 'visual', False):
+                        self.rope_exit_stats['visual'] += 1
+                        log.info('绳顶出绳：镜头坐标确认已站上 P%s，不再多按↑、不试走', landed)
+                        return landed
+                    self.rope_exit_stats['visual_fallback'] += 1
+                    log.info('绳顶出绳：镜头坐标中途丢了，按原来的办法补按↑并试走确认')
+                    self.driver.key_down(key)          # 视觉中途丢了：按原来的办法补一次
+                    break
                 break
             now = self.clock()
             if pose is not None and pose.raw_y is not None:
@@ -986,6 +1044,7 @@ class MotionController:
                 seen_at = now
             self._tick()
         if key == "up":
+            self.rope_exit_stats['minimap'] += 1
             # F27：挂在绳最上一格与站在平台上，小地图读数完全相同（量化 16）。
             # 读到平台后继续按住↑，确保真正爬出绳顶
             self.sleep(self.p.rope_exit_ms / 1000)
@@ -1155,7 +1214,7 @@ class MotionController:
             if self.cancel.is_set():
                 raise MotionAborted("急停")
             self.driver.key_down("up")
-            self._tap("jump", 0.08)
+            self._tap("jump", hold_s(self.driver, "jump", 0.08))
             if cross_bounds is None:
                 self.sleep(self.p.rope_cross_ms / 1000)
             else:

@@ -329,17 +329,6 @@ def test_multi_route_fall_reports_nearest_route_point(tmp_path):
         loop.stop_session()
 
 
-def test_rejoin_nearest_false_keeps_original_target(tmp_path):
-    loop, core = scene(tmp_path, cfg_update={})
-    loop.cfg['patrol_route']['rejoin_nearest'] = False
-    try:
-        before = loop.sweep.current
-        fall_to_p1(loop, core, time.perf_counter(), seconds=.7)
-        assert loop.sweep.current == before
-    finally:
-        loop.stop_session()
-
-
 # ---- 桥接 ----
 
 def handler_for(core, body, path='/combat/start', method='POST'):

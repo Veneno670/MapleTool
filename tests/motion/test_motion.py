@@ -361,3 +361,49 @@ def test_climb_keeps_going_up_while_minimap_dot_is_lost_mid_rope():
     assert w.keys == set()
 
 
+
+
+# ---- 11-18：定位是镜头坐标（Pose.visual）时缩短的等待 ----
+
+def visual_pose(world):
+    """模拟世界给出的位姿换成镜头坐标：脚底是真实高度，站在平台上才有平台。"""
+    def pose():
+        p = world.pose()
+        return replace(p, visual=True, visual_y=world.y)
+    return pose
+
+
+def test_visual_landing_confirms_fast_and_ignores_apex():
+    g, w, mc, _ = setup(50, 500)
+    frames = [(0.00, None), (0.10, None), (0.20, None), (0.30, 7), (0.32, 7), (0.40, 7)]
+    def pose():
+        t, pid = [f for f in frames if f[0] <= w.t][-1]
+        return Pose(True, "", t, 1340, 266, 1340, 306, pid, None, visual=True, visual_y=306.)
+    mc.get_pose = pose
+    t0 = w.t
+    assert mc.wait_landing(timeout=2.0) == 7
+    assert w.t - t0 < .3 + MP.land_confirm_ms / 1000             # 不再等满 300ms
+    assert w.t - t0 >= .3 + MP.visual_land_confirm_ms / 1000 - 1e-6
+
+
+def test_visual_rope_climb_skips_exit_hold_and_walk_probe():
+    """用户 11-18：小地图和人物识别已经能确定爬上了台子，就不用再多按↑、左右试走确认离绳。"""
+    g, w, mc, _ = setup(100, 500)
+    edge = next(e for e in g.edges if e.action == "climb_up")
+    mc.get_pose = visual_pose(w)
+    presses = []
+    mc.driver.add_listener(lambda key, down, ts: presses.append((key, down, w.t)))
+    result = mc.execute(edge)
+    assert result.ok and w.platform is not None and w.platform.id == edge.target
+    on_top = next(t for k, d, t in presses if k == 'up' and not d)
+    walks_after = [k for k, d, t in presses if d and k in ('left', 'right') and t > on_top]
+    assert walks_after == []                                   # 没有左右试走
+    assert w.keys == set()
+
+
+def test_visual_still_is_shorter():
+    g, w, mc, _ = setup(50, 500)
+    mc.get_pose = visual_pose(w)
+    t0 = w.t
+    mc._wait_still(timeout=1.0)
+    assert w.t - t0 < MP.still_ms / 1000

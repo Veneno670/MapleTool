@@ -173,6 +173,10 @@ class SinglePlan:
     merged_steps: tuple = ()          # MergedStep：与选定平台合并计算范围的相邻小台阶
     range_auto: bool = False          # 工作范围是平台超长时自动取的（路线没给 x_range）
     flower_point: SweepPoint | None = None   # 吃花位；与站点分开（用户 11-04），旧定点路线与站点相同
+    spawn_center_x: float | None = None      # 刷新点中点（挪开前的自动站点）
+    spawn_clearance_px: float | None = None  # 站点离最近刷新点的距离
+    stand_clear_px: float | None = None      # 自动站点：离站点这么远以内站着，离刷新点仍有 spawn_contact_px（回站点触发线也按它封顶）
+    station_note: str = ''                   # 手动站点压在刷新点上等提示
 
     @property
     def platform_ids(self):
@@ -194,6 +198,9 @@ class SinglePlan:
                 'bounds': [round(v, 1) for v in self.bounds], 'range_auto': self.range_auto,
                 'tolerance_px': self.tolerance_px,
                 'auto_tolerance': self.auto_tolerance, 'point_source': self.point_source,
+                'spawn_center_x': None if self.spawn_center_x is None else round(self.spawn_center_x, 1),
+                'spawn_clearance_px': None if self.spawn_clearance_px is None else round(self.spawn_clearance_px, 1),
+                'station_note': self.station_note,
                 'endpoints': [round(p.x, 1) for p in self.endpoints],
                 'loop_seconds': round(self.loop_seconds, 3), 'chase_on_platform': self.chase,
                 'merged_steps': [s.brief() for s in self.merged_steps],
@@ -305,6 +312,37 @@ def station_center(work, spawn_xs, steps=(), step_spawns=None):
     return min(max((min(xs)+max(xs))/2, lo), hi)
 
 
+def spawn_clearance(x, spawn_xs):
+    """x 离最近刷新点的横向距离；没有刷新点时为 None。"""
+    xs = [abs(float(x)-float(s)) for s in spawn_xs]
+    return min(xs) if xs else None
+
+
+def clear_of_spawns(center, spawn_xs, lo, hi, clear_px):
+    """站点不站在刷新点上（用户 11-18：打不死的怪刷在站点上，每一波都会把人撞飞一次）。
+
+    center 离所有刷新点都 ≥ clear_px 就不动；否则在相邻刷新点之间（以及两端刷新点到工作范围边）的空当里，
+    找离两边都 ≥ clear_px 的位置：中间的空当取正中（离两边最远），两端的空当取离 center 最近的可用点；
+    选离 center 最近的。没有够宽的空当时不动。返回 (x, 是否挪动)。
+    """
+    lo, hi, clear_px = float(lo), float(hi), float(clear_px)
+    xs = sorted(float(s) for s in spawn_xs if lo-clear_px < float(s) < hi+clear_px)
+    if not xs or spawn_clearance(center, xs) >= clear_px:
+        return center, False
+    candidates = []
+    if xs[0]-clear_px >= lo:
+        candidates.append(min(max(center, lo), xs[0]-clear_px))
+    if xs[-1]+clear_px <= hi:
+        candidates.append(max(min(center, hi), xs[-1]+clear_px))
+    for left, right in zip(xs, xs[1:]):
+        a, b = max(left+clear_px, lo), min(right-clear_px, hi)
+        if a <= b:
+            candidates.append(min(max((left+right)/2, a), b))
+    if not candidates:
+        return center, False
+    return min(candidates, key=lambda c: abs(c-center)), True
+
+
 def working_range(platform, x_range, spawn_xs, cfg):
     """单平台工作范围 (lo, hi, 是否自动)：只守站点看得见的一段（MOB_CHASE §4.11，用户 11-04 定宽度上限 1240px）。
 
@@ -348,13 +386,22 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
     anchor = anchor or {}
     steps = tuple(merged_steps(graph, platform_id, cfg, work))
     center = station_center(work, spawn_xs, steps, step_spawns)
+    clear_px = float(opts.get('spawn_clear_px', 65.))
+    contact_px = float(opts.get('spawn_contact_px', 48.))
     if anchor.get('x') is not None:
         x, source = anchor['x'], 'manual'
     elif anchor.get('offset_px'):
         # 旧「中点 + 偏移」：0 点与编辑器、自动站点同一口径
         x, source = min(max(center+float(anchor['offset_px']), lo), hi), 'legacy_auto'
     else:
-        x, source = center, 'spawn_center'
+        x, moved = clear_of_spawns(center, spawn_xs, lo, hi, clear_px) if clear_px > 0 else (center, False)
+        source = 'spawn_avoid' if moved else 'spawn_center'
+    clearance = spawn_clearance(x, spawn_xs)
+    station_note = ''
+    if clearance is not None and clear_px > 0 and clearance < clear_px:
+        nearest = min(spawn_xs, key=lambda s: abs(float(s)-float(x)))
+        station_note = (f'站点离刷新点 x={float(nearest):g} 只有 {clearance:.0f}px（建议至少 {clear_px:g}px）：'
+                        '打不死的怪刷出来会把人撞飞')
     if not lo <= float(x) <= hi:
         raise RouteError(f'P{platform_id} 站点 x={float(x):g} 超出工作范围 {lo:g} → {hi:g}')
     point = SweepPoint(platform_id, float(x))
@@ -377,13 +424,23 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
         tolerance, auto = auto_tolerance(full_hi-full_lo, cfg), True
     else:
         tolerance, auto = float(tolerance), False
+    # 站在「站点 ± 容差」里任何位置，离刷新点都要有 contact_px（怪物半宽 + 人物半宽），否则刷出来就贴着人
+    stand_clear = None
+    if clearance is not None and source in ('spawn_center', 'spawn_avoid') and contact_px > 0:
+        stand_clear = max(clearance-contact_px, 2*walk_tol)
+        if auto:
+            tolerance = min(tolerance, stand_clear)
+    elif clearance is not None and contact_px > 0 and clearance-tolerance < contact_px and not station_note:
+        station_note = (f'站点 ± 容差 {tolerance:g}px 的范围离刷新点只剩 {max(clearance-tolerance, 0.):.0f}px'
+                        f'（建议至少 {contact_px:g}px）')
     endpoints = merge_endpoints(endpoints, platform, steps, cfg)
     flower_opts = flower_settings(cfg, flower) if flower_on else None
     if flower_point is not None:
         endpoints = flower_clamp(endpoints, flower_point.x, flower_opts['lead_s'], cfg['physics']['walk_speed'])
     loop_s = 2*(endpoints[-1].x-endpoints[0].x)/cfg['physics']['walk_speed']
     return SinglePlan(platform_id, (lo, hi), list(endpoints), point, True, tolerance, auto,
-                      bool(chase), flower_opts, source, loop_s, steps, range_auto, flower_point)
+                      bool(chase), flower_opts, source, loop_s, steps, range_auto, flower_point,
+                      center, clearance, stand_clear, station_note)
 
 
 # ---- 路线文件 ----

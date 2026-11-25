@@ -17,7 +17,6 @@ from __future__ import annotations
 MOVE_KEYS = frozenset(('left', 'right', 'up', 'down', 'jump', 'teleport'))
 
 DEFAULTS = {
-    'enabled': True,
     'settled_px': 6.,        # 停稳超过 settle_s 后才看不见
     'just_stopped_px': 10.,  # 停下不到 settle_s 就看不见
     'moving_px': 20.,        # 最近 settle_s 内按过移动键或小地图位置变过
@@ -64,7 +63,7 @@ class AttackInset:
         if self_obs.position == 'visual' and self_obs.evidence == 'strong':
             return None, 'strong'
         raw = self_obs.error_screen
-        if self_obs.position == 'visual' or not self.cfg.get('enabled', True) or raw is None:
+        if self_obs.position == 'visual' or raw is None:
             return raw, 'weak' if self_obs.position == 'visual' else 'raw'
         cfg = self.cfg
         settle = float(cfg['settle_s'])

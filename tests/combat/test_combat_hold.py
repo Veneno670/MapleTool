@@ -26,7 +26,7 @@ def test_one_keydown_across_ticks_and_target_id_changes():
     assert caster.cast(perception([mob(20)]))['ok']  # No estimated cooldown after release.
 
 
-@pytest.mark.parametrize('reason', ['empty', 'stale', 'airborne', 'rope', 'outside', 'error'])
+@pytest.mark.parametrize('reason', ['empty', 'stale', 'rope', 'outside', 'error'])
 def test_hold_releases_on_invalid_target_or_pose(reason):
     driver = Driver()
     caster = CastController(driver, load_config())
@@ -40,6 +40,35 @@ def test_hold_releases_on_invalid_target_or_pose(reason):
     if reason == 'error': p['error'] = 'detector failed'
     caster.maintain(p)
     assert not driver.active
+    # 松键原因记进 cast_release（11-25：打不死一击时松键偏多，要分清是没目标还是不在地面等）
+    assert caster.last_release_reason == {'rope': 'cannot_attack'}.get(reason, 'no_target')
+
+
+def test_short_knockback_keeps_the_skill_held_then_releases_if_still_airborne():
+    """被怪撞得击退小跳：knockback_hold_s 内不松键，落地接着放；离地太久才松（11-25：不能出手的松键大多是这种）。"""
+    now = [0.]
+    driver = Driver()
+    caster = CastController(driver, load_config(), clock=lambda: now[0])
+    p = perception([mob()])
+    assert caster.cast(p)['ok']
+    air = perception([mob()]); air['pose']['grounded'] = False
+    for t in (.1, .3):
+        now[0] = t; caster.maintain(air)
+        assert driver.active == {'attack'}
+    now[0] = .4; caster.maintain(perception([mob()]))       # 落地：接着按
+    assert driver.active == {'attack'}
+    for t in (.5, .8, 1.01):
+        now[0] = t; caster.maintain(air)
+    assert not driver.active and caster.last_release_reason == 'cannot_attack'
+
+
+def test_hit_suspect_mob_keeps_the_skill_held():
+    """有死亡迹象但还在画面里的怪（hit_suspect）是活怪：不松键。"""
+    driver = Driver()
+    caster = CastController(driver, load_config())
+    assert caster.cast(perception([mob()]))['ok']
+    caster.maintain(perception([mob(action='hit_suspect')]))
+    assert driver.active == {'attack'}
 
 
 @pytest.mark.parametrize('block', ['empty', 'stale', 'airborne', 'focus', 'pause', 'stop'])
@@ -57,6 +86,12 @@ def test_sweep_loop_releases_held_key(tmp_path, block):
     if block == 'pause': loop.pause('test')
     if block == 'stop': loop.stop_session()
     loop.tick(t+.2)
+    if block == 'airborne':
+        # 短暂离地（被撞击退）先不松：knockback_hold_s 后仍离地才松
+        assert 'attack' in core.driver.active
+        loop.caster._airborne_since -= 1.
+        frame(core, t+.4, [mob()]); core.snapshot['pose']['grounded'] = False
+        loop.tick(t+.4)
     assert 'attack' not in core.driver.active
     loop.stop_session()
 
@@ -147,3 +182,15 @@ def test_finished_action_wakes_the_decision_loop(tmp_path, monkeypatch):
         assert woken
     finally:
         loop.stop_session()
+
+
+def test_mobs_in_range_while_holding_are_marked_hurt(tmp_path):
+    loop, core = scene(tmp_path)
+    loop._submit = lambda *args: None
+    t = time.perf_counter()
+    frame(core, t, [mob()])
+    loop.tick(t)
+    assert core.driver.active == {'attack'}
+    frame(core, t+.2, [mob()])
+    loop.tick(t+.2)
+    assert mob()['track_id'] in loop._hurt

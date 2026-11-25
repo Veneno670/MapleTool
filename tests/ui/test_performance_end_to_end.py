@@ -9,7 +9,7 @@ from src.common.config import CONFIG_DIR, load_config
 NO_GPU = {'cpu': (True, ''), 'cuda': (False, '没有检测到英伟达显卡'), 'xpu': (False, '没有检测到可用的 Intel 显卡')}
 
 
-LOCAL = {'input': {'backend': 'sendinput'}, 'combat': {'narrow_jump_runup': True}}
+LOCAL = {'input': {'backend': 'sendinput'}}
 
 
 def copy_config(tmp_path):
@@ -59,7 +59,7 @@ def test_choice_saved_in_the_panel_reaches_the_running_modules(app, tmp_path, mo
         assert state['tier'] == 5
         assert (state['detection_fps'], state['tracking_fps'], state['localization_fps'], state['preview_fps']) == (5., 12., 15., 4)
         collectors = state['collectors']
-        assert not any(collectors[k] for k in ('spawn_capture', 'hp_bar_evidence', 'minimap_evidence'))
+        assert collectors['mob_tracks'] is False
         assert collectors['motion_video'] is bool(before['diagnostics']['motion_video']['enabled'])
         if collectors['motion_video']:
             assert collectors['motion_video_fps'] == 3
@@ -72,7 +72,7 @@ def test_choice_saved_in_the_panel_reaches_the_running_modules(app, tmp_path, mo
         text = panel.actual_text()
         assert '5 档' in text and '怪物识别：5 次/秒' in text and '界面预览：4 帧/秒' in text
         assert '测谎 YOLO：处理器（CPU）' in text and '未生效' not in text
-        assert '刷新点连续帧：关' in text and '怪物轨迹：关' in text
+        assert '怪物轨迹：关' in text
     finally:
         core.shutdown()
 
@@ -82,12 +82,11 @@ def test_panel_flags_a_device_that_did_not_take_effect(app):
     panel = PerformancePanel(None, {})
     panel.set_snapshot(SimpleNamespace(system={'performance': {
         'tier': 3, 'detection_fps': 8., 'tracking_fps': 20., 'localization_fps': 22., 'preview_fps': 10,
-        'collectors': {'mob_tracks': True, 'hp_bar_evidence': True, 'minimap_evidence': True, 'motion_video': True},
+        'collectors': {'mob_tracks': True, 'motion_video': True},
         'yolo_device': {'requested': 'cuda', 'selected': 'xpu', 'actual': 'xpu'},
         'mob_accelerator': {'requested': 'cuda', 'actual': 'cpu'}}}))
     text = panel.actual_text()
     assert text.count('未生效') == 2 and 'Intel 显卡' in text and '3 档' in text
-    for name in ('怪物轨迹', '血条留证', '小地图留证', '异常录像'):
+    for name in ('怪物轨迹', '异常录像'):
         assert f'{name}：开' in text
-    assert '刷新点连续帧：关' in text
     assert panel.actual_cells['motion_video'].text() == '开'      # 没给录像帧率时不显示括号

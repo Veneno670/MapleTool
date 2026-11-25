@@ -47,3 +47,35 @@ def test_anticheat_loop_requests_full_rate_only_outside_idle():
     loop = AntiCheatLoop(Capture(), Monitor())
     loop.run()
     assert calls == [False, True]
+
+
+def test_anticheat_loop_reports_episode_rhythm_when_back_to_idle():
+    """测谎期间记录每帧处理耗时、采集间隔、帧龄与空转，回到待机时汇总一次（11-25 双机跟踪偏慢的定位用）。"""
+    states = iter([DetectorState.COUNTDOWN, DetectorState.ACTIVE, DetectorState.ACTIVE,
+                   DetectorState.ACTIVE, DetectorState.IDLE])
+    frames = iter([1, 2, 2, 3, 3])
+
+    class Monitor:
+        period = 0.
+
+        def check_frame(self, image, ts):
+            pass
+
+        @property
+        def state(self):
+            try:
+                return next(states)
+            except StopIteration:
+                loop.stop()
+                return DetectorState.IDLE
+
+    class Capture:
+        def get_frame(self):
+            fid = next(frames, 3)
+            return NS(backend='card', frame_id=fid, image=None, timestamp=fid * .018)
+
+    loop = AntiCheatLoop(Capture(), Monitor())
+    loop.run()
+    e = loop.last_episode
+    assert e['frames'] == 3 and e['stale_polls'] == 1      # 帧 1、2、3 处理；第二次拿到帧 2 是空转
+    assert e['capture_gap_ms'][0] == 18.0

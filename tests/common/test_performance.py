@@ -34,7 +34,7 @@ def test_each_lower_tier_only_slows_things_down():
         previous = rates
     lowest = copy.deepcopy(base); lowest['performance'] = {'tier': 5}
     performance.apply_tier(lowest)
-    assert lowest['diagnostics']['mob_tracks'] is False and lowest['diagnostics']['minimap_evidence']['enabled'] is False
+    assert lowest['diagnostics']['mob_tracks'] is False
     # 异常录像的开关在「配置」页、会存进角色配置：档位只降帧率，不能替用户关掉（否则切回高档也回不来）
     assert lowest['diagnostics']['motion_video']['enabled'] == base['diagnostics']['motion_video']['enabled']
     assert lowest['diagnostics']['motion_video']['fps'] == 3

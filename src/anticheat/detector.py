@@ -125,6 +125,41 @@ class LieDetectorMonitor:
             self._pending.clear()
 
 
+class EpisodeStats:
+    """一次测谎（离开待机到回到待机）里测谎线程的节奏：每帧处理多久、处理到的帧在采集端隔了多久、
+    处理时帧已多旧、没有新帧的空转次数。11-25 双机测谎只跟踪了 31.7 帧/秒（单机约 45），用来定位慢在哪。"""
+
+    def __init__(self, started: float):
+        self.started = started
+        self.process_ms: list[float] = []
+        self.capture_gap_ms: list[float] = []   # 相邻两次处理的帧，采集时间相差多少（> 采集周期即隔帧）
+        self.loop_gap_ms: list[float] = []      # 相邻两次开始处理相差多少
+        self.age_ms: list[float] = []           # 开始处理时这一帧已经采集了多久
+        self.stale = 0
+        self._last_capture = self._last_start = None
+
+    def frame(self, start: float, end: float, captured: float) -> None:
+        self.process_ms.append((end - start) * 1000)
+        self.age_ms.append((start - captured) * 1000)
+        if self._last_capture is not None:
+            self.capture_gap_ms.append((captured - self._last_capture) * 1000)
+            self.loop_gap_ms.append((start - self._last_start) * 1000)
+        self._last_capture, self._last_start = captured, start
+
+    @staticmethod
+    def _q(values, q):
+        return round(float(np.percentile(values, q)), 1) if values else None
+
+    def summary(self, ended: float) -> dict:
+        q = self._q
+        return {"frames": len(self.process_ms), "seconds": round(ended - self.started, 2),
+                "fps": round(len(self.process_ms) / max(1e-6, ended - self.started), 1),
+                "process_ms": [q(self.process_ms, 50), q(self.process_ms, 90), q(self.process_ms, 100)],
+                "capture_gap_ms": [q(self.capture_gap_ms, 50), q(self.capture_gap_ms, 90)],
+                "loop_gap_ms": [q(self.loop_gap_ms, 50), q(self.loop_gap_ms, 90)],
+                "age_ms": [q(self.age_ms, 50), q(self.age_ms, 90)], "stale_polls": self.stale}
+
+
 class AntiCheatLoop(threading.Thread):
     """从 CaptureManager 取最新帧喂给 LieDetectorMonitor，不占用小地图定位线程。"""
 
@@ -135,21 +170,42 @@ class AntiCheatLoop(threading.Thread):
         self.on_frame = on_frame
         self._stop = threading.Event()
         self.last_error = ""
+        self.last_episode: dict | None = None   # 上一次测谎的节奏统计（EpisodeStats.summary）
 
     def run(self) -> None:
         last_id = None
+        episode: EpisodeStats | None = None
         while not self._stop.is_set():
             t_next = time.perf_counter() + self.monitor.period
             try:
                 pkt = self.capture.get_frame()
                 if pkt is not None and self.on_frame is not None:
                     self.on_frame(pkt)
+                timing = None
                 if pkt is not None and (pkt.backend, pkt.frame_id) != last_id:
                     last_id = (pkt.backend, pkt.frame_id)
+                    start = time.perf_counter()
                     self.monitor.check_frame(pkt.image, pkt.timestamp)
+                    timing = (start, time.perf_counter(), pkt.timestamp)
+                active = self.monitor.state != DetectorState.IDLE
+                if active:
+                    if episode is None:
+                        episode = EpisodeStats(timing[0] if timing else time.perf_counter())
+                    if timing:
+                        episode.frame(*timing)
+                    else:
+                        episode.stale += 1
+                elif episode is not None:
+                    self.last_episode = episode.summary(time.perf_counter())
+                    episode = None
+                    e = self.last_episode
+                    log.warning("[M6] 测谎线程节奏：处理 %d 帧 / %.1fs = %.1f 帧/秒；每帧处理 p50/p90/最长 %s ms；"
+                                "处理到的帧采集间隔 p50/p90 %s ms；开始处理间隔 p50/p90 %s ms；帧龄 p50/p90 %s ms；"
+                                "没有新帧的空转 %d 次", e["frames"], e["seconds"], e["fps"], e["process_ms"],
+                                e["capture_gap_ms"], e["loop_gap_ms"], e["age_ms"], e["stale_polls"])
                 set_fast = getattr(self.capture, 'set_fast', None)
                 if set_fast is not None:
-                    set_fast(self.monitor.state != DetectorState.IDLE)
+                    set_fast(active)
                 if self.on_tick is not None:
                     self.on_tick()
                 self.last_error = ""

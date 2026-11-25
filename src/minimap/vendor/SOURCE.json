@@ -1,0 +1,29 @@
+{
+  "archive": "player_localization_standalone_withguide.zip",
+  "sha256": "59ab87a6c8431029275318787634ff7ba74eca3509e1030fccdfbd51e8f6ff8a",
+  "changes": [
+    "Package imports made relative; atomic_json provided locally.",
+    "Outlined yellow detection accepts a compact dark-ring core without an outer bright rim only with current aligned-map foreground evidence.",
+    "2026-11-18: 旧人物识别器删除；小地图部分移到 src/minimap/vendor，player_name_identity.py 移到 src/player/tracking/nameplate_identity.py。"
+  ],
+  "files": [
+    {
+      "file": "player_name_identity.py",
+      "source": "player_localization_standalone_withguide/src/vision/player_name_identity.py",
+      "original_sha256": "690c136376f5a36fc3ecac4c7b296e6b545ef82163b69ffbd0d6bc264524aaf8",
+      "adapted_sha256": "690c136376f5a36fc3ecac4c7b296e6b545ef82163b69ffbd0d6bc264524aaf8"
+    },
+    {
+      "file": "tracker.py",
+      "source": "player_localization_standalone_withguide/src/vision/tracker.py",
+      "original_sha256": "bbcdf98306dab73f2b85b0f1a5194be5ffa4d31a7ba0857e693e7f178282bf4a",
+      "adapted_sha256": "4111e2f7a219a518ab64006ce24ca276f12998ffe5af49e76bd8ff5cb45383a4"
+    },
+    {
+      "file": "minimap_canvas.py",
+      "source": "player_localization_standalone_withguide/src/vision/minimap_canvas.py",
+      "original_sha256": "a63a72d9b9e099f172000f5a0607e210fa44d4eb2d878e85f84d41648004095f",
+      "adapted_sha256": "a63a72d9b9e099f172000f5a0607e210fa44d4eb2d878e85f84d41648004095f"
+    }
+  ]
+}

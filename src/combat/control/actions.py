@@ -11,6 +11,9 @@ from src.motion.controller import MotionAborted
 # 与 CombatLoop 共用记录器名，控制台日志的来源显示不变。
 log = logging.getLogger('src.combat.loop')
 
+WALK_INSTANT_FAIL_S = .05   # 走路动作开始到失败不足这么久：一步没走
+WALK_RETRY_S = .25          # 一步没走就失败后，这么久内不再派单平台走路
+
 
 class ActionMixin:
     """动作线程：提交、执行与回收移动/脱困动作，取消，以及移动进展登记。状态属性由 CombatLoop.__init__ 统一初始化。"""
@@ -57,7 +60,7 @@ class ActionMixin:
             raise RuntimeError('动作线程尚未回收')
         if action.kind != 'cast':
             # 按手动习惯：先松开技能键再移动（驱动会等这次施法的后摇做完才按方向键）
-            self.caster.release()
+            self.caster.release('action_' + str(action.kind))
         self._owner, self._result, self._cancel_reason = owner, None, ''
         self._action_kind = action.kind
         self._action_edge_id = action.edge_id
@@ -168,8 +171,7 @@ class ActionMixin:
                                     # 不必走到正中心——满速按住、按滑行提前松键，不再点按刹车（原来最后 34px
                                     # 一下下 90ms 点按，就是回站点的小碎步）；停在容差外由状态机再派一段。
                                     single_glide = (self._platform_patrol_no_rope() and action.kind == 'walk'
-                                                    and owner in ('sweep', 'flower', 'anchor_chase')
-                                                    and self.cfg['patrol_route'].get('anchor', {}).get('glide_walk', True))
+                                                    and owner in ('sweep', 'flower', 'anchor_chase'))
                                     if single_glide or (owner == 'sweep' and action.kind == 'walk'
                                             and not self._platform_patrol_no_rope() and self.cfg['sweep'].get('flow_walk', False)):
                                         # 扫荡行走不追求精确停点：连续按住、提前松键，不刹车点按、不回头。
@@ -216,6 +218,11 @@ class ActionMixin:
                                 self.caster.last_cast_time or float('-inf'), clear.caster.last_cast_time)
                 if action.kind != 'cast':
                     result.update(timing=dict(stages),motion_steps=motion_steps)
+                if (action.kind == 'walk' and not result.get('ok') and result.get('reason') == 'motion_failed'
+                        and stages.get('walk_end', stages['worker_end']) - stages.get('walk_start', stages['worker_start']) < WALK_INSTANT_FAIL_S):
+                    # 一步没走就失败（被撞飞时定位暂时没有平台）：短时间内别再派走路，否则决策线程
+                    # 被立刻叫醒、重派、再失败，空转（11-25 19:40：164ms 里吃花走路派了 136 次）
+                    self._walk_retry_at = time.perf_counter() + WALK_RETRY_S
                 with self._lock:
                     self._result = result
 

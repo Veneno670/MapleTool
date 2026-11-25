@@ -17,6 +17,9 @@ from pathlib import Path
 
 from src.input.mouse import Win32Mouse
 
+from .smoothing import OneEuroFilter2D, PursuitFilter
+from .human_mouse import HumanPursuitFilter
+
 log = logging.getLogger(__name__)
 
 TRACE_KEEP = 30
@@ -25,7 +28,8 @@ TRACE_MAX_ROWS = 10000
 
 class MouseFollower:
     def __init__(self, hwnd: Callable[[], int], allowed: Callable[[], bool],
-                 interrupt_key: str = "F7", backend=None, trace_dir: Path | None = None):
+                 interrupt_key: str = "F7", backend=None, trace_dir: Path | None = None,
+                 smoother: OneEuroFilter2D | PursuitFilter | HumanPursuitFilter | None = None):
         self.hwnd, self.allowed = hwnd, allowed
         self.interrupt_key = interrupt_key
         self.backend = backend or Win32Mouse()
@@ -36,12 +40,21 @@ class MouseFollower:
         self.last_error = ""
         self.trace_dir = trace_dir
         self._trace: list[dict] = []
+        self.smoother = smoother  # None：直接跟随跟踪器原始点
+        # 小游戏出现后等多久才开始跟随（秒；人看到图形再动手，11-25）；None=立即
+        self.reaction: Callable[[], float] | None = None
+        self._start_after: float | None = None
 
     def begin(self) -> None:
+        delay = max(0.0, float(self.reaction())) if self.reaction is not None else 0.0
         with self._lock:
             self.active, self.interrupted, self.moves, self.last_screen = True, False, 0, None
             self._trace = []
-        log.warning("[M6] 测谎小游戏开始，鼠标自动跟随（%s 中断本轮）", self.interrupt_key)
+            self._start_after = time.perf_counter() + delay if delay > 0 else None
+            if self.smoother is not None:
+                self.smoother.reset()
+        log.warning("[M6] 测谎小游戏开始，%s鼠标自动跟随（%s 中断本轮）",
+                    f"{delay * 1000:.0f}ms 后" if delay > 0 else "", self.interrupt_key)
 
     def end(self) -> None:
         with self._lock:
@@ -49,11 +62,16 @@ class MouseFollower:
                 log.warning("[M6] 测谎小游戏结束，鼠标跟随 %d 次%s", self.moves,
                             "（已被中断）" if self.interrupted else "")
             self.active = False
+            if self.smoother is not None:
+                self.smoother.reset()
             trace, self._trace = self._trace, []
+        flush = getattr(self.backend, "flush", None)
+        if flush is not None:
+            flush()
         self._save_trace(trace)
 
     def _save_trace(self, trace: list[dict]) -> None:
-        """每行一次跟随；cursor 是发送本次移动前读到的光标，即上一次移动的实际落点。"""
+        """每行一次跟随；target 是跟踪器原始点，smoothed 是平滑后实际要去的点；cursor 是发送本次移动前读到的光标，即上一次移动的实际落点。"""
         if not self.trace_dir or not trace:
             return
         try:
@@ -81,24 +99,61 @@ class MouseFollower:
             self.interrupt(f"用户按下 {self.interrupt_key}")
             return False
         if not self.allowed():
+            if isinstance(self.smoother, HumanPursuitFilter):
+                self.smoother.reset()
             return False
+        start_after = self._start_after
+        if start_after is not None:
+            if time.perf_counter() < start_after:
+                return False          # 反应时间内不动；平滑器不步进，之后从光标处滑入
+            self._start_after = None
         try:
-            pt = self.backend.client_to_screen(self.hwnd(), int(round(x)), int(round(y)))
+            raw = (x, y)
+            cursor = self.backend.cursor() if hasattr(self.backend, "cursor") else None
+            if isinstance(self.smoother, HumanPursuitFilter):
+                base = self.backend.client_to_screen(self.hwnd(), int(round(x)), int(round(y)))
+                if base is None:
+                    self.smoother.reset()
+                    return False
+                sx, sy = self.smoother.step(base, time.perf_counter(), cursor)
+                pt = (int(round(sx)), int(round(sy)))
+                # 日志中的 target/smoothed 仍用客户区坐标；发送点始终为屏幕坐标。
+                x, y = x + sx - base[0], y + sy - base[1]
+            elif isinstance(self.smoother, PursuitFilter):
+                origin = None
+                if self.last_screen is None and cursor is not None and self.smoother.entry_s > 0:
+                    # 光标的客户区坐标 = 目标客户区坐标 + (光标屏幕坐标 - 目标屏幕坐标)
+                    base = self.backend.client_to_screen(self.hwnd(), int(round(x)), int(round(y)))
+                    if base is not None:
+                        origin = (x + cursor[0] - base[0], y + cursor[1] - base[1])
+                x, y = self.smoother(x, y, time.perf_counter(), origin)
+            elif self.smoother is not None:
+                x, y = self.smoother(x, y, time.perf_counter())
+            if not isinstance(self.smoother, HumanPursuitFilter):
+                pt = self.backend.client_to_screen(self.hwnd(), int(round(x)), int(round(y)))
             if pt is None:
                 return False
-            cursor = self.backend.cursor() if hasattr(self.backend, "cursor") else None
             moved = pt != self.last_screen
+            if isinstance(self.smoother, HumanPursuitFilter) and cursor is not None:
+                moved = pt != tuple(cursor)
             started = time.perf_counter()
-            if moved:
-                self.backend.move(*pt)
-            sent = time.perf_counter()
             with self._lock:
+                # 计算期间可能已急停、退出小游戏或失焦，发送前再次检查。
+                if not self.active or self.interrupted or not self.allowed():
+                    return False
+                if self.backend.key_down(self.interrupt_key):
+                    self.interrupted = True
+                    return False
                 if moved:
-                    self.last_screen = pt
+                    self.backend.move(*pt)
+                sent = time.perf_counter()
+                self.last_screen = pt
+                if moved:
                     self.moves += 1
                 if self.trace_dir and len(self._trace) < TRACE_MAX_ROWS:
                     self._trace.append({"t": round(started, 4), "send_ms": round((sent - started) * 1000, 2),
-                                        "target": [round(x, 1), round(y, 1)], "screen": pt,
+                                        "target": [round(raw[0], 1), round(raw[1], 1)],
+                                        "smoothed": [round(x, 1), round(y, 1)], "screen": pt,
                                         "cursor": cursor, "moved": moved})
             return True
         except Exception as exc:

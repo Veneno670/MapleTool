@@ -221,7 +221,8 @@ class RouteMixin:
         if not valid:
             return None
         view = {'ok': True, 'x': pose.x, 'feet_y': pose.feet_y, 'raw': [pose.raw_x, pose.raw_y],
-                'platform': pose.platform_id, 'rope': pose.rope_id}
+                'platform': pose.platform_id, 'rope': pose.rope_id,
+                'visual': bool(getattr(pose, 'visual', False)), 'minimap_x': getattr(pose, 'minimap_x', None)}
         return {'pose': dict(view, timestamp=pose.t, grounded=self._tick_grounded)}
 
     def _snapshot_navigation_view(self, now, perception):
@@ -278,7 +279,7 @@ class RouteMixin:
             self._single.begin_return(now)
             while self._single.events:
                 self._record(self._single.events.pop(0))
-        if not self._anchor and self.cfg['patrol_route'].get('rejoin_nearest', True):
+        if not self._anchor:              # 掉落后回到最近的路线点
             self.sweep.start({'platform': pid, 'x': x})
         target = self.sweep.current
         plan = self.sweep._plan(pid, x, target)
@@ -336,17 +337,28 @@ class RouteMixin:
             self._buff_reader = BuffReader(self.cfg['patrol_route'].get('flower', {}).get('reader'))
         return self._buff_reader.read(image, now)
 
+    def _flower_return_now(self, command):
+        """快放花、要回吃花位的行走：不等框里的怪打完。"""
+        return command[2] == 'flower' and getattr(self, '_flower_urgent', False)
+
     def _flower_tick(self, now, x, on_platform):
         flower, single = self._flower, self._single
+        self._flower_urgent = False
         if flower is None or single.flower_point is None:
             return False
         reading = self._read_buff(now)
-        at_point = on_platform and single.at_flower(x)
-        travel = 0. if x is None else abs(x-single.flower_point.x)/self.cfg['physics']['walk_speed']*1.5+2.
+        # 到过吃花位以后，被撞开等待半径以内也算在点上等（等待计时照常累计）
+        at_point = on_platform and (single.at_flower(x) or single.flower_waiting(x))
+        walk_s = 0. if x is None else abs(x-single.flower_point.x)/self.cfg['physics']['walk_speed']*1.5
+        travel = walk_s+2.
         due = flower.update(now, reading, at_point=at_point, travel_s=travel, x=x)
         while flower.events:
             self._record(flower.events.pop(0))
-        return due and on_platform and self.recovery.state != 'active'
+        due = due and on_platform and self.recovery.state != 'active'
+        # 快放花（剩余 ≤ return_before_s + 走回去的时间；已到期或探点时剩余按 0 算）：在等待半径外就不管怪直接回
+        remaining = flower.remaining if flower.remaining is not None else 0.
+        self._flower_urgent = due and remaining <= float(flower.opts.get('return_before_s', 5.))+walk_s
+        return due
 
     def _chase_zone_view(self, single, pid, x):
         """总览标注用的追怪范围（世界坐标）：怪的身体框碰到这个框、且离人不超过最远追击距离才会追。
@@ -446,19 +458,68 @@ class RouteMixin:
                           'left_x': [round(m['world'][0]) for m in old], 'urgent_chases': single.urgent_chases})
         return bool(opts.get('wave_clear', True)) and single.waves.urgent(now, float(opts.get('wave_urgent_s', 2.)))
 
+    def _spawn_contact_tick(self, perception, now):
+        """理论被撞飞（用户 11-18）：新刷的怪第一次认出时，横向离人不到 spawn_contact_px、同一高度，
+        记一条 spawn_contact。现在的怪一击必杀，刷出来就死；换成打不死的怪，这些都会把人撞飞一次。"""
+        pose = perception.get('pose') or {}
+        x, feet = pose.get('x'), pose.get('feet_y')
+        if x is None or feet is None:
+            return
+        limit = float(self.cfg['patrol_route'].get('anchor', {}).get('spawn_contact_px', 48.))
+        seen = self.__dict__.setdefault('_contact_seen', set())
+        for m in perception.get('mobs') or ():
+            track, first, world = m.get('track_id'), m.get('first_seen'), m.get('world')
+            if track is None or track in seen or first is None or world is None:
+                continue
+            seen.add(track)
+            if now-float(first) > .4:
+                continue                     # 不是刚刷出来的（走进画面、轨迹断了重新起号）
+            dx = float(world[0])-float(x)
+            if abs(dx) < limit and abs(float(world[1])-float(feet)) <= 40.:
+                single = self._single
+                spawns = [float(l['x']) for l in (getattr(self, 'map_doc', None) or {}).get('life', ())
+                          if l.get('type') == 'm' and abs(float(l.get('cy', l.get('y', 0)))-float(world[1])) <= 40.]
+                near = min(spawns, key=lambda s: abs(s-float(world[0]))) if spawns else None
+                # spawn_dx：离最近刷新点多远（轨迹断了重新起号的「新怪」多半离刷新点远，统计理论被撞飞时按它过滤）
+                self._record({'timestamp': now, 'kind': 'spawn_contact', 'track_id': track,
+                              'mob_id': m.get('mob_id'), 'x': round(float(x), 1), 'mob_x': round(float(world[0]), 1),
+                              'dx': round(dx, 1), 'state': getattr(single, 'state', None),
+                              'age_s': round(now-float(first), 3), 'visual': bool(pose.get('visual')),
+                              'spawn_x': near, 'spawn_dx': None if near is None else round(float(world[0])-near, 1)})
+        if len(seen) > 4000:
+            seen.clear()
+
+    def _hurt_mobs(self, perception, now, pose):
+        """残怪：hurt_s 内挨过打、还活着（新鲜、未确认死亡）的怪；以及其中是否有同层、hurt_stay_px 以内的。
+        有这样的残怪时不回站点、不收工追击，先把它打完（11-25：75 次回站点里 22 次丢下了活着的残怪）。"""
+        from src.combat.chase import chase_settings
+        from src.combat.targeting import live_mobs
+        opts = chase_settings(self.cfg)
+        hurt = getattr(self, '_hurt', None)
+        if not hurt:
+            return frozenset(), False
+        keep = float(opts['hurt_s'])
+        for track in [t for t, at in hurt.items() if now-at > keep]:
+            del hurt[track]
+        alive = [m for m in live_mobs(perception) if m['track_id'] in hurt]
+        x, y = pose.get('x'), pose.get('feet_y')
+        stay = float(opts['hurt_stay_px'])
+        near = (x is not None and y is not None
+                and any(abs(float(m['world'][0])-float(x)) <= stay and abs(float(m['world'][1])-float(y)) <= 40.
+                        for m in alive))
+        return frozenset(m['track_id'] for m in alive), near
+
     def _anchor_tick(self, perception, now, in_range):
         """推进单平台状态机；返回本 tick 是否允许扫荡按路线点派发移动。"""
         single, pose = self._single, perception['pose']
         pid, x = pose.get('platform'), pose.get('x')
-        # 将死的怪动作偶尔被误读成受击（die1 → hit1）又算回活怪，追怪刚迈步就当「进框」停下（11-04 实测，
-        # 不到 40px 的追怪行走里 7/19 次）。这里一旦见过死亡就一直算死；只影响追怪的进框判断，不影响施法。
-        dead = self._dead_tracks
-        for m in perception.get('mobs') or ():
-            if isinstance(m.get('track_id'), int) and (str(m.get('action', '')).startswith('die') or m.get('killed_by_hp')):
-                dead.setdefault(m['track_id'], now)
-        if len(dead) > 200:
-            for track in [t for t, seen in dead.items() if now-seen > 30.]:
-                del dead[track]
+        self._spawn_contact_tick(perception, now)
+        # 只认识别层确认过的死亡（有死亡迹象后怪从画面消失 tracker.death_vanish_s 才确认，确认后保持 death_hold_s）。
+        # 原来一旦见过死亡就 30 秒都算死（11-04，一击必杀时防将死的怪被读回活怪）；打不死一击的怪挨打时
+        # 会被认成死亡，再这样算会丢下还活着的怪去追别的（11-25）。
+        self._dead_tracks = dead = {m['track_id']: now for m in perception.get('mobs') or ()
+                                    if isinstance(m.get('track_id'), int)
+                                    and (str(m.get('action', '')).startswith('die') or m.get('killed_by_hp'))}
         in_range = [m for m in in_range if m.get('track_id') not in dead]
         on_route = (isinstance(pid, int) and pose.get('rope') is None and x is not None
                     and self._patrol_on_route(pid, x))
@@ -473,31 +534,40 @@ class RouteMixin:
         blind = self._blind_tick(perception, now, single, on_platform and not in_range and not busy
                                  and not flower_due and single.state == 'hold', dead)
         urgent = self._wave_tick(perception, now, single, dead)
+        hurt, hurt_near = self._hurt_mobs(perception, now, pose)
         if blind is None and single.plan.chase and on_platform and not in_range and not flower_due:
             platform = self.core.motion.graph.platforms.get(pid)
             plan, reason = plan_chase(perception, platform, single.plan.chase_bounds, self.cfg, now=now,
                                       home_x=single.anchor_x, unreachable=single.session.unreachable(now),
                                       round_trip=single.anchor_on, near_ok=single.session.near_allowed(now) or urgent,
-                                      dead=dead)
+                                      dead=dead, hurt=hurt)
             single.session.note(reason, now)
         self._chase_zone = self._chase_zone_view(single, pid, x) if single.plan.chase and on_platform else None
         command = single.update(now, on_platform=on_platform, x=x if x is not None else math.nan,
                                 engaged=bool(in_range), busy=busy, cancellable=cancellable, owner=owner,
                                 chase_plan=plan, flower_due=flower_due,
                                 blind_step=blind['goal_x'] if blind and blind['action'] == 'step' else None,
-                                urgent=urgent)
+                                urgent=urgent, flower_urgent=self._flower_urgent,
+                                hurt_near=on_platform and hurt_near)
         while single.events:
             self._record(single.events.pop(0))
         if command == 'cancel':
             reason = 'chase_engage' if owner == 'anchor_chase' and in_range else 'single_switch'
             self._cancel_action(reason)
-        elif (isinstance(command, tuple) and command[0] == 'walk' and not busy and self._sweep_hold_until is None
-              and (not self.caster.holding or self._may_move_while_attacking(now))):
-            # 技能按着（框里还有怪，如吃花途中停下打怪）先打完再走；吃花指令每拍都会重发
+        elif (isinstance(command, tuple) and command[0] == 'walk' and not busy
+              and time.perf_counter() >= getattr(self, '_walk_retry_at', 0.)
+              and (self._sweep_hold_until is None or self._flower_return_now(command))
+              and (not self.caster.holding or self._may_move_while_attacking(now)
+                   or self._flower_return_now(command))):
+            # 技能按着（框里还有怪，如吃花途中停下打怪）先打完再走；吃花指令每拍都会重发。
+            # 例外：快放花还在等待半径外，松开技能直接回（_submit 先松技能键）
             goal, action_owner = command[1], command[2]
             speed = self.cfg['physics']['walk_speed']
             self._sweep_kind = 'walk'
             self._submit(CombatAction('walk', pid, goal, timeout_s=abs(goal-x)/speed*2.+5.), action_owner, now)
-            self._record({'timestamp': now, 'kind': action_owner, 'x': x, 'goal_x': goal,
-                          'reason': single.state})
+            record = {'timestamp': now, 'kind': action_owner, 'x': x, 'goal_x': goal, 'reason': single.state}
+            if action_owner == 'flower':
+                # 11-18：第一次去吃花位 / 到点后被撞开回走 / 快放花直接回，分开统计
+                record.update(arrived=bool(single.flower_arrived), urgent=bool(getattr(self, '_flower_urgent', False)))
+            self._record(record)
         return single.moves

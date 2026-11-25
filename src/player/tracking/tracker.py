@@ -1,4 +1,4 @@
-"""新的人物识别入口（与 StandaloneSelfTracker 同接口，由 perception.self_tracking.backend 选择）。
+"""人物识别入口（2026-11 重写；11-18 起唯一实现，旧的 StandaloneSelfTracker 已删）。
 
 思路（docs/specs/PLAYER_RECOGNITION_REWRITE.md）：
 - 身份只由完整名字建立；锁定后，勋章行、外貌只负责“在哪”。
@@ -228,13 +228,18 @@ class SelfTracker:
 
         keys = frozenset(keys or ())
         raw = (float(pose.raw_x), float(pose.raw_y if pose.raw_y is not None else pose.feet_y))
+        # 用纯小地图的读数（定位接入视觉坐标后 pose.x / feet_y 可能已经是视觉的，拿它学偏差会自己学自己）
+        mm_x = getattr(pose, 'minimap_x', None)
+        mm_feet = getattr(pose, 'minimap_feet_y', None)
+        mm_x = float(pose.x) if mm_x is None else float(mm_x)
+        mm_feet = float(pose.feet_y) if mm_feet is None else float(mm_feet)
         if keys & MOVE_KEYS or raw != self._prev_raw or self._moved_at is None:
             self._moved_at = timestamp
         self._prev_raw = raw
         settled = timestamp-self._moved_at >= float(self.cfg['settle_s'])
         grounded = getattr(pose, 'platform_id', None) is not None
         step = pose.step or (1., 1.)
-        mini = (float(pose.x), float(pose.feet_y))
+        mini = (mm_x, mm_feet)
         # 滤波后的 x 在瞬移、被撞开后要好几帧才跟上（2026-11-16 素材：瞬移后偏差到 140px）；
         # 它和黄点原始位置差出一格以上时，说明滤波还没跟上，改用原始位置。
         if abs(mini[0]-float(pose.raw_x)) > float(step[0]):
@@ -319,11 +324,13 @@ class SelfTracker:
                 cue.learn(frame, gray, feet, evidence, reason, timestamp, keys, settled,
                           world=self._world if offset is not None and grounded else None)
             self.save_cache(timestamp)
+            world_camera = camera.world_of(feet, offset) if camera is not None and offset is not None else None
+            # 怪物投影与人物用同一套世界坐标（定位已改用镜头坐标；11-18 统计刷新点时小地图口径整体偏约 9px）
             return SelfObservation(timestamp, frame_id, 'locked', True, evidence, 'visual', feet_screen=feet,
-                                   feet_world=mini, error_screen=cue_error, body_box=body_box,
+                                   feet_world=world_camera or mini, error_screen=cue_error, body_box=body_box,
                                    others=tuple(regions), last_seen_ts=self._last_seen,
                                    last_strong_ts=self._last_strong, reason=reason,
-                                   diag={'backend': 'tracking', **diag})
+                                   diag={'backend': 'tracking', **diag}, world_camera=world_camera)
 
         if not self._locked:
             return unusable('not_found', 'acquiring', diag)

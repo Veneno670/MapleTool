@@ -16,7 +16,7 @@ from src.common.images import save_png
 from src.capture.capture import CaptureManager
 from src.common.config import ROOT, runtime_dir
 from src.common.storage import StorageManager
-from src.input.input_driver import FocusGuard, InputDriver, SendInputBackend
+from src.input.input_driver import FocusGuard, InputBlocked, InputDriver, SendInputBackend
 from src.motion.controller import MotionController, MotionParams
 from src.motion.navigator import Navigator
 from src.motion.route_risk import RouteRisk, RouteRiskParams
@@ -37,19 +37,17 @@ log = logging.getLogger(__name__)
 EventSink = Callable[[dict], None]
 
 
-def make_input_backend(cfg: dict):
+def is_remote(cfg: dict) -> bool:
+    """双机模式：游戏在 PC2，画面走采集卡、键鼠走插在 PC2 上的 ESP32。"""
+    return str(cfg.get("capture", {}).get("backend", "wgc")) == "card"
+
+
+def make_input_backend(cfg: dict, remote: bool = False):
     name = str(cfg.get("backend", "sendinput"))
+    if remote and name != "esp32":
+        raise ValueError("双机模式（capture.backend: card）必须用 ESP32 输入（input.backend: esp32）")
     if name == "sendinput":
-        gap = float(cfg.get("sendinput_gap_ms", 0) or 0)
-        if gap:
-            log.warning("卡方向键验证实验：SendInput 相邻按键间隔 %.1fms（模拟硬件输入节奏）", gap)
-        repeat = None
-        if cfg.get("sendinput_repeat", False):
-            from src.input.key_audit import repeat_timing
-            repeat = repeat_timing()
-            log.warning("卡方向键验证实验：SendInput 模拟硬件键盘自动重复（延迟 %.0fms、每 %.1fms 一次，取自 Windows 键盘设置）",
-                        repeat[0] * 1000, repeat[1] * 1000)
-        return SendInputBackend(gap, repeat=repeat)
+        return SendInputBackend()
     if name == "esp32":
         from src.input.esp32_hid import Esp32Hid
         return Esp32Hid.from_cfg(cfg.get("esp32", {}))
@@ -65,33 +63,37 @@ class ConsoleCore:
         self.storage = StorageManager(
             self.runtime, int(float(cfg["runtime"]["storage_limit_gb"]) * 2**30)
         )
-        self.windows = WindowManager(cfg)
+        self.remote = is_remote(cfg)
+        if self.remote:
+            from src.capture.card import RemoteScreen
+            self.windows = RemoteScreen(cfg, dump_dir=self.runtime / 'diagnostics' / 'card')
+        else:
+            self.windows = WindowManager(cfg)
         self.capture = CaptureManager(cfg, self.windows)
         from src.common.stop_snapshot import StopSnapshot
         self.stop_snapshots = StopSnapshot(self.runtime/'shots'/'stops', self.capture)
         from src.common.bark import BarkNotifier
         self.bark_notifier = BarkNotifier(ROOT/'config/bark.local.json')
         self._allow = threading.Event()   # 「允许控制」：每次启动默认关闭
-        self.driver = InputDriver(cfg["input"]["keys"], input_backend or make_input_backend(cfg["input"]),
+        self.driver = InputDriver(cfg["input"]["keys"], input_backend or make_input_backend(cfg["input"], self.remote),
                                   gate=self._gate, exclusive=cfg["input"].get("exclusive_keys", True),
                                   overlap_s=float(cfg["combat"].get("walk_cast_release_ms", 0)) / 1000)
         self.driver.action_gap_s = float(cfg["combat"].get("cast_after_move_ms", 30)) / 1000
         self.driver.min_direction_hold_s = float(cfg["input"].get("min_direction_hold_ms", 30)) / 1000
+        from src.input.humanize import HoldSampler
+        self.driver.holds = HoldSampler.from_cfg(cfg["input"].get("humanize"))
         if hasattr(self.driver.backend, "on_failure"):
             self.driver.backend.on_failure = self._on_input_failure
-        self.key_audit = None
-        backend = self.driver.backend
-        # ESP32，或 SendInput 间隔实验期间，才核对按键并导出事件
-        if ((hasattr(backend, "on_pong") or getattr(backend, "gap_s", 0) or getattr(backend, "repeat", None))
-                and cfg["input"].get("key_audit", True)):
-            from src.input.key_audit import KeyAudit, RawKeyboardMonitor
-            self.key_audit = KeyAudit(self.driver.backend, RawKeyboardMonitor.start_or_none(),
-                                      dump_dir=self.runtime / "key_events")
-            self.driver.add_listener(self.key_audit.on_driver_key)
-            if hasattr(backend, "on_pong") and self.key_audit.raw is not None:
-                # 硬件键盘才有 Windows 自动重复：松方向键避开刚重复过的窗口（11-09 卡键规律）
-                self.driver.repeat_monitor = self.key_audit.raw
-                self.driver.repeat_guard_s = float(cfg["input"].get("repeat_guard_ms", 7)) / 1000
+        self.raw_keyboard = None
+        if (getattr(self.driver.backend, "hardware_keyboard", False) and cfg["input"].get("repeat_guard_ms", 7)
+                and not self.remote):
+            # 硬件键盘才有 Windows 自动重复：松方向键避开刚重复过的窗口（11-09 卡键规律）。
+            # 双机时 ESP32 的按键发生在 PC2，本机的 Raw Input 看不到，只能在 PC2 上关自动重复（筛选键）。
+            from src.input.raw_keyboard import RawKeyboardMonitor
+            self.raw_keyboard = RawKeyboardMonitor.start_or_none(
+                str(cfg["input"].get("esp32", {}).get("usb_id", "VID_1209&PID_0001")))
+            self.driver.repeat_monitor = self.raw_keyboard
+            self.driver.repeat_guard_s = float(cfg["input"].get("repeat_guard_ms", 7)) / 1000
         self.executor = SequenceExecutor(self.driver, Limits.from_cfg(cfg["bridge"]))
         self.recorder = ExperimentRecorder(
             self.capture, self.executor, self.runtime / "experiments",
@@ -126,13 +128,10 @@ class ConsoleCore:
         engine = PerceptionEngine(ROOT / "data/templates", self._mob_ids(self.map_doc), cfg)
         self.character_ready = bool(engine.self_tracker.ready)
         engine.timings = self.timings
-        from src.common.hp_bar_evidence import from_config as hp_bar_evidence
-        engine.hp_evidence = self.hp_bar_evidence = hp_bar_evidence(self.runtime, cfg)
-        from src.common.spawn_capture import from_config as spawn_capture, spawn_points
-        engine.spawn_capture = self.spawn_capture = spawn_capture(self.runtime, cfg, lambda: spawn_points(self.map_doc))
+        engine.on_self_observation = self._apply_visual_pose
         fade_cfg = cfg.get("perception", {}).get("spawn_fade", {})
         if fade_cfg.get("enabled", False):
-            from src.perception.spawn_fade import SpawnFadeDetector
+            from src.perception.spawn_fade import SpawnFadeDetector, spawn_points
             engine.spawn_fade = SpawnFadeDetector(ROOT / "data/templates/mobs", lambda: spawn_points(self.map_doc), fade_cfg)
         self.perception = PerceptionLoop(self.observations, engine,
                                         cfg.get("perception", {}).get("fps", 12),
@@ -149,12 +148,13 @@ class ConsoleCore:
         self._resume_pending = False      # 被测谎打断、等待恢复的会话
         self._resume_cancel_event = None
         self._paused_by_detector = False  # 无预告的测谎信号已暂停会话，等状态机确认真伪
+        self._announce_hold_until = None  # 出过预告、还没完成一局小游戏：暂停保持到这个时刻（perf_counter）
         self.mouse = MouseFollower(lambda: self.windows.find() or 0,
                                    lambda: self.allowed and self._game_foreground(),
                                    str(ac.get("interrupt_key", "F7")),
-                                   self.driver.backend.mouse_backend()
-                                   if hasattr(self.driver.backend, "mouse_backend") else None,
-                                   self.runtime / "recordings" / "lie-mouse")
+                                   self._mouse_backend(),
+                                   self.runtime / "recordings" / "lie-mouse",
+                                   self._lie_mouse_smoother(ac))
         from src.anticheat.device import select as select_yolo_device
         from src.common.performance import yolo_device
         # 必须在创建监视器（载入模型）之前定下设备；不可用时退回自动，提示留给界面显示
@@ -168,15 +168,14 @@ class ConsoleCore:
             from src.anticheat.confirm import PassDialogConfirm
             try:
                 self.confirm = PassDialogConfirm(ROOT / "data/templates/anticheat/pass_dialog.png",
-                                                 self.mouse.click, ac)
+                                                 self.mouse.click, ac, self._press_esc)
             except ValueError as exc:
                 log.error("测谎通过弹窗自动确认不可用：%s", exc)
         self.anticheat = AntiCheatLoop(self.capture, self.lie_detector, on_tick=self._anticheat_tick,
                                       on_frame=self.detector_media.offer_frame)
+        self.idle_mouse = self._make_idle_mouse(ac)
         from src.common.connection_monitor import ConnectionMonitor
         self.connection_snapshots = StopSnapshot(self.runtime/'shots'/'connection', self.capture)
-        from src.common.minimap_evidence import from_config as minimap_evidence
-        self.minimap_evidence = minimap_evidence(self.runtime, cfg)
         from src.common.motion_video import from_config as motion_video
         self.motion_video = motion_video(self.runtime, cfg, self.capture, self._motion_status, self.emit,
                                          busy=self._lie_detector_busy)
@@ -215,7 +214,6 @@ class ConsoleCore:
                 self.driver, lambda: self.localizer.latest if self.localizer else None, loaded["graph"],
                 float(cfg["physics"]["walk_speed"]), MotionParams.from_cfg(cfg["motion"]),
                 self.executor.cancel, climb_speed=float(cfg["physics"]["climb_speed"]),
-                narrow_jump_runup=cfg.get('combat', {}).get('narrow_jump_runup', True),
                 physics=Physics.from_cfg(cfg["physics"], loaded["doc"]))
             self.navigator = Navigator(self.motion)
             combat = getattr(self, "combat", None)
@@ -288,15 +286,28 @@ class ConsoleCore:
             with self._map_lock:
                 self._map_switching = False
 
+    def _mouse_backend(self):
+        backend = self.driver.backend
+        if not hasattr(backend, "mouse_backend"):
+            return None
+        if self.remote:
+            # PC2 的光标读不到：记住上一次发出的坐标，跨启动保留（11-25）
+            return backend.mouse_backend(screen_size=self.windows.screen_size,
+                                         client_origin=self.windows.client_origin,
+                                         store=self.runtime / "mouse_position.json")
+        return backend.mouse_backend()
+
     # ---- 状态 ----
     def _game_foreground(self) -> bool:
+        if self.remote:
+            return self.windows.foreground()
         hwnd = self.windows.find()
         return bool(hwnd) and win32.foreground_window() == hwnd
 
     def focus_game_window(self):
         """仅请求激活游戏窗口；调用方仍须确认输入门控才可恢复。"""
-        if not self.allowed or self.executor.cancel.is_set():
-            return
+        if not self.allowed or self.executor.cancel.is_set() or self.remote:
+            return  # 双机：PC1 切不了 PC2 的焦点
         hwnd = self.windows.find()
         if hwnd:
             win32.activate_window(hwnd)
@@ -329,6 +340,65 @@ class ConsoleCore:
         self.emergency_stop(f"硬件输入失效：{reason}")
         self.emit({"type": "allow", "value": False, "reason": reason})
 
+    def _press_esc(self) -> bool:
+        """测谎通过弹窗：通过当前键盘后端（ESP32）点按一次 ESC；未允许控制或游戏不在前台时不发。"""
+        if not (self.allowed and self._game_foreground()):
+            return False
+        try:
+            self.driver.tap("esc")
+            return True
+        except InputBlocked:
+            return False
+        except Exception:
+            log.exception("测谎通过弹窗：发送 ESC 失败")
+            return False
+
+    def _make_idle_mouse(self, ac: dict):
+        """测谎鼠标的开局反应延迟 + 平时定时挪鼠标（只在双机）+ 预告期间预先就位（11-25）。"""
+        from src.input.humanize import HoldSampler
+        reaction = ac.get("mouse_reaction_ms")
+        if reaction:
+            sampler = HoldSampler({"reaction": reaction}, 0.5)
+            self.mouse.reaction = lambda: sampler.seconds("reaction", 0.0)
+        cfg = ac.get("idle_mouse") or {}
+        if not cfg.get("enabled", True) or getattr(self.mouse, "backend", None) is None:
+            return None
+        from src.anticheat.idle_mouse import IdleMouse
+
+        def player_screen():
+            latest = self.perception.latest
+            feet = getattr(getattr(latest, "self_obs", None), "feet_screen", None) if latest else None
+            return None if feet is None else (float(feet[0]), float(feet[1]))
+
+        def busy():
+            confirm = getattr(self, "confirm", None)
+            return (self.lie_detector.state.value != "IDLE" or self.mouse.active
+                    or (confirm is not None and confirm.watching))
+
+        # 平时挪动只在双机开：单机时光标就是用户自己的鼠标，Windows 能直接读到位置
+        return IdleMouse(self.mouse.backend, lambda: self.windows.find() or 0,
+                         lambda: self.allowed and self._game_foreground(), busy,
+                         lambda: self.mouse.active, player_screen, cfg, wander=bool(self.remote))
+
+    @staticmethod
+    def _lie_mouse_smoother(ac: dict):
+        sm = ac.get("mouse_smoothing") or {}
+        if not sm.get("enabled", True):
+            return None
+        mode = str(sm.get("mode", "human_pursuit")).lower()
+        if mode == "human_pursuit":
+            from src.anticheat.human_mouse import HumanPursuitFilter
+            return HumanPursuitFilter()
+        if mode != "one_euro":
+            raise ValueError(f"未知的测谎鼠标滤波模式：{mode}")
+        from src.anticheat.smoothing import OneEuroFilter2D, PursuitFilter
+        return PursuitFilter(OneEuroFilter2D(float(sm.get("min_cutoff_hz", 4.0)), float(sm.get("beta", 0.02))),
+                             deadzone_px=float(sm.get("deadzone_px", 1.5)),
+                             still_speed=float(sm.get("still_speed", 60.0)),
+                             lateral_speed=float(sm.get("lateral_speed", 0.0)),
+                             moving_speed=float(sm.get("moving_speed", 120.0)),
+                             entry_s=float(sm.get("entry_s", 0.0)))
+
     def _on_lie_detector_event(self, event: DetectionEvent) -> None:
         """M6：测谎预告或小游戏出现即松开全部按键并暂停巡逻（会话与路线进度保留）；
         小游戏结束后点击「成功通过」弹窗的确认，再从暂停处继续同一会话。
@@ -353,6 +423,10 @@ class ConsoleCore:
         vision = getattr(self, 'vision', None)
         if vision is not None:
             vision.set_lie_detector(testing, float(ac.get("localization_fps_during_test", 0)))
+        idle_mouse = getattr(self, "idle_mouse", None)
+        if (idle_mouse is not None and event.state.value == "COUNTDOWN" and event.old_state.value == "IDLE"
+                and ac.get("auto_solve", True)):
+            idle_mouse.stage_async()      # 倒计时里先把鼠标挪到画面中央附近
         if event.state.value == "ACTIVE":
             self.mouse.begin()
         elif event.old_state.value == "ACTIVE":
@@ -399,16 +473,32 @@ class ConsoleCore:
         state, old = event.state.value, event.old_state.value
         if event.should_pause_combat():
             self._resume_at = None
+            if state == "COUNTDOWN":
+                # 11-11 05:28：预告后首帧卡顿，小游戏 8 帧就被判结束、当成误触发立刻恢复，人物被冻住白跑。
+                # 出过预告就一直暂停，直到真正完成一局小游戏，或预告后 announce_hold_s 秒仍没有小游戏
+                self._announce_hold_until = time.perf_counter() + float(ac.get("announce_hold_s", 30.0))
             if ac.get("stop_combat", True) and self.combat.running and not self._paused_by_detector:
                 self._paused_by_detector = self.combat.pause("lie_detector_pause")
             return
+        if old == "ACTIVE" and state == "COOLDOWN" and not event.transient:
+            self._announce_hold_until = None      # 真正完成了一局，之后按正常流程恢复
         if not self._paused_by_detector:
             return
+        held = getattr(self, "_announce_hold_until", None) is not None
         if old == "ACTIVE" and event.transient:
-            # 瞬时误触发：原会话、路线进度和统计原样继续
+            if held:
+                log.warning("[M6] 预告后的小游戏刚开始就中止，保持暂停继续找小游戏（最多到预告后 %.0f 秒）",
+                            float(ac.get("announce_hold_s", 30.0)))
+                return
+            # 无预告的瞬时误触发：原会话、路线进度和统计原样继续
             self._paused_by_detector = False
             if self.combat.resume():
                 self.emit({"type": "lie_detector_resume", "ok": True, "transient": True})
+            return
+        if state == "IDLE" and held:
+            if old == "COUNTDOWN":
+                log.warning("[M6] 预告后没有认出小游戏，保持暂停继续找（最多到预告后 %.0f 秒）",
+                            float(ac.get("announce_hold_s", 30.0)))
             return
         if state == "IDLE":
             if not ac.get("auto_resume", True):
@@ -430,6 +520,15 @@ class ConsoleCore:
         if not ConsoleCore._confirm_tick(self):
             return   # 弹窗还在：确认完成前不恢复，否则角色动不了、弹窗也挡住人物识别
         with self._resume_lock:
+            hold = getattr(self, "_announce_hold_until", None)
+            if hold is not None and not self.lie_detector.is_active() and time.perf_counter() >= hold:
+                # 预告后一直没有完成小游戏：不再等，按正常流程恢复
+                self._announce_hold_until = None
+                if self._paused_by_detector and self._resume_at is None:
+                    ac = self.cfg.get("anticheat", {})
+                    log.warning("[M6] 预告后 %.0f 秒内没有完成小游戏，恢复巡逻", float(ac.get("announce_hold_s", 30.0)))
+                    self._resume_at = time.perf_counter()
+                    self._resume_deadline = self._resume_at + float(ac.get("resume_timeout_s", 30.0))
             if self._resume_at is None or self.lie_detector.is_active():
                 return
             now = time.perf_counter()
@@ -483,8 +582,11 @@ class ConsoleCore:
         if result is None:
             return False
         if result != "timeout":
-            log.warning("[M6] 测谎通过弹窗：%s（点击 %d 次）", result, confirm.clicks)
-        self.emit({"type": "lie_detector_confirm", "result": result, "clicks": confirm.clicks})
+            log.warning("[M6] 测谎通过弹窗：%s（%s）", result,
+                        ("已按 ESC" if confirm.esc_sent else "未按 ESC") if confirm.method == "esc"
+                        else f"点击 {confirm.clicks} 次")
+        self.emit({"type": "lie_detector_confirm", "result": result, "clicks": confirm.clicks,
+                   "method": confirm.method, "esc": confirm.esc_sent})
         delay = float(self.cfg.get("anticheat", {}).get("confirm_resume_delay_s", 0.5))
         with self._resume_lock:
             if self._resume_at is not None:
@@ -499,6 +601,7 @@ class ConsoleCore:
             self._resume_cancel_event=None
             self._resume_at = self._resume_strategy = self._resume_route = None
             self._resume_pending = self._paused_by_detector = False
+            self._announce_hold_until = None
 
     def cancel_auto_resume(self) -> dict:
         with self._resume_lock:
@@ -576,9 +679,6 @@ class ConsoleCore:
             'preview_fps': self.cfg.get('preview', {}).get('fps'),      # 预览由界面按这个值刷新
             'collectors': {
                 'mob_tracks': bool(getattr(self.perception, 'mob_tracks', False)),
-                'spawn_capture': getattr(self, 'spawn_capture', None) is not None,
-                'hp_bar_evidence': getattr(self, 'hp_bar_evidence', None) is not None,
-                'minimap_evidence': getattr(self, 'minimap_evidence', None) is not None,
                 'motion_video': video is not None,
                 'motion_video_fps': None if video is None else video.fps},
             'yolo_device': {'requested': yolo_device(self.cfg), 'selected': self.yolo_device,
@@ -604,7 +704,8 @@ class ConsoleCore:
                 "client_size_ok": self.windows.size_ok(info),
             },
             "capture": {"backend": self.capture.backend_name, "fps": round(self.capture.fps, 1),
-                        "last_error": self.capture.last_error},
+                        "last_error": self.capture.last_error,
+                        "remote": self.windows.status() if self.remote else None},
             "connection_monitor": {"enabled": self.cfg.get('connection_monitor', {}).get('enabled', True),
                                    "error": self.connection_monitor.last_error},
             "input": {"active": sorted(self.driver.active), "facing": self.driver.facing,
@@ -775,6 +876,8 @@ class ConsoleCore:
         if getattr(self, 'motion_video', None) is not None:
             self.motion_video.start()
         self.hotkey.start()
+        if getattr(self, "idle_mouse", None) is not None:
+            self.idle_mouse.start()
         self.windows.find()
         log.info("core started, admin=%s", win32.is_admin())
         log.info("[识别器] %s", self.localization_summary())
@@ -819,7 +922,17 @@ class ConsoleCore:
                             **self._diagnostic_memory(process.memory_info()),
                             'threads': process.num_threads(), 'handles': process.num_handles()},
                 'combat': self.combat.status(),
+                'visual_pose': self.localizer.stats() if self.localizer is not None else None,
+                'rope_exit': dict(getattr(self.motion, 'rope_exit_stats', {}) or {}),
                 'disk_free_bytes': shutil.disk_usage(self.runtime).free}
+
+    def _apply_visual_pose(self, obs):
+        """感知线程：人物识别结果交给定位；返回定位此刻发布的位姿（给逐帧记录用）。"""
+        localizer = self.localizer
+        if localizer is None:
+            return None
+        localizer.apply_visual(obs)
+        return localizer.latest
 
     @staticmethod
     def _diagnostic_memory(info):
@@ -853,26 +966,27 @@ class ConsoleCore:
         monitor = getattr(self, 'connection_monitor', None)
         if monitor is not None:
             monitor.stop()
+        idle_mouse = getattr(self, 'idle_mouse', None)
+        if idle_mouse is not None:
+            idle_mouse.stop()
         for operation in (self.hotkey.stop,self.combat.shutdown,self.guard.stop,self.vision.stop,self.perception.stop,
                           self.anticheat.stop,self.capture.stop):
             try:operation()
             except Exception:log.exception('核心关闭模块失败，继续回收其他模块')
         self.driver.release_all()
         try:
-            self.driver.log_overlaps()
+            self.driver.log_stats()
         except Exception:
-            log.exception("按键重叠统计输出失败")
+            log.exception("按键统计输出失败")
         close_input = getattr(self.driver.backend, "close", None)
         if close_input:
             close_input()
-        if getattr(self, "key_audit", None) is not None:
-            self.key_audit.close()
+        if getattr(self, "raw_keyboard", None) is not None:
+            self.raw_keyboard.stop()
         snapshots = getattr(self, 'stop_snapshots', None)
         if snapshots is not None:
             snapshots.save('core_shutdown', followup=True)
-        for saver in (snapshots, getattr(self, 'connection_snapshots', None),
-                      getattr(self, 'minimap_evidence', None), getattr(self, 'hp_bar_evidence', None),
-                      getattr(self, 'spawn_capture', None)):
+        for saver in (snapshots, getattr(self, 'connection_snapshots', None)):
             if saver is not None and not saver.close():
                 log.error('截图后台写入未在时限内完成')
         media = getattr(self, 'detector_media', None)
@@ -938,12 +1052,6 @@ class VisionLoop(threading.Thread):
                         self.core.timings.add('localization', localization_ms)
                         combat = self.core.combat
                         context = combat.tracking_context()
-                        evidence = getattr(self.core, 'minimap_evidence', None)
-                        if evidence is not None:
-                            evidence.observe(pkt.image, pose, pkt.timestamp, mode=context.mode,
-                                             extra={'frame_id': pkt.frame_id,
-                                                    'map_id': self.core.cfg.get('bot', {}).get('map_id'),
-                                                    'keys': sorted(self.core.driver.active)})
                         diagnostics = getattr(self.core, 'run_diagnostics', None)
                         if diagnostics is not None and diagnostics.due(
                                 'localization', (pose.ok, pose.reason, pose.platform_id, pose.rope_id)):

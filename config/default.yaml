@@ -7,24 +7,9 @@ diagnostics:
   cleanup_interval_s: 30       # 后台定期清理，活动分段与当前日志受保护
   frame_sample_hz: 5           # 逐帧识别记录（定位/感知）每秒最多条数；识别状态变化的帧总会记录；0=每帧都记
   detail_sample_hz: 1          # 人物识别明细 self.diag 每秒最多保留条数；状态变化时总会保留；0=每条都带
-  mob_tracks: true             # 每次怪物识别写一条 mob_tracks 记录（人物位置+每只怪的位置/速度/动作），供离线验证追怪；约 30–60 MB/小时
-  minimap_evidence:            # 会话中黄点丢失/纵向跳动时存小地图裁图到 .runtime/shots/minimap，供离线复现
-    enabled: true
-    min_interval_s: 1.0        # 同一原因最短间隔
-    max_per_run: 400           # 单次启动最多份数
-    limit_mb: 50               # 目录总量上限，超出删最旧
-  hp_bar_evidence:             # 会话中人物附近检测到怪物血条时存裁图到 .runtime/shots/hp_bars，供离线分析
-    enabled: true
-    min_interval_s: 0.25       # 同一位置最短间隔
-    max_per_run: 2000
-    limit_mb: 150
-    linked_empty_every: 5      # 已关联上的空血条（判死成功）每 N 个存 1 个；未关联、有填充的全存
-  spawn_capture:               # 刷新点出现新怪时存刷新点附近（含起跳高度）的无损连续帧到 .runtime/shots/spawn_seq，验证淡入期识别用
-    enabled: true
-    pre_s: 1.5                 # 认出之前保留多久（只存识别帧，约每秒 12 张；内存每个可见刷新点约 2.5MB）
-    post_s: 0.5                # 认出之后再存多久
-    max_per_run: 80            # 单次启动最多段数
-    limit_mb: 300              # 目录总量上限，超出删最旧
+  mob_tracks: true             # 每次怪物识别写一条 mob_tracks 记录（人物位置+每只怪的位置/速度/动作），离线分析追怪、刷新点用；约 30–60 MB/小时。
+                               # 11-18：站点挪开刷新点、追完按节拍回站点还要靠它实测，这一轮实测完再改为 false
+  # 11-18 已删：空血条裁图 hp_bar_evidence、刷新点无损连续帧 spawn_capture、小地图黄点裁图 minimap_evidence（对应功能已验证完）
   motion_video:                # 会话中出现异常移动时存事发前后的游戏录像到 .runtime/recordings/motion（AVI+同名 JSON）
     enabled: true
     fps: 10                    # 录像帧率；后台线程每秒编码这么多帧（1366×768 实测约 3ms/帧）
@@ -52,11 +37,21 @@ window:
   client_size: [1366, 768]     # 期望的 Client Area 尺寸
 
 capture:
-  backend: wgc                 # wgc（主）/ screen（屏幕 BitBlt 回退）
+  backend: wgc                 # wgc（主）/ screen（屏幕 BitBlt 回退）/ card（双机：游戏在 PC2，画面走采集卡，必须配 ESP32）
   fallback: screen
   wgc_min_interval_ms: 16      # WGC 最小推帧间隔
   wgc_idle_interval_ms: 20     # 无测谎时整帧拷贝最小间隔（60Hz 下隔帧拷≈30fps；设 30 会因帧抖动掉到 25fps）；测谎预告/小游戏期间全速；0=不限
   window_refresh_ms: 250       # 重新读取窗口几何的间隔
+  card:                        # 双机（backend: card）：PC2 整屏经采集卡进本机，游戏须窗口化 1366×768、整个在屏幕内、不被遮挡
+    device: 0                  # DirectShow 设备序号或名称（GC553 = "Live Gamer Ultra-Video"）；打开需要管理员
+    size: [1920, 1080]         # PC2 输出分辨率（缩放 100%、单显示器、关 HDR）；ESP32 鼠标绝对坐标也按它换算
+    fps: 60
+    fourcc: ""                 # 空=驱动默认（GC553 默认 RGB24，无损）
+    client_origin: auto        # auto=按窗口边缘自动找；或 [x, y] 固定客户区左上角在 PC2 屏幕上的位置
+    verify_min_score: 0.1      # 客户区四边强度低于它视为窗口移动/被遮挡（正常约 0.2~0.35，偏 5px 为负）
+    lost_after_s: 1.0          # 持续对不上这么久才算丢（期间不松键）；丢了即视为失焦，松开全部按键
+    max_frame_age_ms: 500      # 采集卡超过这么久没新画面视为断开
+    retry_open_s: 5            # 打不开设备时的重试间隔
 
 input:
   backend: sendinput           # sendinput 或 esp32（硬件键鼠，见 firmware/README.md；连不上时不回退，也无法打开允许控制）
@@ -64,12 +59,23 @@ input:
     port: auto                 # auto 按握手自动查找，也可写 COM4
     baud: 921600
     heartbeat_ms: 100          # 须明显小于固件看门狗的 300ms
+    usb_id: VID_1209&PID_0001  # 固件 firmware/maple_hid/usb_identity.h 的 VID/PID；单机模式靠它在 Raw Input 里认出 ESP32 键盘（11-25 前是 VID_303A&PID_1001，没重烧固件就改回这个）
   repeat_guard_ms: 7           # ESP32：方向键在自动重复时，松键要离上一次重复至少这么久（11-09 三次卡键都落在重复后 0.2~4.4ms）；0=关闭
   min_direction_hold_ms: 30    # 左右键至少按住这么久才松（11-12 一次 0ms 点按被游戏漏了松开，人物一直走到掉下平台）；0=关闭
+  humanize:                    # 11-25 点按时长随机（src/input/humanize.py）：偏右的对数正态，取值=下限+(中位−下限)×e^(σ·z)，超过上限重抽
+    enabled: true              # false=全部回到原来的固定值（motion.teleport_tap_ms 等）
+    sigma: 0.5                 # 0.5 时约 90% 落在 下限+(中位−下限)×[0.44, 2.27]
+    holds_ms:                  # 名字: [下限, 中位, 上限]（毫秒）；没列的动作用固定值
+      jump: [60, 85, 150]          # 跳跃键（原写死 80ms）；起跳在按下那一刻，按多久不影响跳多高
+      down_jump: [80, 105, 170]    # 下跳的跳跃键（原写死 100ms）
+      teleport: [50, 62, 95]       # 瞬移键（原 60ms，11-17 日志 21 次里 20 次正好 60±1ms）；上限要明显小于 motion.teleport_release_after_s 的 120ms，免得和方向键同一刻松开（11-15 卡键）
+      teleport_lead: [8, 12, 20]   # 方向键先于瞬移键（原 10ms）；超过 20ms 会先走出去
+      facing: [30, 40, 70]         # 出手前转身点按（原 combat.facing_tap_ms 30）；下限=min_direction_hold_ms，90ms 以下不产生位移
+      attack: [40, 60, 110]        # 技能键点按（原 combat.attack_ms 50）；只有 attack_mode: tap 用，按住模式按多久由怪决定、本来就是散开的
+      tap: [40, 55, 100]           # 其余没指定时长的点按（ESC 等，原 50ms）
+      teleport_gap: [800, 900, 1100]  # 两次瞬移按下的间隔（原 motion.teleport_gap_ms 900，连续瞬移都贴着 0.9s）；下限不能低于 610（11-14 实测 560 被吞）
+      min_direction: [30, 40, 70]  # 方向键刚按下就要松开时补足到的时长（原正好 30ms）；下限=min_direction_hold_ms，90ms 以下不产生位移
   exclusive_keys: true         # 11-08 按手动习惯：移动键（方向/跳/瞬移）和攻击键不同时按住；攻击松开后等施法后摇做完再移动
-  key_audit: true              # esp32 或下面的间隔实验开启时：核对按键状态、移动卡住时导出事件（不纠正）
-  sendinput_gap_ms: 0          # 卡方向键验证实验：>0 时 SendInput 相邻按键至少间隔这么多毫秒（模拟 ESP32 约 1ms/报告），平时为 0
-  sendinput_repeat: false      # 卡方向键验证实验：SendInput 模拟硬件键盘的自动重复（延迟和频率取 Windows 键盘设置），平时为 false
   # 逻辑键 → 物理键。桥接与上层模块只使用逻辑键名。
   keys:
     left: LEFT
@@ -78,6 +84,7 @@ input:
     down: DOWN
     jump: ALT
     attack: A
+    esc: ESC                   # 测谎通过弹窗用 ESC 关闭（anticheat.confirm_method: esc）
   focus_poll_ms: 50            # 失焦检测间隔；游戏失焦立即释放全部按键
   emergency_key: F12           # 全局急停热键（任何窗口在前台都生效）：松键、停止巡逻并关闭允许控制
 
@@ -103,6 +110,7 @@ skills:
 
 combat:                       # M5 自动战斗；仅 /combat/start 明确启动后发键
   attack_mode: hold           # 有可攻击活怪时持续按键；tap才按cast_interval_ms定时点按
+  knockback_hold_s: 0.5       # 按住技能时被怪撞得短暂离地（击退小跳），这么久内不松键，落地接着放（11-25：「不能出手」松键 244 次只有 39 次是长时间离地）；0=离地立即松
   skill: thunderbolt          # 所有战斗策略与识别统一使用的主攻技能名
   fps: 5                      # 基础决策/安全检查频率；技能间隔到期提前唤醒，导航独立执行
   focus_auto_return: false    # 失焦超时后尝试切回游戏并继续；失败仍停止
@@ -131,12 +139,13 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   heartbeat_s: 1.0           # 战斗日志每隔此秒数写一条状态心跳；0关闭
   event_buffer: 1000          # 内存保留最近事件数；完整事件写运行目录
   profile_tick_details: false # 诊断开关：定位/落地/事件输出分别记录墙钟和本线程CPU耗时
-  narrow_jump_runup: true     # 用户授权的M3窄窗口助跑起跳；false保留停稳对位对照
   motion_progress_px: 20     # 新鲜M3定位朝动作目标累计至少20px净接近才算移动进展，忽略抖动
   chase:                      # 单平台追怪（docs/backlog/MOB_CHASE.md §4.1–§4.5）；开关在路线文件 chase_on_platform
     respawn_s: 7.0            # 刷新间隔（Bundle 里没有，服务器控制；11-03 200010111 轨迹实测每 7.0s 一轮）；运行中按新出现的怪自动校准
     wave_clear: true          # 清残怪（11-09）：离下一次刷新不到 wave_urgent_s 时，不等怪自己进框、不管方向承诺和追击间隔，赶在刷新前打掉够得着的残怪
     wave_urgent_s: 2.0
+    hurt_s: 4.0               # 残怪：技能按着时在框里的活怪算挨过打，这么久内没再挨打就不算（11-25 打不死一击：追怪 29 次里 16 次丢下残怪去追新怪）
+    hurt_stay_px: 200         # 同层这么近内有残怪时不收工追击、不回站点，先等它回来或去补完（11-25：回站点 75 次里 22 次丢下残怪，残怪离人中位 92px）
     max_chase_px: null        # null=按一轮刷新走得到的距离：定点开往返算（7×走速÷2≈460px），定点关单程（≈920px）；
                               # 追击开始后一轮刷新时间内还没打到也放弃
     stand_px: 80              # 落点离怪这么远（比技能半宽近，一次走够；怪一进框就停）
@@ -218,7 +227,6 @@ sweep:                        # combat-start --strategy sweep：长平台蛇形�
   hazard_clear_px: 60         # 路线点避开风险簇的安全距离
   hazard_jump_ahead_px: 30    # 已记录台阶前方提示距离
   hazard_stall_s: 0.3         # 已记录台阶处补跳前的停滞时长
-  skill_generalization: true # 按combat.skill重算技能框；false保留原M4范围对照
   prewalk_min_px: 200         # 起跳点在当前平台超过此距离时先单独行走，行走中允许施法
   prewalk_stop_px: 60         # 预走停在起跳点前该距离，保留M3助跑空间
   continuous_descents: true  # 明确walk_off到低平台时连续走出；false保留边缘停稳对照
@@ -251,7 +259,6 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
   pick_below_px: 80           # 点选位置在平台表面上方此距离内命中（人站的位置）
   routes_dir: patrol_routes   # 路线文件存于 data/maps/<地图>/patrol_routes/<名称>.json
   off_route_confirm_s: 0.5    # 落到路线外平台持续此时长才确认掉落，避免落地抖动（P1接入阶段使用）
-  rejoin_nearest: true        # 掉落后回到最近的路线点；false回到原来的下一个目标点（对照）
   edge_guard:                 # 防击落端点内缩（docs/M5_EDGE_MARGIN_PLAN.md）；平台无出生点/墙端/掉下回路线很快时不收
     enabled: true
     knockback_px: 80          # 端点附近有出生点时内缩（按击退距离）；出生点都较远时收一半
@@ -265,13 +272,23 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
   anchor:                     # 单平台站点（MOB_CHASE §4.0、§4.11）；定时巡逻、两端往返已去掉
     default_tolerance_px: 50  # 11-08 用户定：路线未指定时站点/吃花位两侧各 50px 内都算到了（原按跨度×0.125，P18 约 84px 太大）
     return_trigger_px: 80     # 11-09 用户定：离站点超过这么远（约一次撞退）才走回去；走回去仍按上面的容差算到站
+    spawn_clear_px: 65        # 11-18 用户认可：自动站点离刷新点至少这么远（怪半宽约 28 + 人半宽约 20 + 刷新偏差 95% 档 17），
+                              # 刷新点中点不满足就挪到最近的够宽空当；手动站点不挪只提示；0=不避开
+    spawn_contact_px: 48      # 怪物半宽 + 人物半宽：自动站点的容差和回站点触发线都收到「离刷新点仍有这么远」；
+                              # 新怪第一次认出时离人这么近记 spawn_contact（理论被撞飞）
     tolerance_ratio: 0.125    # default_tolerance_px 设为 null 时才用：按可走跨度×此比例自适应
-    glide_walk: true          # 回站点/吃花/追怪：满速按住、按滑行提前松键，停在容差内就算到，不点按刹车（false=走到正中心±10px）
     keep_hit_px: 30           # 容差上限=技能半宽-此值：站在容差边上技能仍覆盖中点
     idle_s: 1.0               # 技能范围内持续无怪此时长才回定点 / 结束追击，避免刷怪间隙来回走
+    wave_wait: true           # 11-18：追完离站点远、下一波刷新比走回去（+wave_walk_margin_s）还快到，就原地等这一波，
+                              # 刷出来 wave_settle_s 后没有要追的再回站点（11-17 回站点有 26% 走到一半又掉头追新怪）
+    wave_walk_margin_s: 0.5
+    wave_settle_s: 0.8
   flower:                     # 吃花（MOB_CHASE §4.9）：队友神圣祈祷，剩余时间读右上角状态栏；路线文件 flower 可覆盖
     lead_s: 15.0              # 剩余≤此值+走回定点所需时间就去定点等（刷新实测在剩约2.7s时）
     max_wait_s: 30.0          # 剩余归零后在定点最多等这么久，没刷新记错过
+    stay_px: 100.0            # 11-18 用户：到过吃花位后被撞开这么远以内仍算在点上，原地接着打、不回走
+                              # （神圣祈祷范围祭司左右各 300px；长测被撞开 100px 内占 77%）；超出后先打完框里的怪、1s 没再打才回
+    return_before_s: 5.0      # 剩余 ≤ 此值+走回去的时间（含已到期、探点）还在 stay_px 外：不管框里的怪、途中不停，直接回吃花位
     retry_s: 20.0             # 错过后图标仍不在时，多久回定点再等一次
     absent_wait_s: 125.0      # 图标不在时在定点累计等这么久还没出现就暂停吃花、照常追怪（队友一轮约117s+余量）；
                               # 开始运行时身上没有神圣祈祷也按这个等；图标重新出现自动恢复
@@ -310,12 +327,9 @@ perception:
     - [0, 690, 1366, 78]      # 底部聊天和状态栏
     - [1205, 610, 161, 82]    # 右下快捷栏
     - [1330, 0, 36, 36]       # 右上图标
-  # ---- 人物识别（src/player/standalone）。其余阈值在识别实现内部。----
+  # ---- 人物识别（src/player/tracking，11-18 起唯一实现）。其余阈值在识别实现内部（tracker.DEFAULTS）。----
   self_tracking:
-    backend: tracking            # 人物识别器：tracking 2026-11 重写版（名字+勋章行+外貌+原地保持，见 docs/specs/PLAYER_RECOGNITION_REWRITE.md；11-16 实机 8 小时+72 分钟通过后设为默认）；standalone 旧版（参考实现），留作后备
-    identity_policy: strict      # 帽子身份策略（参考实验端）：strict 严格·独立身份确认（身体部件/静止/轨迹证据，11-04 P18 实测更稳）；balanced 折中·单特征可定位
     min_dot_confidence: 0.6      # 黄点置信度下限：低于此值不发布攻击坐标；战斗/脱困也按它判断小地图是否可信
-    anchor_error_weak_px: 6.0    # 弱证据（只靠帽子特征看见）时的位置误差（屏幕 px）：攻击判定框按它内缩，他人排除半径按它放大
     other_margin_px: 24          # 他人排除半径的固定余量（屏幕 px）：小地图红/橙点换算到画面后，这个半径内出现的人物不认作自己
     stale_reset_s: 0.5           # 小地图连续不可信超过此时长才清掉已锁定的身份；偶尔一帧慢或黄点被挡不清（参考实验端：镜头先验 0.5s 过期）
   mobs:
@@ -382,7 +396,6 @@ perception:
     search_box: [0, 0, 1366, 690] # 整个主视口；顶部非 UI 区也会出现怪物
     include_death: true      # 死亡模板只更新动作，不刷新攻击新鲜度
   attack_inset:              # 看不见人物（靠镜头推算位置）时，攻击判定框每边内缩多少（屏幕 px）。按 11-13 实测偏差分档，不再随看不见的时间增长（src/perception/attack_inset.py）
-    enabled: true            # false = 沿用人物识别给的搜索范围误差（旧行为：看不见越久缩得越多）
     settled_px: 6            # 停稳超过 settle_s 才看不见（实测 p90 约 7）
     just_stopped_px: 10      # 停下不到 settle_s 就看不见（松键后还会滑一小段、镜头还在跟，实测最多约 10）
     moving_px: 20            # 最近 settle_s 内按过移动键或小地图位置变过（被撞退、落地；实测 p90 约 16）
@@ -397,7 +410,7 @@ perception:
     window_before_s: 1.0     # 学到刷新节拍后，只在预计认出时刻前 1 秒到后 0.4 秒内扫空刷新点
     window_after_s: 0.4
     max_points: 4            # 每帧最多扫几个刷新点（每个约 2.6ms）
-  hp_bars:                   # 一击必杀时怪物头顶短暂出现的清空血条 → 立即判死（比死亡动作识别早）
+  hp_bars:                   # 怪物头顶清空血条 → 死亡迹象（一击必杀时可靠；11-25 起和死亡动作一样等怪消失再确认，多段血会误报）
     enabled: true
     roi_half_width: 350      # 只扫人物脚底左右这么宽
     roi_above: 260           # 脚底以上这么高（血条在怪物框顶上方约 20px）
@@ -406,7 +419,7 @@ perception:
     gap: [10, 48]            # 怪物框顶 - 血条底 的范围（通常 18–24px；框顶偏低时到 48px）
     core_dx: 16              # 超出核心范围（core_dx / core_gap）的关联只在窗口里唯一一只怪时才认
     core_gap: [10, 32]
-    kill_hold_s: 1.5         # 判死后保持死亡这么久：本体还在放活体动作，不能当成新刷的怪
+    kill_hold_s: 1.5         # 清空血条后这么久内，本体读成活体动作也不撤销死亡迹象（一击必杀时本体消失前偶尔还被认成 move）；确认仍要等怪消失
   tracker:
     fresh_s: 0.5             # 唯一攻击新鲜度判据：最近真实非死亡命中
     drop_s: 0.6              # 无真实非死亡命中后的删除时限
@@ -420,6 +433,8 @@ perception:
     damping: 0.85            # 每秒速度外推衰减系数
     max_speed: 500           # 有限速度上限 px/s
     max_dt: 0.6              # 计算速度的最大可信间隔 s
+    death_vanish_s: 0.5      # 有死亡迹象（YOLO 死亡动作 / 清空血条）后，怪从画面消失满这么久才算真死；还在画面里就当受击的活怪（11-25：连续挨打时受击被连续认成死亡，「死亡标签满 0.4s」46% 过早，消失 0.5s 回放 8%）
+    death_hold_s: 1.0        # 确认死亡后保持这么久，死亡动画末尾偶尔读成活体动作也不复活（取代单平台原来的 30 秒判死）
 
 bridge:
   host: 127.0.0.1
@@ -454,16 +469,45 @@ anticheat:                     # M6 测谎小游戏检测（baseline-v2.6，用�
   stop_combat: true            # 预告或小游戏出现即暂停/停止战斗；无论是否巡逻都先释放全部按键
   pause_session: true          # true：测谎期间暂停会话，结束后从暂停处继续原路线；false：停止后重启
   pause_until_confirmed: true  # 无预告直接出现小游戏时先暂停（松键）；几帧瞬时误触发则原会话继续，false=立即停止
+  announce_hold_s: 30.0        # 暂停模式：出过预告就一直暂停，直到完成一局小游戏；小游戏刚开始就中止或没认出来时继续找，
+                               # 预告后这么多秒仍没完成才恢复巡逻（11-11 预告后误中止、立刻恢复，人物被冻住）
   pause_mob_detection: true    # 预告/小游戏/通过弹窗期间暂停怪物检测（战斗已暂停，免得和 YOLO 抢显卡）；回到待机即恢复
   tracking_fps_during_test: 5  # 同一期间人物识别降到每秒几次（倒计时起人物无敌、位置不变）；降频不全关，保留身份连续，结束后马上接上；0=不降
   localization_fps_during_test: 10 # 同一期间小地图定位每秒几次；须高于上一项（人物识别只认 0.25s 内的定位，否则清空跟踪）；0=不降
   auto_solve: true             # 小游戏中鼠标自动跟随图形中心（需允许控制+游戏前台）
   interrupt_key: F7            # 小游戏中按下立即停止本轮鼠标跟随，交回手动
+  mouse_smoothing:             # 测谎鼠标跟随滤波
+    enabled: true
+    mode: human_pursuit        # 用户 human_mouse.py 的 B：OU 漂移 + Bézier 追踪；one_euro 可切回旧方案
+    # 以下参数仅对 one_euro 模式生效；human_pursuit 使用 B 原版内置参数。
+    min_cutoff_hz: 4.0         # 越小越平滑、越慢跟上；29 局记录评测 4Hz 时方向反复 29%→10%、偏差不变
+    beta: 0.02                 # 随速度放开的程度，越大快速移动时越跟手
+    # 11-19 One Euro 之后的跟随整形，29 局记录离线评测（方向反复 / 偏差 p90 / 开局 0.3 秒内偏差 p90）：
+    deadzone_px: 1.5           # 静止死区：目标几乎不动时小于此位移不发；反复 11.3%→10.7%、移动次数 -6%、偏差不变；0=关
+    still_speed: 60            # 速度估计低于此（px/s）算静止
+    lateral_speed: 0           # 横向限幅：走动时垂直于前进方向最快 px/s；评测反复不降、偏差 p90 5.5→5.8~6.9，默认关
+    moving_speed: 120          # 横向限幅只在速度高于此（px/s）时生效
+    entry_s: 0                 # 进场滑入：开局/重新找回时从光标平滑过去的秒数；评测开局偏差 3.3→16~139px，默认关
+  mouse_reaction_ms: [180, 300, 600]  # 11-25 小游戏出现后等这么久才开始跟随（人看到图形再动手）：[下限, 中位, 上限]，偏右对数正态；删掉=立即跟随
+  idle_mouse:                  # 11-25 鼠标位置与拟人移动（src/anticheat/idle_mouse.py）；位置记录在 .runtime/mouse_position.json
+    enabled: true
+    interval_s: [20, 90, 360]  # 平时每隔这么久挪一次鼠标 [下限, 中位, 上限]（只在双机：PC1 读不到 PC2 光标，挪过才知道在哪）
+    region: [300, 140, 1300, 620]  # 平时落点范围（客户区 x1,y1,x2,y2）：避开左上角小地图和底部状态栏；不点击
+    avoid_player_px: 200       # 落点离人物至少这么远，免得光标挡住名字和身体
+    stage:                     # 测谎预告倒计时里先把鼠标挪到画面中央附近（30 局小游戏开局目标都在 (682,365)±10px）
+      enabled: true
+      center: [682, 365]
+      radius_px: [60, 140]     # 离中心这么远的一圈里随机取点：不正对目标，免得光标挡住开局识别
+      delay_s: [0.3, 0.9]      # 预告出现后先「看一眼」再动
   auto_resume: true            # 小游戏结束回到待机后，按被打断时的strategy自动重启战斗
   resume_delay_s: 2.0          # 回到待机后至少等待该时长再恢复（并且通过弹窗已确认关闭）
   resume_timeout_s: 30.0       # 未就绪（失焦/动作未退出）时每秒重试，超时放弃并报告
-  auto_confirm: true           # 小游戏结束后自动点击「成功通过测谎仪的测试」弹窗的确认（按钮位置取客户端 UIAntiMacroNotice prefab，1366×768 时 (800,442)）
-  confirm_clicks: 3            # 弹窗仍在时最多点击次数（防止没点到）
+  auto_confirm: true           # 小游戏结束后自动关闭「成功通过测谎仪的测试」弹窗
+  confirm_method: esc          # esc：弹窗出现后随机等 confirm_esc_delay_s 再经键盘（ESP32）按一次 ESC（11-19 用户指定，不点鼠标）；
+                               # click：点「确认」按钮（按钮位置取客户端 UIAntiMacroNotice prefab，1366×768 时 (800,442)）
+  confirm_esc_delay_s: [1.0, 1.5]  # 弹窗出现到按 ESC 的随机等待（秒）
+  confirm_esc_wait_s: 2.0      # 按 ESC 后弹窗仍在超过此时长判为未关闭（只按一次，不重发）
+  confirm_clicks: 3            # click 方式：弹窗仍在时最多点击次数（防止没点到）
   confirm_interval_s: 0.35     # 两次点击间隔
   confirm_watch_s: 8.0         # 小游戏结束后最多等弹窗出现的时间
   confirm_score: 0.75          # 弹窗模板匹配分数（弹窗帧 ≥0.8，其余帧最高 0.37）
@@ -532,6 +576,13 @@ localization:
   end_slack: 10                # 横向读数越过平台端点仍算站在该平台的距离（量化 ±8，F37）
   wall_end_slack: 24           # 端点外侧有向上的墙（该高度越不过去）时的端点容差：量化 ±8 + Kalman 滞后（10-31 P20 左端读到 -20）
   rope_tolerance: 20           # 须大于小地图量化步长 16（F10）
+  visual:                      # 11-18：看得见人物且镜头对上 scene.png 时，位置用人物识别的镜头世界坐标（像素级、约 1 帧延迟）代替小地图
+    enabled: true
+    platform_tolerance_px: 6   # 镜头坐标下脚底离平台表面这么近才算站在平台上（空中顶点不会误读成上层平台）
+    rope_tolerance_px: 10      # 离绳 x 这么近、高度在绳的范围里算在绳上
+    hold_s: 0.3                # 最近这么久有过视觉坐标：每帧先等同一帧的人物识别结果再发布位姿
+    wait_s: 0.12               # 等不到（这帧没识别到、看不见）就发布小地图位姿
+    air_confirm_frames: 2      # 小地图说在平台上、镜头说离地时，连续这么多帧才信（11-18 回放：0.3% 的帧镜头脚底单帧偏高约 20px）
 
 kalman:                        # InputAwareHorizontalKalman（设计 01 §7）
   v_max: 0                     # 0 = 使用 physics.walk_speed
@@ -597,6 +648,12 @@ motion:                        # MotionController；起步/滑行由客户端 wa
   teleport_settle_s: 0.1       # 跳变后等一帧识别再按方向键：落到怪旁边时战斗先叫停出手，免得方向键刚按就松
   teleport_release_after_s: 0.12 # 方向键按到瞬移键按下 0.12s 后才松（11-15 ESP32：方向键与瞬移键同一毫秒松开被游戏吞掉，左键卡住跌落）；实测落地平均只多挪 3px
   phantom_resync: 1            # 疑似游戏卡住方向键时补按一下：按住一个方向不动→补按反方向；没按键人物却平稳走→补按那个方向；0=关闭
+  # 11-18：定位是镜头坐标（localization.visual，像素级、约 1 帧延迟）时，为小地图精度加的等待缩短到下面的值；
+  # 看不见人物或地图没有 scene.png 时仍用上面的 land_confirm_ms / still_ms / release_lead_ms。绳顶出绳在视觉下不再多按↑、不左右试走
+  visual_land_confirm_ms: 60   # 落地确认（含战斗出手前的落地门控）
+  visual_still_ms: 80          # 停稳判定
+  visual_still_px: 1.5
+  visual_release_lead_ms: 40   # 松键前瞻的定位滞后
 
 # ---- 导航规划的额外代价（src/motion/route_risk.py）：路上的怪与动作实测额外耗时。只影响选路，不改拓扑 ----
 # 只在定点巡逻会话里生效（掉台回定点）；单平台、多平台、全图巡逻仍按理想耗时选路，照常去有怪的平台

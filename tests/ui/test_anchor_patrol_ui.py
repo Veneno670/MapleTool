@@ -52,7 +52,8 @@ def test_real_map_107000400_p34_old_anchor_route_holds_spawn_center():
     assert plan.closed and not plan.error
     a = plan.anchor
     lo, hi = a["bounds"]
-    assert lo <= a["x"] <= hi and a["point_source"] == "spawn_center"
+    # 刷新点中点压在刷新点上时挪开（11-18），仍是自动站点
+    assert lo <= a["x"] <= hi and a["point_source"] in ("spawn_center", "spawn_avoid")
     assert 20 <= a["tolerance_px"] <= 139
 
 

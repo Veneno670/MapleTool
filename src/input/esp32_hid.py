@@ -6,11 +6,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from src.input.hid_usage import usage
 from src.input.input_driver import InputBlocked
@@ -93,12 +96,11 @@ class Esp32Hid:
         self.port, self.baud, self.heartbeat_s = str(port), int(baud), float(heartbeat_s)
         self._open_serial, self._candidate_ports = open_serial, candidate_ports
         self.on_failure: Callable[[str], None] | None = None
-        # 每次握手回应后调用（在串口线程里）；用于按键状态核对，见 key_audit
-        self.on_pong: Callable[[Pong], None] | None = None
-        self.audit = None                  # KeyAudit，由 ConsoleCore 挂上
+        # 硬件键盘才有 Windows 自动重复，InputDriver 据此决定要不要开「松键避开自动重复」
+        self.hardware_keyboard = True
         self.down: set[str] = set()        # 已发出按下、尚未发出松开的物理键名
         self.last_pong: tuple[Pong, float] | None = None
-        self._ping_soon = threading.Event()
+        self._fails: int | None = None     # 上一次握手里固件报告的 USB 发送失败次数
         self._lock = threading.Lock()
         self._ser = None
         self._stop = threading.Event()
@@ -185,9 +187,6 @@ class Esp32Hid:
         tick = nonce = misses = 0
         while not stop.wait(self.heartbeat_s):
             tick += 1
-            if self._ping_soon.is_set():
-                self._ping_soon.clear()
-                tick = 0
             try:
                 if tick % PING_EVERY:
                     self._write(ser, frame(CMD_HEARTBEAT))
@@ -214,15 +213,15 @@ class Esp32Hid:
                 self._fail(ser, "USB 口与电脑断开")
                 return
             self.last_pong = (pong, time.monotonic())
-            if self.on_pong:
-                try:
-                    self.on_pong(pong)
-                except Exception:
-                    log.exception("握手回调失败")
+            self._check_fails(pong)
 
-    def ping_soon(self) -> None:
-        """下一次心跳改为握手，尽快拿到固件状态。"""
-        self._ping_soon.set()
+    def _check_fails(self, pong: Pong) -> None:
+        """固件版本 2 起握手带 USB 报告发送失败次数（6 位回绕）；增加了就告警（这期间的按键可能没送到电脑）。"""
+        new = 0 if self._fails is None else (pong.fails - self._fails) % FAILS_MOD
+        self._fails = pong.fails
+        if new:
+            log.warning("ESP32 固件 USB 报告发送失败 %d 次（上电以来累计 %d 次，64 回绕）：这期间的按键可能没送到电脑",
+                        new, pong.fails)
 
     def _write(self, ser, data: bytes) -> None:
         with self._lock:
@@ -275,8 +274,8 @@ class Esp32Hid:
             if required:
                 raise InputBlocked(f"ESP32 已断开：{exc}") from exc
 
-    def mouse_backend(self) -> Esp32Mouse:
-        return Esp32Mouse(self)
+    def mouse_backend(self, **kwargs) -> Esp32Mouse:
+        return Esp32Mouse(self, **kwargs)
 
     def release_all(self) -> None:
         self.down.clear()
@@ -306,17 +305,84 @@ class Esp32Hid:
 class Esp32Mouse(Win32Mouse):
     """移动和点击走硬件；坐标换算和读键状态仍用 Win32，它们不产生输入。"""
 
-    def __init__(self, device: Esp32Hid):
+    def __init__(self, device: Esp32Hid, screen_size: tuple[int, int] | None = None,
+                 client_origin=None, store: Path | None = None):
+        """双机模式：ESP32 插在 PC2，绝对坐标按 PC2 屏幕（screen_size）换算；
+        client_origin() 给出客户区在 PC2 屏幕上的左上角（找不到时 None）。PC2 的光标读不到，
+        cursor() 返回本工具上一次发出的绝对坐标（PC2 鼠标平时只有 ESP32 在动）。
+        store：把上一次发出的坐标存到这个文件，下次启动读回来（11-25：每次重启后第一局测谎
+        不知道光标在哪，鼠标直接跳到目标上）；屏幕尺寸变了就不用旧坐标。"""
         super().__init__()
         self.device = device
+        self.screen_size = tuple(screen_size) if screen_size else None
+        self.client_origin = client_origin
+        self.store = Path(store) if store else None
+        self._saved: tuple[int, int] | None = None
+        self._saved_at = -1e9
+        self.last_sent: tuple[int, int] | None = self._load()
 
     def _screen(self) -> tuple[int, int]:
+        if self.screen_size:
+            return self.screen_size
         return self.u32.GetSystemMetrics(0), self.u32.GetSystemMetrics(1)
+
+    def _load(self) -> tuple[int, int] | None:
+        if self.store is None:
+            return None
+        try:
+            data = json.loads(self.store.read_text(encoding="utf-8"))
+            if [int(v) for v in data["screen"]] != [int(v) for v in self._screen()]:
+                log.info("鼠标位置记录的屏幕尺寸 %s 与现在 %s 不同，不用", data["screen"], list(self._screen()))
+                return None
+            point = (int(data["point"][0]), int(data["point"][1]))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            log.warning("鼠标位置记录读取失败：%s", self.store, exc_info=True)
+            return None
+        self._saved = point
+        log.info("读回上次的鼠标位置 %s", point)
+        return point
+
+    def flush(self) -> None:
+        """把上一次发出的坐标写盘（移动中最多每秒一次；一段移动结束、测谎结束时调用）。"""
+        point = self.last_sent
+        if self.store is None or point is None or point == self._saved:
+            return
+        try:
+            self.store.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.store.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"point": list(point), "screen": list(self._screen()),
+                                       "saved_at": round(time.time(), 1)}), encoding="utf-8")
+            os.replace(tmp, self.store)
+            self._saved = point
+        except OSError:
+            log.warning("鼠标位置记录写入失败：%s", self.store, exc_info=True)
+
+    def client_to_screen(self, hwnd: int, x: int, y: int) -> tuple[int, int] | None:
+        if self.client_origin is None:
+            return super().client_to_screen(hwnd, x, y)
+        origin = self.client_origin()
+        if origin is None:
+            return None
+        return origin[0] + x, origin[1] + y
+
+    def cursor(self):
+        # 双机时 PC1 的光标与 PC2 无关。ESP32 是绝对定位，上一次发出的点就是 PC2 光标现在的位置
+        # （除非有人动过 PC2 的鼠标）；测谎平滑器靠它从光标处滑入目标，读不到时会直接跳到目标上
+        # （11-25 双机首局测谎开局就是直接跳过去的）。本次启动还没发过坐标时返回 None。
+        if self.client_origin is not None:
+            return self.last_sent
+        return super().cursor()
 
     def move(self, sx: int, sy: int) -> None:
         width, height = self._screen()
         self.device.move(min(ABS_MAX, max(0, round(sx * ABS_MAX / (width - 1)))),
                          min(ABS_MAX, max(0, round(sy * ABS_MAX / (height - 1)))))
+        self.last_sent = (min(width - 1, max(0, int(sx))), min(height - 1, max(0, int(sy))))
+        if self.store is not None and time.monotonic() - self._saved_at >= 1.0:
+            self._saved_at = time.monotonic()
+            self.flush()
 
     def click(self, sx: int, sy: int) -> None:
         self.move(sx, sy)

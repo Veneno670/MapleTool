@@ -31,17 +31,19 @@ def test_flower_wait_survives_missed_frame_and_restarts_after_expiry(tmp_path):
     # A brief missing detection retains the original birth timestamp.
     assert e.process(observation(1.4), detect_mobs=False).mobs[0].first_seen == 1
     assert e.process(observation(1.5)).mobs[0].attack_ready
+    # 死亡动作只算迹象，怪消失满 death_vanish_s（0.5s）才确认；确认后 death_hold_s（1s）内不复活，之后原处再出现才算新刷的怪
     action[0] = 'die1'
     e.process(observation(1.6))
+    assert e.process(observation(2.1), detect_mobs=False).mobs[0].action == 'die1'
     action[0] = 'stand'
-    respawn = e.process(observation(1.7)).mobs[0]
-    assert respawn.first_seen == 1.7 and not respawn.attack_ready
-    expired = e.process(observation(2.5)).mobs[0]
+    respawn = e.process(observation(3.2)).mobs[0]
+    assert respawn.first_seen == 3.2 and not respawn.attack_ready
+    expired = e.process(observation(4.0)).mobs[0]
     assert expired.track_id != m['track_id'] and not expired.attack_ready
     # The same monster on another map has no added delay.
     e.runtime_cfg['bot']['map_id'] = 'other'
     e.tracker.reset()
-    assert e.process(observation(3)).mobs[0].attack_ready
+    assert e.process(observation(4.6)).mobs[0].attack_ready
 
 
 def test_other_monsters_remain_ready_on_trial_map(tmp_path):

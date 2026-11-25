@@ -67,6 +67,7 @@ class TrackedMob:
     first_seen: float | None = None
     attack_ready: bool = True
     killed_by_hp: bool = False      # 头顶出现清空血条判死（比死亡动作识别早）
+    raw_action: str = ''            # 识别器给出的原始动作（action 是确认死亡后的对外标签）
 
     def brief(self):
         result = asdict(self)
@@ -89,10 +90,24 @@ class _Track:
     last_seen: float
     velocity: tuple = (0.0, 0.0)
     first_seen: float | None = None
-    killed_until: float | None = None   # 血条判死后保持死亡到此刻：本体还在放活体动作，不能当成新刷的怪
+    killed_until: float | None = None   # 确认死亡后保持死亡到此刻：死亡动画末尾读成活体动作也不复活
+    raw_action: str = ''                # 最近一次检测的原始动作
+    die_since: float | None = None      # 死亡迹象（死亡动作 / 清空血条）挂起起点，尚未确认
+    hp_empty: bool = False              # 挂起期间见过清空血条：确认后标成 die_hp
+    hp_until: float | None = None       # 清空血条后到此刻前，读成活体也不撤销死亡迹象
+
+
+def _is_die(action) -> bool:
+    return str(action).lower().startswith('die')
 
 
 HP_KILLED_ACTION = 'die_hp'   # 以 die 开头：live_mobs 排除、击杀统计计入
+# 有死亡迹象但还没确认：对外当受击（以 hit 开头，命中反馈计入、仍是活怪）。
+# 11-25 打不死一击的号：按住技能时怪被连续击中，受击僵直被 YOLO 连续几百毫秒认成死亡，
+# 「死亡标签满 0.4 秒就确认」有 46% 过早（满 0.8 秒也 48%）；清空血条在多段血时也会误报。
+# 真死的怪做完动画就淡出：改成「有死亡迹象后，怪从画面消失满 death_vanish_s 才确认」，
+# 同一次运行回放 0.5 秒时过早确认 8%（确认比首次判死晚 p50 0.68s）。
+DEATH_SUSPECT_ACTION = 'hit_suspect'
 
 
 class MobTracker:
@@ -102,7 +117,7 @@ class MobTracker:
         defaults = dict(fresh_s=.5, drop_s=.6, max_distance=90, min_iou=.05,
                         distance_weight=1., iou_weight=.35, ema_alpha=.6,
                         velocity_alpha=.4, max_predict_s=.5, damping=.85,
-                        max_speed=500, max_dt=.6)
+                        max_speed=500, max_dt=.6, death_vanish_s=.5, death_hold_s=1.)
         self.cfg = {key: _time(cfg.get(key, value)) for key, value in defaults.items()}
         for key, value in self.cfg.items():
             if value < 0:
@@ -143,8 +158,17 @@ class MobTracker:
         return ts
 
     def _expire(self, ts):
-        self._tracks = {key: t for key, t in self._tracks.items()
-                        if ts - t.last_seen <= self.cfg["drop_s"]}
+        kept = {}
+        for key, t in self._tracks.items():
+            if ts - t.last_seen <= self.cfg["drop_s"] or (t.killed_until is not None and ts < t.killed_until):
+                # 确认死亡的怪留到保持期结束：死亡要连续发布几帧，战斗层才不会错过击杀
+                # （11-25 消失 0.5s 才确认、0.6s 就删，691 次确认里 189 次只发布 1 帧、没记上击杀）
+                kept[key] = t
+            elif t.die_since is not None:
+                # 有死亡迹象的怪消失了：本拍确认死亡并再发布一次（击杀统计要看到它），下一拍再删
+                self._confirm_death(t, ts)
+                kept[key] = t
+        self._tracks = kept
 
     def _estimate(self, track, ts):
         # 以最后真实命中为基准，重复 predict 不会重复积分或延长寿命。
@@ -155,9 +179,18 @@ class MobTracker:
         anchor = (track.anchor[0] + dx, track.anchor[1] + dy)
         return box, anchor
 
+    def _confirm_death(self, track, ts) -> None:
+        """有死亡迹象后怪从画面消失满 death_vanish_s 才算真死，并保持 death_hold_s。"""
+        track.action = (HP_KILLED_ACTION if track.hp_empty
+                        else track.raw_action if _is_die(track.raw_action) else 'die1')
+        track.die_since, track.hp_empty, track.hp_until = None, False, None
+        track.killed_until = ts + self.cfg["death_hold_s"]
+
     def _snapshot(self, ts, projection):
         result = []
         for track in self._tracks.values():
+            if track.die_since is not None and ts - track.last_seen >= self.cfg["death_vanish_s"]:
+                self._confirm_death(track, ts)
             box, anchor = self._estimate(track, ts)
             screen = box
             if track.projected:
@@ -169,16 +202,21 @@ class MobTracker:
                 anchor if track.projected else None,
                 box if track.projected and projection is not None else None,
                 ts - track.last_seen <= self.cfg["fresh_s"], track.first_seen,
-                killed_by_hp=track.killed_until is not None and track.action == HP_KILLED_ACTION))
+                killed_by_hp=track.killed_until is not None and track.action == HP_KILLED_ACTION,
+                raw_action=track.raw_action or track.action))
         return tuple(result)
 
-    def mark_killed(self, track_ids, ts: float, hold_s: float) -> None:
-        """头顶清空血条 → 判死。hold_s 内即使本体仍识别为活体动作也保持死亡。"""
+    def mark_killed(self, track_ids, ts: float, hold_s: float = 1.5) -> None:
+        """头顶清空血条：一击必杀时是可靠的死亡信号；打不死一击时多段血条会误报（11-25 活怪上 14 次），
+        所以和死亡动作一样只算死亡迹象，等怪消失再确认。一击必杀时本体在消失前偶尔还被认成活体：
+        hold_s 内读成活体也不撤销；过了 hold_s 还活着在画面里才撤销。"""
         for key in track_ids:
             track = self._tracks.get(key)
-            if track is not None:
-                track.action = HP_KILLED_ACTION
-                track.killed_until = float(ts) + float(hold_s)
+            if track is not None and track.killed_until is None:
+                track.hp_empty, track.hp_until = True, float(ts) + float(hold_s)
+                if track.die_since is None:
+                    track.die_since = float(ts)
+                track.action = DEATH_SUSPECT_ACTION
 
     def update(self, detections, ts: float, projection: Projection | None = None) -> tuple[TrackedMob, ...]:
         ts = self._check_time(ts)
@@ -199,6 +237,10 @@ class MobTracker:
         self._reproject(projection)
         candidates = []
         for key, track in self._tracks.items():
+            if track.killed_until is not None and ts < track.killed_until:
+                # 已确认死亡（怪已从画面消失 death_vanish_s）：只留着发布死亡，不再接新检测。
+                # 原处再出现的是别的怪，接上会把活怪当死怪藏 1 秒（11-25 22:12 实测 139 次，79 次吸收了旁边的活怪）
+                continue
             predicted_box, predicted_anchor = self._estimate(track, ts)
             for index, (detection, seen, screen, box, anchor, score) in enumerate(observations):
                 if detection.mob_id != track.mob_id:
@@ -218,18 +260,25 @@ class MobTracker:
             used_detections.add(index)
             track = self._tracks[key]
             detection, seen, screen, box, anchor, score = observations[index]
-            if track.killed_until is not None and seen < track.killed_until:
-                # 血条已判死：继续占住这次检测并跟随位置，但不恢复活体动作
+            track.raw_action = str(detection.action)
+            track.killed_until = None
+            if _is_die(detection.action) or (track.die_since is not None and (
+                    str(detection.action).lower().startswith('hit')
+                    or (track.hp_until is not None and seen < track.hp_until))):
+                # 挂起中读到受击标签不撤销：模板识别会把将死的怪读成 hit1（11-04）；YOLO 的受击僵直站起来是 stand
+                track.score = score
+                if track.die_since is None:
+                    track.die_since = seen
+                # 挂起中（怪还在画面里）：按受击的活怪处理，跟随位置、算作新鲜，但击退不计入速度
+                track.action = DEATH_SUSPECT_ACTION
                 track.box = _blend(track.box, box, self.cfg["ema_alpha"])
                 track.anchor = _blend(track.anchor, anchor, self.cfg["ema_alpha"])
                 track.raw_anchor, track.screen_box, track.last_seen = anchor, screen, seen
                 continue
-            track.killed_until = None
-            if str(track.action).lower().startswith('die') and not str(detection.action).lower().startswith('die'):
-                track.first_seen = seen
+            if _is_die(track.action):
+                track.first_seen = seen     # 确认死亡后又在原处出现活怪：当新刷的怪
+            track.die_since, track.hp_empty, track.hp_until = None, False, None   # 站起来了：挂起的死亡是受击僵直
             track.score, track.action = score, detection.action
-            if str(detection.action).lower().startswith("die"):
-                continue
             dt = seen - track.last_seen
             if dt > 0:
                 instant = tuple((b - a) / dt for a, b in zip(track.raw_anchor, anchor))
@@ -250,7 +299,8 @@ class MobTracker:
             key = self._next_id
             self._next_id += 1
             self._tracks[key] = _Track(key, detection.mob_id, box, anchor, anchor, screen,
-                                       projection is not None, score, detection.action, seen, first_seen=seen)
+                                       projection is not None, score, detection.action, seen, first_seen=seen,
+                                       raw_action=str(detection.action))
         self._ts = ts
         return self._snapshot(ts, projection)
 

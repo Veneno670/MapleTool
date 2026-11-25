@@ -440,7 +440,7 @@ PASS_FRAME = _ROOT / "tests/fixtures/m6/pass_dialog_frame.jpg"
 
 
 def test_pass_dialog_button_located_on_real_frame():
-    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True)
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {"confirm_method": "click"})
     frame = cv2.imread(str(PASS_FRAME))
     assert frame.shape[:2] == (768, 1366)
     assert confirm.find(frame) == (800, 442) and confirm.last_score > .95
@@ -453,7 +453,7 @@ def test_pass_dialog_clicks_until_gone_at_most_three_times():
     blank = np.zeros_like(frame)
     clicks = []
     confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: clicks.append((x, y)) or True,
-                                {"confirm_interval_s": .3})
+                                {"confirm_method": "click", "confirm_interval_s": .3})
     confirm.start(0.)
     assert confirm.tick(blank, 0.05) is None and clicks == []      # 弹窗尚未出现
     assert confirm.tick(frame, 0.1) is None and clicks == [(800, 442)]
@@ -461,15 +461,51 @@ def test_pass_dialog_clicks_until_gone_at_most_three_times():
     assert confirm.tick(frame, 0.45) is None and len(clicks) == 2  # 没点到：再点
     assert confirm.tick(blank, 0.6) == "confirmed" and not confirm.watching
 
-    stuck = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {"confirm_interval_s": 0.})
+    stuck = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {"confirm_method": "click", "confirm_interval_s": 0.})
     stuck.start(0.)
     results = [stuck.tick(frame, t / 10) for t in range(1, 6)]
     assert stuck.clicks == 3 and "unconfirmed" in results
 
 
+def test_pass_dialog_esc_once_after_random_delay():
+    frame = cv2.imread(str(PASS_FRAME))
+    blank = np.zeros_like(frame)
+    presses = []
+    rng = SimpleNamespace(uniform=lambda a, b: (a, b) == (1.0, 1.5) and 1.2)
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: pytest.fail("不应点击"), {},
+                                lambda: presses.append(1) or True, rng)
+    assert confirm.method == "esc"
+    confirm.start(0.)
+    assert confirm.tick(blank, 0.1) is None and presses == []      # 弹窗尚未出现
+    assert confirm.tick(frame, 0.2) is None and presses == []      # 出现：定在 1.4s 按
+    assert confirm.tick(frame, 1.3) is None and presses == []
+    assert confirm.tick(frame, 1.4) is None and presses == [1]
+    assert confirm.tick(frame, 1.6) is None and presses == [1]     # 只按一次
+    assert confirm.tick(blank, 1.7) == "confirmed" and confirm.esc_sent
+
+
+def test_pass_dialog_esc_retries_send_only_when_blocked_and_reports_unclosed():
+    frame = cv2.imread(str(PASS_FRAME))
+    sent = iter([False, True])
+    presses = []
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {"confirm_esc_delay_s": 1.0},
+                                lambda: presses.append(1) or next(sent))
+    confirm.start(0.)
+    confirm.tick(frame, 0.)
+    assert confirm.tick(frame, 1.0) is None and not confirm.esc_sent   # 没发出去（失焦）
+    assert confirm.tick(frame, 1.1) is None and confirm.esc_sent       # 下一帧再发
+    assert confirm.tick(frame, 2.5) is None
+    assert confirm.tick(frame, 3.1) == "unconfirmed" and len(presses) == 2
+
+
+def test_pass_dialog_esc_requires_keyboard():
+    with pytest.raises(ValueError):
+        PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {})
+
+
 def test_pass_dialog_timeout_when_it_never_appears():
     confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: pytest.fail("no dialog"),
-                                {"confirm_watch_s": 1.})
+                                {"confirm_method": "click", "confirm_watch_s": 1.})
     confirm.start(0.)
     blank = np.zeros((768, 1366, 3), np.uint8)
     assert confirm.tick(blank, .5) is None
@@ -480,7 +516,7 @@ def _pause_core(combat, frames, **ac):
     core = _fake_core(combat, pause_session=True, resume_delay_s=0., **ac)
     clicks = []
     core.confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: clicks.append((x, y)) or True,
-                                     {"confirm_interval_s": 0.})
+                                     {"confirm_method": "click", "confirm_interval_s": 0.})
     feed = iter(frames)
     core.capture = SimpleNamespace(get_frame=lambda: SimpleNamespace(image=next(feed)))
     return core, clicks
@@ -503,7 +539,8 @@ def test_minigame_pauses_releases_keys_confirms_dialog_then_continues_same_sessi
     core._anticheat_tick(); core._anticheat_tick()        # 弹窗还在：点击，且不恢复
     assert clicks == [(800, 442), (800, 442)] and combat.resumes == 0
     core._anticheat_tick()                                # 弹窗消失：确认完成，等 0.5s
-    assert {"type": "lie_detector_confirm", "result": "confirmed", "clicks": 2} in core.emitted
+    assert {"type": "lie_detector_confirm", "result": "confirmed", "clicks": 2,
+            "method": "click", "esc": False} in core.emitted
     assert combat.resumes == 0
     clock[0] += .6
     core._anticheat_tick()
@@ -530,6 +567,58 @@ def test_transient_pulse_in_pause_mode_continues_without_waiting():
     core._on_lie_detector_event(_ev(DetectorState.ACTIVE))
     core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE, transient=True))
     assert core.combat.resumes == 1 and not core.confirm.watching and clicks == []
+
+
+def test_transient_after_countdown_keeps_pause_until_hold_expires(monkeypatch):
+    import src.core as core_mod
+    clock = [100.]
+    monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
+    core, _ = _pause_core(_FakeCombat(), [], announce_hold_s=30.)
+    core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE, DetectorState.COUNTDOWN))
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE, transient=True))
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    clock[0] += 20.
+    core._anticheat_tick()
+    assert core.combat.resumes == 0 and core.combat.paused == "lie_detector_pause"
+    clock[0] += 10.5
+    core._anticheat_tick()
+    assert core.combat.resumes == 1 and core.combat.paused is None
+
+
+def test_countdown_without_recognized_minigame_keeps_pause_until_hold_expires(monkeypatch):
+    import src.core as core_mod
+    clock = [100.]
+    monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
+    core, _ = _pause_core(_FakeCombat(), [], announce_hold_s=30.)
+    core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
+    clock[0] += 5.
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COUNTDOWN))
+    clock[0] += 5.
+    core._anticheat_tick()
+    assert core.combat.resumes == 0
+    clock[0] += 21.
+    core._anticheat_tick()
+    assert core.combat.resumes == 1
+
+
+def test_minigame_found_again_during_hold_resumes_after_it_completes(monkeypatch):
+    import src.core as core_mod
+    clock = [100.]
+    monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
+    core, _ = _pause_core(_FakeCombat(), [], announce_hold_s=30.)
+    core.confirm = None
+    core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE, DetectorState.COUNTDOWN))
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE, transient=True))
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    clock[0] += 2.
+    core._on_lie_detector_event(_ev(DetectorState.ACTIVE))                    # 重新认到
+    clock[0] += 12.
+    core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE))  # 真正完成
+    core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
+    core._anticheat_tick()
+    assert core.combat.resumes == 1 and core._announce_hold_until is None
 
 
 def _recording_loops(core):

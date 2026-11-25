@@ -78,40 +78,26 @@ def test_movement_combos_and_non_exclusive_driver_unchanged():
     assert plain.active == {"attack", "left"}
 
 
-def test_overlap_stats_count_combos_and_flag_abnormal(caplog):
+def test_shutdown_stats_line(caplog):
     caplog.set_level(logging.INFO)
-    d, b, clock = driver(overlap_s=0.04, max_overlap_s=10)
-    d.key_down("left"); clock.t = 1.0
-    d.key_down("attack"); d.key_up("left")             # 走着出手：重叠 40ms，正常
-    d.key_up("attack")
-    d.exclusive = False                                # 模拟漏掉的路径
-    d.key_down("right"); d.key_down("attack"); clock.t += 0.2
-    d.key_up("right")                                  # 技能+方向 200ms：异常
-    d.key_down("jump"); d.key_down("left"); clock.t += 0.1
-    d.release_all()                                    # attack+jump+left 三键：异常
-    stats = d.overlap_stats
-    assert stats.total[frozenset({"attack", "left"})][0] == 1
-    assert round(stats.total[frozenset({"attack", "left"})][2], 3) == 0.04
-    assert stats.abnormal == 2
-    d.log_overlaps()
-    msgs = [r.getMessage() for r in caplog.records]
-    assert any("按键重叠异常：attack+right 同时按住 200ms" in m for m in msgs)
-    assert any("本次运行累计" in m and "异常 2 次" in m for m in msgs)
-
-
-def test_jump_combos_are_not_abnormal():
     d, b, clock = driver()
-    d.key_down("right"); d.key_down("jump"); clock.t += 0.5
-    d.key_up("jump"); d.key_up("right")
-    d.key_down("left"); d.key_down("up"); d.key_down("jump"); clock.t += 0.08   # 跳上绳
-    d.release_all()
-    assert d.overlap_stats.abnormal == 0 and d.overlap_stats.total[frozenset({"jump", "right"})][0] == 1
+    clock.t = 5.0
+    d.key_down("left"); d.key_up("left")                # 0ms 点按：补足
+    d.log_stats()
+    assert any("按键统计" in r.getMessage() and "方向键过短点按补足 1 次" in r.getMessage() for r in caplog.records)
 
 
 def test_direction_release_racing_the_skill_press_still_waits_overlap():
     """11-08 实测：行走线程判断时技能还没按下、取到锁时刚按下，方向键 1ms 内就松了。"""
     import threading
-    b = Backend(Clock())
+
+    class Timed:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, physical, down):
+            self.sent.append((time.perf_counter(), physical, down))
+    b = Timed()
     d = InputDriver(KEYS, b, gate=lambda: True, exclusive=True, overlap_s=0.04, max_overlap_s=10)
     d.key_down("left")
     with d._lock:                                   # 主线程正要按技能
@@ -120,7 +106,8 @@ def test_direction_release_racing_the_skill_press_still_waits_overlap():
         time.sleep(0.02)
         d.key_down("attack")
     worker.join(2)
-    held = d.overlap_stats.total[frozenset({"attack", "left"})][2]
+    at = {(k, v): t for t, k, v in b.sent}
+    held = at[("LEFT", False)] - at[("A", True)]
     assert 0.035 <= held < 0.2 and d.active == {"attack"}
 
 
@@ -191,9 +178,9 @@ def test_release_in_the_safe_middle_or_without_repeat_is_immediate():
 
 
 def test_raw_monitor_tracks_last_repeat_of_esp32_keys_only():
-    from src.input.key_audit import RawKeyboardMonitor
+    from src.input.raw_keyboard import RawKeyboardMonitor
     raw = RawKeyboardMonitor()
-    raw._names = {11: r"\?\HID#VID_303A&PID_1001#x", 22: r"\?\HID#VID_046D&PID_C31C#y"}
+    raw._names = {11: r"\?\HID#VID_1209&PID_0001#x", 22: r"\?\HID#VID_046D&PID_C31C#y"}
     raw.on_key(11, 0x4B, RawKeyboardMonitor.RI_KEY_E0, t=1.0)
     assert raw.last_repeat("LEFT") is None
     raw.on_key(11, 0x4B, RawKeyboardMonitor.RI_KEY_E0, t=1.5)          # 自动重复

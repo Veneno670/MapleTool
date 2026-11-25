@@ -159,6 +159,12 @@ class SessionMixin:
         if single_plan is not None:
             from src.combat.patrol.single import SinglePlatformPatrol
             self._single = SinglePlatformPatrol(single_plan, self.cfg, self._session_started)
+            if getattr(single_plan, 'station_note', ''):
+                log.warning('单平台站点：%s', single_plan.station_note)
+            elif getattr(single_plan, 'point_source', '') == 'spawn_avoid':
+                log.info('单平台站点：刷新点中点 %.1f 压在刷新点上，挪到 %.1f（离刷新点 %.0fpx，容差 ±%.0fpx）',
+                         single_plan.spawn_center_x, single_plan.point.x, single_plan.spawn_clearance_px,
+                         single_plan.tolerance_px)
             # 定点开时沿用原定点模式的各项处理（脱困回定点、走不动先打怪、跟踪上下文）
             self._anchor = self._single if self._single.anchor_on else None
             self.sweep.precise_arrival = True
@@ -202,6 +208,7 @@ class SessionMixin:
         self._anchor_stalls, self._anchor_walk_retry_at = 0, 0.
         self._step_drop = None
         self._dead_tracks = {}
+        self._hurt = {}
 
     def _record_session_start(self):
         self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
@@ -215,7 +222,7 @@ class SessionMixin:
 
     def stop_session(self, reason='user_stop', emergency=False):
         with self._lock:
-            self.caster.release()
+            self.caster.release('session_stop')
             self._cancelled_through = max(self._cancelled_through, self._latest_start_request)
             self._start_generation += 1
             was_running = self.running
@@ -255,7 +262,7 @@ class SessionMixin:
             if not self.running or self.paused:
                 return False
             self.paused, self._paused_at = reason, time.perf_counter()
-            self.caster.release()
+            self.caster.release('pause')
             self.state = 'paused'
             self._cancel_action(reason)
             self.core.driver.release_all()

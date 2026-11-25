@@ -54,8 +54,6 @@ def test_never_wider_than_raw_error_and_can_be_disabled():
     inset = AttackInset()
     inset.observe(5., [], pose())
     assert inset.error(lost(5., 4.9, error=(3., 2.)), 5.) == ((3., 2.), 'settled')
-    off = AttackInset({'enabled': False})
-    assert off.error(lost(5., 4.9, error=(55., 60.)), 5.) == ((55., 60.), 'raw')
 
 
 def test_minimap_jitter_below_threshold_is_not_motion():

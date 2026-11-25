@@ -79,7 +79,7 @@ class RecoveryMixin:
         if not self._recovery_taken:
             self._recovery_taken = True
             self._cancel_action('recovery_takeover')
-            self.caster.release()
+            self.caster.release('recovery')
             self.core.driver.release_all()
         if self.worker is not None:
             if self._owner == 'unstuck' and self._action_elapsed(now) >= self._action_timeout \

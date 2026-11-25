@@ -290,3 +290,12 @@ def test_reader_icon_moves_between_slots():
     a = reader.read(cv2.imread(str(FIXTURES/'white_73s.png')))
     b = reader.read(cv2.imread(str(FIXTURES/'moved_20s.png')))
     assert a.x != b.x
+
+
+def test_hurt_mob_beats_more_fresh_mobs():
+    """11-25 打不死一击：残怪（挨过打还没死）优先，别丢下它去一次打两只新怪。"""
+    mobs = [mob(1, 260.), mob(2, 780.), mob(3, 830.)]
+    plan, reason = plan_chase(view(mobs), platform(), BOUNDS, load_config(), now=10., hurt=frozenset({1}))
+    assert reason == 'ok' and plan.hurt == 1 and plan.goal_x < 500
+    assert {t.track_id for t in plan.targets} == {1}
+    assert plan.brief(500.)['hurt'] == 1

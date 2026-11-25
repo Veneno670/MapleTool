@@ -17,9 +17,8 @@ from src.perception.attack import AttackView, evaluate_attack
 from src.perception.observation import FrameObservation
 from src.perception.projection import WorldProjection
 from src.perception.hp_bars import find_hp_bars
-from src.perception.tracker import HP_KILLED_ACTION, MobTracker, TrackedMob
+from src.perception.tracker import DEATH_SUSPECT_ACTION, MobTracker, TrackedMob
 from src.player.contract import SelfObservation
-from src.player.standalone.tracker import StandaloneSelfTracker
 from src.perception import client_mobs
 
 log = logging.getLogger(__name__)
@@ -42,7 +41,7 @@ def _mob_rows(snapshot, now):
 # 怪物轨迹记录每只怪一行的列（docs/backlog/MOB_CHASE.md 阶段 0，离线验证追怪用）
 MOB_TRACK_COLUMNS = ('track_id', 'mob_id', 'world_x', 'world_feet_y', 'world_bbox', 'velocity',
                      'action', 'seen_age_s', 'fresh', 'in_range', 'attack_ready', 'killed_by_hp',
-                     'score', 'bbox', 'first_seen_age_s')
+                     'score', 'bbox', 'first_seen_age_s', 'raw_action')
 
 
 def _rounded(values, digits=1):
@@ -64,7 +63,8 @@ def _mob_track_record(snapshot, observation):
                      round(ts - mob.last_seen, 3), ts - mob.last_seen <= snapshot.fresh_s,
                      mob.track_id in in_range, mob.attack_ready, mob.killed_by_hp,
                      round(mob.score, 3), _rounded(mob.bbox),
-                     None if mob.first_seen is None else round(ts - mob.first_seen, 3)])
+                     None if mob.first_seen is None else round(ts - mob.first_seen, 3),
+                     getattr(mob, 'raw_action', '') or mob.action])
     pose, me = observation.pose, snapshot.self_obs
     return {'frame_id': observation.packet.frame_id, 'timestamp': ts,
             'context': observation.context.brief(), 'keys': sorted(observation.keys),
@@ -247,20 +247,12 @@ class PerceptionEngine:
             if not directory.is_relative_to(expected):raise ValueError('角色模板路径越界')
         # 人物识别的门面（06A §10.1）；self.tracker 是怪物跟踪器，名字不能复用。
         tracking_cfg = self.cfg.get("self_tracking", {})
-        backend = str(tracking_cfg.get('backend', 'tracking'))
-        if backend == 'tracking':
-            # 2026-11 重写的识别器（docs/specs/PLAYER_RECOGNITION_REWRITE.md）；学到的勋章模板、外貌样本按角色模板目录存盘
-            from src.player.tracking.tracker import SelfTracker
-            self.self_tracker = SelfTracker(directory, tracking_cfg, float(self.cfg.get("screen_to_world", 1.)),
-                                            self.cfg.get("exclude", []), map_id=cfg.get('bot', {}).get('map_id', ''),
-                                            cache_dir=root_runtime(template_root)/'player_cache'/directory.name)
-        elif backend == 'standalone':
-            self.self_tracker = StandaloneSelfTracker(directory, tracking_cfg,
-                                                      float(self.cfg.get("screen_to_world", 1.)),
-                                                      self.cfg.get("exclude", []),
-                                                      map_id=cfg.get('bot', {}).get('map_id', ''))
-        else:
-            raise ValueError(f'perception.self_tracking.backend 只能是 standalone 或 tracking，当前为 {backend}')
+        # 2026-11 重写的识别器（docs/specs/PLAYER_RECOGNITION_REWRITE.md）；学到的勋章模板、外貌样本按角色模板目录存盘。
+        # 11-18 旧识别器（standalone，参考实现）已删
+        from src.player.tracking.tracker import SelfTracker
+        self.self_tracker = SelfTracker(directory, tracking_cfg, float(self.cfg.get("screen_to_world", 1.)),
+                                        self.cfg.get("exclude", []), map_id=cfg.get('bot', {}).get('map_id', ''),
+                                        cache_dir=root_runtime(template_root)/'player_cache'/directory.name)
         from src.perception.mob_yolo import build_mob_detector
         self.mobs = build_mob_detector(Path(template_root) / "mobs", mob_ids,
                                        {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])},
@@ -345,16 +337,11 @@ class PerceptionEngine:
         timings = getattr(self, 'timings', None)
         if timings is not None:
             timings.add('hp_bars', (time.perf_counter()-started)*1000)
-        evidence = getattr(self, 'hp_evidence', None)
-        if evidence is not None and bars:
-            evidence.observe(packet.image, bars, packet.timestamp, mode=observation.context.mode, links=links,
-                             extra={'frame_id': packet.frame_id, 'killed': sorted(killed),
-                                    'feet_screen': [round(fx, 1), round(fy, 1)]})
         if not killed:
             return mobs
+        # 清空血条只算死亡迹象（多段血时会误报），和死亡动作一样等怪消失再确认，见 tracker.mark_killed
         self.tracker.mark_killed(killed, packet.timestamp, float(cfg.get('kill_hold_s', 1.5)))
-        return tuple(replace(m, action=HP_KILLED_ACTION, killed_by_hp=True) if m.track_id in killed else m
-                     for m in mobs)
+        return tuple(replace(m, action=DEATH_SUSPECT_ACTION) if m.track_id in killed else m for m in mobs)
 
     def _detect_mobs(self, packet):
         started = time.perf_counter()
@@ -389,6 +376,12 @@ class PerceptionEngine:
                 wait([future])
             raise
         player_done=time.perf_counter()
+        hook = getattr(self, 'on_self_observation', None)
+        if hook is not None:
+            try:
+                self.last_published = hook(self_obs)   # 11-18：定位用同一帧的镜头世界坐标代替小地图坐标
+            except Exception:
+                log.exception('视觉坐标交给定位失败')
         if detect_mobs:
             detections, mobs_elapsed = future.result() if future is not None else self._detect_mobs(pkt)
         tracking_started = time.perf_counter()
@@ -430,10 +423,6 @@ class PerceptionEngine:
             mobs = self.tracker.predict(pkt.timestamp, projection)
         mobs = self._apply_hp_bars(observation, self_obs, mobs)
         self._last_mobs = mobs
-        spawn_capture = getattr(self, 'spawn_capture', None)
-        if detect_mobs and spawn_capture is not None:
-            spawn_capture.observe(pkt.image, pkt.timestamp, projection, mobs, mode=observation.context.mode,
-                                  frame_id=pkt.frame_id, feet_screen=self_obs.feet_screen)
         delays = self.cfg.get('spawn_wait_ms', {}).get(str(self.runtime_cfg.get('bot', {}).get('map_id', '')), {})
         if self.cfg.get('spawn_wait_client'):   # 手写的 spawn_wait_ms 优先，其余取客户端 regen 动画时长
             delays = {m.mob_id: delays.get(m.mob_id) or client_mobs.regen_ms(m.mob_id) for m in mobs}
@@ -590,7 +579,15 @@ class PerceptionLoop(threading.Thread):
             # 不经 due() 限频：轨迹要每个识别帧都有，速度和进框时刻才算得准
             diagnostics.offer('mob_tracks', _mob_track_record(snapshot, observation))
         me = snapshot.self_obs if diagnostics is not None else None
-        state = None if me is None else (me.identity, me.position, me.evidence, snapshot.error)
+        published = getattr(self.engine, 'last_published', None)
+        nav = None if published is None else {
+            't': published.t, 'x': None if published.x is None else round(published.x, 1),
+            'platform': published.platform_id, 'rope': published.rope_id,
+            'visual': bool(getattr(published, 'visual', False)),
+            'visual_y': None if getattr(published, 'visual_y', None) is None else round(published.visual_y, 1)}
+        # 定位实际发布的平台 / 绳 / 是否视觉一变就记一条（查平台闪烁、单帧离地）
+        state = None if me is None else (me.identity, me.position, me.evidence, snapshot.error,
+                                         None if nav is None else (nav['platform'], nav['rope'], nav['visual']))
         if me is not None and diagnostics.due('perception', state):
             self_brief = me.brief()
             # 人物识别明细（名牌各阶段）占每行大半体积，单独按更低频率保留；状态变化时照记。
@@ -600,7 +597,7 @@ class PerceptionLoop(threading.Thread):
                 'frame_id': observation.packet.frame_id, 'timestamp': packet_ts,
                 'capture_backend': observation.packet.backend,
                 'context': observation.context.brief(), 'keys': sorted(observation.keys),
-                'facing': observation.facing, 'pose': observation.pose.brief(),
+                'facing': observation.facing, 'pose': observation.pose.brief(), 'published': nav,
                 'self': self_brief, 'processing_ms': snapshot.processing_ms,
                 'age_s': max(0., time.perf_counter()-packet_ts),
                 'detect_mobs': detect_mobs, 'projection_source': snapshot.projection_source,

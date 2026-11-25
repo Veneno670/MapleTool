@@ -6,8 +6,8 @@ import cv2
 import numpy as np
 
 from src.minimap.tracker import MinimapResult
-from .vendor.tracker import MinimapTracker
-from .vendor.minimap_canvas import match_opaque_viewport
+from src.minimap.vendor.tracker import MinimapTracker
+from src.minimap.vendor.minimap_canvas import match_opaque_viewport
 
 
 class StandaloneMinimap:

@@ -219,3 +219,32 @@ def test_disconnect_stops_patrol_revokes_control_and_allows_reconnect(app,paths,
     w.connect_btn.click(); QTest.qWait(200)
     assert w.connected
     w.close(); backend.close()
+
+
+@pytest.mark.parametrize('remote', [False, True])
+def test_window_loss_disconnects_single_pc_but_waits_in_dual_pc_mode(app,paths,tmp_path,monkeypatch,remote):
+    """双机：切显示器输入时采集卡会断几秒，界面不断开（核心按失焦暂停巡逻）；超过宽限仍未恢复才断开。"""
+    from dataclasses import replace
+    import src.ui.workspace.live as live_mod
+    core=LiveCore();backend=CoreBackend(core,commands_enabled=True,clock=lambda:100.1,focus=lambda *a,**k:False)
+    w=WorkspaceWindow(paths,root=tmp_path,backend=backend,startup={})
+    binding=w.live_binding;binding.poller.timer.stop();binding.poller.collect_timer.stop()
+    binding.poller.updated.disconnect(binding.observe)
+    snap=backend.snapshot()
+    if remote:
+        snap=replace(snap,system=dict(snap.system,capture={'backend':'card','fps':30.,'remote':{'located':True,'error':''}}))
+    binding.connect();binding.observe(snap);assert w.connected
+    clock=[1000.]
+    monkeypatch.setattr(live_mod.time,'monotonic',lambda:clock[0])
+    lost=replace(snap,system=dict(snap.system,window=None))
+    if remote:
+        lost=replace(lost,system=dict(lost.system,capture={'backend':'card','fps':0.,
+                                                         'remote':{'located':False,'error':'采集卡没有新画面'}}))
+    binding.observe(lost)
+    assert w.connected is remote
+    if remote:
+        clock[0]+=5;binding.observe(snap)
+        assert w.connected and w.connection_message.text()=='已连接游戏窗口'
+        binding.observe(lost);clock[0]+=31;binding.observe(lost)
+        assert not w.connected
+    w.close();backend.close()

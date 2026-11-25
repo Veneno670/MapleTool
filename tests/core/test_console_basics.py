@@ -193,7 +193,7 @@ def test_bridge_auth_status_and_permission(bridge):
     assert code == 200 and status["window"] is None and status["allowed"] is False
     assert _req(server, "POST", "/actions", {"steps": [{"tap": "right"}]})[0] == 403
     core.set_allowed(True)
-    assert _req(server, "POST", "/actions", {"steps": [{"tap": "esc"}]})[0] == 400
+    assert _req(server, "POST", "/actions", {"steps": [{"tap": "not_a_key"}]})[0] == 400
     # 游戏窗口不存在 → 门控拒绝，序列报告中断且无按键残留
     code, result = _req(server, "POST", "/actions", {"steps": [{"tap": "right", "ms": 10}]})
     assert code == 200 and result["ok"] is False and core.driver.active == set()

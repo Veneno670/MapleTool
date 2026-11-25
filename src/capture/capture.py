@@ -1,4 +1,5 @@
-"""Client Area 捕获：WGC 为主（画面含标题栏，按窗口几何裁剪），屏幕 BitBlt（mss）为回退。"""
+"""Client Area 捕获：WGC 为主（画面含标题栏，按窗口几何裁剪），屏幕 BitBlt（mss）为回退；
+双机模式（backend: card）从采集卡整屏画面裁出 PC2 上的游戏客户区（见 card.py）。"""
 
 from __future__ import annotations
 
@@ -158,7 +159,8 @@ class CaptureManager:
         wgc = self._wgc
         if wgc is not None:
             wgc.min_copy_s = self._copy_interval()
-        log.info("WGC 拷贝帧率：%s", "全速" if fast else f"待机 ≥{self.idle_copy_s*1000:.0f}ms/帧")
+        if self.preferred != "card":   # 采集卡一直全速，没有待机节流
+            log.info("WGC 拷贝帧率：%s", "全速" if fast else f"待机 ≥{self.idle_copy_s*1000:.0f}ms/帧")
 
     def _from_wgc(self, info: WindowInfo) -> FramePacket | None:
         wgc = self._ensure_wgc(info)
@@ -177,6 +179,20 @@ class CaptureManager:
         w, h = info.client_size
         return FramePacket(raw[oy:oy + h, ox:ox + w], ts, fid, "wgc")
 
+    def _from_card(self, info: WindowInfo) -> FramePacket | None:
+        latest = self.windows.latest_raw()
+        if latest is None:
+            self.last_error = self.windows.last_error or "采集卡没有画面"
+            return None
+        raw, ts, fid = latest
+        offset = crop_offset((raw.shape[1], raw.shape[0]), info)
+        if offset is None:
+            self.last_error = f"采集画面 {raw.shape[1]}x{raw.shape[0]} 与客户区 {info.client} 不符"
+            return None
+        ox, oy = offset
+        w, h = info.client_size
+        return FramePacket(raw[oy:oy + h, ox:ox + w], ts, fid, "card")
+
     def _from_screen(self, info: WindowInfo) -> FramePacket:
         if self._screen is None:
             self._screen = ScreenBackend()
@@ -186,20 +202,25 @@ class CaptureManager:
     def get_frame(self) -> FramePacket | None:
         """返回最新 Client Area 帧；找不到窗口或窗口最小化时返回 None。"""
         with self._lock:
-            info = self.window_info()
+            info = self.window_info(force=self.preferred == "card")
             if info is None:
-                self.last_error = "未找到游戏窗口"
+                self.last_error = (getattr(self.windows, "last_error", "") or "未找到游戏窗口"
+                                   if self.preferred == "card" else "未找到游戏窗口")
                 return None
             if info.minimized:
                 self.last_error = "游戏窗口已最小化"
                 return None
             packet = None
-            if self.preferred == "wgc":
+            if self.preferred == "card":
+                packet = self._from_card(info)
+            elif self.preferred == "wgc":
                 packet = self._from_wgc(info)
-            if packet is None and (self.preferred == "screen" or self.fallback == "screen"):
+            if packet is None and self.preferred != "card" and (
+                    self.preferred == "screen" or self.fallback == "screen"):
                 packet = self._from_screen(info)
             if packet is not None:
                 self.latest = packet
+                self.last_error = ""   # 双机断流恢复后别留着旧的“找不到窗口”
                 self.backend_name = packet.backend
                 if packet.frame_id != self._last_id:
                     self._last_id = packet.frame_id
@@ -218,3 +239,5 @@ class CaptureManager:
             if self._screen:
                 self._screen.stop()
                 self._screen = None
+            if self.preferred == "card" and hasattr(self.windows, "stop"):
+                self.windows.stop()

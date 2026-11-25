@@ -123,33 +123,6 @@ def test_perception_records_actual_frame_and_identity(tmp_path):
     assert row['context']['mode'] == 'patrol'
 
 
-def test_native_recognizer_diagnostics_can_be_archived(tmp_path):
-    import time
-    from tests.player.test_standalone_localization import capture, pose_at
-    from src.player.standalone.tracker import StandaloneSelfTracker
-    from src.player.contract import TrackingContext
-    frame = capture(tmp_path / 'templates')
-    tracker = StandaloneSelfTracker(tmp_path / 'templates', {}, 1., [])
-    recorder = RunDiagnostics(tmp_path / 'run', {})
-    try:
-        deadline = time.perf_counter() + 3
-        index = 0
-        while time.perf_counter() < deadline:
-            ts = time.perf_counter()
-            result = tracker.update(frame, pose_at(ts), TrackingContext('patrol', 1), ts, index)
-            recorder.offer('perception', {'self': result.brief()})
-            index += 1
-            if result.seen:
-                break
-            time.sleep(.03)
-        assert result.seen
-    finally:
-        tracker.close()
-        recorder.close()
-    assert recorder.status()['write_errors'] == 0
-    assert len([r for r in records(tmp_path / 'run') if r['kind'] == 'perception']) == index
-
-
 def test_frame_streams_are_rate_limited_but_state_changes_always_recorded(tmp_path, monkeypatch):
     import src.common.run_diagnostics as module
     clock = [0.]

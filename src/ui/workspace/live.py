@@ -8,10 +8,13 @@ from src.ui.polling import SnapshotPoller, FramePoller
 
 
 class WorkspaceLive(QObject):
+    REMOTE_WINDOW_GRACE_S = 30.   # 与 combat.focus_resume_s 一致：超过它会话本身也会停止
+
     def __init__(self,window,backend):
         super().__init__(window)
         self.w,self.backend=window,backend
         self.closed=False; self.connecting=False; self.connect_deadline=0
+        self._window_lost_at=None
         self.last_message=None
         self._sampling_failed = False
         self._metrics_at = 0.
@@ -107,11 +110,26 @@ class WorkspaceLive(QObject):
         if self.connecting and window and frame_fresh:
             self.connecting=False; w.connected=True
             w.connection_message.setText('已连接游戏窗口')
+        capture=snapshot.system.get('capture')
+        remote=isinstance(capture,dict) and capture.get('remote') is not None
         if w.connected and not window:
-            w.set_frame_source(False)
-            w.connection_message.setText('游戏窗口已断开，请重新连接')
-            self.command(self.controller.stop)
-        if w.connected:w.set_frame_source(True,snapshot,update_preview=self.frame_poller is None)
+            now=time.monotonic()
+            if remote and self._window_lost_at is None:
+                self._window_lost_at=now
+            if remote and now-self._window_lost_at<self.REMOTE_WINDOW_GRACE_S:
+                # 双机：显示器切换输入时 PC2 的 HDMI 会重新握手、采集卡断几秒；核心已把它当失焦（松键、暂停巡逻），
+                # 恢复后会话自己续上，这里只提示、不断开
+                w.connection_message.setText('双机：采集画面暂时中断，巡逻已暂停，等待恢复 · '
+                                             +(capture.get('remote') or {}).get('error','')[:40])
+            else:
+                self._window_lost_at=None
+                w.set_frame_source(False)
+                w.connection_message.setText('游戏窗口已断开，请重新连接')
+                self.command(self.controller.stop)
+        elif w.connected and self._window_lost_at is not None:
+            self._window_lost_at=None
+            w.connection_message.setText('已连接游戏窗口')
+        if w.connected and window:w.set_frame_source(True,snapshot,update_preview=self.frame_poller is None)
         m=snapshot.system.get('map_id')
         if m!=self.route_map and self.route_future is None:
             self.refresh_routes(m)

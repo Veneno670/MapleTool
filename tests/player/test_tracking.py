@@ -279,6 +279,4 @@ def test_engine_selects_the_backend_from_config(tmp_path):
         assert engine.self_tracker.cache_path.is_relative_to(tmp_path)
     finally:
         engine.close()
-    cfg['perception']['self_tracking']['backend'] = 'nope'
-    with pytest.raises(ValueError):
-        PerceptionEngine(root, [], cfg)
+

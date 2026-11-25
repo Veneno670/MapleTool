@@ -119,7 +119,55 @@ def test_real_map_p18_station_with_p19_merged():
     b = load_bundle(Path(__file__).resolve().parents[3]/'data/maps/200010111/map.json')
     plan = single_plan(b.graph, 18, b.cfg, spawn_xs=b.guard.spawn_xs[18], step_spawns=b.guard.spawn_xs)
     assert [s.platform_id for s in plan.merged_steps] == [19]
-    assert plan.point.x == -222.5 and plan.point_source == 'spawn_center'          # P19 没有刷新点，P20 不合并
+    # P19 没有刷新点，P20 不合并：刷新点中点 −222.5，但离刷新点 −203 只有 19.5px（11-18 长测：刷怪那波被推开的比例高 5~10 倍）
+    assert plan.spawn_center_x == -222.5
+    assert plan.point.x == -121.5 and plan.point_source == 'spawn_avoid'           # −203 与 −40 正中，往右 101px
+    assert plan.spawn_clearance_px == pytest.approx(81.5) and plan.tolerance_px == pytest.approx(33.5)
+    assert not plan.station_note
+
+
+def test_station_avoids_spawn_points():
+    """用户 11-18：站点离刷新点至少 65px；中间空当取正中，两端空当取离中点最近的可用点，选离中点最近的。"""
+    from src.combat.patrol.route import clear_of_spawns
+    assert clear_of_spawns(500., [300., 700.], 0., 1000., 65.) == (500., False)      # 本来就够远：不动
+    assert clear_of_spawns(500., [300., 480., 700.], 0., 1000., 65.) == (590., True)   # 480~700 正中
+    assert clear_of_spawns(500., [300., 480., 560.], 0., 1000., 65.) == (390., True)   # 右边空当太窄，选左边
+    assert clear_of_spawns(100., [80., 300.], 0., 1000., 65.) == (15., True)       # 左端空当（离中点 85）比 80~300 正中（90）近
+    assert clear_of_spawns(100., [80., 300.], 40., 1000., 65.) == (190., True)     # 左端不够宽：只能去中间
+    assert clear_of_spawns(50., [40., 100.], 0., 160., 65.) == (50., False)          # 没有够宽的空当：不动
+
+
+def test_spawn_contact_counts_new_mobs_born_next_to_player():
+    """理论被撞飞：新怪第一次认出时横向离人 < 48px、同一高度才记；走进来的老怪、上层的怪不记。"""
+    from types import SimpleNamespace
+    from src.combat.control.route import RouteMixin
+    events = []
+    host = SimpleNamespace(cfg=load_config(), _single=SimpleNamespace(state='hold'), _record=events.append,
+                           map_doc={'life': [{'type': 'm', 'x': -203, 'cy': -397}, {'type': 'm', 'x': -40, 'cy': -397}]})
+    born = lambda i, x, y=-397., age=.1: {'track_id': i, 'mob_id': '5120001', 'world': (x, y), 'first_seen': 10.-age}
+    view = {'pose': {'x': -222.5, 'feet_y': -397.}, 'mobs': [born(1, -205.), born(2, -150.), born(3, -210., age=2.),
+                                                              born(4, -215., y=-277.)]}
+    RouteMixin._spawn_contact_tick(host, view, 10.)
+    RouteMixin._spawn_contact_tick(host, view, 10.1)          # 同一只只记一次
+    assert [(e['track_id'], e['dx'], e['state']) for e in events] == [(1, 17.5, 'hold')]
+    assert events[0]['spawn_x'] == -203. and events[0]['spawn_dx'] == -2.0 and events[0]['age_s'] == .1
+
+
+def test_station_tolerance_and_return_trigger_keep_clear_of_spawns():
+    cfg = load_config()
+    g = graph(flat(1, 0, 1000))
+    plan = single_plan(g, 1, cfg, spawn_xs=[200., 480., 700., 800.])
+    assert plan.point.x == 590. and plan.point_source == 'spawn_avoid'
+    assert plan.tolerance_px == 50.                                       # 离刷新点 110：容差 50 不用收
+    tight = single_plan(g, 1, cfg, spawn_xs=[200., 500., 640., 800.])
+    assert tight.point.x == 570. and tight.tolerance_px == pytest.approx(70.-48.)
+    m = SinglePlatformPatrol(tight, cfg, 0.)
+    assert m.return_px == pytest.approx(22.)                              # 触发线也封顶，不让人停在刷新点旁
+    manual = single_plan(g, 1, cfg, anchor={'x': 505.}, spawn_xs=[200., 500., 640., 800.])
+    assert manual.point.x == 505. and '只有 5px' in manual.station_note   # 手动站点不挪，只提示
+    assert SinglePlatformPatrol(manual, cfg, 0.).return_px == 80.
+    cfg['patrol_route']['anchor']['spawn_clear_px'] = 0                   # 关掉
+    assert single_plan(g, 1, cfg, spawn_xs=[200., 500., 640., 800.]).point.x == 500.
 
 
 def test_working_range_is_limited_to_what_the_station_can_see():
@@ -247,6 +295,30 @@ def test_chase_done_inside_station_tolerance_holds_without_walking_back():
     assert m.state == 'hold' and not m.moves
 
 
+def test_chase_done_waits_for_imminent_wave_instead_of_walking_back():
+    """11-18：追完离站点 200px（走回去约 1.5s+0.5），下一波 1s 后就刷：原地等这一波，刷完 0.8s 没怪再回。"""
+    m = machine()
+    m.waves.last_start, m.waves.period = 0., 7.
+    step(m, .1)
+    step(m, 4., plan=chase_plan(700.))
+    step(m, 4.3, x=700., engaged=True, busy=True, owner='anchor_chase')
+    step(m, 4.5, x=700., engaged=True)
+    step(m, 6., x=700.)                                      # 追完：下一波 7.0，离现在 1s
+    assert m.state == 'hold' and m.events[-2]['kind'] == 'recenter_wait'
+    step(m, 7.5, x=700.)
+    assert m.state == 'hold'                                 # 还在等这一波刷完
+    step(m, 7.9, x=700.)
+    assert m.state == 'recenter'                             # 7.0+0.8 后没有要追的：回站点
+    far = machine()
+    far.waves.last_start, far.waves.period = 0., 7.
+    step(far, .1)
+    step(far, .5, plan=chase_plan(700.))
+    step(far, .8, x=700., engaged=True, busy=True, owner='anchor_chase')
+    step(far, 1., x=700., engaged=True)
+    step(far, 2.1, x=700.)                                   # 离下一波 4.9s，走回去来得及：照常回
+    assert far.state == 'recenter'
+
+
 def test_pushed_out_of_chase_range_walks_back_even_while_fighting():
     # 11-04 长测：站着打、被怪连续撞退出追怪范围，最后掉下左边缘
     m = machine()
@@ -340,6 +412,62 @@ def test_flower_point_apart_from_station_walks_there_then_back():
     assert step(m, 3., x=305., flower=True) is None and m.at_flower(305.) and not m.at_point(305.)
     step(m, 4., x=305., flower=False)                                    # 吃到：回站点
     assert m.state == 'recenter' and m.moves
+
+
+def arrived_at_flower(point=300.):
+    m = machine()
+    m.plan.flower_point = SweepPoint(1, point)
+    step(m, .1)
+    assert step(m, 1., flower=True) == ('walk', point, 'flower')
+    assert step(m, 3., x=point+5., flower=True) is None and m.flower_arrived
+    return m
+
+
+def test_flower_knock_within_stay_radius_keeps_fighting():
+    """11-18 用户：等花时被撞飞先打怪，不急着移动；被撞开 100px 以内还在神圣祈祷范围里，不回走。"""
+    m = arrived_at_flower()
+    assert step(m, 4., x=220., engaged=True, flower=True) is None          # 撞开 80px：原地打
+    assert step(m, 6., x=220., flower=True) is None                         # 怪打完也不回
+    assert m.flower_waiting(220.) and not m.at_flower(220.)
+
+
+def test_flower_knock_beyond_radius_fights_first_then_returns():
+    m = arrived_at_flower()
+    assert step(m, 4., x=150., engaged=True, flower=True) is None          # 撞开 150px、框里有怪：先打
+    assert step(m, 4.5, x=150., flower=True) is None                        # 刚打完不到 idle_s
+    assert step(m, 5.1, x=150., flower=True) == ('walk', 300., 'flower')    # 打完 1s：回去
+
+
+def test_flower_urgent_returns_even_while_fighting():
+    """快放花还在等待半径外：不管框里的怪，直接回吃花位（错过一次要等 2 分钟）。"""
+    m = arrived_at_flower()
+    assert m.update(4., on_platform=True, x=150., engaged=True, busy=False, flower_due=True,
+                    flower_urgent=True) == ('walk', 300., 'flower')
+    # 等待半径内：快放花也不动
+    assert m.update(4.2, on_platform=True, x=230., engaged=True, busy=False, flower_due=True,
+                    flower_urgent=True) is None
+
+
+def test_flower_arrival_resets_for_next_round():
+    m = arrived_at_flower()
+    step(m, 4., x=305., flower=False)                                     # 吃到：回站点
+    assert m.state == 'recenter'
+    assert step(m, 200., x=150., engaged=True, flower=True) == ('walk', 300., 'flower')   # 下一轮：先去吃花位
+    assert not m.flower_arrived
+
+
+def test_route_direction_ignores_flower_point_once_waiting():
+    """已在吃花位等花、没在走：不再按「途中只打前方」过滤（原来偏开 10px 就不打身后撞人的怪）。"""
+    from types import SimpleNamespace
+    from src.combat.control.sweep import SweepMixin
+    m = arrived_at_flower()
+    host = SimpleNamespace(_single=m, worker=None, _owner=None, cfg=load_config(), core=None)
+    assert SweepMixin._route_direction(host, {'x': 250.}) is None
+    host.worker, host._owner = object(), 'flower'                           # 正在走回吃花位：仍只打前方
+    assert SweepMixin._route_direction(host, {'x': 150.}) == 1
+    m.flower_arrived = False                                               # 去吃花位的路上：照旧
+    host.worker = None
+    assert SweepMixin._route_direction(host, {'x': 150.}) == 1
 
 
 def test_off_platform_abandons_chase():
@@ -449,8 +577,9 @@ def test_loop_dying_mob_misread_as_hit_does_not_stop_chase(tmp_path):
         frame(core, t+2, mobs=[dying, mob(1, x=900., pid=2, in_range=False)], x=500.); loop.tick(t+2)
         assert loop.dispatched[-1][1] == 'anchor_chase'
         loop.worker = type('W', (), {'is_alive': lambda self: True})()
-        flicker = dict(dying, action='hit1')                    # 同一只怪下一帧被读成受击
-        frame(core, t+2.3, mobs=[flicker, mob(1, x=880., pid=2, in_range=False)], x=560.); loop.tick(t+2.3)
+        # 11-25 起「见过死亡就一直算死」挪到识别层：确认死亡后 death_hold_s 内一直发布 die1，读成受击也不复活
+        # （见 test_confirmed_death_holds_then_alive_reading_is_a_new_spawn），战斗层只按本帧标签排除
+        frame(core, t+2.3, mobs=[dying, mob(1, x=880., pid=2, in_range=False)], x=560.); loop.tick(t+2.3)
         assert loop._cancel_reason != 'chase_engage'
     finally:
         loop.stop_session()
@@ -541,7 +670,9 @@ def test_real_map_preview_matches_runtime():
     runtime = resolve_route(r, b.graph, '200060000', b.signature, b.cfg, b.guard)
     preview = generate(b.graph, [9], b.walk_speed, 'single', cfg=b.cfg, guard=b.guard, flower=flower)
     assert runtime.single.summary() == preview.anchor
-    assert runtime.single.flower_point.x == 900. and runtime.single.point_source == 'spawn_center'
+    assert runtime.single.flower_point.x == 900.
+    # 刷新点中点 895 离刷新点太近（11-18 起挪开），预览与运行时同一结果
+    assert runtime.single.point_source == 'spawn_avoid' and runtime.single.spawn_clearance_px >= 65.
 
 
 def test_loop_publishes_chase_zone_for_overview(tmp_path):
@@ -684,3 +815,81 @@ def test_loop_records_wave_with_leftover_mobs_and_turns_urgent(tmp_path):
         assert not waves.urgent(t+2., 2.) and waves.urgent(t+.9+waves.period-1., 2.)
     finally:
         loop.stop_session()
+
+
+def test_loop_does_not_redispatch_walk_right_after_an_instant_failure(tmp_path):
+    """11-25 19:40：被撞飞时定位没有平台，走路一步没走就失败，决策线程立刻重派，164ms 里派了 136 次。
+    一步没走就失败后 WALK_RETRY_S 内不再派单平台走路。"""
+    loop, core = anchor_scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        frame(core, t, x=500.); loop.tick(t)
+        loop._walk_retry_at = time.perf_counter() + 10.
+        before = len(loop.dispatched)
+        frame(core, t+2, mobs=[mob(1, x=900., pid=2, in_range=False)], x=500.); loop.tick(t+2)
+        assert len(loop.dispatched) == before
+        loop._walk_retry_at = 0.
+        frame(core, t+2.2, mobs=[mob(1, x=900., pid=2, in_range=False)], x=500.); loop.tick(t+2.2)
+        assert loop.dispatched[-1][1] == 'anchor_chase'
+    finally:
+        loop.stop_session()
+
+
+def test_sweep_path_also_waits_after_an_instant_walk_failure(tmp_path):
+    """11-25 19:40:13：掉到合并小台阶上时由扫荡派走路，同样一步没走就失败，空转 824 次。"""
+    loop, core = anchor_scene(tmp_path)
+    try:
+        t = time.perf_counter()
+        loop._walk_retry_at = time.perf_counter() + 10.
+        before = len(loop.dispatched)
+        frame(core, t, x=100.); loop.tick(t)       # 离站点很远：本该派扫荡/回站点的走路
+        assert len(loop.dispatched) == before
+        loop._walk_retry_at = 0.
+        frame(core, t+.3, x=100.); loop.tick(t+.3)
+        assert len(loop.dispatched) > before
+    finally:
+        loop.stop_session()
+
+
+def test_hurt_mob_nearby_keeps_the_station_from_recentering():
+    """同层附近有残怪：不回站点；残怪没了（死了或 hurt_s 过期）才回。"""
+    m = machine()
+    step(m, .1, x=530.)
+    step(m, 1., x=600., engaged=True)
+    m.update(2.6, on_platform=True, x=600., engaged=False, busy=False, hurt_near=True)
+    assert m.state == 'hold'
+    assert any(e['kind'] == 'hurt_stay' for e in m.events)
+    m.update(3.0, on_platform=True, x=600., engaged=False, busy=False, hurt_near=False)
+    assert m.state == 'recenter'
+
+
+def test_hurt_mobs_expire_and_must_be_alive_on_the_same_level(tmp_path):
+    loop, core = anchor_scene(tmp_path)
+    try:
+        pose = {'x': 500., 'feet_y': 200.}
+        alive = dict(mob(1, x=600., pid=2, in_range=False), world=(600., 200.))
+        upper = dict(mob(2, x=520., pid=2, in_range=False), world=(520., 80.))
+        far = dict(mob(3, x=900., pid=2, in_range=False), world=(900., 200.))
+        perception = {'stale': False, 'pose': dict(pose, ok=True), 'mobs': [alive, upper, far]}
+        loop._hurt = {1: 10., 2: 10., 3: 10., 4: 10.}       # 4 已不在画面里
+        hurt, near = loop._hurt_mobs(perception, 11., pose)
+        assert hurt == frozenset({1, 2, 3}) and near          # 1 同层 100px 内
+        loop._hurt = {2: 10., 3: 10.}
+        assert loop._hurt_mobs(perception, 11., pose)[1] is False   # 2 不同层、3 太远
+        loop._hurt = {1: 10.}
+        assert loop._hurt_mobs(perception, 14.5, pose) == (frozenset(), False) and loop._hurt == {}   # 过期
+    finally:
+        loop.stop_session()
+
+
+def test_flower_done_with_a_hurt_mob_nearby_holds_instead_of_walking_back():
+    """吃完花附近还有残怪：先站定打完，不直接走回站点（11-25 22:12：7 次吃完花丢下残怪）。"""
+    m = machine()
+    m.plan.flower_point = SweepPoint(1, 300.)
+    step(m, .1)
+    step(m, 1., flower=True)
+    step(m, 3., x=305., flower=True)
+    m.update(4., on_platform=True, x=305., engaged=False, busy=False, flower_due=False, hurt_near=True)
+    assert m.state == 'hold'
+    m.update(6., on_platform=True, x=305., engaged=False, busy=False, hurt_near=False)
+    assert m.state == 'recenter'                                         # 残怪没了照常回站点

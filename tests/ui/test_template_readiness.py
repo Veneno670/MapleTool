@@ -61,7 +61,7 @@ def test_narrow_nameplate_rejects_save_with_recapture_hint(app, paths, tmp_path)
     settings = WorkspaceSettings(paths, startup, store=LiveConfigStore(root,startup=startup))
     settings.speed.setValue(120)
     settings.save()
-    assert settings.dirty and '48px' in settings.message.text()
+    assert settings.dirty and '48×8px' in settings.message.text() and '重新截取' in settings.message.text()
     settings.close()
 
 

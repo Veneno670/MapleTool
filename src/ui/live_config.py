@@ -78,8 +78,22 @@ class LiveConfigStore:
         directory=self.profiles.template_dir(name)
         if not (directory/'nametag.png').is_file():
             raise ValueError('该角色缺少名牌截图，请先截取角色模板')
-        from src.player.standalone.tracker import StandaloneSelfTracker
-        tracker = StandaloneSelfTracker(directory, {}, 1., [])
+        # 截取时的名牌检查（至少 48px 宽、能提取字形）对已有模板同样适用：先查它，太窄时给出具体的重截提示
+        import json
+        import cv2
+        import numpy as np
+        from src.player.templates import nametag_problem
+        plate = cv2.imdecode(np.frombuffer((directory/'nametag.png').read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        meta_path = directory/'meta.json'
+        try:
+            box = json.loads(meta_path.read_text(encoding='utf-8')).get('name_text_box') if meta_path.is_file() else None
+        except (OSError, ValueError, AttributeError):
+            box = None
+        problem = nametag_problem(plate, tuple(box) if isinstance(box, list) else None) if plate is not None else '名牌截图无法读取'
+        if problem:
+            raise ValueError('人物识别模板不可用：'+problem+'，请重新截取角色模板')
+        from src.player.tracking.tracker import SelfTracker
+        tracker = SelfTracker(directory, {}, 1., [])
         try:
             if not tracker.ready:
                 raise ValueError('人物识别模板不可用：'+'；'.join(tracker.missing))

@@ -103,3 +103,15 @@ def test_loop_reads_m3_pose_and_input_listener_before_dispatch(tmp_path, monkeyp
         assert l.caster.last_cast_time is None
     finally:
         l.stop_session()
+
+
+def test_visual_pose_confirms_landing_faster():
+    """11-18：镜头坐标下脚底贴着平台表面才有平台，落地确认用 visual_land_confirm_ms。"""
+    from types import SimpleNamespace
+    from src.combat.grounding import GroundMonitor
+    from src.common.config import load_config
+    ground = GroundMonitor(load_config())
+    pose = lambda t: SimpleNamespace(ok=True, platform_id=3, rope_id=None, t=t, raw_y=100., x=10., feet_y=140.,
+                                     visual=True)
+    assert ground.update(pose(1.0), 1.0) is False
+    assert ground.update(pose(1.07), 1.07) is True          # 70ms > 60ms，小地图口径要 300ms

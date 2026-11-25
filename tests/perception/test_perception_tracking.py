@@ -119,13 +119,85 @@ def test_freshness_exact_boundary_and_drop_use_real_hit():
     assert mot.predict(.600001) == ()
 
 
-def test_die1_never_refreshes_live_hit_or_resurrects():
+def test_die1_is_suspect_while_visible_and_confirmed_only_after_vanishing():
+    """死亡动作只算迹象：怪还在画面里就当受击的活怪（新鲜、跟随位置）；消失满 death_vanish_s 才确认。"""
     mot = tracker()
     mot.update([det()], 0)
-    dying, = mot.update([det(ts=.4, action="die1")], .4)
-    assert dying.action == "die1" and dying.last_seen == 0
-    assert not mot.update([det(ts=.51, action="die2")], .51)[0].fresh
-    assert mot.update([det(ts=.61, action="die1")], .61) == ()
+    dying, = mot.update([det(ts=.1, action="die1")], .1)
+    assert dying.action == "hit_suspect" and dying.raw_action == "die1" and dying.fresh and dying.last_seen == .1
+    for t in (.3, .5, .9):        # 连续挨打：受击僵直被连续认成死亡，只要还在画面里就不确认（11-25）
+        assert mot.update([det(ts=t, action="die1")], t)[0].action == "hit_suspect"
+    assert mot.predict(1.3)[0].action == "hit_suspect"     # 消失 0.4s
+    dead, = mot.predict(1.41)                               # 消失满 0.5s
+    assert dead.action == "die1" and dead.last_seen == .9
+    assert mot.predict(2.4)[0].action == "die1"     # 保持期内一直发布
+    assert mot.predict(2.42) == ()
+
+
+def test_hit_stagger_read_as_die_never_publishes_death():
+    """11-25 打不死一击：受击僵直被认成 die1，1~6 帧后又站起来——不能算死，也不能当新刷的怪。"""
+    mot = tracker()
+    mot.update([det()], 0)
+    for t in (.08, .16, .24):
+        assert mot.update([det(ts=t, action="die1")], t)[0].action == "hit_suspect"
+    alive, = mot.update([det(ts=.32, action="stand")], .32)
+    assert alive.action == "stand" and alive.first_seen == 0
+
+
+def test_mob_that_vanishes_while_suspect_is_confirmed_dead():
+    mot = tracker()
+    mot.update([det()], 0)
+    mot.update([det(ts=.1, action="die1")], .1)
+    assert mot.predict(.5)[0].action == "hit_suspect"
+    assert mot.predict(.6)[0].action == "die1"
+
+
+def test_confirmed_death_stays_published_through_hold_even_past_drop_time():
+    """确认死亡后连续发布到保持期结束再删：只发布一帧时战斗层会错过击杀（11-25：691 次里 189 次没记上）。"""
+    mot = tracker(death_hold_s=1.)
+    mot.update([det()], 0)
+    mot.update([det(ts=.1, action="die1")], .1)
+    for t in (.9, 1.2, 1.8):                 # .9 时越过删除时限：确认，并保持到 1.9
+        assert mot.predict(t)[0].action == "die1"
+    assert mot.predict(1.91) == ()
+
+
+def test_confirmed_death_never_absorbs_a_new_detection():
+    """确认死亡的怪已从画面消失：原处再出现的是别的怪，新开活轨迹；死轨迹只留着发布死亡到保持期结束。
+    11-25 22:12 实测：保持期内接新检测，把旁边的活怪当死怪藏了 1 秒（139 次）。"""
+    mot = tracker(death_hold_s=1.)
+    mot.update([det()], 0)
+    mot.update([det(ts=.1, action="die1")], .1)
+    dead, = mot.predict(.7)
+    assert dead.action == "die1"
+    out = mot.update([det(ts=1., action="stand")], 1.)
+    by_id = {m.track_id: m for m in out}
+    assert by_id[dead.track_id].action == "die1"                        # 死轨迹照样发布死亡
+    (new,) = [m for m in out if m.track_id != dead.track_id]
+    assert new.action == "stand" and new.first_seen == 1. and new.fresh  # 活怪是新轨迹、可以打
+    mot.update([det(ts=1.5, action="stand")], 1.5)
+    assert [m.track_id for m in mot.predict(1.71)] == [new.track_id]     # 保持期过后死轨迹删掉
+
+
+def test_empty_hp_bar_is_a_death_sign_confirmed_on_vanishing():
+    mot = tracker()
+    mot.update([det()], 0)
+    track, = mot.update([det(ts=.1, action="die1")], .1)
+    mot.mark_killed([track.track_id], .1, 1.5)
+    assert mot.predict(.15)[0].action == "hit_suspect"
+    dead, = mot.predict(.6)
+    assert dead.action == "die_hp" and dead.killed_by_hp
+
+
+def test_hp_bar_false_alarm_on_a_living_mob_is_dropped_after_hold():
+    """多段血时清空血条会误报：怪一直活着在画面里，保持期过后读到活体就撤销。"""
+    mot = tracker()
+    mot.update([det()], 0)
+    mot.mark_killed([1], 0, 1.2)
+    for t in (.3, .6, .9):        # 一直在画面里、读成活体：保持期内仍是死亡迹象
+        assert mot.update([det(ts=t, action="stand")], t)[0].action == "hit_suspect"
+    alive, = mot.update([det(ts=1.25, action="stand")], 1.25)
+    assert alive.action == "stand" and not alive.killed_by_hp
 
 
 def test_isolated_die_animation_does_not_create_track():
@@ -304,3 +376,12 @@ def test_missing_current_projection_suppresses_world_attack_box():
     assert tracks[0].world_bbox is None
     assert tracks[0].brief()["velocity_coordinates"] == "screen"
     assert evaluate_attack((1000, 500), tracks, THUNDER).in_range == ()
+
+
+def test_hit_label_while_suspect_keeps_pending_death():
+    """模板识别会把将死的怪读成 hit1（11-04）：挂起中读到受击不撤销，照样按时确认。"""
+    mot = tracker()
+    mot.update([det()], 0)
+    mot.update([det(ts=.1, action="die1")], .1)
+    assert mot.update([det(ts=.3, action="hit1")], .3)[0].action == "hit_suspect"
+    assert mot.predict(.8)[0].action == "die1"

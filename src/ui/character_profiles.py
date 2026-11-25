@@ -66,7 +66,7 @@ class CharacterProfiles:
             tx,ty,tw,th=name_text
             if min(tx,ty)<0 or min(tw,th)<4 or tx+tw>n[2] or ty+th>n[3]:raise ValueError('名字文字框必须在名牌内')
             text=[tx,ty,tw,th]
-        from src.player.standalone.templates import nametag_problem, feature_problem
+        from src.player.templates import nametag_problem, feature_problem
         problem=nametag_problem(image[n[1]:n[1]+n[3],n[0]:n[0]+n[2]],text)
         if problem:raise ValueError(problem)
         feature_mask=None
