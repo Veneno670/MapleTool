@@ -20,9 +20,18 @@
 接线：`AntiCheatLoop` 独立线程从 `CaptureManager` 取最新帧（待机 5Hz、预告/小游戏最高 60Hz），
 预告或小游戏出现即 `combat.stop_session`；回到待机 `resume_delay_s` 秒后按被打断时的 strategy
 自动 `start_session`，未就绪每秒重试至 `resume_timeout_s`。用户手动启动/停止或急停会取消待恢复。
-自动通关（`anticheat.auto_solve`）：`mouse.py` 移植原包 MouseFollower（SetCursorPos + 绝对坐标
-mouse_event），小游戏 ACTIVE 期间把光标移到跟踪目标；只在「允许控制」打开且游戏前台时移动，不按鼠标键；
+自动通关（`anticheat.auto_solve`）：`mouse.py` 的 MouseFollower 在小游戏 ACTIVE 期间把光标移到跟踪目标；
+只在「允许控制」打开且游戏前台时移动，不按鼠标键；移动经当前输入后端发送（Win32 或 ESP32）；
 F7（`interrupt_key`）中断本轮，急停/关闭允许控制也会中断。状态见 `/status` 的 `anticheat` 字段。
+
+鼠标滤波默认使用用户提供的 `human_mouse.py` **Mode B**（本模块 `human_mouse.py`）：
+OU 漂移、静止死区、非线性误差增益、三次 Bézier 插值和速度上限。每帧先把客户区目标换算为屏幕
+坐标，结合实际光标位置计算下一点；不叠加旧 One Euro，以免重复滤波。进场使用原 B 的非阻塞逐帧
+分支，并修正距目标不足 48px 时可能越过终点的问题。新一局、退出、失焦或超过 250ms 无更新时清理状态。
+此移植只计算轨迹，由 MouseFollower 统一检查控制开关与中断后发送，不直接调用原文件的 SendInput。
+`anticheat.mouse_smoothing.mode: human_pursuit` 启用 B；`one_euro` 切回原 One Euro + PursuitFilter，
+旧 `min_cutoff_hz` / `beta` / `deadzone_px` 等配置仅在该模式生效；`enabled: false` 使用原始目标点。
+轨迹日志仍记录客户区的 `target` / `smoothed` 和屏幕的 `screen` / `cursor`，可用于实机对比。
 
 离线证据（`.runtime/m6/`）仍是旧版本记录，不代表 baseline-v2.6 的实机通过率；新算法需在游戏中确认。
 

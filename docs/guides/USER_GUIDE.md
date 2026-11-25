@@ -120,12 +120,13 @@ data/maps/<地图ID>/patrol_routes/.trash/<归档文件>.json
 
 ### 人物与小地图识别
 
-人物与小地图（黄点）识别使用 `src/player/standalone/`（接入 `player_localization_standalone_withguide` 的人物、外观、镜头及 outlined 黄点识别）。
-导航世界坐标、平台/绳梯判断及控制接口沿用主程序。旧版识别及新旧切换开关已于 2026-10-29 删除，
-见 [归档说明](../archive/2026-10-legacy-recognition/README.md)；地图识别仍使用 `src/minimap/`。
+人物识别使用 `src/player/tracking/`（名字 → 勋章行 → 外貌，镜头对 `scene.png` 定位；见 `docs/specs/PLAYER_RECOGNITION_REWRITE.md`）。
+2026-11-18 起它是唯一实现，旧识别器（参考实现 `StandaloneSelfTracker`）已删。
+小地图（黄点）定位与红/橙点使用 `src/minimap/`（`standalone.py`、`others.py`、`vendor/`，来源见 [说明](../../src/minimap/vendor/README.md)）。
+看得见人物、镜头对上 `scene.png` 时，定位直接用人物识别的镜头世界坐标（`localization.visual`），小地图作为兜底。
 
-启动时在临时目录转换已有标定，不会覆盖原图；需要能提取名字字形的名牌截图（宽至少 48px，名字较短时名牌框左右多框一些底色），
-缺失时保存配置会提示重新截取。模板就绪仅表示可加载，不代表实机识别已验证。接入细节见 [识别适配说明](../../src/player/standalone/README.md)。
+需要能提取名字字形的名牌截图（宽至少 48px，名字较短时名牌框左右多框一些底色），缺失时保存配置会提示重新截取。
+模板就绪仅表示可加载，不代表实机识别已验证。
 
 ### 截取角色模板
 
