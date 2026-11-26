@@ -18,6 +18,7 @@ from src.topology.builder import Physics
 from src.topology.model import Edge, TopologyGraph
 from src.common.activity import Activity
 from src.motion.preflight import before_ground_move, landing_threat
+from src.motion.step_teleport import StepTeleportParams, end_is_fall
 
 
 log = logging.getLogger(__name__)
@@ -91,6 +92,12 @@ class MotionParams:
     teleport_settle_s: float = .1
     # 方向键至少按到瞬移键按下这么久之后才松：避开游戏执行瞬移那一帧（按键→跳变 45–80ms）
     teleport_release_after_s: float = .12
+    # 11-26 导航时瞬移上紧挨着的高一级台阶（src/motion/step_teleport.py）；0=关闭。只上一级：
+    # 200000000 P71→P69（60px）16/16 成功；200010111 P20 落点要连上两级到 P18 时按了不动（用户实地）
+    teleport_step: float = 1
+    teleport_step_rise_px: float = 60
+    teleport_step_margin_px: float = 15   # 落点离墙两侧至少这么远（瞬移距离读数 144–163）
+    teleport_step_cost_s: float = .4
     # 疑似游戏卡住方向键时补按一下重新同步（按住一个方向却不动 → 补按反方向）；0=关闭
     phantom_resync: float = 1
     # 11-18：定位是镜头坐标（Pose.visual，像素级、约 1 帧延迟）时，为小地图精度加的等待缩短到这些值
@@ -403,7 +410,7 @@ class MotionController:
             self._ground_preflight(edge.source, edge)
             handler = {"walk_off": self._walk_off, "down_jump": self._down_jump,
                        "jump": self._jump, "climb_up": self._climb,
-                       "climb_down": self._climb}[edge.action]
+                       "climb_down": self._climb, "teleport": self._teleport_step}[edge.action]
             landed, reason = handler(edge)
             ok = landed == edge.target
             knocked = not ok and landed is not None and reached_then_lost(self.samples, edge.target)
@@ -440,10 +447,55 @@ class MotionController:
     # ---- 瞬移（快速移动） ----
     def _end_is_fall(self, platform, end: float) -> bool:
         """平台这一端是不是跌落边：端点处没有向上的墙挡着（向下的墙=悬崖，也算跌落）。"""
-        sy = platform.surface_y_at(end)
-        return sy is None or not any(abs(w.x1 - end) <= 2 and abs(w.x2 - end) <= 2
-                                     and min(w.y1, w.y2) <= sy - 20 and max(w.y1, w.y2) >= sy - 2
-                                     for w in getattr(self.graph, 'walls', ()))
+        return end_is_fall(self.graph, platform, end)
+
+    def step_teleport_params(self) -> StepTeleportParams | None:
+        """能用瞬移上台阶时返回生成边的参数；瞬移关了、没配瞬移键或 teleport_step=0 时 None。"""
+        if not (self.p.teleport and self.p.teleport_step
+                and 'teleport' in getattr(self.driver, 'keymap', {})):
+            return None
+        return StepTeleportParams(teleport_px=self.p.teleport_px, max_rise_px=self.p.teleport_step_rise_px,
+                                  landing_margin_px=self.p.teleport_step_margin_px,
+                                  fall_margin_px=self.p.teleport_fall_margin_px,
+                                  edge_margin_px=self.p.edge_margin, cost_s=self.p.teleport_step_cost_s)
+
+    def step_teleport_unsafe(self, edge: Edge, x: float) -> bool:
+        """站在 x 要先走一段才进瞬移起点区间，而这段是朝跌落边走、终点离边不到击飞余量：不走这条边。
+        200010111 P20 只有最右侧 x 300–310 能瞬移上 P19，右边就是掉 P22 的边——人已经在那儿才用，
+        不为了瞬移往边上走（那正是连锁掉落的起点）。"""
+        lo, hi = edge.takeoff
+        if lo - 2 <= x <= hi + 2:
+            return False
+        source = self.graph.platforms.get(edge.source)
+        if source is None:
+            return True
+        tx = min(max(x, lo), hi)
+        end = source.x_max if tx > x else source.x_min
+        return self._end_is_fall(source, end) and abs(end - tx) < self.p.teleport_fall_margin_px
+
+    def _teleport_step(self, edge: Edge):
+        """执行瞬移上台阶的边：（必要时）走进起点区间 → 等够瞬移间隔 → 方向+瞬移 → 确认落在目标平台。"""
+        lo, hi = edge.takeoff
+        pose = self._pose()
+        if pose.platform_id != edge.source:
+            return pose.platform_id, f'不在瞬移起点平台 P{edge.source}'
+        if not lo - 2 <= pose.x <= hi + 2:
+            self.walk_to_x(min(max(pose.x, lo), hi), tolerance=max(self.p.min_tolerance, min(8., (hi - lo) / 2)))
+            pose = self._pose()
+            if pose.platform_id != edge.source:
+                return pose.platform_id, '走向瞬移起点时离开了平台'
+            if not lo - 5 <= pose.x <= hi + 5:
+                return edge.source, f'没走到瞬移起点 {lo:.0f}–{hi:.0f}（x {pose.x:.0f}）'
+        gap = self._teleport_gap_s or self.p.teleport_gap_ms / 1000
+        while self.clock() - self._last_teleport < gap:
+            self._tick()
+        pose = self._pose()
+        target = sum(edge.landing) / 2
+        if not self.teleport_toward(pose, target):
+            return self._pose().platform_id, '瞬移未见跳变'
+        landed = self.wait_landing(timeout=1.0)
+        log.info('瞬移上台阶 P%s→P%s x %.0f 落在 P%s', edge.source, edge.target, pose.x, landed)
+        return landed, ''
 
     def teleport_allowed(self, pose, target: float) -> bool:
         """11-14 用户规则：只用水平瞬移；剩余距离够一次瞬移；朝瞬移方向离跌落边不足

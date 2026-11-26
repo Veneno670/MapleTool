@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 
 from src.common.activity import doing
 from src.motion.controller import MotionAborted, MotionController
+from src.motion.step_teleport import with_step_edges
 from src.topology.planner import find_path
 
 
@@ -38,6 +39,27 @@ class Navigator:
         # 只在 avoid_mobs 时生效：定点巡逻会话打开（掉台回定点要避开有怪的窄平台），其他巡逻模式要去有怪的地方
         self.risk = None
         self.avoid_mobs = False
+        self._step_graph = None         # (拓扑对象, 参数, 加了瞬移上台阶边的副本)
+
+    def planning_graph(self):
+        """规划用的拓扑：能瞬移时多加「瞬移上一级台阶」的边（运行时生成，不改拓扑文件）。"""
+        m = self.motion
+        params = getattr(m, 'step_teleport_params', lambda: None)()
+        if params is None:
+            return m.graph
+        cached = self._step_graph
+        if cached is None or cached[0] is not m.graph or cached[1] != params:
+            cached = self._step_graph = (m.graph, params, with_step_edges(m.graph, params))
+        return cached[2]
+
+    def _step_penalty(self, cur: int, x: float):
+        """瞬移上台阶要先朝跌落边走一段才能进起点区间时，本轮不考虑这条边（只看当前平台，下游平台到了再判）。"""
+        unsafe = getattr(self.motion, 'step_teleport_unsafe', None)
+
+        def penalty(e) -> float:
+            return 1e6 if (e.action == 'teleport' and e.source == cur and unsafe is not None
+                           and unsafe(e, x)) else 0.0
+        return penalty
 
     def route_risk(self):
         """本次规划要加的额外代价（edge → 秒）；不避怪时为 None。"""
@@ -97,8 +119,13 @@ class Navigator:
                     return NavResult(True, "", cur, steps)
                 x = m._pose().x
                 risk = self.route_risk() or (lambda e: 0.0)
-                plan = find_path(m.graph, cur, x, goal, m.walk_speed,
-                                 penalty=lambda e: self.penalty.get(e.id, 0.0) + risk(e))
+                step = self._step_penalty(cur, x)
+                plan = find_path(self.planning_graph(), cur, x, goal, m.walk_speed,
+                                 penalty=lambda e: self.penalty.get(e.id, 0.0) + risk(e) + step(e))
+                if plan is not None and any(s.edge.action == 'teleport' and step(s.edge) for s in plan.steps):
+                    # 只剩朝跌落边走去瞬移这一条路：退回原拓扑规划（不冒连锁掉落的险）
+                    plan = find_path(m.graph, cur, x, goal, m.walk_speed,
+                                     penalty=lambda e: self.penalty.get(e.id, 0.0) + risk(e))
                 if plan is None or not plan.steps:
                     return NavResult(False, f"P{cur} 到 P{goal} 无路径", cur, steps)
                 edge = plan.steps[0].edge

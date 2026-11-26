@@ -41,3 +41,16 @@ def test_analyze_left_and_vertical_and_no_teleport():
                     "key_events": [{"t": 10 + 3.5 / 30, "key": "right", "down": True},
                                    {"t": 10 + 3.6 / 30, "key": "teleport", "down": True}]})
     assert none["jumps"] == 0 and "jump_dx" not in none
+    assert none["end_dx"] == 10 and none["end_dy"] == 0
+
+
+def test_analyze_step_up_wall_reports_climb_or_block():
+    # 朝向上 60px 的墙瞬移：爬上台阶 → 一次跳变 dx>0、dy=-60；被墙挡住 → 没跳变，终点只挪到墙根
+    climb = analyze({"direction": "right", "samples": samples([(1370, 23)] * 4 + [(1372, 23), (1522, -37)]),
+                     "key_events": [{"t": 10 + 3.5 / 30, "key": "right", "down": True},
+                                    {"t": 10 + 3.8 / 30, "key": "teleport", "down": True}]})
+    assert climb["jumps"] == 1 and climb["jump_dy"] == -60 and climb["end_dy"] == -60
+    blocked = analyze({"direction": "right", "samples": samples([(1370, 23)] * 4 + [(1385, 23), (1398, 23)]),
+                       "key_events": [{"t": 10 + 3.5 / 30, "key": "right", "down": True},
+                                      {"t": 10 + 3.8 / 30, "key": "teleport", "down": True}]})
+    assert blocked["jumps"] == 0 and blocked["end_dx"] == 28 and blocked["end_dy"] == 0

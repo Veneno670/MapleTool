@@ -9,6 +9,7 @@ python scripts/experiments/exp_teleport.py interval --lead 20 --gaps 100,200,300
 python scripts/experiments/exp_teleport.py vertical --platform 80 --x 130 --dir up --reps 10
 python scripts/experiments/exp_teleport.py edge --platform 62 --edge-x 42 --side -1 --offsets 20,60,100,140 --reps 3
 python scripts/experiments/exp_teleport.py air --lead 20 --reps 6
+python scripts/experiments/exp_teleport.py edge --platform 71 --edge-x 1400 --side 1 --offsets 10,30,50,70 --reps 4 --lead 10   # 朝向上 60px 的墙瞬移（P71→P69 台阶）
 python scripts/experiments/exp_teleport.py analyze            # 汇总 .runtime/exp_teleport.jsonl
 
 每次结果追加到 .runtime/exp_teleport.jsonl（含原始轮询样本，可重新分析）。
@@ -107,7 +108,13 @@ def move_to(platform, x):
     if pose.get("platform") != platform:
         r = post("/navigate", {"platform": platform, "x": x}, timeout=300)
         if not r.get("ok"):
-            raise RuntimeError(f"导航到 P{platform} 失败: {r.get('reason')}")
+            # 平台判空但横坐标可读（如台阶瞬移落到 P69，脚点低 25px）：按横坐标盲走过去，常会走下台阶回到目标平台
+            pose = get("/pose")
+            if pose.get("x") is None or abs(pose["x"] - x) <= 30:
+                raise RuntimeError(f"导航到 P{platform} 失败: {r.get('reason')}")
+            key = "left" if pose["x"] > x else "right"
+            hold = int(min(abs(pose["x"] - x) / 120 * 1000, 3000))
+            post("/actions", {"steps": [{"down": key}, {"wait": hold}, {"up": key}]})
         pose = settle_pose()
         if pose.get("platform") != platform:
             raise RuntimeError(f"导航后不在 P{platform}（读到 {pose.get('platform')}）")
@@ -150,6 +157,7 @@ def analyze(rec):
     sign = {"right": 1, "left": -1}.get(direction, 0)
     out = {"lead_ms": round((t_tps[0] - t_dir) * 1000, 1), "teleports_pressed": len(t_tps),
            "jumps": len(jumps), "end_x": samples[-1][1], "end_y": samples[-1][2],
+           "end_dx": round(samples[-1][1] - x0, 1), "end_dy": round(samples[-1][2] - y0, 1),
            "end_platform": samples[-1][5], "end_rope": samples[-1][6]}
     if jumps:
         first = jumps[0]
@@ -271,7 +279,7 @@ def run_analyze(args):
             return "—"
         return f"{statistics.median(values):.0f} [{min(values):.0f},{max(values):.0f}]"
 
-    print("模式 方向 提前量 间隔 离边 起点 | 次数 生效 方向对 预走 位移x 位移y 延迟ms 松键滑 终点平台")
+    print("模式 方向 提前量 间隔 离边 起点 | 次数 生效 方向对 预走 位移x 位移y 延迟ms 松键滑 终点dx 终点dy 终点平台")
     for key, rs in sorted(groups.items(), key=lambda kv: [str(v) for v in kv[0]]):
         ok = [r for r in rs if r.get("jumps")]
         ends = sorted({r.get("end_platform") for r in rs}, key=str)
@@ -279,7 +287,8 @@ def run_analyze(args):
               f"| {len(rs)} {len(ok)} {sum(bool(r.get('direction_ok')) for r in ok)}",
               stat(r.get("pre_walk") for r in ok), stat(r.get("jump_dx") for r in ok),
               stat(r.get("jump_dy") for r in ok), stat(r.get("latency_ms") for r in ok),
-              stat(r.get("post_drift") for r in ok), ends)
+              stat(r.get("post_drift") for r in ok), stat(r.get("end_dx") for r in rs),
+              stat(r.get("end_dy") for r in rs), ends)
 
 
 def main() -> int:

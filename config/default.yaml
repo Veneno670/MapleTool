@@ -649,6 +649,10 @@ motion:                        # MotionController；起步/滑行由客户端 wa
   teleport_confirm_s: 0.35     # 按键后等定位跳变的最长时间
   teleport_settle_s: 0.1       # 跳变后等一帧识别再按方向键：落到怪旁边时战斗先叫停出手，免得方向键刚按就松
   teleport_release_after_s: 0.12 # 方向键按到瞬移键按下 0.12s 后才松（11-15 ESP32：方向键与瞬移键同一毫秒松开被游戏吞掉，左键卡住跌落）；实测落地平均只多挪 3px
+  teleport_step: 1             # 导航时瞬移上紧挨着的高一级台阶（向上的墙后，11-26 200000000 P71→P69 16/16）；0=关闭
+  teleport_step_rise_px: 60    # 只上一级：台阶高差不超过这么多（200010111 P20 落点要连上两级 120px 到 P18 时按了不动）
+  teleport_step_margin_px: 15  # 落点离墙两侧至少这么远（瞬移距离读数 144–163）；P20 只在最右侧 x 300–310 能瞬移上 P19
+  teleport_step_cost_s: 0.4    # 规划用的动作耗时（按键→跳变约 0.12s + 等一帧 0.1s + 落地确认）
   phantom_resync: 1            # 疑似游戏卡住方向键时补按一下：按住一个方向不动→补按反方向；没按键人物却平稳走→补按那个方向；0=关闭
   # 11-18：定位是镜头坐标（localization.visual，像素级、约 1 帧延迟）时，为小地图精度加的等待缩短到下面的值；
   # 看不见人物或地图没有 scene.png 时仍用上面的 land_confirm_ms / still_ms / release_lead_ms。绳顶出绳在视觉下不再多按↑、不左右试走
