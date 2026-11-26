@@ -292,6 +292,19 @@ class SessionMixin:
         core = self.core
         if core.executor.cancel.is_set() or not getattr(core, 'allowed', True):
             self.stop_session('external_stop_or_focus_lost'); return
+        if getattr(core, 'user_paused', False) is True:
+            # 用户按暂停键：不限时长。已在失焦暂停就改记为用户暂停（不再走失焦超时）；
+            # 测谎暂停期间不动，测谎恢复会话后下一拍再暂停。
+            if self.paused is None:
+                self.pause('user_pause')
+            elif self.paused == 'focus_lost':
+                with self._lock:
+                    if self.paused == 'focus_lost':
+                        self.paused = 'user_pause'
+                        self._record({'timestamp': now, 'kind': 'session_pause', 'reason': 'user_pause'})
+            return
+        if self.paused == 'user_pause':
+            self.resume(now)
         foreground = core._game_foreground() if hasattr(core, '_game_foreground') else core._gate()
         if not foreground:
             if self.paused is None:

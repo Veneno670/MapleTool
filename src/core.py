@@ -54,6 +54,14 @@ def make_input_backend(cfg: dict, remote: bool = False):
     raise ValueError(f"未知的输入方式: {name}")
 
 
+def _clear_user_pause(self) -> None:
+    """手动开始/停止巡逻、急停时清除暂停键状态；写成模块函数，测试用的假核心也能走。"""
+    event = getattr(self, "_user_paused", None)
+    if event is not None and event.is_set():
+        event.clear()
+        log.info("暂停状态已清除（%s）", "手动开始/停止或急停")
+
+
 class ConsoleCore:
     def __init__(self, cfg: dict, input_backend=None):
         self.cfg = cfg
@@ -187,6 +195,10 @@ class ConsoleCore:
         from src.input.hotkey import HotkeyWatcher
         self.emergency_key = str(cfg["input"].get("emergency_key", "F12"))
         self.hotkey = HotkeyWatcher(self.emergency_key, self._emergency_hotkey)
+        # 暂停 / 继续巡逻：双机时键盘经 KVM 切到 PC1 按（PC1 读的是本机键盘）。
+        self.pause_key = str(cfg["input"].get("pause_key", "F9") or "")
+        self._user_paused = threading.Event()
+        self.pause_hotkey = HotkeyWatcher(self.pause_key, self._pause_hotkey) if self.pause_key else None
 
     # ---- 地图 ----
     @staticmethod
@@ -377,7 +389,7 @@ class ConsoleCore:
 
         # 平时挪动只在双机开：单机时光标就是用户自己的鼠标，Windows 能直接读到位置
         return IdleMouse(self.mouse.backend, lambda: self.windows.find() or 0,
-                         lambda: self.allowed and self._game_foreground(), busy,
+                         lambda: self.allowed and not self.user_paused and self._game_foreground(), busy,
                          lambda: self.mouse.active, player_screen, cfg, wander=bool(self.remote))
 
     @staticmethod
@@ -628,6 +640,7 @@ class ConsoleCore:
         # Close the input gate and release keys before waiting for session locks.
         self.executor.cancel.set()
         self.driver.release_all()
+        _clear_user_pause(self)
         if hasattr(self, '_resume_lock'):
             self._cancel_lie_detector_resume()
             self.mouse.interrupt(reason)
@@ -663,6 +676,27 @@ class ConsoleCore:
         self.emergency_stop(reason)
         self._allow.clear()
         self.emit({"type": "allow", "value": False, "reason": reason})
+
+    @property
+    def user_paused(self) -> bool:
+        event = getattr(self, "_user_paused", None)
+        return bool(event and event.is_set())
+
+    def _pause_hotkey(self) -> None:
+        """暂停 / 继续巡逻（按一下切换）。暂停同失焦暂停：松键、路线进度保留，但不限时长。
+        没在巡逻时按下不起作用，免得下次开始巡逻时莫名其妙停着。"""
+        key = self.pause_key
+        if self._user_paused.is_set():
+            self._user_paused.clear()
+            log.warning("%s 继续巡逻", key)
+            self.emit({"type": "user_pause", "value": False, "message": f"{key} 继续巡逻"})
+        elif self.combat.running:
+            self._user_paused.set()
+            log.warning("%s 暂停巡逻", key)
+            self.emit({"type": "user_pause", "value": True, "message": f"{key} 暂停巡逻，再按一次继续"})
+        else:
+            log.info("%s 暂停：当前没有在巡逻，不起作用", key)
+            self.emit({"type": "user_pause", "value": False, "message": f"当前没有在巡逻，{key} 不起作用"})
 
     def performance_state(self) -> dict:
         """各模块此刻实际生效的性能设置：读模块自身的状态，不读配置。
@@ -721,6 +755,8 @@ class ConsoleCore:
                               enabled=self.cfg.get('anticheat',{}).get('enabled',True)),
             "timings": self.timings.summary(),
             "emergency_key": self.emergency_key,
+            "pause_key": getattr(self, "pause_key", ""),
+            "user_paused": self.user_paused,
             "character": self.cfg.get('character',{}),
             "character_ready":self.character_ready,
             "diagnostics": self.run_diagnostics.status() if getattr(self, 'run_diagnostics', None) else None,
@@ -742,11 +778,13 @@ class ConsoleCore:
 
     def start_combat(self, approved=False, strategy=None, route=None) -> dict:
         self._cancel_lie_detector_resume()
+        _clear_user_pause(self)
         return self.combat.start_session(approved, strategy=strategy, route=route)
 
     def start_combat_request(self, request_id: int, *, strategy=None, route=None) -> dict:
         # Reservation and commit share the loop's lock/generation with stop_session.
         # Do not hold the resume lock while preparing a route.
+        _clear_user_pause(self)
         return self.combat.start_session(True, strategy=strategy, route=route, request_id=request_id)
 
     def cancel_start(self, request_id: int) -> None:
@@ -765,6 +803,7 @@ class ConsoleCore:
 
     def stop_combat(self) -> dict:
         self.cancel_auto_resume()
+        _clear_user_pause(self)
         return self.combat.stop_session()
 
     def combat_status(self) -> dict:
@@ -876,6 +915,8 @@ class ConsoleCore:
         if getattr(self, 'motion_video', None) is not None:
             self.motion_video.start()
         self.hotkey.start()
+        if getattr(self, "pause_hotkey", None) is not None:
+            self.pause_hotkey.start()
         if getattr(self, "idle_mouse", None) is not None:
             self.idle_mouse.start()
         self.windows.find()
@@ -969,6 +1010,9 @@ class ConsoleCore:
         idle_mouse = getattr(self, 'idle_mouse', None)
         if idle_mouse is not None:
             idle_mouse.stop()
+        pause_hotkey = getattr(self, 'pause_hotkey', None)
+        if pause_hotkey is not None:
+            pause_hotkey.stop()
         for operation in (self.hotkey.stop,self.combat.shutdown,self.guard.stop,self.vision.stop,self.perception.stop,
                           self.anticheat.stop,self.capture.stop):
             try:operation()

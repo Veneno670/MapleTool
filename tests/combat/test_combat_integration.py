@@ -117,6 +117,35 @@ def test_loop_focus_loss_pauses_then_resumes_same_session(tmp_path):
     l.stop_session()
 
 
+def test_user_pause_key_holds_without_time_limit_then_resumes(tmp_path):
+    l, c = sweep_loop(tmp_path); start_sweep(l); c.user_paused = True
+    t = time.perf_counter()
+    l.tick(t)
+    status = l.status()
+    assert status['running'] and status['state'] == 'paused' and status['paused'] == 'user_pause'
+    assert status['focus_remaining_s'] is None and c.driver.downs == []
+    l.tick(t+600)                      # 远超失焦的 30 秒上限，仍然只是暂停
+    assert l.status()['running'] and l.status()['paused'] == 'user_pause' and c.driver.downs == []
+    c.user_paused = False; c.snapshot = perception([mob()], ts=t+601); l.tick(t+601)
+    status = l.status()
+    assert status['running'] and status['state'] == 'running' and status['paused'] is None
+    l.stop_session()
+
+
+def test_user_pause_takes_over_focus_pause_and_skips_its_timeout(tmp_path):
+    l, c = sweep_loop(tmp_path); start_sweep(l); c.foreground = False
+    t = time.perf_counter()
+    l.tick(t)
+    assert l.paused == 'focus_lost'
+    c.user_paused = True; l.tick(t+1); l.tick(t+120)
+    assert l.status()['running'] and l.paused == 'user_pause'
+    c.user_paused = False; l.tick(t+121)       # 松开暂停但游戏仍不在前台：回到失焦暂停，重新计时
+    assert l.status()['running'] and l.paused == 'focus_lost'
+    c.foreground = True; l.tick(t+122)
+    assert l.status()['running'] and l.paused is None
+    l.stop_session()
+
+
 def test_focus_countdown_status_tracks_elapsed_time(tmp_path, monkeypatch):
     l, c = sweep_loop(tmp_path)
     start_sweep(l)

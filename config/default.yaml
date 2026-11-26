@@ -87,6 +87,8 @@ input:
     esc: ESC                   # 测谎通过弹窗用 ESC 关闭（anticheat.confirm_method: esc）
   focus_poll_ms: 50            # 失焦检测间隔；游戏失焦立即释放全部按键
   emergency_key: F12           # 全局急停热键（任何窗口在前台都生效）：松键、停止巡逻并关闭允许控制
+  pause_key: F9                # 全局暂停 / 继续巡逻（按一下切换，不限时长，路线进度保留）；读的是工具这台电脑的键盘，
+                               # 双机时经 KVM 切到 PC1 按。只能用 F1~F12 / PAUSE / ESC；留空关闭
 
 skills:
   thunderbolt:                 # 雷电术 Skill/220 → 2201005

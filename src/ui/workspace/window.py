@@ -197,7 +197,8 @@ class WorkspaceWindow(QMainWindow):
             self.preview.info.setText('感知过期 · 历史画面' if stale else '同帧标注模式 · 画面与标注严格对应')
         self.frames.setCurrentIndex(1)
         s=snapshot.system; c=snapshot.combat
-        paused='游戏失焦 · 已暂停' if c.get('paused')=='focus_lost' else '测谎确认'
+        paused={'focus_lost':'游戏失焦 · 已暂停',
+                'user_pause':f"已暂停 · 按 {s.get('pause_key') or '暂停键'} 继续"}.get(c.get('paused'),'测谎确认')
         recovery=c.get('recovery') or {}
         running='巡逻中'
         if c.get('state')=='running' and recovery.get('state')=='active':

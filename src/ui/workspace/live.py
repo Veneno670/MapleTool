@@ -53,7 +53,9 @@ class WorkspaceLive(QObject):
         for button in (window.start_btn,window.stop_btn,window.disconnect_btn): button.setToolTip('')
         key=str(window.settings.startup.get('input',{}).get('emergency_key','F12'))
         window.disconnect_btn.setToolTip(f'停止巡逻、关闭允许控制并断开画面 · 全局急停：{key}')
-        window.allowed.setToolTip(f'任何时候按 {key} 急停：松开按键、停止巡逻并取消允许控制')
+        pause_key=str(window.settings.startup.get('input',{}).get('pause_key','F9') or '')
+        window.allowed.setToolTip(f'任何时候按 {key} 急停：松开按键、停止巡逻并取消允许控制'
+                                  +(f'\n巡逻中按 {pause_key} 暂停，再按一次继续' if pause_key else ''))
         window.allowed.setText(f'允许控制（{key} 急停）')
         self.timer.start(); self.poller.start()
 
@@ -147,6 +149,9 @@ class WorkspaceLive(QObject):
             if c.get('running') and c.get('paused')=='focus_lost':
                 from src.ui.event_mapping import focus_pause_notice
                 w.notice.setText(focus_pause_notice(c))
+            elif c.get('running') and c.get('paused')=='user_pause':
+                key=snapshot.system.get('pause_key') or '暂停键'
+                w.notice.setText(f'巡逻已暂停（不限时长）· 再按 {key} 继续，路线进度保留')
             else:
                 single=(c.get('sweep',{}).get('patrol_route') or {}).get('single')
                 if c.get('running') and isinstance(single,dict):
