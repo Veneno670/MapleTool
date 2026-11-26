@@ -3,9 +3,8 @@
   "weights": "model.pt",
   "imgsz": 800,
   "mob_classes": {"0": "5120001"},
-  "death_classes": {"2": "5120001"},
-  "ignored_classes": {"1": "主角色"},
+  "death_classes": {"1": "5120001"},
   "death": "model",
-  "source": "WZ_YOLO_Suite_v1_4 runs/detect_20261117_010729（合成图 100 张，yolo11n，去掉 hit1、死亡=die1:0/1）",
-  "notes": "1205 张实机：死亡类认出 445/466、活怪误判死亡 3；活怪类漏 33，但粉色光环玩家等误认比 005116 多（新增框约三成）。主角色类不当成怪"
+  "source": "WZ_YOLO_Suite_v1_7_0 runs/detect_20261126_103700（合成图 100 张，yolo11s，活体=stand/move/jump/hit1/attack1 全部，死亡=die1:1，开玩家负样本）",
+  "notes": "11-26 离线：905 张实机召回 98.3%（010729 为 94.7%）；淡入怪判死 36（010729 为 10）；11-24~26 多次击杀截图受击判死 0/5（010729 为 5/5）；玩家误认明显少。CPU 推理约为 yolo11n 的 2 倍。旧权重备份在 data/models/mobs/_backup/200010111_010729"
 }
