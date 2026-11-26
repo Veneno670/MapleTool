@@ -1,4 +1,4 @@
-"""一次实测跑完后对照验证标准出结果：python scripts/diagnostics/review_run.py [运行目录]
+"""一次实测跑完后对照验证标准出结果：python scripts/diagnostics/review_run.py [运行目录] [--session=N]
 
 不给目录时用 .runtime/run_logs 里最新的一次。只统计巡逻会话期间（session_start → session_stop），
 扣掉测谎（倒计时 → 回到待机）。每项给出 通过 / 不通过 / 跳过（数据不足或无法主动触发），
@@ -128,9 +128,15 @@ def merge(spans):
 
 def main():
     runs = sorted((ROOT / '.runtime/run_logs').glob('*/'), key=lambda p: p.name)
-    run = Path(sys.argv[1]) if len(sys.argv) > 1 else runs[-1]
+    args = [a for a in sys.argv[1:] if not a.startswith('--session=')]
+    pick = next((int(a.split('=', 1)[1]) for a in sys.argv[1:] if a.startswith('--session=')), None)
+    run = Path(args[0]) if args else runs[-1]
     records, console = load(run)
     sessions, lies, skipped = windows(records, console)
+    if pick is not None:                # 只看第 N 段巡逻（从 1 数，负数从后数）
+        sessions = [sessions[pick - 1 if pick > 0 else pick]]
+        a, b = sessions[0]
+        lies = [w for w in lies if a <= w[0] <= b]
     inside = lambda w: any(a <= w <= b for a, b in sessions) and not any(a <= w <= b for a, b in skipped)   # noqa: E731
     paused = (sum(b - a for a, b in skipped) - sum(b - a for a, b in lies)) / 60
     minutes = (sum(b - a for a, b in sessions) - sum(b - a for a, b in skipped)) / 60
@@ -397,7 +403,10 @@ def main():
     rep.add(G, '掉到合并小台阶', '记录', f"{ev['merged_step_drop']} 次")
     rep.check(G, '吃花错过', ev['flower_missed'] <= STD['flower_missed_max'], f"吃到 {ev['flower_got']}，错过 {ev['flower_missed']}",
               f"≤{STD['flower_missed_max']}")
-    pauses = Counter(e.get('reason') for e in events if e.get('kind') == 'session_pause')
+    # 暂停事件本身落在扣除区间的起点，events 里已被滤掉：直接按巡逻段从原始记录数
+    pauses = Counter(r['data'].get('reason') for r in records if r['kind'] == 'event'
+                     and r['data'].get('kind') == 'session_pause'
+                     and any(a <= r['wall_time'] <= b for a, b in sessions))
     rep.add(G, '失焦暂停（切显示器等）', '记录', dict(pauses) or '无')
     rep.add(G, '测谎', '跳过' if not lies else '记录', '无法主动触发' if not lies else f'{len(lies)} 次，需单独看鼠标轨迹')
     rep.show()
