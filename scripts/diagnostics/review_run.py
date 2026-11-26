@@ -86,8 +86,8 @@ def load(run: Path):
 
 
 def windows(records, console):
-    """巡逻会话区间（墙钟）与测谎区间。"""
-    sessions, start = [], None
+    """巡逻会话区间（墙钟）与扣除区间（测谎 + F9/失焦暂停）。"""
+    sessions, start, pauses, pause_at = [], None, [], None
     for r in records:
         if r['kind'] != 'event':
             continue
@@ -97,8 +97,15 @@ def windows(records, console):
         elif k == 'session_stop' and start is not None:
             sessions.append((start, r['wall_time']))
             start = None
+        elif k == 'session_pause' and r['data'].get('reason') != 'lie_detector_pause':
+            pause_at = r['wall_time']
+        elif k == 'session_resume' and pause_at is not None:
+            pauses.append((pause_at, r['wall_time']))
+            pause_at = None
     if start is not None:
         sessions.append((start, records[-1]['wall_time']))
+    if pause_at is not None:
+        pauses.append((pause_at, records[-1]['wall_time']))
     lies, begin = [], None
     for line in console:
         if 'IDLE → COUNTDOWN' in line or ('→ ACTIVE' in line and begin is None and '测谎状态' in line):
@@ -106,18 +113,30 @@ def windows(records, console):
         elif '→ IDLE' in line and '测谎状态' in line and begin is not None:
             lies.append((begin, wall_of(line) + 1.))
             begin = None
-    return sessions, lies
+    return sessions, lies, merge(lies + pauses)
+
+
+def merge(spans):
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
 
 
 def main():
     runs = sorted((ROOT / '.runtime/run_logs').glob('*/'), key=lambda p: p.name)
     run = Path(sys.argv[1]) if len(sys.argv) > 1 else runs[-1]
     records, console = load(run)
-    sessions, lies = windows(records, console)
-    inside = lambda w: any(a <= w <= b for a, b in sessions) and not any(a <= w <= b for a, b in lies)   # noqa: E731
-    minutes = (sum(b - a for a, b in sessions) - sum(b - a for a, b in lies)) / 60
+    sessions, lies, skipped = windows(records, console)
+    inside = lambda w: any(a <= w <= b for a, b in sessions) and not any(a <= w <= b for a, b in skipped)   # noqa: E731
+    paused = (sum(b - a for a, b in skipped) - sum(b - a for a, b in lies)) / 60
+    minutes = (sum(b - a for a, b in sessions) - sum(b - a for a, b in skipped)) / 60
     rep = Report()
-    print(f'运行 {run.name}：巡逻 {len(sessions)} 段，有效 {minutes:.1f} 分钟，测谎 {len(lies)} 次')
+    print(f'运行 {run.name}：巡逻 {len(sessions)} 段，有效 {minutes:.1f} 分钟，测谎 {len(lies)} 次，'
+          f'另扣暂停 {paused:.1f} 分钟（F9/失焦）')
     if minutes < 5:
         print('有效时长不足 5 分钟，不出结论')
         return
@@ -200,7 +219,9 @@ def main():
                 continue
             s = seq[m[0]]
             hurt = any(t['t'] - 2 <= x[0] <= t['t'] and (x[2].startswith('die') or x[1] == 'hit_suspect') for x in s)
-            alive_later = any(x[0] > t['t'] + .3 and not x[2].startswith(('die', 'hit')) for x in s)
+            # 用跟踪器状态判活：11-26 起的 YOLO 权重把受击帧标成活体（stand），原始标签判活会把濒死怪算成丢下
+            alive_later = any(x[0] > t['t'] + .3 and not x[1].startswith('die') and x[1] != 'hit_suspect'
+                              and not x[2].startswith('die') for x in s)
             if hurt and alive_later:
                 left += 1
                 break
