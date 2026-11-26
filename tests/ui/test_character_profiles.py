@@ -213,6 +213,26 @@ def test_capture_dialog_walks_nametag_text_body_feet(app, tmp_path):
     assert (directory/'feature_mask.png').is_file()
 
 
+def test_capture_dialog_default_feet(app, tmp_path):
+    from src.ui.character_profiles import CharacterProfiles
+    from src.ui.template_capture import TemplateCapture
+    from src.common.config import ROOT
+    image=cv2.imread(str(ROOT/'tests/fixtures/m8-body-walk0.png'))
+    store=CharacterProfiles(base_root(tmp_path))
+    dialog=TemplateCapture(None,store,'林皇',image)
+    dialog.use_default_feet(); assert dialog.feet is None          # 没框整身前不能用
+    dialog.selected((135,143,49,15));dialog.text_selected((10,2,28,11))
+    assert not dialog.default_feet.isVisibleTo(dialog)
+    dialog.selected((127,65,64,93))
+    assert dialog.default_feet.isVisibleTo(dialog)
+    dialog.default_feet.click()
+    assert dialog.feet==(135+10+14-2,143+2+11-20) and not dialog.default_feet.isVisibleTo(dialog)
+    dialog.polygon.points=[(12,3),(50,3),(50,28),(12,28)]
+    dialog.polygon.redraw();dialog.direction.setCurrentIndex(2);dialog.save()
+    meta=json.loads((store.template_dir('林皇')/'meta.json').read_text(encoding='utf-8'))
+    assert meta['feet_offset']==[10+14-2-24.5,2+11-20-7.5]
+
+
 def test_motion_video_switch_saved_for_restart(app, paths, tmp_path):
     from src.common.motion_video import from_config
     from src.ui.character_profiles import CharacterProfiles

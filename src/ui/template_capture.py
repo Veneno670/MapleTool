@@ -108,7 +108,7 @@ class TemplateCapture(QDialog):
     FIRST='第一步：找名字清晰、无遮挡的位置，框选完整名牌这一条（至少 48×8px，最高 55px）'
     STEPS=('第二步：在下方放大的名牌上拖动，只框住名字文字',
            '第三步：拖动框选整个人物（从帽子顶到名牌下沿），用于确定帽子和脚底的位置',
-           '第四步：点击人物脚底中心，记录名牌到脚底的偏移')
+           '第四步：点击人物脚底中心，或直接点「使用默认脚点」（之后用运行日志自动标定）')
     HINT='名牌只框名字那一条，左右多框些底色；不含下方勋章/称号、公会、宠物或人物身体。使用同一张原始游戏截图；保存后重启生效。'
     def __init__(self,parent,profiles,name,image):
         super().__init__(parent);self.setWindowTitle('截取角色模板 · '+name)
@@ -127,7 +127,9 @@ class TemplateCapture(QDialog):
         for widget in (self.zoom,self.direction,self.undo,self.clear):self.feature_controls.addWidget(widget);widget.hide()
         layout.addLayout(self.feature_controls);self.polygon.changed.connect(self.feature_changed)
         self.message=label(self.HINT,'muted');layout.addWidget(self.message)
-        row=QHBoxLayout();row.addWidget(button('重新选择',self.reset));row.addStretch()
+        row=QHBoxLayout();row.addWidget(button('重新选择',self.reset))
+        self.default_feet=button('使用默认脚点',self.use_default_feet);row.addWidget(self.default_feet);self.default_feet.hide()
+        row.addStretch()
         self.buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setText('保存角色模板')
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)
@@ -136,7 +138,7 @@ class TemplateCapture(QDialog):
         # Include the full-size screenshot plus the instructions and action row.
         layout.activate();self.resize(self.sizeHint())
     def reset(self):
-        self.nametag=self.name_text=self.body=self.feet=None;self.view.point_mode=False
+        self.nametag=self.name_text=self.body=self.feet=None;self.view.point_mode=False;self.default_feet.hide()
         self.view.show();self.text_view.hide();self.polygon.hide();self.polygon.clear_points();self.direction.setCurrentIndex(0)
         for widget in (self.zoom,self.direction,self.undo,self.clear):widget.hide()
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)
@@ -156,12 +158,21 @@ class TemplateCapture(QDialog):
             if not (x<=nx and nx+nw<=x+w and y<ny and ny+nh<=y+h):
                 self.message.setText('整身框需包含名牌，并从名牌上方的帽子开始');return
             self.body=value;self.prompt.setText(self.STEPS[2]);self.message.setText(self.HINT)
-            self.view.point_mode=True
+            self.view.point_mode=True;self.default_feet.show()
         elif self.feet is None:
+            self.set_feet(value)
+    def use_default_feet(self):
+        """脚点按经验值放（名字文字中心往左 2px、文字下沿往上 20px），之后用 calibrate_feet 从运行日志修准。"""
+        if self.nametag is None or self.body is None or self.feet is not None:return
+        from src.player.feet_calibration import default_feet_offset
+        nx,ny,nw,nh=self.nametag
+        dx,dy=default_feet_offset((nw,nh),self.name_text)
+        self.set_feet((nx+nw/2+dx,ny+nh/2+dy))
+    def set_feet(self,value):
             x,y,w,h=self.body
             if not (x<=value[0]<x+w and y<=value[1]<y+h):
                 self.message.setText('脚底中心必须在刚刚选择的全身框内');return
-            self.feet=value
+            self.feet=value;self.default_feet.hide()
             self.polygon.set_image(self.image[y:y+h,x:x+w].copy())
             self.zoom.setCurrentIndex(1);self.view.hide();self.polygon.show()
             for widget in (self.zoom,self.direction,self.undo,self.clear):widget.show()
