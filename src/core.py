@@ -16,8 +16,9 @@ from src.common.images import save_png
 from src.capture.capture import CaptureManager
 from src.common.config import ROOT, runtime_dir
 from src.common.storage import StorageManager
-from src.input.input_driver import FocusGuard, InputBlocked, InputDriver, SendInputBackend
-from src.motion.controller import MotionController, MotionParams
+from src.input.input_driver import FocusGuard, InputDriver, SendInputBackend
+from src.motion.controller import MotionController
+from src.motion.base import MotionParams
 from src.motion.navigator import Navigator
 from src.motion.route_risk import RouteRisk, RouteRiskParams
 from src.topology.builder import BuildParams, Physics
@@ -25,11 +26,13 @@ from src.topology.cache import load_or_build
 from src.window import win32
 from src.window.window_manager import WindowManager
 from src.world.localizer import Localizer
+from src.world.vision_loop import VisionLoop
 from src.perception.observation import ObservationStore
 from src.perception.engine import PerceptionEngine, PerceptionLoop
 from src.perception.mob_yolo import build_mob_detector, mob_backend
 from src.combat.loop import CombatLoop
-from src.anticheat.detector import AntiCheatLoop, DetectionEvent, LieDetectorMonitor
+from src.anticheat.control import LieDetectorControl
+from src.anticheat.detector import AntiCheatLoop, LieDetectorMonitor
 from src.anticheat.mouse import MouseFollower
 
 log = logging.getLogger(__name__)
@@ -62,7 +65,7 @@ def _clear_user_pause(self) -> None:
         log.info("暂停状态已清除（%s）", "手动开始/停止或急停")
 
 
-class ConsoleCore:
+class ConsoleCore(LieDetectorControl):
     def __init__(self, cfg: dict, input_backend=None):
         self.cfg = cfg
         from src.common.timings import Timings
@@ -151,11 +154,8 @@ class ConsoleCore:
         from src.anticheat.media import DetectorMedia
         self.detector_media = DetectorMedia(None, self.runtime/'recordings'/'lie-detector', ac, self.emit)
         self._resume_lock = threading.RLock()
-        self._resume_at = self._resume_deadline = self._resume_strategy = None
-        self._resume_route = None         # 被打断会话的指定平台路线；None 即全图巡逻
-        self._resume_pending = False      # 被测谎打断、等待恢复的会话
-        self._resume_cancel_event = None
-        self._paused_by_detector = False  # 无预告的测谎信号已暂停会话，等状态机确认真伪
+        self._resume_at = None            # 到这个时刻（perf_counter）继续被测谎暂停的会话；None = 不恢复
+        self._paused_by_detector = False  # 会话已被测谎暂停
         self._announce_hold_until = None  # 出过预告、还没完成一局小游戏：暂停保持到这个时刻（perf_counter）
         self.mouse = MouseFollower(lambda: self.windows.find() or 0,
                                    lambda: self.allowed and self._game_foreground(),
@@ -298,16 +298,6 @@ class ConsoleCore:
             with self._map_lock:
                 self._map_switching = False
 
-    def _mouse_backend(self):
-        backend = self.driver.backend
-        if not hasattr(backend, "mouse_backend"):
-            return None
-        if self.remote:
-            # PC2 的光标读不到：记住上一次发出的坐标，跨启动保留（11-25）
-            return backend.mouse_backend(screen_size=self.windows.screen_size,
-                                         client_origin=self.windows.client_origin,
-                                         store=self.runtime / "mouse_position.json")
-        return backend.mouse_backend()
 
     # ---- 状态 ----
     def _game_foreground(self) -> bool:
@@ -352,289 +342,6 @@ class ConsoleCore:
         self.emergency_stop(f"硬件输入失效：{reason}")
         self.emit({"type": "allow", "value": False, "reason": reason})
 
-    def _press_esc(self) -> bool:
-        """测谎通过弹窗：通过当前键盘后端（ESP32）点按一次 ESC；未允许控制或游戏不在前台时不发。"""
-        if not (self.allowed and self._game_foreground()):
-            return False
-        try:
-            self.driver.tap("esc")
-            return True
-        except InputBlocked:
-            return False
-        except Exception:
-            log.exception("测谎通过弹窗：发送 ESC 失败")
-            return False
-
-    def _make_idle_mouse(self, ac: dict):
-        """测谎鼠标的开局反应延迟 + 平时定时挪鼠标（只在双机）+ 预告期间预先就位（11-25）。"""
-        from src.input.humanize import HoldSampler
-        reaction = ac.get("mouse_reaction_ms")
-        if reaction:
-            sampler = HoldSampler({"reaction": reaction}, 0.5)
-            self.mouse.reaction = lambda: sampler.seconds("reaction", 0.0)
-        cfg = ac.get("idle_mouse") or {}
-        if not cfg.get("enabled", True) or getattr(self.mouse, "backend", None) is None:
-            return None
-        from src.anticheat.idle_mouse import IdleMouse
-
-        def player_screen():
-            latest = self.perception.latest
-            feet = getattr(getattr(latest, "self_obs", None), "feet_screen", None) if latest else None
-            return None if feet is None else (float(feet[0]), float(feet[1]))
-
-        def busy():
-            confirm = getattr(self, "confirm", None)
-            return (self.lie_detector.state.value != "IDLE" or self.mouse.active
-                    or (confirm is not None and confirm.watching))
-
-        # 平时挪动只在双机开：单机时光标就是用户自己的鼠标，Windows 能直接读到位置
-        return IdleMouse(self.mouse.backend, lambda: self.windows.find() or 0,
-                         lambda: self.allowed and not self.user_paused and self._game_foreground(), busy,
-                         lambda: self.mouse.active, player_screen, cfg, wander=bool(self.remote))
-
-    @staticmethod
-    def _lie_mouse_smoother(ac: dict):
-        sm = ac.get("mouse_smoothing") or {}
-        if not sm.get("enabled", True):
-            return None
-        mode = str(sm.get("mode", "human_pursuit")).lower()
-        if mode == "human_pursuit":
-            from src.anticheat.human_mouse import HumanPursuitFilter
-            return HumanPursuitFilter()
-        if mode != "one_euro":
-            raise ValueError(f"未知的测谎鼠标滤波模式：{mode}")
-        from src.anticheat.smoothing import OneEuroFilter2D, PursuitFilter
-        return PursuitFilter(OneEuroFilter2D(float(sm.get("min_cutoff_hz", 4.0)), float(sm.get("beta", 0.02))),
-                             deadzone_px=float(sm.get("deadzone_px", 1.5)),
-                             still_speed=float(sm.get("still_speed", 60.0)),
-                             lateral_speed=float(sm.get("lateral_speed", 0.0)),
-                             moving_speed=float(sm.get("moving_speed", 120.0)),
-                             entry_s=float(sm.get("entry_s", 0.0)))
-
-    def _on_lie_detector_event(self, event: DetectionEvent) -> None:
-        """M6：测谎预告或小游戏出现即松开全部按键并暂停巡逻（会话与路线进度保留）；
-        小游戏结束后点击「成功通过」弹窗的确认，再从暂停处继续同一会话。
-        anticheat.pause_session=false 时沿用旧逻辑：停止会话，回到待机后按原路线重启。"""
-        ac = self.cfg.get("anticheat", {})
-        self.emit({"type": "lie_detector", "from": event.old_state.value,
-                   "state": event.state.value, "message": event.message,
-                   "monotonic":event.timestamp,"transient":event.transient})
-        media = getattr(self, 'detector_media', None)
-        if media is not None:
-            try:
-                media.on_state(event.state.value, event.timestamp)
-            except Exception:
-                log.exception('测谎录像/提示音启动失败')
-        # 预告→小游戏→通过弹窗期间战斗暂停，倒计时起人物无敌、按键已松开，位置不会变：
-        # 暂停怪物检测、人物识别与小地图定位降频，省下的 CPU 给 YOLO；回到待机即恢复（离继续战斗还有 resume_delay_s）
-        testing = event.state.value != "IDLE"
-        perception = getattr(self, 'perception', None)
-        if perception is not None:
-            perception.set_lie_detector(testing, pause_mobs=ac.get("pause_mob_detection", True),
-                                        tracking_fps=float(ac.get("tracking_fps_during_test", 0)))
-        vision = getattr(self, 'vision', None)
-        if vision is not None:
-            vision.set_lie_detector(testing, float(ac.get("localization_fps_during_test", 0)))
-        idle_mouse = getattr(self, "idle_mouse", None)
-        if (idle_mouse is not None and event.state.value == "COUNTDOWN" and event.old_state.value == "IDLE"
-                and ac.get("auto_solve", True)):
-            idle_mouse.stage_async()      # 倒计时里先把鼠标挪到画面中央附近
-        if event.state.value == "ACTIVE":
-            self.mouse.begin()
-        elif event.old_state.value == "ACTIVE":
-            self.mouse.end()
-        if event.should_pause_combat():
-            # 测谎开始：无论是否在巡逻都先松开全部按键
-            self.driver.release_all()
-        confirm = getattr(self, "confirm", None)
-        if (confirm is not None and event.old_state.value == "ACTIVE"
-                and event.state.value == "COOLDOWN" and not event.transient):
-            # 弹窗比状态机判定结束早约 0.1s 出现；从此刻开始观察并点击确认
-            confirm.start(time.perf_counter())
-        with self._resume_lock:
-            if ac.get("pause_session", True):
-                self._pause_for_lie_detector(event, ac)
-                return
-            if (event.state.value == "ACTIVE" and event.old_state.value == "IDLE"
-                    and ac.get("pause_until_confirmed", True) and ac.get("stop_combat", True)
-                    and self.combat.running):
-                # 无预告直接出现：先暂停（松键、不派发），状态机确认不是几帧误触发后再停止会话。
-                self._resume_at = None
-                self._paused_by_detector = self.combat.pause("lie_detector_pause")
-            elif event.should_pause_combat():
-                self._resume_at = None
-                if ac.get("stop_combat", True) and self.combat.running:
-                    self._stop_for_lie_detector(f"lie_detector_{event.state.value.lower()}")
-            elif event.old_state.value == "ACTIVE" and self._paused_by_detector:
-                self._paused_by_detector = False
-                if event.transient and self.combat.running:
-                    # 瞬时误触发：原会话、路线进度和统计原样继续
-                    self.combat.resume()
-                    self.emit({"type": "lie_detector_resume", "ok": True, "transient": True})
-                elif self.combat.running:
-                    # 真实小游戏结束：按原逻辑停止，回到待机后按原路线重启
-                    self._stop_for_lie_detector("lie_detector_active")
-            elif (event.state.value == "IDLE" and self._resume_pending
-                  and ac.get("auto_resume", True)):
-                now = time.perf_counter()
-                self._resume_at = now + float(ac.get("resume_delay_s", 2.0))
-                self._resume_deadline = self._resume_at + float(ac.get("resume_timeout_s", 30.0))
-
-    def _pause_for_lie_detector(self, event: DetectionEvent, ac: dict) -> None:
-        """暂停模式：预告/小游戏期间会话暂停，结束并确认弹窗后继续原会话，不重新规划路线。"""
-        state, old = event.state.value, event.old_state.value
-        if event.should_pause_combat():
-            self._resume_at = None
-            if state == "COUNTDOWN":
-                # 11-11 05:28：预告后首帧卡顿，小游戏 8 帧就被判结束、当成误触发立刻恢复，人物被冻住白跑。
-                # 出过预告就一直暂停，直到真正完成一局小游戏，或预告后 announce_hold_s 秒仍没有小游戏
-                self._announce_hold_until = time.perf_counter() + float(ac.get("announce_hold_s", 30.0))
-            if ac.get("stop_combat", True) and self.combat.running and not self._paused_by_detector:
-                self._paused_by_detector = self.combat.pause("lie_detector_pause")
-            return
-        if old == "ACTIVE" and state == "COOLDOWN" and not event.transient:
-            self._announce_hold_until = None      # 真正完成了一局，之后按正常流程恢复
-        if not self._paused_by_detector:
-            return
-        held = getattr(self, "_announce_hold_until", None) is not None
-        if old == "ACTIVE" and event.transient:
-            if held:
-                log.warning("[M6] 预告后的小游戏刚开始就中止，保持暂停继续找小游戏（最多到预告后 %.0f 秒）",
-                            float(ac.get("announce_hold_s", 30.0)))
-                return
-            # 无预告的瞬时误触发：原会话、路线进度和统计原样继续
-            self._paused_by_detector = False
-            if self.combat.resume():
-                self.emit({"type": "lie_detector_resume", "ok": True, "transient": True})
-            return
-        if state == "IDLE" and held:
-            if old == "COUNTDOWN":
-                log.warning("[M6] 预告后没有认出小游戏，保持暂停继续找（最多到预告后 %.0f 秒）",
-                            float(ac.get("announce_hold_s", 30.0)))
-            return
-        if state == "IDLE":
-            if not ac.get("auto_resume", True):
-                self._paused_by_detector = False
-                self.combat.stop_session("lie_detector_active")
-                return
-            self._resume_at = time.perf_counter() + float(ac.get("resume_delay_s", 2.0))
-            self._resume_deadline = self._resume_at + float(ac.get("resume_timeout_s", 30.0))
-
-    def _stop_for_lie_detector(self, reason: str) -> None:
-        # 记住被测谎打断的会话；用户手动停止/启动会清除
-        self._resume_pending, self._resume_strategy = True, self.combat.strategy
-        self._resume_cancel_event=threading.Event()
-        self._resume_route = getattr(self.combat, 'route_source', None)
-        self.combat.stop_session(reason)
-
-    def _anticheat_tick(self) -> None:
-        """AntiCheatLoop 每轮调用：先处理测谎通过弹窗，再到时恢复；未就绪则每秒重试直到超时。"""
-        if not ConsoleCore._confirm_tick(self):
-            return   # 弹窗还在：确认完成前不恢复，否则角色动不了、弹窗也挡住人物识别
-        with self._resume_lock:
-            hold = getattr(self, "_announce_hold_until", None)
-            if hold is not None and not self.lie_detector.is_active() and time.perf_counter() >= hold:
-                # 预告后一直没有完成小游戏：不再等，按正常流程恢复
-                self._announce_hold_until = None
-                if self._paused_by_detector and self._resume_at is None:
-                    ac = self.cfg.get("anticheat", {})
-                    log.warning("[M6] 预告后 %.0f 秒内没有完成小游戏，恢复巡逻", float(ac.get("announce_hold_s", 30.0)))
-                    self._resume_at = time.perf_counter()
-                    self._resume_deadline = self._resume_at + float(ac.get("resume_timeout_s", 30.0))
-            if self._resume_at is None or self.lie_detector.is_active():
-                return
-            now = time.perf_counter()
-            if now < self._resume_at:
-                return
-            if self._paused_by_detector and not self._resume_pending:
-                # 暂停模式：继续同一会话
-                self._paused_by_detector = False
-                self._resume_at = None
-                ok = self.combat.resume()
-                route = getattr(self.combat, "route_source", None)
-                log.warning("[M6] 测谎结束，%s", "继续原巡逻会话" if ok else "原会话已结束，不再恢复")
-                self.emit({"type": "lie_detector_resume", "ok": ok, "strategy": self.combat.strategy,
-                           "route": route if isinstance(route, str) else None,
-                           **({} if ok else {"error": "会话已停止"})})
-                return
-            strategy, route = self._resume_strategy, self._resume_route
-            token=getattr(self,'_resume_cancel_event',None)
-            if token is None:self._resume_cancel_event=token=threading.Event()
-        # Route preparation must not hold the resume lock: status/cancel remain fast.
-        error=None
-        try:
-            method=getattr(self.combat,'start_resume_session',None)
-            result=(method(strategy=strategy,route=route,cancel_event=token) if callable(method)
-                    else self.combat.start_session(approved=True,strategy=strategy,route=route))
-            if isinstance(result,dict) and result.get('running') is not True:
-                raise RuntimeError(str(result.get('stop_reason') or '自动恢复未成功'))
-        except Exception as exc:error=exc
-        with self._resume_lock:
-            if token.is_set() or self._resume_cancel_event is not token:return
-            if error is not None:
-                if now >= self._resume_deadline:
-                    self._cancel_lie_detector_resume()
-                    log.warning("[M6] 测谎结束后自动恢复失败，放弃：%s", error)
-                    self.emit({"type": "lie_detector_resume", "ok": False, "error": str(error)})
-                else:
-                    self._resume_at = now + 1.0
-                return
-            self._cancel_lie_detector_resume()
-        log.warning("[M6] 测谎结束，已按 strategy=%s route=%s 恢复巡逻战斗", strategy, route)
-        self.emit({"type": "lie_detector_resume", "ok": True, "strategy": strategy,
-                   "route": route if isinstance(route, str) else None})
-
-    def _confirm_tick(self) -> bool:
-        """测谎通过弹窗：观察中点击确认（最多 confirm_clicks 次）。返回是否已无待处理弹窗。"""
-        confirm = getattr(self, "confirm", None)
-        if confirm is None or not confirm.watching:
-            return True
-        packet = self.capture.get_frame()
-        result = confirm.tick(packet.image if packet is not None else None, time.perf_counter())
-        if result is None:
-            return False
-        if result != "timeout":
-            log.warning("[M6] 测谎通过弹窗：%s（%s）", result,
-                        ("已按 ESC" if confirm.esc_sent else "未按 ESC") if confirm.method == "esc"
-                        else f"点击 {confirm.clicks} 次")
-        self.emit({"type": "lie_detector_confirm", "result": result, "clicks": confirm.clicks,
-                   "method": confirm.method, "esc": confirm.esc_sent})
-        delay = float(self.cfg.get("anticheat", {}).get("confirm_resume_delay_s", 0.5))
-        with self._resume_lock:
-            if self._resume_at is not None:
-                # 弹窗关闭后稍等界面恢复再继续
-                self._resume_at = max(self._resume_at, time.perf_counter() + delay)
-        return True
-
-    def _cancel_lie_detector_resume(self) -> None:
-        with self._resume_lock:
-            token=getattr(self,'_resume_cancel_event',None)
-            if token is not None:token.set()
-            self._resume_cancel_event=None
-            self._resume_at = self._resume_strategy = self._resume_route = None
-            self._resume_pending = self._paused_by_detector = False
-            self._announce_hold_until = None
-
-    def cancel_auto_resume(self) -> dict:
-        with self._resume_lock:
-            paused = self._paused_by_detector and not self._resume_pending
-            pending = self._resume_pending or paused
-            token=getattr(self,'_resume_cancel_event',None)
-            self._cancel_lie_detector_resume()
-        if paused and self.combat.running:
-            # 暂停模式下取消恢复 = 结束被测谎暂停的会话，否则会一直停在暂停状态
-            self.combat.stop_session('auto_resume_cancelled')
-        if pending and callable(getattr(self.combat,'cancel_resume_start',None)):
-            self.combat.cancel_resume_start(token)
-        if pending:self.emit({'type':'lie_detector_resume','ok':False,'cancelled':True})
-        return {'cancelled': True, 'pending_was': pending}
-
-    def resume_status(self) -> dict:
-        with self._resume_lock:
-            return {'pending': self._resume_pending or self._paused_by_detector,
-                    'in_s': max(0., self._resume_at-time.perf_counter()) if self._resume_at is not None else None,
-                    'strategy': self._resume_strategy,
-                    'route': self._resume_route if isinstance(self._resume_route, str) else None}
 
     def emergency_stop(self, reason: str = "急停") -> None:
         # Close the input gate and release keys before waiting for session locks.
@@ -923,9 +630,6 @@ class ConsoleCore:
         log.info("core started, admin=%s", win32.is_admin())
         log.info("[识别器] %s", self.localization_summary())
 
-    def _lie_detector_busy(self):
-        """测谎预告、小游戏、确认弹窗期间为真：留证录像在此期间不写盘。"""
-        return self.lie_detector.state.value != 'IDLE'
 
     def _motion_status(self):
         """留证录像只读现有状态：会话是否在跑、当前按键、小地图位置、人物识别结果。"""
@@ -1046,87 +750,3 @@ class ConsoleCore:
         if diagnostics is not None:
             diagnostics.close()
         time.sleep(0.05)
-
-
-class VisionLoop(threading.Thread):
-    """视觉主线程（D10：30 FPS）：取最新帧 → 小地图定位。结果放在 localizer.latest 供各处读取。"""
-
-    def __init__(self, core: ConsoleCore, fps: float):
-        super().__init__(daemon=True, name="VisionLoop")
-        self.core = core
-        self.period = 1.0 / fps
-        self._slow_period = None          # 测谎期间降频后的周期；None = 正常频率
-        self._halt = threading.Event()
-        self._wake = threading.Event()    # 退出测谎或停止时立即叫醒
-        self.fps = 0.0
-        self.identify_period = float(core.cfg.get("minimap", {}).get("identify_period_s", 1.0))
-
-    @property
-    def throttled(self) -> bool:
-        return self._slow_period is not None
-
-    def set_lie_detector(self, active: bool, fps: float = 0.) -> None:
-        """测谎期间人物无敌、按键已松开，位置不变：小地图定位降到 fps 次/秒（0 = 不降）。
-        要比人物识别的降频高，免得感知拿到超过 0.25s 的定位而清空人物跟踪。退出后立即叫醒。"""
-        slow = 1.0 / float(fps) if active and fps and float(fps) > 0 else None
-        if slow is not None:
-            slow = max(slow, self.period)
-        if slow != self._slow_period:
-            self._slow_period = slow
-            log.info('小地图定位%s', f'降到 {1 / slow:g} 次/秒（测谎）' if slow else '恢复原频率')
-        if not active:
-            self._wake.set()
-
-    def run(self) -> None:
-        last_id, count, t0 = None, 0, time.perf_counter()
-        identify_at = 0.0
-        while not self._halt.is_set():
-            self._wake.clear()     # 先清再处理：处理期间来的叫醒不会丢
-            t_next = time.perf_counter() + (self._slow_period or self.period)
-            loc = self.core.localizer
-            pkt = self.core.capture.get_frame()
-            if pkt is not None and (pkt.backend, pkt.frame_id) != last_id:
-                last_id = (pkt.backend, pkt.frame_id)
-                pose = None
-                if loc is not None:
-                    try:
-                        locate_started=time.perf_counter()
-                        pose = loc.update(pkt.image, pkt.timestamp)
-                        localization_ms = (time.perf_counter()-locate_started)*1000
-                        self.core.timings.add('localization', localization_ms)
-                        combat = self.core.combat
-                        context = combat.tracking_context()
-                        diagnostics = getattr(self.core, 'run_diagnostics', None)
-                        if diagnostics is not None and diagnostics.due(
-                                'localization', (pose.ok, pose.reason, pose.platform_id, pose.rope_id)):
-                            diagnostics.offer('localization', {
-                                'frame_id': pkt.frame_id, 'timestamp': pkt.timestamp,
-                                'capture_backend': pkt.backend, 'shape': list(pkt.image.shape),
-                                'map_id': self.core.cfg.get('bot', {}).get('map_id'),
-                                'processing_ms': localization_ms,
-                                'age_s': max(0., time.perf_counter()-pkt.timestamp),
-                                'pose': pose.brief(), 'keys': sorted(self.core.driver.active),
-                                'context': context.brief()})
-                        self.core.observations.publish(
-                            pkt, pose, self.core.driver.active, self.core.driver.facing, context)
-                    except Exception:
-                        log.exception("localization failed")
-                # 小地图与当前地图对不上（换图/配置地图不符）时，约每秒识别一次实际所在地图
-                now = time.perf_counter()
-                if (pose is None or not pose.ok) and now >= identify_at:
-                    identify_at = now + self.identify_period
-                    try:
-                        self.core._maybe_switch_map(pkt.image)
-                    except Exception:
-                        log.exception("map identification failed")
-                count += 1
-            now = time.perf_counter()
-            if now - t0 >= 1.0:
-                self.fps, count, t0 = count / (now - t0), 0, now
-            self._wake.wait(max(0.0, t_next - time.perf_counter()))
-
-    def stop(self) -> None:
-        self._halt.set()
-        self._wake.set()
-        if self.is_alive() and self is not threading.current_thread():
-            self.join(timeout=2.)

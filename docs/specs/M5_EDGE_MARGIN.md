@@ -41,7 +41,7 @@ P45（103010000）没有出生点，按规则 1 永远不收。
 
 ## 3. 接入点
 
-- 端点计算统一在 `src/combat/patrol/route.py::single_platform_points`（单平台和多平台环线都用它），所以编辑器预览、圈时预计和控制台执行自动一致，不需要改编辑器或路线文件格式。
+- 端点计算统一在 `src/combat/patrol/platform_plan.py::single_platform_points`（单平台和多平台环线都用它），所以编辑器预览、圈时预计和控制台执行自动一致，不需要改编辑器或路线文件格式。
 - 出生点来自 `map.json` 的 `life`（`load_spawns`，按 foothold 归属平台）。注意：106000130 的出生点活动区 `rx0/rx1` 覆盖整张图，不能用来判断怪物会不会走到端点，所以只用出生点 x 坐标。
 - 回路线时间用现有 `find_path`，与掉落回归同口径。
 - 配置放 `patrol_route.edge_guard`：`enabled`、`knockback_px`、`near_spawn_px`、`free_return_s`、`keep_hit_px`；`enabled: false` 即现有行为。

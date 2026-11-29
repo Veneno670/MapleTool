@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 
 from src.common.activity import doing
-from src.motion.controller import MotionAborted, MotionController
+from src.motion.controller import MotionController
+from src.motion.base import MotionAborted
 from src.motion.step_teleport import with_step_edges
 from src.topology.planner import find_path
 

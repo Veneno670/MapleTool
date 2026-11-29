@@ -292,7 +292,7 @@ def test_transient_combat_perception_loss_does_not_abort_valid_m3_navigation(tmp
 
 def test_m3_injected_wait_is_interruptible_for_attack_priority(tmp_path):
     from src.combat.loop import CombatLoop
-    from src.motion.controller import MotionAborted
+    from src.motion.base import MotionAborted
     c = TestCore(tmp_path); c.motion.sleep = time.sleep
     l = CombatLoop(c, c.map_doc)
     entered, exited = threading.Event(), threading.Event()

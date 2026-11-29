@@ -4,7 +4,8 @@ import time
 import pytest
 
 from src.input.esp32_hid import (CMD_ALL_UP, CMD_BUTTON, CMD_KEY, CMD_MOVE, CMD_PING, FW_VERSION, Esp32Hid,
-                                 Esp32Mouse, InputBackendError, frame, parse_pong)
+                                 InputBackendError, frame, parse_pong)
+from src.input.esp32_mouse import Esp32Mouse
 from src.input.hid_usage import usage
 from src.input.input_driver import InputBlocked, InputDriver
 from src.input.scancodes import _BASE, _EXTENDED, ALIASES
@@ -218,8 +219,9 @@ def moves(ser):
     return [(f[2] | f[3] << 8, f[4] | f[5] << 8) for f in ser.sent(CMD_MOVE)]
 
 
-def connected():
-    ser = FakeSerial()
+def connected(version=2):
+    """默认模拟固件 2（绝对坐标鼠标）；固件 3 的相对坐标见文件末尾。"""
+    ser = FakeSerial(version=version)
     device = hid(ser)
     device.ensure_ready()
     return ser, device
@@ -298,3 +300,61 @@ def test_firmware_usb_identity_matches_host_config():
     cfg = yaml.safe_load((ROOT / "config/default.yaml").read_text(encoding="utf-8"))
     assert cfg["input"]["esp32"]["usb_id"] == expected == ESP32_VID
     assert "Espressif" not in header.split("#pragma once")[1] and "ESP32" not in header.split("#pragma once")[1]
+
+
+# ---- 固件 3：相对坐标鼠标（11-26）----
+
+def rel_moves(ser):
+    def s16(lo, hi):
+        v = lo | hi << 8
+        return v - 0x10000 if v & 0x8000 else v
+    from src.input.esp32_hid import CMD_MOVE_REL
+    return [(s16(f[2], f[3]), s16(f[4], f[5])) for f in ser.sent(CMD_MOVE_REL)]
+
+
+def test_firmware_2_and_3_both_accepted_and_mode_follows_version():
+    ser2, dev2 = connected(2)
+    ser3, dev3 = connected(3)
+    assert not dev2.relative and dev3.relative
+    dev2.close()
+    dev3.close()
+    dev4 = hid(FakeSerial(version=4))
+    with pytest.raises(InputBackendError, match="固件版本 4"):
+        dev4.ensure_ready()
+
+
+def test_move_rel_frames_signed_16_bit():
+    ser, device = connected(3)
+    device.move_rel(-5, 300)
+    device.move_rel(40000, 0)                     # 超出 16 位：拆成两帧
+    assert rel_moves(ser) == [(-5, 300), (32767, 0), (7233, 0)]
+    device.close()
+
+
+def test_dual_pc_relative_mouse_sends_difference_from_recorded_position():
+    ser, device = connected(3)
+    mouse = Esp32Mouse(device, screen_size=(1920, 1080), client_origin=lambda: (277, 167))
+    mouse.last_sent = (700, 400)
+    mouse.move(760, 380)
+    mouse.move(760, 380)                          # 没变：不发
+    mouse.move(99999, -5)                         # 夹到屏幕内
+    assert rel_moves(ser) == [(60, -20), (1159, -380)]
+    assert mouse.cursor() == (1919, 0)
+    assert ser.sent(CMD_MOVE) == []               # 不再发绝对坐标
+    device.close()
+
+
+def test_unknown_position_is_located_in_capture_or_not_moved():
+    ser, device = connected(3)
+    looked = []
+    mouse = Esp32Mouse(device, screen_size=(1920, 1080), client_origin=lambda: (0, 0),
+                       locate=lambda near: looked.append(near) or None)
+    mouse.move(500, 500)
+    assert rel_moves(ser) == [] and mouse.cursor() is None and looked == [None]
+    mouse.locate = lambda near: (480, 520)
+    mouse.move(500, 500)
+    assert rel_moves(ser) == [(20, -20)] and mouse.cursor() == (500, 500)
+    mouse.resync((510, 505))
+    mouse.move(500, 500)
+    assert rel_moves(ser)[-1] == (-10, -5)
+    device.close()

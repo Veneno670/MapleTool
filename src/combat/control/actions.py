@@ -4,9 +4,9 @@ import math
 import threading
 import time
 
-from src.combat.action_result import action_cancelled
+from src.combat.action_result import action_cancelled, action_outcome
 from src.input.input_driver import InputBlocked
-from src.motion.controller import MotionAborted
+from src.motion.base import MotionAborted
 
 # 与 CombatLoop 共用记录器名，控制台日志的来源显示不变。
 log = logging.getLogger('src.combat.loop')
@@ -252,7 +252,7 @@ class ActionMixin:
                 # 会话已停止：不再计入任何状态，但被打断动作的过程仍是排查卡住的关键证据
                 result.pop('recovery_clear_events', None)
                 self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner,
-                              'after_stop': True, **result})
+                              'after_stop': True, **result, 'outcome': action_outcome(result)})
             return
         result = result or {'ok': False, 'reason': 'worker_no_result'}
         for event in result.pop('recovery_clear_events', []):
@@ -268,7 +268,9 @@ class ActionMixin:
             # 历史E系列缺少实际起终点；后续成本回放必须保留派发时的位置。
             result = dict(result, action=self._action_kind, start_pose=dict(self._sweep_start_pose),
                           goal_pose={'platform': self._action_platform, 'x': self._action_x})
-        self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result})
+        outcome = action_outcome(result)
+        self._action_outcomes[outcome] = self._action_outcomes.get(outcome, 0) + 1
+        self._record({'timestamp': now, 'kind': 'action_result', 'owner': owner, **result, 'outcome': outcome})
         if owner == 'sweep':
             if not self._sweep_result(result, now):
                 return

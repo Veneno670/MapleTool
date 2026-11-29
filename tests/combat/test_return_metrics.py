@@ -90,7 +90,8 @@ def test_motion_controller_labels_landing_wait():
     import threading
     from types import SimpleNamespace
     from src.common.config import load_config
-    from src.motion.controller import MotionController, MotionParams
+    from src.motion.controller import MotionController
+    from src.motion.base import MotionParams
     clock, seen = [0.], []
     pose = SimpleNamespace(ok=True, t=0., x=0., raw_y=-37., platform_id=3, rope_id=None)
 

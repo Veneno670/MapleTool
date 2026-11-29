@@ -2,7 +2,8 @@ import math
 import random
 import time
 
-from src.anticheat.idle_mouse import HumanMover, IdleMouse
+from src.anticheat.human_path import HumanMover
+from src.anticheat.idle_mouse import IdleMouse
 
 
 class _Mouse:
@@ -89,6 +90,27 @@ def test_wander_stops_when_lie_detector_becomes_busy():
     assert not idle.wander_once() and b.moves == []
 
 
+def test_wander_only_while_patrolling_but_stage_still_works():
+    # 11-27：停了巡逻 13 秒后还挪了 474px，用户当时在手动操作；测谎预告不巡逻时也照样就位
+    idle, b = _idle(cursor=(400, 300))
+    idle.patrolling = lambda: False
+    assert not idle.wander_once() and b.moves == []
+    assert idle.stage() and b.moves
+
+
+def test_patrol_restart_marks_suspect():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _RelMouse(cursor=(700, 400), real=[700, 400])
+    check = CursorCheck(b, _Frames(), _SeqFinder([(700, 400)], [None]), sleep=lambda s: None)
+    idle, clock = _idle_with(b, check)
+    state = {"on": False}
+    idle.patrolling = lambda: state["on"]
+    assert not idle._note_resume()
+    clock["t"] += 30.0
+    state["on"] = True
+    assert idle._note_resume() and check.suspect
+
+
 def test_stage_moves_near_center_but_not_onto_target():
     for seed in range(15):
         idle, b = _idle(cursor=(1200, 600), seed=seed)
@@ -112,6 +134,11 @@ def test_follower_waits_reaction_time_then_slides_from_known_cursor():
     assert not f.follow(682, 365) and b.moves == []                  # 反应时间内不动
     time.sleep(0.06)
     assert f.follow(682, 365)
+    for _ in range(20):                                              # 滑行起步慢：第一帧可能不到 1px
+        if b.moves:
+            break
+        time.sleep(0.02)
+        f.follow(682, 365)
     first = b.moves[0]
     assert 0 < math.hypot(first[0] - 882, first[1] - 465) <= 60      # 从光标处滑出一步，不是直接跳到目标 (782, 415)
     f.end()
@@ -119,7 +146,7 @@ def test_follower_waits_reaction_time_then_slides_from_known_cursor():
 
 
 def test_esp32_mouse_remembers_last_position_across_restarts(tmp_path):
-    from src.input.esp32_hid import Esp32Mouse
+    from src.input.esp32_mouse import Esp32Mouse
 
     class Dev:
         def move(self, x, y):
@@ -134,3 +161,317 @@ def test_esp32_mouse_remembers_last_position_across_restarts(tmp_path):
     assert again.cursor() == (650, 370)
     other = Esp32Mouse(Dev(), screen_size=(2560, 1440), client_origin=lambda: (0, 0), store=store)
     assert other.cursor() is None                                    # 屏幕变了不用旧坐标
+
+
+class _Finder:
+    def __init__(self, point):
+        self.point, self.calls = point, []
+
+    def find(self, frame, near=None, radius=48):
+        from src.capture.cursor import CursorHit
+        self.calls.append(near)
+        return None if self.point is None else CursorHit(self.point[0], self.point[1], 3.0, "glove")
+
+
+class _ResyncMouse(_Mouse):
+    def resync(self, point):
+        self._cursor = point
+
+
+class _Frames:
+    """每取一次时间戳前进 0.05 秒（像采集卡 20 帧/秒地来新帧）。"""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        self.t += 0.05
+        return "frame", self.t
+
+
+def test_cursor_check_corrects_drift_and_ignores_tiny_differences():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _ResyncMouse(cursor=(700, 400))
+    check = CursorCheck(b, _Frames(), _Finder((701, 401)), sleep=lambda s: None)
+    rec = check.check("平时")
+    assert rec["drift"] == 1.4 and not rec["corrected"] and b.cursor() == (700, 400)
+    check.finder = _Finder((730, 380))
+    rec = check.check("平时")
+    assert rec["corrected"] and b.cursor() == (730, 380) and check.corrected == 1
+    check.finder = _Finder(None)
+    rec = check.check("平时")
+    assert rec["seen"] is None and b.cursor() == (730, 380)
+
+
+def test_cursor_check_waits_for_a_frame_taken_after_the_move():
+    from src.anticheat.cursor_check import CursorCheck
+    clock = {"t": 0.0}
+    frames = {"pkt": ("old", 0.5)}
+
+    def sleep(s):
+        clock["t"] += s
+        if clock["t"] >= 1.2:
+            frames["pkt"] = ("new", 1.2)
+    finder = _Finder((10, 10))
+    seen = []
+    finder.find = lambda frame, near=None, radius=48: seen.append(frame) or None
+    check = CursorCheck(_ResyncMouse(cursor=(10, 10)), lambda: frames["pkt"], finder,
+                        clock=lambda: clock["t"], sleep=sleep)
+    check.check("平时", after=1.0, timeout=2.0)
+    assert seen == ["new", "new"]                                  # 附近没有再整屏找，都用新帧
+    assert check.check("平时", after=9.0, timeout=0.1) is None     # 等不到新帧：不核对
+
+
+def test_follower_checks_cursor_once_while_waiting_reaction():
+    from src.anticheat.mouse import MouseFollower
+    b = _Mouse(cursor=(882, 465))
+    f = MouseFollower(lambda: 7, lambda: True, "F7", b)
+    calls = []
+    f.reaction = lambda: 0.3
+    f.verify = lambda: calls.append(1)
+    f.begin()
+    assert not f.follow(682, 365) and calls == []
+    time.sleep(0.11)
+    assert not f.follow(682, 365) and not f.follow(682, 365)
+    assert calls == [1] and b.moves == []
+
+
+def test_unknown_position_is_found_in_capture_then_moved_along_a_bezier_path():
+    b = _ResyncMouse(cursor=None)
+    b.locate = lambda near: (900, 500)
+    idle = IdleMouse(b, lambda: 7, lambda: True, lambda: False, lambda: False, lambda: None,
+                     {}, rng=random.Random(4))
+    idle.mover.sleep = lambda s: None
+    assert idle.wander_once()
+    assert idle.jumps == 0 and idle.moves == 1 and len(b.moves) > 5      # 平滑路径，不是一步到位
+    first = b.moves[0]
+    assert math.hypot(first[0] - 900, first[1] - 500) < 30                # 从找到的光标处出发
+
+
+def test_unknown_position_not_found_falls_back_to_a_single_placement():
+    b = _ResyncMouse(cursor=None)
+    b.locate = lambda near: None
+    idle = IdleMouse(b, lambda: 7, lambda: True, lambda: False, lambda: False, lambda: None,
+                     {}, rng=random.Random(4))
+    assert idle.wander_once() and idle.jumps == 1 and len(b.moves) == 1
+
+
+class _SeqFinder:
+    """near 给出时按 near_points 依次返回，整屏找按 full_points 依次返回（用完重复最后一个）。"""
+
+    def __init__(self, near_points, full_points):
+        self.near_points, self.full_points, self.calls = list(near_points), list(full_points), []
+
+    def find(self, frame, near=None, radius=48):
+        from src.capture.cursor import CursorHit
+        self.calls.append(near)
+        seq = self.near_points if near is not None else self.full_points
+        point = seq.pop(0) if len(seq) > 1 else (seq[0] if seq else None)
+        return None if point is None else CursorHit(point[0], point[1], 10.0, "glove")
+
+
+def test_cursor_far_away_is_found_by_full_frame_search_and_corrected():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _ResyncMouse(cursor=(1544, 688))
+    # 记的位置附近没有 → 整屏在 (654, 396) 找到；再取一帧确认时在它附近又找到
+    finder = _SeqFinder([None, (654, 396)], [(654, 396)])
+    check = CursorCheck(b, _Frames(), finder, sleep=lambda s: None)
+    rec = check.check("平时")
+    assert rec["where"] == "full" and rec["stable"] and rec["corrected"]
+    assert b.cursor() == (654, 396) and finder.calls[:2] == [(1544, 688), None]
+
+
+def test_cursor_seen_mid_motion_is_not_used_to_correct():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _ResyncMouse(cursor=(663, 398))
+    # 画面延迟：第一帧拍到移动途中（偏 37.8），后面几帧还在动 → 不采用
+    finder = _SeqFinder([(633, 375), (645, 384), (652, 390), (657, 393)], [None])
+    check = CursorCheck(b, _Frames(), finder, sleep=lambda s: None)
+    rec = check.check("平时")
+    assert rec["stable"] is False and not rec["corrected"] and b.cursor() == (663, 398)
+    assert check.unstable == 1 and check.misses == 0
+    assert check.suspect          # 下一次挪鼠标前先再核对
+
+
+def test_cursor_settling_after_motion_is_used():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _ResyncMouse(cursor=(700, 400))
+    finder = _SeqFinder([(680, 390), (690, 395), (691, 395)], [None])
+    check = CursorCheck(b, _Frames(), finder, sleep=lambda s: None)
+    rec = check.check("平时")
+    assert rec["corrected"] and b.cursor() == (691, 395) and rec["seen"] == [691, 395]
+
+
+def test_lie_start_crosshair_check_only_fixes_gross_errors():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _ResyncMouse(cursor=(700, 400))
+    check = CursorCheck(b, _Frames(), _SeqFinder([(670, 370)], [None]), sleep=lambda s: None)
+    rec = check.check("测谎开局", min_fix_px=80)                   # 准星偏 42px：各局画法不同，只记录
+    assert rec["drift"] == 42.4 and not rec["corrected"] and b.cursor() == (700, 400)
+    check.finder = _SeqFinder([None, (300, 600)], [(300, 600)])
+    rec = check.check("测谎开局", min_fix_px=80)                   # 偏 447px：明显丢了位置，纠正
+    assert rec["corrected"] and b.cursor() == (300, 600)
+
+
+def test_misses_count_until_found_again():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _ResyncMouse(cursor=(700, 400))
+    check = CursorCheck(b, _Frames(), _SeqFinder([None], [None]), sleep=lambda s: None)
+    check.check("平时")
+    assert check.misses == 1 and not check.lost
+    check.check("平时")
+    assert check.lost
+    check.finder = _SeqFinder([(700, 401)], [None])
+    check.check("平时")
+    assert check.misses == 0 and not check.lost
+
+
+class _RelMouse(_ResyncMouse):
+    """双机相对鼠标：归位时只记相对位移；真实光标在 real，贴屏幕边。"""
+
+    def __init__(self, cursor, real, screen=(1920, 1080)):
+        super().__init__(cursor)
+        self.real, self.screen, self.nudges, self.homing = list(real), screen, [], False
+
+    def screen_px(self):
+        return self.screen
+
+    def begin_home(self):
+        self.homing = True
+        return True
+
+    def nudge(self, dx, dy):
+        self.nudges.append((dx, dy))
+        self.real[0] = min(self.screen[0] - 1, max(0, self.real[0] + dx))
+        self.real[1] = min(self.screen[1] - 1, max(0, self.real[1] + dy))
+
+    def end_home(self, point):
+        self.homing = False
+        self._cursor = point
+
+
+def _idle_with(b, check, allowed=lambda: True, cfg=None):
+    clock = {"t": 0.0}
+    idle = IdleMouse(b, lambda: 7, allowed, lambda: False, lambda: False, lambda: None, cfg or {},
+                     rng=random.Random(5), clock=lambda: clock["t"], check=check)
+    idle.mover.sleep = lambda s: clock.__setitem__("t", clock["t"] + s)
+    idle.mover.clock = lambda: clock["t"]
+    return idle, clock
+
+
+def test_home_pushes_cursor_into_top_left_corner_at_human_speed():
+    from src.anticheat.cursor_check import CursorCheck
+    for real in ([1900, 1070], [5, 1000], [960, 3]):
+        b = _RelMouse(cursor=(1544, 688), real=real)
+        check = CursorCheck(b, _Frames(), _SeqFinder([None], [None]), sleep=lambda s: None)
+        idle, clock = _idle_with(b, check)
+        clock["t"] = 1000.0
+        assert idle.home("测试")
+        assert b.real == [0, 0] and b.cursor() == (0, 0) and not b.homing
+        assert all(dx <= 0 and dy <= 0 for dx, dy in b.nudges)
+        assert sum(d[0] for d in b.nudges) <= -(1920 + 200) and sum(d[1] for d in b.nudges) <= -(1080 + 200)
+        assert 0.4 < clock["t"] - 1000.0 < 2.0 and len(b.nudges) > 20       # 按人的速度，不是一下甩过去
+        assert max(abs(dx) for dx, _ in b.nudges) < 200
+        assert not idle.home("再来")                                        # 冷却中不重复归位
+        assert idle.home("测谎预告", force=True)
+
+
+def test_wander_homes_after_repeated_misses_then_moves_back_smoothly():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _RelMouse(cursor=(1544, 688), real=[654, 396])
+    check = CursorCheck(b, _Frames(), _SeqFinder([None], [None]), sleep=lambda s: None)
+    check.misses = 2
+    idle, clock = _idle_with(b, check)
+    clock["t"] = 1000.0
+    assert idle.wander_once()
+    assert idle.homes == 1 and b.real == [0, 0]
+    assert len(b.moves) > 5 and math.hypot(*b.moves[0]) < 60                # 从角上平滑移回画面
+
+
+def test_resume_after_pause_marks_suspect_and_checks_before_moving():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _RelMouse(cursor=(1544, 688), real=[654, 396])
+    finder = _SeqFinder([None, (654, 396)], [(654, 396)])
+    check = CursorCheck(b, _Frames(), finder, sleep=lambda s: None)
+    state = {"ok": False}
+    idle, clock = _idle_with(b, check, allowed=lambda: state["ok"])
+    assert not idle._note_resume()
+    clock["t"] += 30.0
+    state["ok"] = True
+    assert idle._note_resume() and check.suspect
+    idle.wander_once()
+    assert not check.suspect and idle.homes == 0
+    assert math.hypot(b.moves[0][0] - 654, b.moves[0][1] - 396) < 30         # 从实际位置出发
+
+
+def test_short_blip_does_not_mark_suspect():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _RelMouse(cursor=(700, 400), real=[700, 400])
+    check = CursorCheck(b, _Frames(), _SeqFinder([(700, 400)], [None]), sleep=lambda s: None)
+    state = {"ok": False}
+    idle, clock = _idle_with(b, check, allowed=lambda: state["ok"])
+    idle._note_resume()
+    clock["t"] += 0.5
+    state["ok"] = True
+    assert not idle._note_resume() and not check.suspect
+
+
+def test_stage_homes_first_when_cursor_is_nowhere():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _RelMouse(cursor=(1544, 688), real=[30, 900])
+    check = CursorCheck(b, _Frames(), _SeqFinder([None], [None]), sleep=lambda s: None)
+    idle, clock = _idle_with(b, check, cfg={"stage": {"delay_s": [0, 0]}})
+    clock["t"] = 50.0
+    idle._last_home = 0.0                                                     # 刚归过位也要归（测谎要紧）
+    assert idle.stage()
+    assert idle.homes == 1 and b.real == [0, 0] and len(b.moves) > 5
+
+
+def test_stage_with_cursor_where_expected_does_not_home():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _RelMouse(cursor=(700, 400), real=[700, 400])
+    check = CursorCheck(b, _Frames(), _SeqFinder([(700, 400)], [None]), sleep=lambda s: None)
+    idle, _ = _idle_with(b, check, cfg={"stage": {"delay_s": [0, 0]}})
+    assert idle.stage() and idle.homes == 0 and b.nudges == []
+
+
+def test_check_async_returns_immediately():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _ResyncMouse(cursor=(700, 400))
+
+    class Slow(_Finder):
+        def find(self, frame, near=None, radius=48):
+            time.sleep(0.2)
+            return None
+    check = CursorCheck(b, _Frames(), Slow(None), sleep=lambda s: None)
+    t0 = time.perf_counter()
+    check.check_async("测谎开局")
+    check.check_async("测谎开局")                                              # 上一次还没完：不重复开
+    assert time.perf_counter() - t0 < 0.05
+    time.sleep(0.8)
+    assert check.checks == 1
+
+
+def test_esp32_mouse_ignores_moves_while_homing():
+    from src.input.esp32_mouse import Esp32Mouse
+
+    class Dev:
+        relative = True
+
+        def __init__(self):
+            self.rel = []
+
+        def move_rel(self, dx, dy):
+            self.rel.append((dx, dy))
+    dev = Dev()
+    m = Esp32Mouse(dev, screen_size=(1920, 1080), client_origin=lambda: (277, 167))
+    m.last_sent = (900, 500)
+    assert m.begin_home()
+    m.move(1000, 500)
+    m.nudge(-30, -20)
+    m.end_home((0, 0))
+    assert dev.rel == [(-30, -20)] and m.cursor() == (0, 0)
+    m.move(100, 50)
+    assert dev.rel[-1] == (100, 50)
+    single = Esp32Mouse(Dev(), screen_size=(1920, 1080))
+    assert not single.begin_home()                                            # 单机读得到光标，不归位

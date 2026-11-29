@@ -230,7 +230,7 @@
 - 启动：`POST /combat/start {"approved": true, "strategy": "sweep", "route": "<路线名>"}`；不带 `route` 即全图巡逻。
 - 路线列表：`GET /patrol/routes` → 当前地图路线名、模式、平台、校验结果。
 - 路线文件：`data/maps/<map_id>/patrol_routes/<name>.json`，字段 `patrol_mode`、`platforms[{platform_id, pick:[wx,wy], x_range}]`、`topology_signature` 等。
-- 纯算法模块：`src/combat/patrol/route.py`（点选命中、路线点生成、方向规划、可达性检查），不依赖 Qt，M7 可直接调用来预览。
+- 纯算法模块：`src/combat/patrol/`（`platform_plan.py` 点选命中与单平台端点、`multi_plan.py` 方向规划与可达性检查、`route.py` 路线文件与解析），不依赖 Qt，M7 可直接调用来预览。
 - 状态：`combat_status()["sweep"]["patrol_route"]` = 名称、平台、`remapped`、预计每圈秒数、`off_route_count`、`last_off_route`、`returning`。
 - 事件（在 `combat_status()["events"]`）：`patrol_off_route`、`patrol_rejoined`。
 - 开发文档还要求一个独立的路线编辑测试 UI（`tools/patrol_editor/`），M7 地图页可以参考它的交互：选模式 → 在高清地图上点平台 → 预览路线与每段耗时 → 保存 → 启动。
@@ -245,7 +245,7 @@ M7 地图页需要预留：巡逻模式单选（全图/固定平台/多平台）
 - 事件：`lie_detector`（`from`、`state`、`message`）；`lie_detector_resume`（`ok`、`strategy` 或 `error`）。
 - 行为：出现预告弹窗即停止战斗（`stop_reason=lie_detector_countdown`）；小游戏中鼠标自动跟随图形（需允许控制+前台；F7 中断本轮）；结束 2 秒后按原策略自动恢复战斗，未就绪每秒重试，30 秒后放弃并发 `ok=false` 事件。
 - **与 M7_SPEC §4.6 的差异：** M7_SPEC 写的是"不自动恢复战斗"，但用户已在 2026-10-12 明确要求测谎结束后自动恢复寻路打怪，M6 已按此实现。M7 应**显示**自动恢复状态（"测谎结束，X 秒后恢复战斗"），并预留"本次不要自动恢复"按钮（接口待做，见下）。
-- 配置（启动时读取）：`anticheat.auto_solve`、`auto_resume`、`resume_delay_s`、`resume_timeout_s`、`interrupt_key`、`stop_combat`、`idle_fps`、`active_fps`、`dialog_sentinel`。
+- 配置（启动时读取）：`anticheat.auto_solve`、`auto_resume`、`resume_delay_s`、`interrupt_key`、`stop_combat`、`idle_fps`、`active_fps`、`dialog_sentinel`。
 - 待做接口（M7 先预留按钮，真实后端返回"未接入"）：运行时开关 `auto_solve` / `auto_resume`；`cancel_auto_resume()`；`status()["anticheat"]["resume"]`（是否待恢复、策略、剩余秒数）；每轮记录。详见 `docs/specs/M6_INTERFACE.md` §7。
 
 ## 9. M6 断线重连（⬜ 未开始）

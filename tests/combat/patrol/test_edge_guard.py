@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from src.combat.patrol.edge_guard import GuardContext, end_cap, platform_guard, settings
-from src.combat.patrol.route import plan_multi_platform, single_platform_points
+from src.combat.patrol.platform_plan import single_platform_points
+from src.combat.patrol.multi_plan import plan_multi_platform
 from src.common.config import load_config
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
 

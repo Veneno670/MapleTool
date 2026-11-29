@@ -140,7 +140,7 @@ def test_release_waits_for_the_current_cast_animation():
 
 def test_walk_cast_stop_keeps_skill_held_and_releases_direction(tmp_path, monkeypatch):
     import threading
-    from src.motion.controller import MotionAborted
+    from src.motion.base import MotionAborted
     started = threading.Event()
 
     def walk(motion, *a, **kw):

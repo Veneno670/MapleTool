@@ -102,7 +102,7 @@ class HazardStore:
                     continue
                 platform = graph.platforms[point.platform_id]
                 wanted = covered(point)
-                from src.combat.sweep.route import effective_coverage, point_units
+                from src.combat.sweep.plan import effective_coverage, point_units
                 before = effective_coverage(spawns, point_units(points), graph, cfg,
                                              bidirectional=label == 'main')
                 candidates = [c['x'] + sign * clear for c in nearby for sign in (-1, 1)]

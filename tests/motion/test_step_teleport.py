@@ -5,7 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from src.common.config import load_config
-from src.motion.controller import EdgeResult, MotionController, MotionParams
+from src.motion.controller import MotionController
+from src.motion.base import EdgeResult, MotionParams
 from src.motion.navigator import Navigator
 from src.motion.step_teleport import StepTeleportParams, step_edges, with_step_edges
 from src.topology.builder import BuildParams, Physics

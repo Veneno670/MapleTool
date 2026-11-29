@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from src.motion.controller import MotionAborted
+from src.motion.base import MotionAborted
 from src.world.localizer import Pose
 from tests.motion.test_running_takeoff import scene
 from tests.world.test_wall_end_slack import localizer  # noqa: F401  (pytest fixture)

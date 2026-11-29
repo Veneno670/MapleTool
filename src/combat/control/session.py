@@ -5,6 +5,7 @@ import logging
 import time
 
 from src.bridge.actions import ExecutorBusy
+from src.combat.action_result import OUTCOMES
 from src.combat.fsm import CombatFSM, CombatState
 from src.combat.patrol.progress import PatrolPoint, PlatformPatrolFSM
 from src.combat.targeting import can_attack
@@ -30,30 +31,22 @@ class SessionMixin:
                     # reason/state of an explicit stop that already completed.
                     self._start_generation += 1
 
-    def start_resume_session(self, *, strategy, route, cancel_event):
-        return self.start_session(True,strategy=strategy,route=route,cancel_event=cancel_event)
-
-    def cancel_resume_start(self, cancel_event):
-        with self._lock:
-            if cancel_event is not None and self._auto_resume_cancel_event is cancel_event:
-                self.stop_session('auto_resume_cancelled')
-
-    def start_session(self, approved=False, strategy=None, route=None, *, request_id=None, cancel_event=None):
+    def start_session(self, approved=False, strategy=None, route=None, *, request_id=None):
         if approved is not True:
             raise ValueError('必须显式 approved=true')
         if strategy not in (None, 'sweep'):
             raise ValueError('未知combat strategy：只支持 sweep')
-        generation = self._register_start_request(request_id, cancel_event)
+        generation = self._register_start_request(request_id)
         if generation is None:
             return {'running': False, 'stop_reason': 'start_cancelled'}
-        route_source = route      # 原始来源供测谎后恢复同一路线
+        route_source = route      # 原始来源：状态与测谎恢复事件里报告路线名
         with self._lock:
             if self.running:
                 return self.status()
         # 首次规划和磁盘缓存不持会话锁；期间tick/status/stop仍可正常响应。
         prepared = self._prepare_sweep() if route is None else self._prepare_patrol_route(route)
         with self._lock:
-            if self._start_cancelled(request_id, cancel_event, generation):
+            if self._start_cancelled(request_id, generation):
                 return {'running': False, 'stop_reason': 'start_cancelled'}
             if self.running:
                 return self.status()
@@ -62,18 +55,16 @@ class SessionMixin:
                 directory = self.core.runtime/'combat'
                 directory.mkdir(parents=True, exist_ok=True)
                 self._init_sweep_session(prepared, route_source)
-                self._reset_session_state(directory, cancel_event)
+                self._reset_session_state(directory)
                 self._record_session_start()
                 return self.status()
             except Exception:
                 self._release_control()
                 raise
 
-    def _register_start_request(self, request_id, cancel_event):
+    def _register_start_request(self, request_id):
         """登记启动请求；已被取消或被更新请求取代时返回 None，否则返回当前会话代号。"""
         with self._lock:
-            if cancel_event is not None and cancel_event.is_set():
-                return None
             if request_id is not None:
                 if type(request_id) is not int or request_id < 0:
                     raise ValueError('启动请求编号必须为非负整数')
@@ -82,10 +73,8 @@ class SessionMixin:
                 self._latest_start_request = request_id
             return self._start_generation
 
-    def _start_cancelled(self, request_id, cancel_event, generation):
+    def _start_cancelled(self, request_id, generation):
         """路线准备（不持锁）期间请求是否已取消；会话被停止或重启则抛 ExecutorBusy。须持锁调用。"""
-        if cancel_event is not None and cancel_event.is_set():
-            return True
         if request_id is not None and (request_id <= self._cancelled_through
                 or request_id != self._latest_start_request
                 or generation != self._start_generation):
@@ -184,10 +173,11 @@ class SessionMixin:
         self._sweep_hold_until = self._sweep_no_stop_until = None
         self._sweep_failures = 0
         self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
+        self._action_outcomes = {}       # 本会话动作结果：done / interrupted / failed 各几次
         self._sweep_still = self._sweep_jump_at = None
         self._sweep_ungrounded_since = None
 
-    def _reset_session_state(self, directory, cancel_event):
+    def _reset_session_state(self, directory):
         """通用会话状态清零并进入运行；新会话代号使旧的启动请求失效。"""
         self._session_ended = None
         self._perception_diagnostic = {}
@@ -197,7 +187,6 @@ class SessionMixin:
         self.last_motion_progress = None
         self.events.clear()
         self.stop_reason, self.state, self.running = '', 'running', True
-        self._auto_resume_cancel_event=cancel_event
         self.paused = self._paused_at = None
         self._start_generation += 1
         self._action_cancel.clear()
@@ -252,7 +241,8 @@ class SessionMixin:
             if was_running:
                 for episode in self._return_meter.finish(time.perf_counter(), reason):
                     self._record(episode)
-                self._record({'timestamp': time.perf_counter(), 'kind': 'session_stop', 'reason': reason})
+                self._record({'timestamp': time.perf_counter(), 'kind': 'session_stop', 'reason': reason,
+                              'actions': {k: self._action_outcomes.get(k, 0) for k in OUTCOMES}})
             self._release_control()
             return self.status()
 

@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 import yaml
-from src.combat.patrol.route import plan_multi_platform
+from src.combat.patrol.multi_plan import plan_multi_platform
 from src.common.config import derive_physics, load_config
 from src.topology.builder import Physics, BuildParams, build_graph
 from src.topology.cache import signature
@@ -136,7 +136,7 @@ def _first_unreachable(graph, ids, speed, cfg):
     成环失败意味着不存在任何方向组合能让整圈连通，所以对每一段只要四种端点组合
     都不可达，该段就是断点（守卫点平台两端相同，组合会自然去重）。
     """
-    from src.combat.patrol.route import single_platform_points
+    from src.combat.patrol.platform_plan import single_platform_points
     ends = []
     for pid in ids:
         pts = single_platform_points(graph, pid, cfg, None)
@@ -176,7 +176,7 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=No
     work = None
     if single:
         # 单平台只守工作范围（MOB_CHASE §4.11）：预览的往返线也画在范围内
-        from src.combat.patrol.route import RouteError, working_range
+        from src.combat.patrol.platform_plan import RouteError, working_range
         try:
             lo, hi, _ = working_range(graph.platforms[ids[0]], x_range,
                                       guard.spawn_xs.get(ids[0], []) if guard else [], planning)
@@ -235,7 +235,8 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=No
         closed = True
     else:
         closed = bool(actions[-1].target == ids[0] and actions[-1].points[-1] == start)
-    from src.combat.patrol.route import RouteError, check_anchor, check_flower, guard_summary, single_plan
+    from src.combat.patrol.route import check_anchor, check_flower, guard_summary
+    from src.combat.patrol.platform_plan import RouteError, single_plan
     summary = None
     if mode in ("single", "anchor"):
         # 与控制台 resolve_route 同一口径：端点、定点、容差与吃花参数都来自生产代码。

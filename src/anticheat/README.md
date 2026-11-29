@@ -18,8 +18,8 @@
 依赖：`torch`、`torchvision`、`ultralytics`、`scipy`（见 requirements.txt）。
 
 接线：`AntiCheatLoop` 独立线程从 `CaptureManager` 取最新帧（待机 5Hz、预告/小游戏最高 60Hz），
-预告或小游戏出现即 `combat.stop_session`；回到待机 `resume_delay_s` 秒后按被打断时的 strategy
-自动 `start_session`，未就绪每秒重试至 `resume_timeout_s`。用户手动启动/停止或急停会取消待恢复。
+预告或小游戏出现即暂停会话（`combat.pause`，路线进度保留）；回到待机、通过弹窗关闭后等 `resume_delay_s`
+继续同一会话（`control.py`）。用户手动启动/停止或急停会取消待恢复。
 自动通关（`anticheat.auto_solve`）：`mouse.py` 的 MouseFollower 在小游戏 ACTIVE 期间把光标移到跟踪目标；
 只在「允许控制」打开且游戏前台时移动，不按鼠标键；移动经当前输入后端发送（Win32 或 ESP32）；
 F7（`interrupt_key`）中断本轮，急停/关闭允许控制也会中断。状态见 `/status` 的 `anticheat` 字段。
@@ -32,6 +32,12 @@ OU 漂移、静止死区、非线性误差增益、三次 Bézier 插值和速�
 `anticheat.mouse_smoothing.mode: human_pursuit` 启用 B；`one_euro` 切回原 One Euro + PursuitFilter，
 旧 `min_cutoff_hz` / `beta` / `deadzone_px` 等配置仅在该模式生效；`enabled: false` 使用原始目标点。
 轨迹日志仍记录客户区的 `target` / `smoothed` 和屏幕的 `screen` / `cursor`，可用于实机对比。
+
+其余模块（11-27 整理后）：
+- `control.py`：`LieDetectorControl`，ConsoleCore 的测谎编排 mixin（组装鼠标后端/滤波/平时挪鼠标、事件处理、暂停与恢复、通过弹窗）；
+- `human_path.py`：拟人路径公式（Fitts 时长、minimum-jerk、Bézier 弯曲）与 `HumanMover`，平时挪鼠标和开局滑行共用；
+- `idle_mouse.py`：`IdleMouse`，平时定时挪鼠标（只在双机）、测谎预告就位、找不到光标时归位；
+- `cursor_check.py`：`CursorCheck`，双机时在采集画面里核对光标并纠正记账（找光标本身在 `src/capture/cursor.py`）。
 
 离线证据（`.runtime/m6/`）仍是旧版本记录，不代表 baseline-v2.6 的实机通过率；新算法需在游戏中确认。
 

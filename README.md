@@ -175,7 +175,7 @@ git diff --check
 
 测试使用假核心、内存输入、临时目录及离屏 Qt 验证可取消启动、布局、记录、配置冲突和状态采样等行为。自动化通过不等于所有地图、所有职业和真实客户端场景已完成实机验收。
 
-2026-11-10 代码整理后：完整测试 **1739 项通过**、2 项跳过。部分测试读取本机生成的 `data/maps/<地图>/topology.json`（Git 忽略）；该文件过期时选路类测试可能在第一次运行时失败，运行中会自动重建，再跑一次即可。
+2026-11-27 代码整理后：完整测试 **1906 项通过**、2 项跳过。部分测试读取本机生成的 `data/maps/<地图>/topology.json`（Git 忽略）；该文件过期时选路类测试可能在第一次运行时失败，运行中会自动重建，再跑一次即可。
 
 ## 目录结构
 
@@ -183,28 +183,28 @@ git diff --check
 MapleTool/
 ├── src/
 │   ├── app.py              # 正式主界面入口（python -m src.app）
-│   ├── core.py             # 真实控制核心及生命周期
+│   ├── core.py             # 真实控制核心及生命周期（测谎编排在 anticheat/control.py，定位线程在 world/vision_loop.py）
 │   ├── common/             # 配置、日志与容量管理、计时、角色档案、技能、通知、留证录像（最底层，不依赖其他包）
-│   ├── window/ capture/    # 窗口查找与 DPI；游戏窗口捕获
-│   ├── input/              # 按键驱动（SendInput / ESP32 硬件键鼠）、鼠标、按键审计、急停
-│   ├── minimap/            # 地图识别（MapIdentifier）
-│   ├── world/              # 世界定位（小地图黄点 → 世界坐标、平台/绳梯归属）
+│   ├── window/ capture/    # 窗口查找与 DPI；游戏窗口捕获、双机采集卡画面（card.py）、采集画面找光标（cursor.py）
+│   ├── input/              # 按键驱动（SendInput / ESP32 硬件键鼠）、鼠标（Win32 / ESP32）、点按时长随机、急停与暂停热键
+│   ├── minimap/            # 小地图定位与地图识别（vendor/ 为参考原版）
+│   ├── world/              # 世界定位（小地图黄点 / 镜头坐标 → 世界坐标、平台/绳梯归属）、定位线程
 │   ├── topology/           # 平台建图、缓存和路径规划
-│   ├── motion/             # 行走、跳跃、绳梯、导航与选路风险
-│   ├── player/             # 人物识别（standalone/ 为唯一实现，vendor/ 为参考原版）与数据契约
+│   ├── motion/             # 动作边执行（controller.py + jump/climb/teleport mixin）、导航与选路风险
+│   ├── player/             # 人物识别（tracking/ 为唯一实现）、脚点标定与数据契约
 │   ├── perception/         # 观测快照、怪物检测跟踪、血条、刷新淡入、状态栏、投影与攻击范围
 │   ├── recovery/           # 统一脱困线索、状态机与动作执行适配
 │   ├── combat/             # 战斗循环 loop.py（状态与 5Hz tick 调度）、施法、追怪、吃花、统计
 │   │   ├── control/        # CombatLoop 组件：会话、动作线程、脱困衔接、指定路线、全地图扫荡
-│   │   ├── sweep/          # 全地图巡逻路线规划、缓存、风险点、自适应塔楼
-│   │   └── patrol/         # 指定路线（单平台/多平台）、路线进度、边缘保护
-│   ├── anticheat/          # 测谎检测（tracker/ 为 YOLO 跟踪）、鼠标自动通关、通过弹窗、录像与提示音
+│   │   ├── sweep/          # 全地图巡逻：计划生成（plan.py）、运行时路线（route.py）、缓存、风险点、自适应塔楼
+│   │   └── patrol/         # 指定路线：路线文件（route.py）、单平台/多平台规划、单平台状态机、路线进度、边缘保护
+│   ├── anticheat/          # 测谎检测（tracker/ 为 YOLO 跟踪）、鼠标自动通关与平时挪鼠标、光标核对、通过弹窗、录像与提示音
 │   ├── bridge/             # 本机 HTTP 查询与控制接口
 │   ├── bundle_parser/      # 客户端 Bundle 解析与地图渲染
 │   ├── mapimport/          # 地图/怪物模板导入
 │   └── ui/                 # 主 UI 宿主（host.py）、核心适配、角色配置、路线存储、数据校验
 │       ├── workspace/      # 正式五页主界面
-│       └── render/         # 高清巡逻路线编辑器（editor_app.py 为独立入口）与路线演示
+│       └── render/         # 高清巡逻路线编辑器（editor.py + 画布 canvas.py，editor_app.py 为独立入口）与路线演示
 ├── config/                 # 默认值（default.yaml）、当前覆盖配置（local.yaml）、实验配置
 ├── data/
 │   ├── maps/               # 地图数据及正式保存路线

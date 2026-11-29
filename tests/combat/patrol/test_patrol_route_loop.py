@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from src.combat.loop import CombatLoop
-from src.combat.patrol.route import PatrolPlatform, RouteError, new_route, route_to_dict, save_route
+from src.combat.patrol.route import PatrolPlatform, new_route, route_to_dict, save_route
+from src.combat.patrol.platform_plan import RouteError
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
 from src.world.localizer import Pose
 from src.minimap.tracker import MinimapResult

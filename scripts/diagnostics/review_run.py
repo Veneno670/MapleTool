@@ -30,7 +30,7 @@ STD = {
     'flower_left_hurt_max': 1,          # 吃完花回站点时丢下残怪：原 7 次
     'walk_spam_max': 0,                 # 走路一步没走就失败、0.5 秒内连续 10 次以上
     'tele_min_gap_s': .61,              # 两次瞬移最短间隔（再快会被游戏吞）
-    'tele_true_miss_max': .06,          # 等满确认时间仍没跳变
+    'tele_true_miss_max': .06,          # 等满确认时间仍没跳变（只算不在后摇中按的）；后摇中按的被游戏吞得多、波动大（11-26：4%~27%），只记录
     'compensate_per_min_max': 2.0,      # 方向键过短补足
     'stuck_max': 0,                     # 「按住不动」告警
     'visual_min': .85,
@@ -294,6 +294,15 @@ def main():
     spam = sum(1 for i in range(10, len(fails)) if fails[i] - fails[i - 10] < .5)
     rep.check(G, '走路一步没走就失败的连续空转', spam <= STD['walk_spam_max'], f'{spam} 处（失败共 {len(fails)} 次）',
               f"={STD['walk_spam_max']}")
+    # 动作结果三类（11-28）：追到怪停步出手等主动中断 ok 也是 false，别当成移动失败
+    from src.combat.action_result import action_outcome
+    outcomes = Counter(e.get('outcome') or action_outcome(e) for e in events if e.get('kind') == 'action_result'
+                       and not e.get('after_stop'))
+    failed = Counter(e.get('reason') for e in events if e.get('kind') == 'action_result' and not e.get('after_stop')
+                     and (e.get('outcome') or action_outcome(e)) == 'failed')
+    rep.add(G, '动作结果：完成 / 主动中断 / 真失败', '记录',
+            f"{outcomes['done']} / {outcomes['interrupted']} / {outcomes['failed']}"
+            + (f"（真失败：{'、'.join(f'{r} {n}' for r, n in failed.most_common(4))}）" if failed else ''))
 
     # ---- 二、瞬移 ----
     G = '二、瞬移'
@@ -322,10 +331,18 @@ def main():
                           f'{rng[0]}~{rng[2]}ms')
         tap_late = sum(1 for t in tele if t['tap_ms'] >= 120)
         rep.check(G, '瞬移键先于方向键松开（按住 <120ms）', tap_late == 0, f'{tap_late} 次越界', '=0')
-        true_miss = sum(1 for t in tele if not t['jumped'] and not t['interrupted'])
-        r = true_miss / len(tele)
-        rep.check(G, '等满确认时间仍没跳变', r <= STD['tele_true_miss_max'], f'{true_miss}/{len(tele)} = {r:.0%}',
-                  f"≤{STD['tele_true_miss_max']:.0%}")
+        def true_miss(group):
+            n = sum(1 for t in group if not t['jumped'] and not t['interrupted'])
+            return n, n / max(1, len(group))
+        calm = [t for t in tele if not t.get('in_recovery')]
+        busy = [t for t in tele if t.get('in_recovery')]
+        n, r = true_miss(calm)
+        rep.check(G, '等满确认时间仍没跳变（不在后摇中按）', r <= STD['tele_true_miss_max'],
+                  f'{n}/{len(calm)} = {r:.1%}', f"≤{STD['tele_true_miss_max']:.0%}")
+        n, r = true_miss(busy)
+        total, rt = true_miss(tele)
+        rep.add(G, '等满确认时间仍没跳变（后摇中按，取消后摇）', '记录',
+                f'{n}/{len(busy)} = {r:.1%}；合计 {total}/{len(tele)} = {rt:.1%}')
         wrong = sum(1 for t in tele if t['jumped'] and t['x1'] is not None
                     and (t['x1'] - t['x0']) * (1 if t['dir'] == 'right' else -1) <= 0)
         rep.check(G, '跳变方向与方向键一致', wrong == 0, f'{wrong} 次相反', '=0')
@@ -421,7 +438,243 @@ def main():
                      and any(a <= r['wall_time'] <= b for a, b in sessions))
     rep.add(G, '失焦暂停（切显示器等）', '记录', dict(pauses) or '无')
     rep.add(G, '测谎', '跳过' if not lies else '记录', '无法主动触发' if not lies else f'{len(lies)} 次，需单独看鼠标轨迹')
+    review_11_26(rep, run, console, sessions, lies, cfg, comp)
     rep.show()
+
+
+def review_11_26(rep, run, console, sessions, lies, cfg, comp):
+    """11-26 这一批：相对坐标鼠标（固件 3）、光标核对、测谎开局贝塞尔滑行、测谎精确节奏、方向键补足随机。"""
+    G = '六、本轮新增'
+    in_run = lambda w: w is not None and any(a - 60 <= w <= b + 60 for a, b in sessions)   # noqa: E731
+
+    # 固件与鼠标模式
+    conn = [line for line in console if 'ESP32 硬件输入已连接' in line]
+    if conn:
+        last = conn[-1]
+        rep.check(G, 'ESP32 固件 3、相对坐标鼠标', '固件 3' in last and '相对坐标' in last,
+                  last.split('已连接：', 1)[1].strip(), '固件 3，相对坐标鼠标')
+    else:
+        rep.add(G, 'ESP32 固件版本', '跳过', '日志里没有连接记录')
+    fails = [line for line in console if 'USB 报告发送失败' in line]
+    rep.check(G, 'ESP32 USB 报告发送失败', not fails, f'{len(fails)} 条告警', '=0')
+
+    # 光标核对
+    checks = []
+    for line in console:
+        if '光标核对 ' in line and in_run(wall_of(line)):
+            checks.append(json.loads(line.split('光标核对 ', 1)[1]))
+    for why in ('平时',):
+        group = [c for c in checks if c['why'] == why]
+        if not group:
+            rep.add(G, f'光标核对（{why}）', '跳过', '没有记录' + ('（双机才有）' if why == '平时' else '（碰上测谎才有）'))
+            continue
+        seen = [c for c in group if c['seen'] is not None]
+        drift = sorted(c['drift'] for c in seen if c['drift'] is not None)
+        fixed = sum(1 for c in group if c['corrected'])
+        kinds = Counter(c['kind'] for c in seen)
+        full = sum(1 for c in seen if c.get('where') == 'full')
+        unstable = sum(1 for c in group if c.get('stable') is False)
+        value = (f'{len(group)} 次，找到 {len(seen)}（{len(seen) / len(group):.0%}，其中整屏找到 {full}），'
+                 f'种类 {dict(kinds)}；'
+                 + (f'偏差中位 {st.median(drift):.1f}px p90 {drift[int(len(drift) * .9)]:.1f}px 最大 {drift[-1]:.1f}px；'
+                    if drift else '') + f'纠正 {fixed} 次，两帧对不上没纠正 {unstable} 次')
+        # 11-27 起：被人挪过后整屏找回来是正常的，纠正次数不再卡；看找到率和附近找到时的偏差
+        near = sorted(c['drift'] for c in seen if c.get('where') != 'full' and c['drift'] is not None)
+        ok = len(seen) >= .7 * len(group) and (not near or near[int(len(near) * .9)] <= 5)
+        rep.check(G, f'光标核对（{why}）', ok, value, '找到 ≥70%，附近找到时偏差 p90 ≤5px')
+    for why in ('测谎预告', '恢复后', '测谎开局'):
+        group = [c for c in checks if c['why'] == why]
+        if group:
+            seen = [c for c in group if c['seen'] is not None]
+            rep.add(G, f'光标核对（{why}）', '记录',
+                    f'{len(group)} 次，找到 {len(seen)}，纠正 {sum(1 for c in group if c["corrected"])}'
+                    + (f'；准星离记的位置 {[c["drift"] for c in seen]}px（准星偏移各局不同，>80px 才纠正）'
+                       if why == '测谎开局' and seen else ''))
+    homes = [json.loads(line.split('光标归位 ', 1)[1]) for line in console
+             if '光标归位 ' in line and in_run(wall_of(line))]
+    rep.add(G, '光标归位（整屏找不到时推到左上角）', '记录',
+            f'{len(homes)} 次：' + '；'.join(f'{h["why"]} {h["seconds"]}s{"" if h["ok"] else "（中途停）"}'
+                                           for h in homes[:8]) if homes else '0 次')
+
+    # 测谎：通过、反应延迟、预告就位、帧率
+    if not lies:
+        rep.add(G, '测谎各项', '跳过', '这次没碰上测谎')
+    else:
+        passed = sum(1 for line in console if '测谎通过弹窗：confirmed' in line and in_run(wall_of(line)))
+        rep.check(G, '测谎通过', passed >= len(lies), f'{passed}/{len(lies)}', '全部通过')
+        react = [int(m.group(1)) for line in console if in_run(wall_of(line))
+                 for m in [re.search(r'测谎小游戏开始，(\d+)ms 后鼠标自动跟随', line)] if m]
+        rep.add(G, '开局反应延迟', '记录', f'{react} ms' if react else '没有记录')
+        stage_ok = sum(1 for line in console if '测谎预告：鼠标已挪到' in line and in_run(wall_of(line)))
+        stage_skip = [line.split('测谎预告：', 1)[1] for line in console
+                      if '测谎预告：没有挪鼠标' in line and in_run(wall_of(line))]
+        rep.add(G, '预告期间预先挪鼠标', '记录', f'挪了 {stage_ok} 次' + (f'；没挪 {stage_skip}' if stage_skip else ''))
+        fps = []
+        for line in console:
+            m = re.search(r'测谎线程分段（小游戏中）：(\d+) 帧 / ([\d.]+)s = ([\d.]+) 帧/秒.*识别 (\[[^\]]*\]).*'
+                          r'新帧被节流丢掉 (\d+) 次', line)
+            if m and in_run(wall_of(line)):
+                fps.append((float(m.group(3)), m.group(4), int(m.group(5))))
+        if fps:
+            rep.check(G, '测谎帧率', min(f for f, _, _ in fps) >= 45,
+                      '；'.join(f'{f:.1f} 帧/秒（识别 p50/p90 {u} ms，节流丢 {t}）' for f, u, t in fps),
+                      '≥45（双机原 33~36，11-29 精确节奏 51~53）')
+        else:
+            rep.add(G, '测谎帧率', '跳过', '没有「测谎线程分段」记录（旧版本或测谎没进入小游戏）')
+        traces = lie_traces(run, sessions)
+        if traces:
+            rep.add(G, '开局贴上目标 / 1 秒后跟随', '记录', '；'.join(
+                f'{name}：起点离目标 {d0:.0f}px，{reach}，1 秒后偏差 p90 {p90:.1f}px、15px 内 {inside:.0%}'
+                for name, d0, reach, p90, inside in traces))
+        else:
+            rep.add(G, '开局贴上目标 / 1 秒后跟随', '跳过', '没找到这次运行的测谎鼠标记录')
+        # 录像里实际的准星（11-27）：相对鼠标是否 1:1、光标是否真的跟上图形
+        try:
+            vids = lie_video_check(sessions)
+        except Exception as exc:                       # 录像核对出错不影响其他项
+            vids = []
+            rep.add(G, '录像核对：实际准星', '跳过', f'出错：{exc}')
+        if vids:
+            rep.check(G, '录像核对：准星随发出位置移动（相对鼠标有没有丢位移）', all(v['resid_p90'] <= 6 for v in vids),
+                      '；'.join(f"{v['name']}：n={v['n']} 残差 p50 {v['resid_p50']:.1f}px p90 {v['resid_p90']:.1f}px"
+                               for v in vids),
+                      '去掉固定偏移后 p90 ≤6px（11-26 绝对坐标三局 p90 3.3~5.9）')
+            rep.add(G, '录像核对：准星相对光标的固定偏移', '记录',
+                    '；'.join(f"{v['name']}：{v['offset']}" for v in vids) + '（11-26：两局约 (-30,-30)、一局约 (0,0)）')
+            rep.check(G, '录像核对：光标离图形（跟不跟得上）', all(v['adj_p90'] <= 12 and v['adj_in15'] >= .95 for v in vids),
+                      '；'.join(f"{v['name']}：p50 {v['adj_p50']:.1f}px p90 {v['adj_p90']:.1f}px 最大 {v['adj_max']:.0f}px，"
+                               f"15px 内 {v['adj_in15']:.0%}（准星直接离图形 p50 {v['raw_p50']:.0f} p90 {v['raw_p90']:.0f}）"
+                               for v in vids),
+                      '去掉准星固定偏移后 p90 ≤12px，15px 内 ≥95%')
+
+    # 方向键补足：补到的时长应是随机的（原来全是 30ms）
+    to = [float(m.group(1)) for line in comp for m in [re.search(r'补足到 ([\d.]+)ms', line)] if m]
+    rng = ((cfg['input'].get('humanize') or {}).get('holds_ms') or {}).get('min_direction')
+    if len(to) >= 5 and rng:
+        rep.check(G, '方向键补足到的时长随机', len(set(to)) >= 3 and rng[0] - .5 <= min(to) and max(to) <= rng[2] + .5,
+                  f'n={len(to)} 中位 {st.median(to):.0f}ms 范围 {min(to):.0f}~{max(to):.0f}ms，{len(set(to))} 种',
+                  f'{rng[0]}~{rng[2]}ms，不全是同一个值')
+    else:
+        rep.add(G, '方向键补足到的时长', '跳过', f'只有 {len(to)} 次补足（需要 ≥5）')
+
+
+def lie_traces(run, sessions):
+    """这次运行时间段内的测谎鼠标记录：起点离目标、多久贴上（15px 内）、1 秒后的跟随偏差。"""
+    out = []
+    lo, hi = min(a for a, _ in sessions) - 60, max(b for _, b in sessions) + 60
+    for path in sorted((ROOT / '.runtime/recordings/lie-mouse').glob('*.jsonl')):
+        try:
+            started = time.mktime(time.strptime(path.stem[:15], '%Y%m%d-%H%M%S'))
+        except ValueError:
+            continue
+        if not lo <= started <= hi:
+            continue
+        rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()[1:] if line.strip()]
+        rows = [r for r in rows if r.get('screen') and r.get('smoothed')]
+        if len(rows) < 20:
+            continue
+        ox = rows[0]['screen'][0] - rows[0]['smoothed'][0]
+        oy = rows[0]['screen'][1] - rows[0]['smoothed'][1]
+        dev = [(r['t'], math.dist(r['screen'], (r['target'][0] + ox, r['target'][1] + oy))) for r in rows]
+        t0 = dev[0][0]
+        start = rows[0].get('cursor')
+        d0 = math.dist(start, (rows[0]['target'][0] + ox, rows[0]['target'][1] + oy)) if start else dev[0][1]
+        reach = next((t - t0 for t, d in dev if d < 15), None)
+        later = sorted(d for t, d in dev if t - t0 > 1.0)
+        if not later:
+            continue
+        out.append((path.stem[9:15], d0, '没贴上' if reach is None else f'{reach * 1000:.0f}ms 贴上',
+                    later[int(len(later) * .9)], sum(d < 15 for d in later) / len(later)))
+    return out
+
+
+def lie_video_check(sessions):
+    """用测谎录像里**实际看到的绿色准星**核对跟随（11-27）：
+    录像没有逐帧时间戳（固定 30 帧/秒），按「准星轨迹 ↔ 鼠标记录里发出的位置」对齐时间（扫偏移取中位误差最小），
+    再逐帧算：准星离发出位置（相对鼠标是否 1:1、有没有丢位移）、准星离图形（跟踪器给的目标，即是否跟上）。
+    只算小游戏开始 1 秒后（开局滑入不算）。返回 [(名字, 对齐误差, n, 离发出 p50/p90, 离图形 p50/p90/最大, 15px 内占比)]。"""
+    import cv2
+    import numpy as np
+    sys.path.insert(0, str(ROOT))
+    from src.capture.cursor import CursorFinder
+    finder = CursorFinder()
+    lo, hi = min(a for a, _ in sessions) - 60, max(b for _, b in sessions) + 60
+    traces = []
+    for path in sorted((ROOT / '.runtime/recordings/lie-mouse').glob('*.jsonl')):
+        try:
+            saved = time.mktime(time.strptime(path.stem[:15], '%Y%m%d-%H%M%S'))
+        except ValueError:
+            continue
+        if lo <= saved <= hi:
+            traces.append((saved, path))
+    out = []
+    for video in sorted((ROOT / '.runtime/recordings/lie-detector').glob('*.avi')):
+        try:
+            began = time.mktime(time.strptime(video.stem[:15], '%Y%m%d-%H%M%S'))
+        except ValueError:
+            continue
+        if not lo <= began <= hi:
+            continue
+        cap = cv2.VideoCapture(str(video))
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        span = cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
+        match = [p for s, p in traces if began <= s <= began + span + 5]
+        if not match:
+            cap.release()
+            continue
+        seen, prev = [], None
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            hit = finder.find(frame, prev, radius=80, kinds=('crosshair',)) if prev else None
+            if hit is None:
+                hit = finder.find(frame, kinds=('crosshair',))
+            seen.append(None if hit is None else (hit.x, hit.y))
+            prev = seen[-1]
+        cap.release()
+        rows = [json.loads(line) for line in match[0].read_text(encoding='utf-8').splitlines()[1:] if line.strip()]
+        rows = [r for r in rows if r.get('screen') and r.get('smoothed') and r.get('target')]
+        idx = [k for k, p in enumerate(seen) if p is not None]
+        if len(rows) < 20 or len(idx) < 20:
+            continue
+        ox, oy = rows[0]['screen'][0] - rows[0]['smoothed'][0], rows[0]['screen'][1] - rows[0]['smoothed'][1]
+        T = np.array([r['t'] for r in rows])
+        S = np.array([[r['screen'][0] - ox, r['screen'][1] - oy] for r in rows], float)
+        G = np.array([r['target'] for r in rows], float)
+        P = np.array([seen[k] for k in idx], float)
+        K = np.array(idx, float) / fps
+
+        def at(offset):
+            j = np.searchsorted(T, offset + K) - 1
+            ok = (j >= 0) & (j < len(T))
+            return j, ok
+        best = None
+        for offset in np.arange(T[0] - K[-1], T[-1], 0.005):
+            j, ok = at(offset)
+            if ok.sum() < .5 * len(idx):
+                continue
+            d = P[ok] - S[j[ok]]
+            err = float(np.median(np.hypot(*(d - np.median(d, axis=0)).T)))      # 去掉固定偏移再比，偏移各局不同
+            if best is None or err < best[0]:
+                best = (err, offset)
+        if best is None:
+            continue
+        j, ok = at(best[1])
+        ok &= (best[1] + K - T[0]) > 1.0
+        if ok.sum() < 10:
+            continue
+        d = P[ok] - S[j[ok]]
+        off = np.median(d, axis=0)                      # 准星相对发出位置的固定偏移（各局不同，11-26：两局约 -30、一局约 0）
+        resid = np.hypot(*(d - off).T)                  # 去掉偏移后的残差：相对鼠标有没有丢位移、跟不跟得上发出的点
+        raw = np.hypot(*(P[ok] - G[j[ok]]).T)           # 准星直接离图形
+        adj = np.hypot(*(P[ok] - off - G[j[ok]]).T)     # 去掉偏移后离图形（准星偏移只是画法时，这才是光标离图形）
+        out.append({'name': video.stem[9:15], 'n': int(ok.sum()), 'offset': (round(float(off[0]), 1), round(float(off[1]), 1)),
+                    'resid_p50': float(np.median(resid)), 'resid_p90': float(np.percentile(resid, 90)),
+                    'raw_p50': float(np.median(raw)), 'raw_p90': float(np.percentile(raw, 90)),
+                    'adj_p50': float(np.median(adj)), 'adj_p90': float(np.percentile(adj, 90)), 'adj_max': float(adj.max()),
+                    'adj_in15': float(np.mean(adj <= 15))})
+    return out
 
 
 if __name__ == '__main__':

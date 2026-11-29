@@ -2,7 +2,7 @@
 import math
 
 from src.input.input_driver import InputBlocked
-from src.motion.controller import EdgeResult, MotionAborted
+from src.motion.base import EdgeResult, MotionAborted
 
 
 def is_continuous_descent(graph, edge):

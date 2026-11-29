@@ -10,7 +10,8 @@ import tempfile
 import threading
 
 from src.combat.sites import load_spawns
-from src.combat.sweep.route import SweepPlan, SweepPoint, build_sweep_plan, build_sweep_route
+from src.combat.sweep.route import SweepPoint
+from src.combat.sweep.plan import SweepPlan, build_sweep_plan, build_sweep_route
 
 CACHE_VERSION = 2
 ROOT = Path(__file__).resolve().parents[3]
@@ -29,7 +30,7 @@ def plan_signature(map_doc, graph, cfg, costs_digest='', hazards_digest=''):
     # 规划代码变化不能继续使用旧算法生成的文件。
     combat = Path(__file__).resolve().parents[1]
     algorithm = hashlib.sha256(b''.join((combat/name).read_bytes()
-        for name in ('sweep/route.py', 'patrol/route.py', 'sweep/hazards.py', 'sweep/skills.py', 'sweep/motion.py', 'sweep/cache.py'))).hexdigest()
+        for name in ('sweep/route.py', 'sweep/plan.py', 'patrol/platform_plan.py', 'sweep/hazards.py', 'sweep/skills.py', 'sweep/motion.py', 'sweep/cache.py'))).hexdigest()
     algorithm += hashlib.sha256((combat.parent/'common/skills.py').read_bytes()).hexdigest()
     algorithm += hashlib.sha256((combat/'targeting.py').read_bytes()).hexdigest()
     return _digest([CACHE_VERSION, algorithm, map_doc, asdict(graph), settings,
@@ -136,12 +137,12 @@ def load_or_build_route(map_doc, graph, cfg, costs=None, directory=None, *,
         plan = build_sweep_plan(spawns, graph, cfg, cost=costs)
         if store:
             store.adjust_plan(plan, spawns, graph, cfg)
-            from src.combat.sweep.route import refresh_plan_metrics
+            from src.combat.sweep.plan import refresh_plan_metrics
             refresh_plan_metrics(plan, spawns, graph, cfg, costs)
         plan.signature = signature
         _save_plan(path, signature, plan)
     route = build_sweep_route(spawns, graph, cfg, cost=costs, plan=plan)
-    from src.combat.sweep.route import _static_spawn_ids
+    from src.combat.sweep.plan import _static_spawn_ids
     # 覆盖采样也必须在准备阶段完成，启动锁内只装载这些集合。
     main = _static_spawn_ids(spawns, {p.platform_id for p in route.main}, graph, cfg)
     route.tower_spawn_ids = _static_spawn_ids(spawns, {p.platform_id for p in route.tower}, graph, cfg)-main

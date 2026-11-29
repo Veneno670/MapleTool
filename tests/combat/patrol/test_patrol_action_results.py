@@ -121,3 +121,36 @@ def test_walk_that_fails_without_a_step_sets_retry_backoff(tmp_path, walked_s):
         loop._poll_worker(101.)
     finally:
         loop.stop_session()
+
+
+@pytest.mark.parametrize('result,expect', [
+    (dict(ok=True, reason=''), 'done'),
+    (dict(ok=False, reason='chase_engage', cancelled=True), 'interrupted'),
+    (dict(ok=False, reason='single_switch'), 'interrupted'),
+    (dict(ok=False, reason='motion_failed'), 'failed'),
+    (dict(ok=False, reason='action_timeout', cancelled=False), 'failed'),
+])
+def test_action_outcome_separates_interrupts_from_failures(result, expect):
+    from src.combat.action_result import action_outcome
+    assert action_outcome(result) == expect
+
+
+def test_action_results_record_outcome_and_session_stop_counts_them(tmp_path):
+    """11-28：追到怪停步出手这类主动中断不再和真失败混在一起；ok 不变，巡逻逻辑照旧。"""
+    loop, _ = scene(tmp_path)
+    try:
+        assert loop.start_session(True, strategy='sweep')['running']
+        loop._action_kind, loop._action_platform, loop._action_x = 'walk', 1, 500.   # 平时由 _submit 设好
+        for owner, reason, result in (('anchor_chase', 'chase_engage', dict(ok=False, reason='')),
+                                      ('flower', '', dict(ok=False, reason='motion_failed')),
+                                      ('anchor_chase', '', dict(ok=True, reason=''))):
+            loop.worker = SimpleNamespace(is_alive=lambda: False)
+            loop._result, loop._owner, loop._cancel_reason = result, owner, reason
+            loop._poll_worker(100.)
+        results = [e for e in loop.events if e['kind'] == 'action_result']
+        assert [(e['ok'], e['outcome']) for e in results] == [
+            (False, 'interrupted'), (False, 'failed'), (True, 'done')]
+    finally:
+        loop.stop_session()
+    stop = next(e for e in loop.events if e['kind'] == 'session_stop')
+    assert stop['actions'] == {'done': 1, 'interrupted': 1, 'failed': 1}

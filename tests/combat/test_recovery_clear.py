@@ -6,7 +6,7 @@ import pytest
 
 from src.combat.recovery_clear import RecoveryClear
 from src.common.config import load_config
-from src.motion.controller import MotionAborted
+from src.motion.base import MotionAborted
 from src.motion.preflight import before_ground_move, ground_preflight
 from tests.combat.test_combat import Driver, mob, perception
 

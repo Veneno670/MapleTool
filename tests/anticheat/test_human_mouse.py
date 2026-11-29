@@ -49,7 +49,8 @@ def test_pause_and_new_round_clear_old_velocity_and_use_actual_cursor():
     f.step((200, 100), 1 / 60)
     point = f.step((400, 100), 1, cursor=(0, 100))
     assert 0 < point[0] < 100
-    assert np.array_equal(f.velocity, [0, 0]) and np.array_equal(f.drift, [0, 0])
+    # 新一轮：漂移清零、从实际光标开始一段滑行（11-26），速度只来自这一小步
+    assert np.array_equal(f.drift, [0, 0]) and f.glide is not None and np.linalg.norm(f.velocity) < 100
     assert f.step((999, 999), 1) == point
     f.reset()
     assert f.step((10, 20), 2) == (10, 20)
@@ -72,9 +73,19 @@ def _follower(tmp_path, monkeypatch):
     return f, state, moves
 
 
+def _follow_until_moved(f, state, x, y, frames=20):
+    """进场滑行起步很慢，第一帧可能还不到 1px（不发移动）：往前推时间直到发出第一次移动。"""
+    for _ in range(frames):
+        f.follow(x, y)
+        if f.status()["moves"]:
+            return True
+        state["time"] += 0.04
+    return False
+
+
 def test_follower_converts_coordinates_once_and_traces_client_position(tmp_path, monkeypatch):
     f, state, moves = _follower(tmp_path, monkeypatch)
-    assert f.follow(500, 0)
+    assert _follow_until_moved(f, state, 500, 0)
     assert -300 < moves[0][0] < -200  # 负坐标副屏；从实际光标开始滑入
     assert f.smoother.prev_target_raw.tolist() == [200, 50]
     f.end()
@@ -103,11 +114,13 @@ def test_follower_rechecks_gate_and_interrupts_until_next_round(tmp_path, monkey
     assert not f.follow(500, 0)
     f.end()
     f.begin()
-    assert f.follow(500, 0) and len(moves) == 1
+    assert _follow_until_moved(f, state, 500, 0)
+    sent = len(moves)
     state["key"] = True
     assert not f.follow(500, 0)
     state["key"] = False
-    assert not f.follow(500, 0) and len(moves) == 1
+    state["time"] += 0.04
+    assert not f.follow(500, 0) and len(moves) == sent
 
 
 def test_closed_gate_during_compute_blocks_dispatch(tmp_path, monkeypatch):

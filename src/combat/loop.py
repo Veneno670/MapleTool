@@ -70,7 +70,6 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._start_generation = 0
         self._latest_start_request = -1
         self._cancelled_through = -1
-        self._auto_resume_cancel_event = None
         self._sweep_adaptive = self._sweep_learning = None
         self._sweep_rebuild = self._sweep_rebuilt = None
         self._sweep_attributed_kills = 0
@@ -87,6 +86,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._sweep_hold_until = self._sweep_no_stop_until = None
         self._sweep_failures = 0
         self._sweep_counts = {'walking_casts': 0, 'stationary_casts': 0, 'stop_casts': 0}
+        self._action_outcomes = {}
         self._sweep_still = self._sweep_jump_at = None
         self._sweep_ungrounded_since = None
         self._action_chain = False

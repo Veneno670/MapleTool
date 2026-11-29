@@ -68,7 +68,7 @@ def test_engine_and_combat_view_use_the_capped_inset(tmp_path):
     from tests.perception.test_perception_engine import engine, observation, FakeSelfTracker, config
 
     class Lost(FakeSelfTracker):
-        def update(self, frame, pose, context, ts, frame_id, mob_boxes=(), keys=()):
+        def update(self, frame, pose, context, ts, frame_id, mob_boxes=(), keys=(), key_facing=None):
             return SelfObservation(ts, frame_id, 'locked', False, 'none', 'estimated', feet_screen=self.feet,
                                    feet_world=self.world, error_screen=(80., 80.), last_seen_ts=ts - 1.5,
                                    last_strong_ts=ts - 1.5, reason='occluded_estimated')

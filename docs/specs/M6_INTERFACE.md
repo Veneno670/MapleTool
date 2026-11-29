@@ -82,12 +82,13 @@ UI 绘制叠加层时，`dialog_bbox` / `arena_roi` / `target` 都与捕获帧�
 
 ### 3.2 战斗侧（`GET /combat/status`）
 
-被测谎停止时，`stop_reason` 为 `lie_detector_countdown` 或 `lie_detector_active`，`state` 为 `stopped`（不是 `emergency`）。自动恢复后 `running` 回到 true。
+预告或小游戏出现时会话**暂停**（`stop_combat`）：`state` 为 `paused`，`running` 仍为 true，当前动作被取消、按键全部松开、不派发新动作，事件文件记 `session_pause`。之后：
 
-没有预告、小游戏画面直接出现（IDLE→ACTIVE）时，默认先**暂停**而不是停止（`pause_until_confirmed`）：`state` 为 `paused`，`running` 仍为 true，当前动作被取消、按键全部松开、不派发新动作，事件文件记 `session_pause`。状态机离开 ACTIVE 时：
+- 无预告、不足最短会话帧数（`Trigger aborted (transient pulse of N frames)`，几帧的误触发）：原会话立即继续，路线进度、圈数、统计和事件文件都不变，记 `session_resume`（含 `paused_s`）。
+- 出过预告：一直保持暂停，直到真正完成一局小游戏，或预告后 `announce_hold_s` 秒仍没完成。
+- 小游戏结束、回到待机并关掉通过弹窗后，等 `resume_delay_s` 继续同一会话；`auto_resume: false` 时以 `lie_detector_active` 结束会话。
 
-- 不足最短会话帧数（`Trigger aborted (transient pulse of N frames)`，几帧的误触发）：原会话继续，路线进度、圈数、统计和事件文件都不变，记 `session_resume`（含 `paused_s`）。
-- 真实小游戏结束：按原逻辑以 `lie_detector_active` 停止，回到待机后按原 strategy/route 重启。
+2026-11-27 删了旧的「停止会话、回到待机后按原 strategy/route 重启」模式（`pause_session: false`、`pause_until_confirmed`、`resume_timeout_s`）。
 
 ## 4. 事件（`core.add_sink` 订阅）
 
@@ -107,9 +108,9 @@ UI 绘制叠加层时，`dialog_bbox` / `arena_roi` / `target` 都与捕获帧�
 {"ts": "12:00:50.100", "type": "lie_detector_resume", "ok": false, "error": "需允许控制、游戏前台及有效 M3 导航"}
 ```
 
-`strategy` 为被打断时的策略；为 null 表示当时使用默认策略。失败事件只在重试超时（`resume_timeout_s`）后发出一次。
+`strategy`、`route` 为被暂停会话的策略与路线名；`ok: false` 表示原会话在暂停期间已经结束（如用户手动停止）。
 
-瞬时误触发后原会话继续时发 `{"type": "lie_detector_resume", "ok": true, "transient": true}`（没有重启，所以不带 strategy）。
+瞬时误触发后原会话继续时发 `{"type": "lie_detector_resume", "ok": true, "transient": true}`。
 
 ### 4.3 相关的已有事件
 
@@ -129,7 +130,7 @@ UI 绘制叠加层时，`dialog_bbox` / `arena_roi` / `target` 都与捕获帧�
 | 中断本轮鼠标 | 游戏中按 F7（`interrupt_key`），或代码调用 `core.mouse.interrupt(reason)` | 只停鼠标，不停检测，不影响之后的自动恢复 |
 | 重置状态机 | `core.lie_detector.reset()` | 回到 IDLE；用于调试，正常不需要 |
 
-自动恢复规则：只有**被测谎停止的那次战斗**会被恢复；回到 IDLE 后等待 `resume_delay_s` 再启动；未就绪（失焦、上一个动作未退出等）时每秒重试，直到 `resume_timeout_s`。
+自动恢复规则：只继续**被测谎暂停的那个会话**；回到 IDLE、通过弹窗关闭后等待 `resume_delay_s` 再继续。
 
 ## 6. 配置（`config/default.yaml` → `anticheat:`）
 
@@ -138,13 +139,12 @@ UI 绘制叠加层时，`dialog_bbox` / `arena_roi` / `target` 都与捕获帧�
 | `idle_fps` | 5 | 待机检测频率；1366×768 每次约 5.5ms |
 | `active_fps` | 60 | 预告/小游戏期间的上限频率，实际受捕获帧率限制 |
 | `dialog_sentinel` | true | 是否检测预告弹窗 |
-| `stop_combat` | true | 预告或小游戏出现时停止战斗 |
-| `pause_until_confirmed` | true | 无预告直接出现小游戏时先暂停，几帧误触发则原会话继续；false 为立即停止（旧行为） |
+| `stop_combat` | true | 预告或小游戏出现时暂停会话 |
+| `announce_hold_s` | 30.0 | 出过预告后保持暂停的最长时间 |
 | `auto_solve` | true | 小游戏中鼠标自动跟随 |
 | `interrupt_key` | F7 | 中断本轮鼠标跟随的键（支持 F1–F12、ESC、PAUSE） |
-| `auto_resume` | true | 结束后自动恢复战斗 |
+| `auto_resume` | true | 结束后继续被暂停的会话；false 为结束该会话 |
 | `resume_delay_s` | 2.0 | 回到待机后的等待时间 |
-| `resume_timeout_s` | 30.0 | 自动恢复的重试时限 |
 
 **配置只在启动时读取**，`auto_solve` 甚至决定是否挂接鼠标回调；修改后需重启控制台。
 
@@ -153,7 +153,7 @@ UI 绘制叠加层时，`dialog_bbox` / `arena_roi` / `target` 都与捕获帧�
 以下目前**没有代码**，按主程序 UI 的需要再定：
 
 1. **运行时开关**：`auto_solve` / `auto_resume` / `stop_combat` 的读写方法，以及对应的桥接接口，让 UI 勾选框不用重启即可生效。实现时把 `on_track` 改为始终挂接、在 `MouseFollower.follow` 内判断开关即可。
-2. **取消本次自动恢复**：单独的“这次测谎后不要自动继续”按钮，可直接包装现有的 `core._cancel_lie_detector_resume()` 为公开方法，并显示待恢复倒计时（`_resume_at`、`_resume_strategy`、`_resume_pending` 目前是私有字段）。
+2. **取消本次自动恢复**：单独的“这次测谎后不要自动继续”按钮，可直接包装现有的 `core._cancel_lie_detector_resume()` 为公开方法，并显示待恢复倒计时（已实现为 `cancel_auto_resume()` 与 `resume_status()`）。
 3. **待恢复状态字段**：在 `status()["anticheat"]` 中增加 `resume: {pending, strategy, in_s}`，供 UI 显示“X 秒后恢复战斗”。
 4. **叠加层**：用第 3.1 节的 `dialog_bbox` / `arena_roi` / `target` 在预览图上画框和目标点。
 5. **提醒**：COUNTDOWN 时播放提示音或闪烁窗口；`lie_detector_resume.ok=false` 时提醒用户手动处理。

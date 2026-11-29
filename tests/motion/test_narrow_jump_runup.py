@@ -8,7 +8,8 @@ import pytest
 
 from src.common.config import load_config
 from src.input.input_driver import InputDriver
-from src.motion.controller import MotionController, MotionParams
+from src.motion.controller import MotionController
+from src.motion.base import MotionParams
 from src.topology.builder import Physics, BuildParams
 from src.topology.cache import load_or_build
 from tests.motion.test_motion import World, KEYS

@@ -3,7 +3,7 @@ import threading
 from types import SimpleNamespace
 
 from src.combat.control.actions import ActionMixin
-from src.motion.controller import MotionAborted
+from src.motion.base import MotionAborted
 
 
 def loop(reason='', external=False):

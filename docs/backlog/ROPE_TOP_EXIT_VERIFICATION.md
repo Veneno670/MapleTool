@@ -14,7 +14,7 @@
 
 ## 2. 现有逻辑与参考方案
 
-代码入口：[controller.py](../../src/motion/controller.py) 的 `_hold_until_platform`、`_can_walk`、`wait_landing` 和 `execute`。
+代码入口：[climb.py](../../src/motion/climb.py) 的 `_hold_until_platform`、`_can_walk`，[controller.py](../../src/motion/controller.py) 的 `wait_landing` 和 `execute`。
 
 | 项目 | 当前实现 | 拟改进方向 |
 |---|---|---|

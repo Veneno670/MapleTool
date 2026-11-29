@@ -7,8 +7,8 @@ import time
 import pytest
 
 from src.combat.chase import ChasePlan, ChaseTarget
-from src.combat.patrol.route import (PatrolPlatform, RouteError, SinglePlan, auto_tolerance, new_route,
-                                     route_from_dict, route_to_dict, save_route, load_route, single_plan)
+from src.combat.patrol.route import (PatrolPlatform, new_route, route_from_dict, route_to_dict, save_route, load_route)
+from src.combat.patrol.platform_plan import RouteError, SinglePlan, auto_tolerance, single_plan
 from src.combat.patrol.single import SinglePlatformPatrol
 from src.common.config import load_config
 from src.combat.sweep.route import SweepPoint
@@ -104,7 +104,7 @@ def test_legacy_anchor_without_x_converts_with_offset_for_flower():
 
 
 def test_station_center_counts_spawns_on_merged_steps():
-    from src.combat.patrol.route import MergedStep, station_center
+    from src.combat.patrol.platform_plan import MergedStep, station_center
     step = MergedStep('right', 19, 130., 220., 60.)
     spawns = {18: [-535., -40., 90.], 19: [200.], 20: [255.]}
     assert station_center((-580., 130.), spawns[18]) == -222.5
@@ -128,7 +128,7 @@ def test_real_map_p18_station_with_p19_merged():
 
 def test_station_avoids_spawn_points():
     """用户 11-18：站点离刷新点至少 65px；中间空当取正中，两端空当取离中点最近的可用点，选离中点最近的。"""
-    from src.combat.patrol.route import clear_of_spawns
+    from src.combat.patrol.platform_plan import clear_of_spawns
     assert clear_of_spawns(500., [300., 700.], 0., 1000., 65.) == (500., False)      # 本来就够远：不动
     assert clear_of_spawns(500., [300., 480., 700.], 0., 1000., 65.) == (590., True)   # 480~700 正中
     assert clear_of_spawns(500., [300., 480., 560.], 0., 1000., 65.) == (390., True)   # 右边空当太窄，选左边
@@ -171,7 +171,7 @@ def test_station_tolerance_and_return_trigger_keep_clear_of_spawns():
 
 
 def test_working_range_is_limited_to_what_the_station_can_see():
-    from src.combat.patrol.route import working_range
+    from src.combat.patrol.platform_plan import working_range
     cfg = load_config()
     long = flat(1, 0, 6000)
     assert working_range(long, None, [3000, 3400], cfg) == (2580., 3820., True)    # 刷新点中点两侧各 620
@@ -336,7 +336,7 @@ def test_pushed_out_of_chase_range_walks_back_even_while_fighting():
 
 
 def test_pushed_out_toward_merged_step_is_left_alone():
-    from src.combat.patrol.route import MergedStep
+    from src.combat.patrol.platform_plan import MergedStep
     m = machine()
     m.plan.merged_steps = (MergedStep('right', 9, 1000., 1080., 60.),)
     step(m, .1)
@@ -711,7 +711,7 @@ def stepped_graph(gap=0., drop=60., length=80., jump_back=True):
 
 def test_merged_step_rules_11_08():
     """11-08 用户规范：单边相连、高差小于一次跳跃（高低都算）就合并；太长只并入技能够得着的一段；不看工作范围。"""
-    from src.combat.patrol.route import merged_steps, skill_half_width
+    from src.combat.patrol.platform_plan import merged_steps, skill_half_width
     cfg = load_config()
     reach = skill_half_width(cfg)
     (step,) = merged_steps(stepped_graph(), 2, cfg)

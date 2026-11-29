@@ -14,3 +14,14 @@ def action_cancelled(result):
     if result.get('reason') == 'action_timeout':
         return False
     return bool(result.get('cancelled')) or result.get('reason') in _CANCEL_REASONS
+
+
+OUTCOMES = ('done', 'interrupted', 'failed')
+
+
+def action_outcome(result):
+    """动作结果归三类（11-28）：done 完成；interrupted 主动中断（追到怪停步出手、改换目标、暂停等，
+    ok 仍为 False，巡逻逻辑照旧按它处理）；failed 真失败（一步没走、超时、走不到）。只用于记录与统计。"""
+    if result.get('ok'):
+        return 'done'
+    return 'interrupted' if action_cancelled(result) else 'failed'

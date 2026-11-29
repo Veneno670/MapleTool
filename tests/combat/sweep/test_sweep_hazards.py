@@ -1,6 +1,7 @@
 """地图风险点离线聚类、路线规避与预跳提示。"""
 from src.combat.sweep.hazards import HazardStore
-from src.combat.sweep.route import SweepPlan, SweepPoint
+from src.combat.sweep.route import SweepPoint
+from src.combat.sweep.plan import SweepPlan
 from src.combat.sites import SpawnPoint
 from src.common.config import load_config
 from tests.combat.test_combat import graph
@@ -59,7 +60,7 @@ def test_no_hazard_file_leaves_plan_unchanged(tmp_path):
 
 
 def test_avoidance_does_not_reduce_walk_zone_fraction(tmp_path):
-    from src.combat.sweep.route import effective_coverage
+    from src.combat.sweep.plan import effective_coverage
     store = HazardStore('test', tmp_path)
     store.record(1, 100., 'player_occlusion_recovery', 1.)
     cfg, g = load_config(), graph()

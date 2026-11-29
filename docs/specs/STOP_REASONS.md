@@ -141,5 +141,5 @@ A–D 类的重试次数、等待时长和最终停止条件仍待逐项讨论�
 | D1 | `src/combat/loop.py` 的 `_check_gate` |
 | D2 | `src/combat/loop.py` 的 `tick` 异常处理；`src/ui/workspace/live.py` 的 `failed`、`command` |
 | E1 的现有能力边界 | `src/core.py` 的 `_maybe_switch_map` |
-| 测谎暂停与恢复 | `src/core.py` 的 `_on_lie_detector_event`、`_pause_for_lie_detector`、`_anticheat_tick`、`cancel_auto_resume` |
+| 测谎暂停与恢复 | `src/anticheat/control.py`（ConsoleCore 的 mixin）的 `_on_lie_detector_event`、`_pause_for_lie_detector`、`_anticheat_tick`、`cancel_auto_resume` |
 | 停止落地和证据 | `src/combat/loop.py` 的 `stop_session`；`src/core.py` 的 `emit`；`src/common/stop_snapshot.py` |

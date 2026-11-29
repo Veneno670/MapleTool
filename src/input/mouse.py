@@ -46,9 +46,12 @@ class Win32Mouse:
     def click(self, sx: int, sy: int) -> None:
         self.move(sx, sy)
         time.sleep(0.03)
-        self.u32.mouse_event(self.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        self._left(True)
         time.sleep(0.05)
-        self.u32.mouse_event(self.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        self._left(False)
+
+    def _left(self, down: bool) -> None:
+        self.u32.mouse_event(self.MOUSEEVENTF_LEFTDOWN if down else self.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
     def key_down(self, name: str) -> bool:
         vk = _VK.get(name.upper())

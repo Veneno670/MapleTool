@@ -2,7 +2,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-from src.motion.controller import EdgeResult, reached_then_lost
+from src.motion.base import EdgeResult, reached_then_lost
 from src.motion.navigator import Navigator
 from src.common.config import load_config
 from src.topology.builder import BuildParams, Physics

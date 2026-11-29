@@ -2,7 +2,7 @@
 import time
 from types import SimpleNamespace
 
-from src.core import VisionLoop
+from src.world.vision_loop import VisionLoop
 from src.player.contract import TrackingContext
 
 

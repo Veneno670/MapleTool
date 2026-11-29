@@ -6,7 +6,8 @@ import pytest
 from src.common.config import load_config
 from src.topology.model import Edge, Foothold, Platform, TopologyGraph
 from src.combat.sites import load_spawns
-from src.combat.sweep import route as sweep
+from src.combat.sweep import plan as sweep
+from src.combat.sweep.route import SweepPoint
 from tests.combat.test_combat_sites import real_map
 
 
@@ -109,7 +110,7 @@ def test_execution_navigation_budget_uses_current_cost_model():
     spawns, graph, cfg = scene({1:1, 2:3}, [(1,2),(2,1)])
     model = SimpleNamespace(predict_leg=lambda *args: 40.)
     route = sweep.build_sweep_route(spawns, graph, cfg, cost=model)
-    route.main = [sweep.SweepPoint(2, 100)]
+    route.main = [SweepPoint(2, 100)]
     action, reason = route.next_action({'platform':1, 'x':500})
     assert reason == 'navigate'
     assert action.timeout_s == cfg['sweep']['nav_timeout_k']*40+cfg['sweep']['nav_timeout_margin_s']

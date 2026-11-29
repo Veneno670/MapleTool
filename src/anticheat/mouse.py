@@ -44,13 +44,18 @@ class MouseFollower:
         # 小游戏出现后等多久才开始跟随（秒；人看到图形再动手，11-25）；None=立即
         self.reaction: Callable[[], float] | None = None
         self._start_after: float | None = None
+        # 开局等反应的那一下光标不动（准星已出现）：核对一次光标位置（双机相对鼠标，11-26）；None=不核对
+        self.verify: Callable[[], object] | None = None
+        self._verify_at: float | None = None
 
     def begin(self) -> None:
         delay = max(0.0, float(self.reaction())) if self.reaction is not None else 0.0
         with self._lock:
             self.active, self.interrupted, self.moves, self.last_screen = True, False, 0, None
             self._trace = []
-            self._start_after = time.perf_counter() + delay if delay > 0 else None
+            now = time.perf_counter()
+            self._start_after = now + delay if delay > 0 else None
+            self._verify_at = now + min(0.1, delay / 2) if self.verify is not None and delay > 0 else None
             if self.smoother is not None:
                 self.smoother.reset()
         log.warning("[M6] 测谎小游戏开始，%s鼠标自动跟随（%s 中断本轮）",
@@ -104,7 +109,14 @@ class MouseFollower:
             return False
         start_after = self._start_after
         if start_after is not None:
-            if time.perf_counter() < start_after:
+            now = time.perf_counter()
+            if self._verify_at is not None and now >= self._verify_at:
+                self._verify_at = None
+                try:
+                    self.verify()
+                except Exception:
+                    log.exception("测谎开局核对光标失败")
+            if now < start_after:
                 return False          # 反应时间内不动；平滑器不步进，之后从光标处滑入
             self._start_after = None
         try:

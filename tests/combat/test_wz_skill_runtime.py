@@ -161,7 +161,8 @@ def test_directional_coverage_does_not_combine_two_casts():
 
 def test_effective_coverage_keeps_directional_blind_spot():
     from tests.combat.test_combat import graph
-    from src.combat.sweep.route import effective_coverage, SweepPoint
+    from src.combat.sweep.route import SweepPoint
+    from src.combat.sweep.plan import effective_coverage
     from src.combat.sites import SpawnPoint
     cfg = load_config()
     cfg['combat']['skill'] = 'gap'

@@ -126,7 +126,7 @@ def test_capture_manager_crops_card_frame():
 
 
 def test_esp32_mouse_maps_client_points_to_pc2_screen():
-    from src.input.esp32_hid import Esp32Mouse
+    from src.input.esp32_mouse import Esp32Mouse
 
     sent = []
 
@@ -151,7 +151,7 @@ def test_lie_mouse_slides_in_from_last_sent_point_in_dual_pc_mode():
     import random
     from src.anticheat.human_mouse import HumanPursuitFilter
     from src.anticheat.mouse import MouseFollower
-    from src.input.esp32_hid import Esp32Mouse
+    from src.input.esp32_mouse import Esp32Mouse
 
     class Device:
         def move(self, x, y):

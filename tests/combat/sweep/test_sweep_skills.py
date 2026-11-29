@@ -74,7 +74,8 @@ def test_front_only_range_mirrors_when_moving_left_and_stationary():
 
 
 def test_static_bidirectional_coverage_includes_mirrored_front_box():
-    from src.combat.sweep.route import effective_coverage, SweepPoint
+    from src.combat.sweep.route import SweepPoint
+    from src.combat.sweep.plan import effective_coverage
     from src.combat.sites import SpawnPoint
     from tests.combat.test_combat import graph
     cfg = config()

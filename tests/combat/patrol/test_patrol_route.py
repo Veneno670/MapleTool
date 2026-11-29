@@ -37,7 +37,7 @@ def synthetic(*platforms, ropes=()):
 # ---- 点选命中 ----
 
 def test_pick_real_platform_midpoints(real):
-    from src.combat.patrol.route import pick_platform
+    from src.combat.patrol.platform_plan import pick_platform
     graph, cfg = real
     for pid in (50, 39, 27):
         p = graph.platforms[pid]
@@ -46,7 +46,7 @@ def test_pick_real_platform_midpoints(real):
 
 
 def test_pick_between_two_layers_hits_lower_platform(real):
-    from src.combat.patrol.route import pick_platform
+    from src.combat.patrol.platform_plan import pick_platform
     graph, cfg = real
     upper, lower = graph.platforms[1], graph.platforms[7]
     x = 1035
@@ -56,14 +56,14 @@ def test_pick_between_two_layers_hits_lower_platform(real):
 
 
 def test_pick_empty_space_returns_none(real):
-    from src.combat.patrol.route import pick_platform
+    from src.combat.patrol.platform_plan import pick_platform
     graph, cfg = real
     assert pick_platform(graph, -2900, -5000, cfg) is None
     assert pick_platform(graph, 99999, 1500, cfg) is None
 
 
 def test_pick_prefers_point_above_surface():
-    from src.combat.patrol.route import pick_platform
+    from src.combat.patrol.platform_plan import pick_platform
     cfg = load_config()
     # 点击在上台下方15px、下台上方20px：点在下台上方（人站的位置）的权重优先。
     graph = synthetic(flat(1, 0, 100, 100), flat(2, 0, 100, 135))
@@ -76,7 +76,7 @@ def test_pick_prefers_point_above_surface():
 
 
 def test_pick_rejects_non_finite():
-    from src.combat.patrol.route import pick_platform
+    from src.combat.patrol.platform_plan import pick_platform
     graph = synthetic(flat(1, 0, 100, 100))
     assert pick_platform(graph, math.nan, 90, load_config()) is None
 
@@ -84,7 +84,7 @@ def test_pick_rejects_non_finite():
 # ---- 单平台两端点 ----
 
 def test_single_points_span_whole_platform_inside_edge_margin(real):
-    from src.combat.patrol.route import single_platform_points
+    from src.combat.patrol.platform_plan import single_platform_points
     graph, cfg = real
     p = graph.platforms[50]
     margin = 160.
@@ -95,7 +95,7 @@ def test_single_points_span_whole_platform_inside_edge_margin(real):
 
 
 def test_single_points_avoid_rope_tops(real):
-    from src.combat.patrol.route import single_platform_points
+    from src.combat.patrol.platform_plan import single_platform_points
     graph, cfg = real
     clearance = cfg['motion']['rope_clear_px']
     tops = [r.x for r in graph.ropes if (y := graph.platforms[39].surface_y_at(r.x)) is not None
@@ -109,7 +109,7 @@ def test_single_points_avoid_rope_tops(real):
 
 
 def test_short_platform_becomes_holding_point():
-    from src.combat.patrol.route import single_platform_points
+    from src.combat.patrol.platform_plan import single_platform_points
     cfg = load_config()
     graph = synthetic(flat(1, 0, 150, 100))
     points = single_platform_points(graph, 1, cfg)
@@ -117,7 +117,7 @@ def test_short_platform_becomes_holding_point():
 
 
 def test_x_range_limits_patrol_segment():
-    from src.combat.patrol.route import single_platform_points
+    from src.combat.patrol.platform_plan import single_platform_points
     cfg = load_config()
     graph = synthetic(flat(1, 0, 2000, 100))
     points = single_platform_points(graph, 1, cfg, x_range=(500., 1200.))
@@ -129,7 +129,7 @@ def test_x_range_limits_patrol_segment():
 
 @pytest.mark.parametrize('x_range', [(1500., 1600.), (900., 400.)])
 def test_too_narrow_or_inverted_range_is_error(x_range):
-    from src.combat.patrol.route import RouteError, single_platform_points
+    from src.combat.patrol.platform_plan import RouteError, single_platform_points
     cfg = load_config()
     graph = synthetic(flat(1, 0, 1000, 100))
     with pytest.raises(RouteError):
@@ -137,13 +137,13 @@ def test_too_narrow_or_inverted_range_is_error(x_range):
 
 
 def test_platform_narrower_than_margins_is_error():
-    from src.combat.patrol.route import RouteError, single_platform_points
+    from src.combat.patrol.platform_plan import RouteError, single_platform_points
     graph = synthetic(flat(1, 0, 30, 100))
     assert [p.x for p in single_platform_points(graph, 1, load_config())] == [15.]
 
 
 def test_unknown_platform_is_error():
-    from src.combat.patrol.route import RouteError, single_platform_points
+    from src.combat.patrol.platform_plan import RouteError, single_platform_points
     with pytest.raises(RouteError):
         single_platform_points(synthetic(flat(1, 0, 1000, 100)), 9, load_config())
 
@@ -180,7 +180,8 @@ def test_route_save_is_atomic_and_overwrites(tmp_path):
 
 @pytest.mark.parametrize('name', ['', '  ', '../x', 'a/b', 'a\\b', 'c:d', 'x?', '.', '..'])
 def test_route_name_must_be_safe_file_name(name, tmp_path):
-    from src.combat.patrol.route import RouteError, save_route
+    from src.combat.patrol.route import save_route
+    from src.combat.patrol.platform_plan import RouteError
     with pytest.raises(RouteError):
         save_route(make_route(name=name), tmp_path)
 
@@ -196,7 +197,8 @@ def test_route_name_must_be_safe_file_name(name, tmp_path):
     lambda d: d.pop('map_id'),
 ])
 def test_malformed_route_file_rejected(mutate, tmp_path):
-    from src.combat.patrol.route import RouteError, load_route, route_to_dict
+    from src.combat.patrol.route import load_route, route_to_dict
+    from src.combat.patrol.platform_plan import RouteError
     data = route_to_dict(make_route())
     mutate(data)
     path = tmp_path/'bad.json'
@@ -223,7 +225,8 @@ def test_m7_editor_draft_is_accepted_and_remapped_by_pick(real, tmp_path):
 
 
 def test_corrupt_or_missing_route_file_rejected(tmp_path):
-    from src.combat.patrol.route import RouteError, load_route
+    from src.combat.patrol.route import load_route
+    from src.combat.patrol.platform_plan import RouteError
     (tmp_path/'bad.json').write_text('{', encoding='utf-8')
     with pytest.raises(RouteError):
         load_route(tmp_path/'bad.json')
@@ -253,26 +256,29 @@ def test_signature_change_remaps_by_pick(real):
 
 
 def test_signature_change_with_unresolvable_pick_rejected(real):
-    from src.combat.patrol.route import PatrolPlatform, RouteError
+    from src.combat.patrol.route import PatrolPlatform
+    from src.combat.patrol.platform_plan import RouteError
     route = make_route(platforms=(PatrolPlatform(50, (99999., -99999.)),))
     with pytest.raises(RouteError, match='重新定位'):
         resolve(route, real, signature='sig-new')
 
 
 def test_missing_platform_with_same_signature_rejected(real):
-    from src.combat.patrol.route import PatrolPlatform, RouteError
+    from src.combat.patrol.route import PatrolPlatform
+    from src.combat.patrol.platform_plan import RouteError
     with pytest.raises(RouteError):
         resolve(make_route(platforms=(PatrolPlatform(999, (-600., 1376.)),)), real)
 
 
 def test_map_id_mismatch_rejected(real):
-    from src.combat.patrol.route import RouteError
+    from src.combat.patrol.platform_plan import RouteError
     with pytest.raises(RouteError, match='地图'):
         resolve(make_route(), real, map_id='106000130')
 
 
 def test_mode_platform_count_and_duplicates_rejected(real):
-    from src.combat.patrol.route import PatrolPlatform, RouteError
+    from src.combat.patrol.route import PatrolPlatform
+    from src.combat.patrol.platform_plan import RouteError
     two = (PatrolPlatform(50, (-600., 1376.)), PatrolPlatform(39, (-1700., 1290.)))
     with pytest.raises(RouteError):
         resolve(make_route(platforms=two), real)                       # single 只能1个
@@ -284,7 +290,8 @@ def test_mode_platform_count_and_duplicates_rejected(real):
 
 
 def test_remap_creating_duplicate_is_rejected(real):
-    from src.combat.patrol.route import PatrolPlatform, RouteError
+    from src.combat.patrol.route import PatrolPlatform
+    from src.combat.patrol.platform_plan import RouteError
     # 重新定位后两次点选落在同一平台（例如平台被合并）也必须拒绝。
     picks = (PatrolPlatform(1, (-600., 1376.)), PatrolPlatform(2, (100., 1376.)))
     with pytest.raises(RouteError, match='重复'):
@@ -343,7 +350,7 @@ def brute_force(dirs, cost):
 
 
 def test_multi_plan_visits_platforms_in_selected_order():
-    from src.combat.patrol.route import plan_multi_platform
+    from src.combat.patrol.multi_plan import plan_multi_platform
     cfg = load_config()
     plan = plan_multi_platform(ring(3), [1, 2, 3], cfg)
     assert plan.errors == []
@@ -354,7 +361,8 @@ def test_multi_plan_visits_platforms_in_selected_order():
 
 
 def test_multi_plan_single_platform_degenerates_to_single():
-    from src.combat.patrol.route import plan_multi_platform, single_platform_points
+    from src.combat.patrol.platform_plan import single_platform_points
+    from src.combat.patrol.multi_plan import plan_multi_platform
     cfg = load_config()
     graph = ring(3)
     plan = plan_multi_platform(graph, [2], cfg)
@@ -363,7 +371,7 @@ def test_multi_plan_single_platform_degenerates_to_single():
 
 
 def test_multi_plan_direction_dp_matches_brute_force():
-    from src.combat.patrol.route import plan_multi_platform
+    from src.combat.patrol.multi_plan import plan_multi_platform
     cfg = load_config()
     graph = ring(4)
     for pids in ([1, 2, 3, 4], [2, 4, 1], [3, 1, 2]):
@@ -387,7 +395,7 @@ def leg_cost(graph, cfg, a, b):
 
 
 def test_multi_plan_reports_unreachable_leg_and_refuses():
-    from src.combat.patrol.route import plan_multi_platform
+    from src.combat.patrol.multi_plan import plan_multi_platform
     cfg = load_config()
     # P3没有出边（只能被到达）→ 环线在 P3→P1 断开，必须拒绝并指出该段。
     graph = ring(3, down_only={(3, 1), (3, 2)})
@@ -397,7 +405,7 @@ def test_multi_plan_reports_unreachable_leg_and_refuses():
 
 
 def test_multi_plan_records_missing_platform():
-    from src.combat.patrol.route import plan_multi_platform
+    from src.combat.patrol.multi_plan import plan_multi_platform
     cfg = load_config()
     plan = plan_multi_platform(ring(3), [1, 9], cfg)
     assert plan.points == [] and any('P9' in e for e in plan.errors)

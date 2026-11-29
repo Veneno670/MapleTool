@@ -9,7 +9,8 @@ from dataclasses import replace
 import pytest
 
 from src.input.input_driver import InputDriver
-from src.motion.controller import MotionController, MotionParams
+from src.motion.controller import MotionController
+from src.motion.base import MotionParams
 from src.motion.navigator import Navigator
 from src.topology.builder import build_graph
 from src.world.localizer import Pose
@@ -297,7 +298,8 @@ def test_climb_wide_platform_uses_diagonal_jump():
 def test_holding_direction_without_moving_aborts_the_edge():
     # 10-31：跳 P22 撞上 P23 右端的墙，按右 6.5s 不动
     from types import SimpleNamespace
-    from src.motion.controller import MotionAborted, MotionController, MotionParams
+    from src.motion.controller import MotionController
+    from src.motion.base import MotionAborted, MotionParams
     from src.common.config import load_config
     clock = [0.]
     driver = SimpleNamespace(active={'right'})

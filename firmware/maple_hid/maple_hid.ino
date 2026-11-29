@@ -1,12 +1,14 @@
 // MapleTool 硬件输入固件（ESP32-S3）。
 //
-// COM 口（板载 CH343，UART0）收指令，原生 USB 口枚举成键盘 + 绝对坐标鼠标。
+// COM 口（板载 CH343，UART0）收指令，原生 USB 口枚举成键盘 + 普通（相对坐标）鼠标。
 // 帧固定 7 字节：A5 cmd d0 d1 d2 d3 xor，xor 为 cmd..d3 的异或。
 //   01 按键     d0=HID Usage  d1=1按下/0松开
 //   02 全部松开
 //   03 握手     d0=随机数；回 A5 83 版本 随机数 状态 看门狗次数 xor
 //               状态：bit0 USB 已枚举，bit1 有键按着，bit2~7 USB 报告发送失败次数（6 位回绕）
-//   04 鼠标移动 d0d1=x d2d3=y（小端，0~32767）
+//   07 鼠标移动 d0d1=dx d2d3=dy（小端，有符号 16 位，相对位移）
+//               版本 3 起改用相对鼠标（版本 2 是 04 绝对坐标）：位移先攒着，每 1ms 发一份报告，
+//               按两次移动指令的间隔（最多 16ms）摊开，像 1000Hz 的普通鼠标那样连续送出，不是一大步。
 //   05 鼠标按键 d0=键位掩码 d1=1按下/0松开
 //   06 心跳
 // 有键按住时，超过 WATCHDOG_MS 收不到任何帧就松开全部按键，防止上位机崩溃后卡键。
@@ -20,7 +22,7 @@
 #include "USBHIDMouse.h"
 #include "usb_identity.h"
 
-static const uint8_t FW_VERSION = 2;
+static const uint8_t FW_VERSION = 3;   // 3：相对坐标鼠标（11-26）
 static const uint32_t BAUD = 921600;
 static const uint32_t WATCHDOG_MS = 300;
 
@@ -30,9 +32,9 @@ enum Cmd : uint8_t {
   CMD_KEY = 0x01,
   CMD_ALL_UP = 0x02,
   CMD_PING = 0x03,
-  CMD_MOVE = 0x04,
   CMD_BUTTON = 0x05,
   CMD_HEARTBEAT = 0x06,
+  CMD_MOVE_REL = 0x07,
   CMD_PONG = 0x83,
 };
 
@@ -40,15 +42,19 @@ static const uint8_t STATUS_USB_MOUNTED = 0x01;
 static const uint8_t STATUS_HOLDING = 0x02;
 
 USBHIDKeyboard keyboard;      // 只用来登记键盘报告描述符
-USBHIDAbsoluteMouse mouse;    // 登记鼠标描述符，报告经它的 sendReport 发出
+USBHIDRelativeMouse mouse;    // 登记鼠标描述符（普通相对鼠标），报告经它的 sendReport 发出
 USBHID hid;                   // 键盘报告从这里发；必须在 keyboard 之后构造
 
 static bool keyDown[256];
 static uint16_t keysHeld = 0;
 static hid_keyboard_report_t keyReport = {};
 static uint8_t buttonsHeld = 0;
-static int16_t mouseX = 0;
-static int16_t mouseY = 0;
+static int32_t pendingX = 0;          // 还没送出的相对位移
+static int32_t pendingY = 0;
+static uint32_t spreadLeft = 1;       // 剩下的位移打算再分几份（每份 1ms）
+static uint32_t lastMoveCmdMs = 0;
+static uint32_t lastMouseReportUs = 0;
+static const uint32_t SPREAD_MAX_MS = 16;
 static uint8_t reportFails = 0;
 static uint32_t lastFrameMs = 0;
 static uint8_t watchdogCount = 0;
@@ -66,14 +72,44 @@ static void sendKeys() {
   }
 }
 
-static void sendMouse() {
-  hid_abs_mouse_report_t report = {};
+static void sendMouse(int8_t dx = 0, int8_t dy = 0) {
+  hid_mouse_report_t report = {};
   report.buttons = buttonsHeld;
-  report.x = mouseX;
-  report.y = mouseY;
+  report.x = dx;
+  report.y = dy;
   if (!mouse.sendReport(report)) {
     reportFails++;
   }
+}
+
+// 这一毫秒送多少：剩余位移平均分到剩下的份数里；不足一份时先送 1（小位移不拖到后面）
+static int8_t chunk(int32_t pending, uint32_t parts) {
+  int32_t c = pending / (int32_t)parts;
+  if (c == 0 && pending != 0) {
+    c = pending > 0 ? 1 : -1;
+  }
+  return (int8_t)constrain(c, -127, 127);
+}
+
+// loop 里每 1ms 至多送一份相对位移报告（USB 轮询间隔 1ms）
+static void flushMouse() {
+  if (pendingX == 0 && pendingY == 0) {
+    return;
+  }
+  uint32_t now = micros();
+  if (now - lastMouseReportUs < 1000) {
+    return;
+  }
+  uint32_t parts = spreadLeft > 0 ? spreadLeft : 1;
+  int8_t dx = chunk(pendingX, parts);
+  int8_t dy = chunk(pendingY, parts);
+  sendMouse(dx, dy);
+  pendingX -= dx;
+  pendingY -= dy;
+  if (spreadLeft > 1) {
+    spreadLeft--;
+  }
+  lastMouseReportUs = now;
 }
 
 // 改键盘报告里的一个键：E0~E7 是修饰键位，其余占 6 个键位之一（与库里 pressRaw/releaseRaw 相同）。
@@ -141,10 +177,13 @@ static void setButtons(uint8_t mask, bool down) {
   }
 }
 
-static void moveMouse(int16_t x, int16_t y) {
-  mouseX = x;
-  mouseY = y;
-  sendMouse();
+static void moveMouse(int16_t dx, int16_t dy) {
+  uint32_t now = millis();
+  uint32_t gap = now - lastMoveCmdMs;
+  lastMoveCmdMs = now;
+  pendingX += dx;
+  pendingY += dy;
+  spreadLeft = constrain(gap, (uint32_t)1, SPREAD_MAX_MS);
 }
 
 static void sendPong(uint8_t nonce) {
@@ -168,7 +207,7 @@ static void handleFrame(const uint8_t *f) {
     case CMD_PING:
       sendPong(f[2]);
       break;
-    case CMD_MOVE:
+    case CMD_MOVE_REL:
       moveMouse((int16_t)(f[2] | (f[3] << 8)), (int16_t)(f[4] | (f[5] << 8)));
       break;
     case CMD_BUTTON:
@@ -283,6 +322,7 @@ void loop() {
   while (Serial.available() > 0) {
     feed((uint8_t)Serial.read());
   }
+  flushMouse();
   if (holding() && millis() - lastFrameMs > WATCHDOG_MS) {
     releaseEverything();
     watchdogCount++;

@@ -143,9 +143,8 @@ def test_confirmed_disconnect_stops_saves_exact_frame_and_pushes_once(tmp_path, 
     core._sinks = [core.events.append]
     core.emit = lambda event: ConsoleCore.emit(core, event)
     core._resume_lock = threading.RLock()
-    core._resume_pending = True
-    core._resume_cancel_event = threading.Event()
-    resume_cancel = core._resume_cancel_event
+    core._resume_at = 123.0
+    core._paused_by_detector = True
     core._cancel_lie_detector_resume = lambda: ConsoleCore._cancel_lie_detector_resume(core)
     core.mouse = NS(interrupt=lambda *_: None)
     core._allow = NS(clear=lambda: setattr(core, 'allowed', False))
@@ -165,8 +164,8 @@ def test_confirmed_disconnect_stops_saves_exact_frame_and_pushes_once(tmp_path, 
         assert ConsoleCore._on_game_disconnected(core, session, match, packet)
         assert not ConsoleCore._on_game_disconnected(core, session, match, packet)
         assert not combat.running and not core.allowed
-        assert core.executor.cancel.is_set() and resume_cancel.is_set()
-        assert not core._resume_pending
+        assert core.executor.cancel.is_set() and core._resume_at is None
+        assert not core._paused_by_detector
         assert combat.stop_reason == 'game_disconnected'
         stops = [e for e in core.events if e.get('kind') == 'session_stop']
         assert len(stops) == 1

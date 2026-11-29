@@ -7,7 +7,7 @@ from src.combat.grounding import GroundMonitor
 from src.combat.targeting import can_attack, live_mobs, mob_platform
 from src.common.activity import doing, swap
 from src.common.skills import hit_bounds, intersects, perception_inset, selected_skill
-from src.motion.controller import MotionAborted
+from src.motion.base import MotionAborted
 
 
 def path_direction(edge, x, tolerance):

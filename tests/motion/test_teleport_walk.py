@@ -188,7 +188,7 @@ def test_direction_key_outlives_the_teleport_press_by_release_after():
 
 def test_direction_key_held_and_released_even_when_cancelled_mid_teleport():
     # 被叫停打断（追到怪停步出手）时：战斗注入的 sleep 会抛出，方向键也要按满再松，且一定松开
-    from src.motion.controller import MotionAborted
+    from src.motion.base import MotionAborted
     w, mc = setup(100)
     log = []
     orig = w.send
@@ -218,7 +218,7 @@ def test_direction_key_held_and_released_even_when_cancelled_mid_teleport():
 
 def test_stall_resyncs_the_opposite_key():
     # 按住右键却不动（游戏卡着左键，左右抵消）：补按一次左键再中止
-    from src.motion.controller import MotionAborted
+    from src.motion.base import MotionAborted
     w, mc = setup(400, params=replace(TP, teleport=0, stall_s=1.2, stall_px=6))
     log = []
     orig = w.send

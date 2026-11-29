@@ -37,9 +37,10 @@ class RouteMixin:
 
     def _prepare_patrol_route(self, source):
         """用户指定平台的巡逻路线：替换自动规划的点序，执行仍由SweepRoute完成（规格§4.4）。"""
-        from src.combat.patrol.route import (PatrolRoute, RouteError, guard_summary, load_route,
-                                             resolve_route, route_from_dict)
-        from src.combat.sweep.route import SweepRoute, _static_spawns
+        from src.combat.patrol.route import PatrolRoute, guard_summary, load_route, resolve_route, route_from_dict
+        from src.combat.patrol.platform_plan import RouteError
+        from src.combat.sweep.route import SweepRoute
+        from src.combat.sweep.plan import _static_spawns
         graph = self.core.motion.graph
         if isinstance(source, PatrolRoute):
             route = source
@@ -142,7 +143,8 @@ class RouteMixin:
 
     def _apply_edge_guard(self, pid, guard):
         """只改该平台路线点的 x，点序与圈数统计不变；跨度不足以分两端时不改。"""
-        from src.combat.patrol.route import guard_entry, single_platform_points
+        from src.combat.patrol.route import guard_entry
+        from src.combat.patrol.platform_plan import single_platform_points
         route = self._custom_route
         index = route['platforms'].index(pid)
         x_range = route['x_ranges'][index] if route.get('x_ranges') else None
@@ -164,7 +166,7 @@ class RouteMixin:
             plan = self._single.plan
             flower_point = self._single.flower_point
             if plan.flower and flower_point is not None:
-                from src.combat.patrol.route import flower_clamp
+                from src.combat.patrol.platform_plan import flower_clamp
                 points = flower_clamp(points, flower_point.x, plan.flower['lead_s'], self.cfg['physics']['walk_speed'])
             plan.endpoints = list(points)      # 追击落点的边界跟着收
         a, b = mine

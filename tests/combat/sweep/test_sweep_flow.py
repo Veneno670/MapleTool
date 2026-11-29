@@ -109,7 +109,7 @@ def test_flow_walk_settle_calibrates_coast_model():
 
 def test_flow_walk_cancel_and_blocked_input_release_keys():
     from src.combat.sweep.motion import flow_walk
-    from src.motion.controller import MotionAborted
+    from src.motion.base import MotionAborted
     graph, world, motion, cancel, events = sim(500., 500.)
     cancel.set()
     with pytest.raises(MotionAborted):

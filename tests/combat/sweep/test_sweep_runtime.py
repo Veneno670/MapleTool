@@ -84,12 +84,12 @@ def test_preparing_start_is_cancelled_by_stop(tmp_path):
 
 
 def test_ready_rebuild_is_installed_only_at_lap_boundary(tmp_path):
-    from src.combat.sweep.route import build_sweep_route
+    from src.combat.sweep.plan import build_sweep_route
     from types import SimpleNamespace
     loop, core = scene(tmp_path)
     try:
         old = loop.sweep
-        from src.combat.sweep.route import build_sweep_plan
+        from src.combat.sweep.plan import build_sweep_plan
         new = build_sweep_route(loop.spawns, core.motion.graph, loop.cfg,
                                plan=build_sweep_plan(loop.spawns, core.motion.graph, loop.cfg))
         new.tower_spawn_ids = set()
@@ -247,7 +247,7 @@ def test_adaptive_setup_uses_precomputed_coverage_inside_session_lock(tmp_path, 
     try:
         def forbidden(*args, **kwargs):
             raise AssertionError('锁内不能重新采样全图覆盖')
-        monkeypatch.setattr('src.combat.sweep.route._static_spawn_ids', forbidden)
+        monkeypatch.setattr('src.combat.sweep.plan._static_spawn_ids', forbidden)
         loop._enable_sweep_adaptive(False)
     finally:
         loop.stop_session()

@@ -11,7 +11,7 @@ from tests.combat.test_combat_integration import TestCore, sweep_cfg
 
 def test_real_map_sweep_route_snakes_the_two_densest_long_platforms():
     from src.combat.sites import load_spawns
-    from src.combat.sweep.route import build_sweep_route
+    from src.combat.sweep.plan import build_sweep_route
     from tests.combat.test_combat_sites import real_map
     doc, g, cfg = real_map()
     route = build_sweep_route(load_spawns(doc, g, sweep_cfg(cfg)), g, cfg)
@@ -260,7 +260,7 @@ def ext_cfg(cfg):
 
 def test_real_map_main_ring_takes_cheap_spur_and_tower_covers_the_rest():
     from src.combat.sites import load_spawns
-    from src.combat.sweep.route import build_sweep_route
+    from src.combat.sweep.plan import build_sweep_route
     from tests.combat.test_combat_sites import real_map
     doc, g, cfg = real_map()
     route = build_sweep_route(load_spawns(doc, g, ext_cfg(cfg)), g, cfg)

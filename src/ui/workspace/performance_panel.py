@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, Q
                                QFrame)
 
 from src.common.performance import RATE_FIELDS, TIERS, YOLO_DEVICES, tier_table
-from src.ui.workspace.widgets import surface, button, label, heading, divider
+from src.ui.workspace.widgets import surface, button, label, heading
 
 DEVICE_LABELS = {'auto': '自动', 'cuda': '英伟达显卡（CUDA）', 'xpu': 'Intel 显卡（XPU）', 'cpu': '处理器（CPU）'}
 # 怪物识别的整帧颜色索引放哪算（perception.mobs.accelerator）；它的「自动」只认英伟达显卡

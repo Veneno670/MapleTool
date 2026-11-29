@@ -122,7 +122,8 @@ def wall_scene(monkeypatch, source, target, x, wall=1):
     import tests.motion.test_motion as tm
     from src.common.config import load_config
     from src.input.input_driver import InputDriver
-    from src.motion.controller import MotionController, MotionParams
+    from src.motion.controller import MotionController
+    from src.motion.base import MotionParams
     from src.topology.builder import Physics
     from src.topology.cache import from_dict
     cfg = load_config()
@@ -180,7 +181,7 @@ def test_wall_takeoff_keeps_walking_into_the_target_after_landing(monkeypatch):
 
 
 def _landing_clear_scene(monkeypatch, scene_fn):
-    import src.motion.controller as controller
+    import src.motion.jump as controller
     calls, threats = [], []
 
     def threat(platform, zone):
@@ -269,7 +270,7 @@ def test_swallowed_window_jump_is_retried_in_place():
 
 
 def test_gives_up_after_repeated_swallowed_jumps(monkeypatch):
-    from src.motion.controller import JUMP_RETRIES
+    from src.motion.base import JUMP_RETRIES
     world, motion, edge, events = wall_scene(monkeypatch, 20, 19, 250.)
     _wall(world, motion, edge)
     _swallow_jumps(world, JUMP_RETRIES + 1)

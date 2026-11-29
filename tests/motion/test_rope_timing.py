@@ -6,7 +6,8 @@ from dataclasses import replace
 import pytest
 
 from src.input.input_driver import InputDriver
-from src.motion.controller import MotionAborted, MotionController
+from src.motion.controller import MotionController
+from src.motion.base import MotionAborted
 from src.motion.navigator import Navigator
 from src.topology.model import Edge, Foothold, LadderRope, Platform, TopologyGraph
 from tests.motion.test_motion import KEYS, MP, World
@@ -139,7 +140,7 @@ def test_short_band_uses_available_50px_side(monkeypatch):
 
 def test_timing_thresholds_load_from_config():
     from src.common.config import load_config
-    from src.motion.controller import MotionParams
+    from src.motion.base import MotionParams
     params = MotionParams.from_cfg(load_config()['motion'])
     assert (params.rope_extreme_distance, params.rope_extreme_run_ms,
             params.rope_extreme_retry_run_ms, params.rope_short_run_ms) == (50,125,100,150)
