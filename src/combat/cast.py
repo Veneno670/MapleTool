@@ -28,6 +28,68 @@ def cast_latency(perception, cast_time, track_ids, released_at=None):
     return out
 
 
+class ReactionDelay:
+    """新进技能框的怪第一次出手前的反应延迟（11-28）。
+
+    11-27 实测：从工具第一次看到怪进框的那一帧到按键中位 50ms、72% 不到 100ms；再加上怪物识别间隔
+    （约 12 次/秒，平均 40ms）和采集卡延迟，游戏那边看到的反应中位约 130~140ms，比人快。
+    延迟从进框那一帧（in_range_since，即该帧采到的时刻）算起，工具自身处理时间被吸收在里面。两档：
+    - sudden：进框前看到它不到 sudden_within_s（刚刷新、从画面外进来）——人要先看到再反应；
+    - expected：早就看得见（自己走过去、看着它走进来）——人提前准备好，进框差不多就按。
+    每只怪进框时抽一次（同一次进框不重抽）。只管新进框的第一次出手：松键后同一只怪重新出手不等。"""
+
+    def __init__(self, sudden, expected, sudden_within_s: float = 0.5, sigma: float = 0.5, rng=None):
+        from src.input.humanize import HoldSampler
+        self.sampler = HoldSampler({'sudden': sudden, 'expected': expected}, sigma, rng)
+        self.sudden_within_s = float(sudden_within_s)
+        self._plans = {}          # track_id -> (进框时刻, 延迟秒, 档位)
+
+    @classmethod
+    def from_cfg(cls, c, rng=None):
+        """combat.attack_reaction；没配或 enabled: false 返回 None（立即出手，原行为）。"""
+        if not c or not c.get('enabled', True):
+            return None
+        return cls(c.get('sudden_ms', (90, 170, 350)), c.get('expected_ms', (30, 60, 150)),
+                   c.get('sudden_within_s', 0.5), c.get('sigma', 0.5), rng)
+
+    def _plan(self, track_id, since, first_seen):
+        plan = self._plans.get(track_id)
+        if plan is None or plan[0] != since:
+            tier = ('sudden' if not isinstance(first_seen, (int, float)) or since - first_seen < self.sudden_within_s
+                    else 'expected')
+            plan = (since, self.sampler.seconds(tier, 0.0), tier)
+            self._plans[track_id] = plan
+        return plan
+
+    def decisive(self, perception, released_at=None):
+        """框内活怪里最早可以出手的那一只：{'track_id','tier','delay_s','ready_at'}；
+        松键后同一只怪重新出手（进框早于松键）返回 None（不等）；没有进框时刻的信息也返回 None。"""
+        attack = (perception or {}).get('attack') or {}
+        since = attack.get('in_range_since') or {}
+        best = None
+        for m in live_mobs(perception):
+            if not m.get('in_range'):
+                continue
+            tid = m['track_id']
+            start = since.get(tid)
+            if not isinstance(start, (int, float)):
+                continue
+            if released_at is not None and released_at > start:
+                return None
+            _, delay, tier = self._plan(tid, start, m.get('first_seen'))
+            ready = start + delay
+            if best is None or ready < best['ready_at']:
+                best = {'track_id': tid, 'tier': tier, 'delay_s': round(delay, 3), 'ready_at': ready}
+        for tid in [t for t in self._plans if t not in since]:
+            del self._plans[tid]               # 出了框的怪：下次进框重新抽
+        return best
+
+
+def _react_fields(plan):
+    """施法记录里带上这次出手按的反应计划（复盘对照实际出手延迟）。"""
+    return {} if plan is None else {'react_tier': plan['tier'], 'react_delay_s': plan['delay_s']}
+
+
 def release_latency(perception, release_time):
     """松键延迟：技能框里最后一只活怪消失的那一帧 → 松开技能键（框里还有怪就松键时为 None）。"""
     empty = ((perception or {}).get('attack') or {}).get('empty_since')
@@ -50,7 +112,20 @@ class CastController:
         self._held_since = None         # 按住技能键的时刻（估算施法后摇用）
         self._airborne_since = None     # 按着技能时短暂离地（被撞击退）的起点，见 maintain
         self.knockback_hold_s = float(cfg['combat'].get('knockback_hold_s', .5))
+        self.reaction = ReactionDelay.from_cfg(cfg['combat'].get('attack_reaction'))
+        self.reaction_ready_at = None
         self._lock = threading.RLock()
+
+    def reaction_wait(self, perception, now=None):
+        """还在等出手反应时返回那只怪的计划（含 ready_at），可以出手返回 None。按着技能时不等。"""
+        if self.reaction is None or self.holding:
+            self.reaction_ready_at = None
+            return None
+        plan = self.reaction.decisive(perception, self.released_at)
+        now = self.clock() if now is None else now
+        waiting = plan is not None and now < plan['ready_at']
+        self.reaction_ready_at = plan['ready_at'] if waiting else None    # 战斗循环按它提前醒来，不等下一拍
+        return plan if waiting else None
 
     @property
     def blind_zone(self):
@@ -155,6 +230,9 @@ class CastController:
         mobs = [m for m in live_mobs(perception) if m.get('in_range')]
         if not self.ready() or (not mobs and not self.cfg['skills'][self.skill_name].get('needs_facing')):
             return {'ok': False, 'reason': 'no_target_or_cooldown'}
+        if self.reaction_wait(perception) is not None:
+            return {'ok': False, 'reason': 'reaction_wait'}
+        react = None if self.reaction is None else self.reaction.decisive(perception, self.released_at)
         skill = self.cfg['skills'][self.skill_name]
         pose = perception['pose']
         mobs.sort(key=lambda m: (abs(m['world'][0]-pose['x']), m['track_id']))
@@ -206,7 +284,7 @@ class CastController:
                 self.release()
                 raise
             return {'ok': True, 'cast_time': self.last_cast_time, 'input_mode': 'hold',
-                    'track_ids': [m['track_id'] for m in candidates]}
+                    'track_ids': [m['track_id'] for m in candidates], **_react_fields(react)}
         try:
             if self.on_cast is not None:
                 self.on_cast()
@@ -216,4 +294,4 @@ class CastController:
             self._hold_movement(self.last_cast_time, self.clock())
         # 这些 ID 只是本次候选，不能当作真实命中或击杀。
         return {'ok': True, 'cast_time': self.last_cast_time,
-                'track_ids': [m['track_id'] for m in candidates]}
+                'track_ids': [m['track_id'] for m in candidates], **_react_fields(react)}

@@ -113,6 +113,12 @@ skills:
 combat:                       # M5 自动战斗；仅 /combat/start 明确启动后发键
   attack_mode: hold           # 有可攻击活怪时持续按键；tap才按cast_interval_ms定时点按
   knockback_hold_s: 0.5       # 按住技能时被怪撞得短暂离地（击退小跳），这么久内不松键，落地接着放（11-25：「不能出手」松键 244 次只有 39 次是长时间离地）；0=离地立即松
+  attack_reaction:            # 11-28 新进技能框的怪第一次出手前等一个人的反应时间（从工具第一次看到它进框的那一帧算起）；
+                              # 11-27 实测原来 72% 不到 100ms。只管新进框的第一次出手，松键后同一只怪重新出手不等；enabled: false=立即出手
+    enabled: true
+    sudden_ms: [90, 170, 350]   # 进框前看到它不到 sudden_within_s（刚刷新、从画面外进来）：[下限, 中位, 上限]，偏右对数正态
+    expected_ms: [30, 60, 150]  # 早就看得见（自己走过去、看着它走进来）
+    sudden_within_s: 0.5
   skill: thunderbolt          # 所有战斗策略与识别统一使用的主攻技能名
   fps: 5                      # 基础决策/安全检查频率；技能间隔到期提前唤醒，导航独立执行
   focus_auto_return: false    # 失焦超时后尝试切回游戏并继续；失败仍停止

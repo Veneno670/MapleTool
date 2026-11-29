@@ -183,6 +183,18 @@ def main():
     fresh = [e['reaction_s'] for e in casts if e.get('since_first_s') is None]
     if fresh:
         rep.add(G, '新进框的怪出手反应', '记录', f'中位 {st.median(fresh)*1000:.0f}ms（上次 55ms）')
+    # 11-28 出手反应延迟两档：抽到的延迟 vs 实际（实际 = 抽到的 + 循环唤醒误差，应只多十几毫秒）
+    for tier in ('sudden', 'expected'):
+        rows = sorted((e['reaction_s'], e['react_delay_s']) for e in casts
+                      if e.get('react_tier') == tier and e.get('since_first_s') is None)
+        if rows:
+            real = sorted(r for r, _ in rows)
+            plan = sorted(d for _, d in rows)
+            late = sorted(r - d for r, d in rows)
+            q = lambda v, f: v[min(len(v) - 1, int(len(v) * f))] * 1000    # noqa: E731
+            rep.add(G, f"出手反应（{'突然出现' if tier == 'sudden' else '早就看得见'}）", '记录',
+                    f'n={len(rows)} 实际 p10 {q(real, .1):.0f} 中位 {q(real, .5):.0f} p90 {q(real, .9):.0f}ms；'
+                    f'抽到 中位 {q(plan, .5):.0f}ms；比抽到的晚 中位 {q(late, .5):.0f} p90 {q(late, .9):.0f}ms')
 
     # 确认死亡
     revived = confirmed = 0

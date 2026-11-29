@@ -234,6 +234,7 @@ class SweepMixin:
         self._record({'timestamp': now, 'kind': 'cast', 'mode': mode, 'cast_time': result['cast_time'],
                       'track_ids': result['track_ids'], 'input_mode': result.get('input_mode', 'tap'),
                       'action_kind': self._action_kind if self.worker else None,
+                      **{k: result[k] for k in ('react_tier', 'react_delay_s') if k in result},
                       **cast_latency(perception, result['cast_time'], result['track_ids'],
                                      max((t for t in (getattr(self.caster, 'released_at', None),
                                                       getattr(self, '_cast_allowed_since', None))
@@ -375,7 +376,10 @@ class SweepMixin:
                 self.caster.release('only_behind')        # 前方的怪打完了，只剩身后的：松开技能接着走
         if pose.get('grounded') is True or self._sweep_ungrounded_since is None:
             self._sweep_ungrounded_since = now
+        # 新进框的怪：等一个人的反应时间再出手（也不提前停步/取消行走，看到怪到动手之间人照常走，11-28）
+        reacting = getattr(self.caster, 'reaction_wait', None)
         castable = (targets and self.caster.ready(now) and not vertical
+                    and (reacting is None or reacting(perception) is None)
                     and isinstance(pose.get('platform'), int) and pose.get('rope') is None
                     and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None))
         grounded = pose.get('grounded') is True and can_attack(perception)

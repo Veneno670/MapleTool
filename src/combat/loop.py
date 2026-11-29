@@ -517,6 +517,10 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
                     # an already-expired deadline must not cause a busy loop.
                     if ready_at > started:
                         deadline = min(deadline, ready_at)
+                react_at = (getattr(getattr(self, 'caster', None), 'reaction_ready_at', None)
+                            if self.running and not self.paused else None)
+                if react_at is not None and react_at > started:
+                    deadline = min(deadline, react_at)     # 新进框的怪反应时间到了就出手，不等 5 次/秒的下一拍（11-28）
             self._wake.wait(max(0., deadline-time.perf_counter()))
 
     def shutdown(self):
