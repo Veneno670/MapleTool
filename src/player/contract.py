@@ -150,8 +150,12 @@ class SelfObservation:
     # 11-18：镜头对上 scene.png 时，由本帧看见的脚点直接换算出的世界坐标（像素级，空中、绳上也有）；
     # 定位用它代替小地图坐标，移动控制据此淘汰为小地图精度加的等待。只在 position == 'visual' 时有
     world_camera: tuple[float, float] | None = None
+    # 11-28：画面确认的人物朝向（'left' / 'right'），看不出或没截头部特征时为 None；本帧没看见时保持上次的判断
+    facing: str | None = None
 
     def __post_init__(self):
+        if self.facing not in (None, 'left', 'right'):
+            raise ValueError(f'未知朝向：{self.facing!r}')
         if not finite(self.ts):
             raise ValueError('观测时间必须是有限数')
         if isinstance(self.frame_id, bool) or not isinstance(self.frame_id, int):
@@ -214,7 +218,7 @@ class SelfObservation:
         return {'ts': self.ts, 'frame_id': self.frame_id, 'identity': self.identity,
                 'seen': self.seen, 'evidence': self.evidence, 'position': self.position,
                 'feet_screen': _rounded(self.feet_screen), 'feet_world': _rounded(self.feet_world),
-                'world_camera': _rounded(self.world_camera),
+                'world_camera': _rounded(self.world_camera), 'facing': self.facing,
                 'error_screen': _rounded(self.error_screen),
                 'nametag_box': _rounded(self.nametag_box), 'body_box': _rounded(self.body_box),
                 'others': [r.brief() for r in self.others],

@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
@@ -20,6 +21,7 @@ import numpy as np
 from src.player.contract import OtherRegion, SelfObservation
 
 from .camera import SceneCamera
+from .facing import FacingEstimator
 from .name import NameReader
 
 MAPS_ROOT = Path(__file__).resolve().parents[3]/'data'/'maps'
@@ -74,6 +76,9 @@ class SelfTracker:
             self._load_cache()
         except (ValueError, OSError) as exc:
             self.missing.append(str(exc))
+        # 画面朝向（11-28）：用外貌线索的左右两套样本判断，只记录、对比按键朝向
+        self.facing = FacingEstimator(next((cue for cue in self.cues if cue.name == 'appearance'), None),
+                                      self.cfg.get('facing'))
         self.reset()
 
     # ---- 学到的勋章模板、外貌样本存盘：下次启动直接用，由各线索在读到名字时自行核对 ----
@@ -176,6 +181,9 @@ class SelfTracker:
         self._last_feet = None
         for cue in getattr(self, 'cues', ()):
             cue.reset()
+        facing = getattr(self, 'facing', None)
+        if facing is not None:
+            facing.reset()
 
     # ---- 镜头 ----
     def camera(self):
@@ -199,7 +207,15 @@ class SelfTracker:
         return found[0] if found else None
 
     # ---- 主流程 ----
-    def update(self, frame, pose, context, timestamp, frame_id, mob_boxes=(), keys=()):
+    def update(self, frame, pose, context, timestamp, frame_id, mob_boxes=(), keys=(), key_facing=None):
+        """key_facing：本帧的按键朝向（InputDriver.facing），只用来和画面朝向对比。"""
+        self._seen = None
+        obs = self._update(frame, pose, context, timestamp, frame_id, mob_boxes, keys)
+        gray, feet, grounded = self._seen or (None, None, False)
+        diag = self.facing.update(gray, feet, timestamp, frozenset(keys or ()), grounded, key_facing)
+        return replace(obs, facing=self.facing.facing, diag={**obs.diag, 'facing': diag})
+
+    def _update(self, frame, pose, context, timestamp, frame_id, mob_boxes=(), keys=()):
         def unusable(reason, identity='unknown', diag=None):
             return SelfObservation(timestamp, frame_id, identity, False, 'none', 'unusable',
                                    last_seen_ts=self._last_seen, last_strong_ts=self._last_strong,
@@ -325,6 +341,7 @@ class SelfTracker:
                           world=self._world if offset is not None and grounded else None)
             self.save_cache(timestamp)
             world_camera = camera.world_of(feet, offset) if camera is not None and offset is not None else None
+            self._seen = (gray, feet, grounded)
             # 怪物投影与人物用同一套世界坐标（定位已改用镜头坐标；11-18 统计刷新点时小地图口径整体偏约 9px）
             return SelfObservation(timestamp, frame_id, 'locked', True, evidence, 'visual', feet_screen=feet,
                                    feet_world=world_camera or mini, error_screen=cue_error, body_box=body_box,

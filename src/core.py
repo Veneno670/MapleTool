@@ -668,8 +668,14 @@ class ConsoleCore(LieDetectorControl):
                             'threads': process.num_threads(), 'handles': process.num_handles()},
                 'combat': self.combat.status(),
                 'visual_pose': self.localizer.stats() if self.localizer is not None else None,
+                'facing': self._facing_stats(),
                 'rope_exit': dict(getattr(self.motion, 'rope_exit_stats', {}) or {}),
                 'disk_free_bytes': shutil.disk_usage(self.runtime).free}
+
+    def _facing_stats(self):
+        """画面朝向的累计统计（11-28）：票数、改判次数、与按键朝向一致/不一致的帧数、不一致段数。"""
+        facing = getattr(getattr(self.perception.engine, 'self_tracker', None), 'facing', None)
+        return facing.stats() if facing is not None else None
 
     def _apply_visual_pose(self, obs):
         """感知线程：人物识别结果交给定位；返回定位此刻发布的位姿（给逐帧记录用）。"""

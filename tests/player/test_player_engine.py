@@ -12,7 +12,7 @@ class StateTracker(FakeSelfTracker):
         super().__init__()
         self.obs = obs
 
-    def update(self, frame, pose, context, ts, frame_id, mob_boxes=(), keys=()):
+    def update(self, frame, pose, context, ts, frame_id, mob_boxes=(), keys=(), key_facing=None):
         return SelfObservation(**{**self.obs, 'ts': ts, 'frame_id': frame_id})
 
 

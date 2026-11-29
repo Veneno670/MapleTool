@@ -63,14 +63,22 @@ class AppearanceCue:
     def reset(self):
         self._last_attack = self._last_learn = None
 
-    def _score_at(self, gray, feet, side, radius=1):
+    def side_scores(self, gray, feet, radius=2):
+        """朝向判断用（11-28）：脚点处朝左、朝右各自的得分；超出画面的一边为 None。
+
+        只用手截样本和它的镜像：自动样本按“哪边分高”收进去，收错边不影响定位（两边偏移只差几像素），
+        却会让朝向判反。"""
+        return {name: self._score_at(gray, feet, side, radius, side['samples'][:1])
+                for name, side in self.sides.items()}
+
+    def _score_at(self, gray, feet, side, radius=1, samples=None):
         w, h = self.size
         x, y = int(round(feet[0]+side['offset'][0]))-radius, int(round(feet[1]+side['offset'][1]))-radius
         if x < 0 or y < 0 or x+w+2*radius > gray.shape[1] or y+h+2*radius > gray.shape[0]:
             return None
         area = gray[y:y+h+2*radius, x:x+w+2*radius]
         best = -1.
-        for sample in side['samples']:
+        for sample in side['samples'] if samples is None else samples:
             scores = cv2.matchTemplate(area, sample, cv2.TM_CCOEFF_NORMED, mask=side['mask'])
             scores[~np.isfinite(scores)] = -1.
             best = max(best, float(scores.max()))

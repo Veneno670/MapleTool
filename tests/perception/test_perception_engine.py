@@ -48,7 +48,7 @@ class FakeSelfTracker:
     def reset(self, reason):
         self.resets.append(reason)
 
-    def update(self, frame, pose, context, ts, frame_id, mob_boxes=(), keys=()):
+    def update(self, frame, pose, context, ts, frame_id, mob_boxes=(), keys=(), key_facing=None):
         self.calls.append((frame, ts, context, frame_id, tuple(mob_boxes)))
         if self.lost or not pose.ok or not isinstance(context, TrackingContext):
             return SelfObservation(ts=ts, frame_id=frame_id, identity='lost', seen=False,
@@ -75,7 +75,7 @@ def test_parallel_detectors_overlap_and_preserve_same_frame(tmp_path):
     player_update = e.self_tracker.update
     mob_detect = e.mobs.detect
 
-    def player(frame, pose, context, ts, frame_id, mob_boxes=(), keys=()):
+    def player(frame, pose, context, ts, frame_id, mob_boxes=(), keys=(), key_facing=None):
         assert frame is obs.packet.image and ts == obs.packet.timestamp
         barrier.wait()
         return player_update(frame, pose, context, ts, frame_id, mob_boxes)
@@ -107,7 +107,7 @@ def test_parallel_player_failure_drains_worker_before_next_frame(tmp_path):
         finished.set()
         return []
 
-    def player(frame, pose, context, ts, frame_id, mob_boxes=(), keys=()):
+    def player(frame, pose, context, ts, frame_id, mob_boxes=(), keys=(), key_facing=None):
         assert started.wait(2)
         release.set()
         raise ValueError('player failed')
