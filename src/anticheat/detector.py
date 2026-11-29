@@ -17,6 +17,14 @@ from .tracker.state_machine import DetectorState, LieDetectorStateMachine
 
 log = logging.getLogger(__name__)
 
+# 测谎期间的精确节奏（11-26 加，11-29 实测双机 33~36 → 51~53 帧/秒后删掉原节奏和开关）。
+# 原来双机只有 33~36 帧/秒，原因有两个——
+# 1. 循环用 Event.wait 等下一轮，Windows 默认计时 15.6ms 一格：要等 12ms 实际约 26ms，每秒最多约 30 轮
+#    （单机时游戏在同一台电脑上把系统计时精度调到了 1ms，所以约 45）；time.sleep 精确（5ms 实际 5.2ms）。
+# 2. 按采集时间戳节流：离上一帧不足一个周期（1/60s）就丢，采集卡时间戳抖几毫秒，16.2ms 的新帧就被丢掉。
+PRECISE_POLL_S = 0.001        # 测谎期间没拿到新帧时，隔这么久再取一次
+PRECISE_THROTTLE = 0.5        # 测谎期间只丢离上一帧不足半个周期的帧（重复或挤在一起的）
+
 
 @dataclass(frozen=True)
 class DetectionEvent:
@@ -48,6 +56,8 @@ class LieDetectorMonitor:
             on_state_change=self._on_state_change,
             enable_dialog_sentinel=enable_dialog_sentinel)
         self.last_result = None
+        # 上一次 check_frame 各段耗时（秒）：状态机识别、事件派发、鼠标跟随（11-26 拆分测谎线程节奏）
+        self.last_timing = (0.0, 0.0, 0.0)
         self.last_event: DetectionEvent | None = None
         self.session_count = 0
 
@@ -63,11 +73,17 @@ class LieDetectorMonitor:
         """处理一帧；未到节流时间返回空列表。返回本帧产生的状态转换事件。"""
         now = time.perf_counter() if timestamp is None else float(timestamp)
         with self._lock:
-            if now - self._last_check < self.period:
+            limit = self.period
+            if self.sm.state != DetectorState.IDLE:
+                limit = self.period * PRECISE_THROTTLE
+            if now - self._last_check < limit:
+                self.last_timing = None      # 被节流：这一帧没处理（AntiCheatLoop 已把它记为看过，不会再处理）
                 return []
             self._last_check = now
             self._now = now
+            t_update = time.perf_counter()
             result = self.sm.update(frame, timestamp=now)
+            update_s = time.perf_counter() - t_update
             self.last_result = result
             self.session_count = self.sm.session_count
             events = [DetectionEvent(e.timestamp, e.old_state, e.state, result.message,
@@ -81,6 +97,7 @@ class LieDetectorMonitor:
             tr = result.track_result
             target = ((tr.x, tr.y) if result.state == DetectorState.ACTIVE and tr is not None
                       and tr.initialized else None)
+        t_events = time.perf_counter()
         for event in events:
             log.warning("[M6] 测谎状态 %s → %s：%s", event.old_state.value, event.state.value, event.message)
             if self.on_event is not None:
@@ -89,11 +106,14 @@ class LieDetectorMonitor:
                 except Exception:
                     log.exception("测谎事件回调失败")
         # 事件先派发（ACTIVE 时开启跟随），再送本帧目标
+        t_track = time.perf_counter()
+        events_s = t_track - t_events
         if target is not None and self.on_track is not None:
             try:
                 self.on_track(*target)
             except Exception:
                 log.exception("测谎目标回调失败")
+        self.last_timing = (update_s, events_s, time.perf_counter() - t_track)
         return events
 
     @property
@@ -137,6 +157,11 @@ class EpisodeStats:
         self.age_ms: list[float] = []           # 开始处理时这一帧已经采集了多久
         self.stale = 0
         self._last_capture = self._last_start = None
+        # 11-26 分阶段：每个状态下每轮各段耗时（毫秒）。小游戏中（ACTIVE）是要查的：双机只有 33~36 帧/秒，单机约 45
+        self.phases: dict[str, dict[str, list[float]]] = {}
+        self._phase_capture: dict[str, float] = {}
+        self._phase_first: dict[str, float] = {}
+        self._phase_last: dict[str, float] = {}
 
     def frame(self, start: float, end: float, captured: float) -> None:
         self.process_ms.append((end - start) * 1000)
@@ -145,6 +170,48 @@ class EpisodeStats:
             self.capture_gap_ms.append((captured - self._last_capture) * 1000)
             self.loop_gap_ms.append((start - self._last_start) * 1000)
         self._last_capture, self._last_start = captured, start
+
+    PARTS = ("grab", "media", "update", "events", "track", "check_other", "tick", "total", "wait")
+
+    def iteration(self, state: str, start: float, parts: dict[str, float], captured: float | None,
+                  throttled: bool = False) -> None:
+        """一轮循环：parts 为各段秒数（grab 取帧、media 交给录像、update 识别、events 事件派发、track 鼠标跟随、
+        check_other 识别外的其余、tick 弹窗/恢复、total 本轮合计、wait 上一轮结束到这一轮开始）；captured 为
+        这一轮处理的新帧的采集时刻（没有新帧时 None，记一次空转）。"""
+        ph = self.phases.get(state)
+        if ph is None:
+            ph = self.phases[state] = {k: [] for k in (*self.PARTS, "capture_gap")}
+            ph["stale"] = [0]
+            ph["throttled"] = [0]
+        self._phase_first.setdefault(state, start)
+        self._phase_last[state] = start + parts.get("total", 0.0)
+        for k, v in parts.items():
+            ph[k].append(v * 1000)
+        if throttled:
+            ph["throttled"][0] += 1      # 有新帧，但按采集时间算离上一帧不足一个周期，被节流丢掉
+            return
+        if captured is None:
+            ph["stale"][0] += 1
+            return
+        last = self._phase_capture.get(state)
+        if last is not None:
+            ph["capture_gap"].append((captured - last) * 1000)
+        self._phase_capture[state] = captured
+
+    def phase_summary(self, state: str) -> dict | None:
+        ph = self.phases.get(state)
+        if not ph or not ph["total"]:
+            return None
+        q = self._q
+        frames = len(ph["update"])
+        seconds = max(1e-6, self._phase_last[state] - self._phase_first[state])
+        gaps = ph["capture_gap"]
+        out = {"frames": frames, "seconds": round(seconds, 2), "fps": round(frames / seconds, 1),
+               "stale_polls": ph["stale"][0], "throttled": ph["throttled"][0],
+               "skipped_pct": round(100.0 * sum(g > 25.0 for g in gaps) / len(gaps), 1) if gaps else None}
+        for k in (*self.PARTS, "capture_gap"):
+            out[k] = [q(ph[k], 50), q(ph[k], 90)]
+        return out
 
     @staticmethod
     def _q(values, q):
@@ -157,7 +224,8 @@ class EpisodeStats:
                 "process_ms": [q(self.process_ms, 50), q(self.process_ms, 90), q(self.process_ms, 100)],
                 "capture_gap_ms": [q(self.capture_gap_ms, 50), q(self.capture_gap_ms, 90)],
                 "loop_gap_ms": [q(self.loop_gap_ms, 50), q(self.loop_gap_ms, 90)],
-                "age_ms": [q(self.age_ms, 50), q(self.age_ms, 90)], "stale_polls": self.stale}
+                "age_ms": [q(self.age_ms, 50), q(self.age_ms, 90)], "stale_polls": self.stale,
+                "phases": {state: self.phase_summary(state) for state in self.phases}}
 
 
 class AntiCheatLoop(threading.Thread):
@@ -175,19 +243,26 @@ class AntiCheatLoop(threading.Thread):
     def run(self) -> None:
         last_id = None
         episode: EpisodeStats | None = None
+        last_end = None
         while not self._stop.is_set():
-            t_next = time.perf_counter() + self.monitor.period
+            t_iter = time.perf_counter()
+            t_next = t_iter + self.monitor.period
+            active, fresh, failed = False, False, False
             try:
                 pkt = self.capture.get_frame()
+                t_grab = time.perf_counter()
                 if pkt is not None and self.on_frame is not None:
                     self.on_frame(pkt)
+                t_media = time.perf_counter()
                 timing = None
                 if pkt is not None and (pkt.backend, pkt.frame_id) != last_id:
                     last_id = (pkt.backend, pkt.frame_id)
                     start = time.perf_counter()
                     self.monitor.check_frame(pkt.image, pkt.timestamp)
                     timing = (start, time.perf_counter(), pkt.timestamp)
-                active = self.monitor.state != DetectorState.IDLE
+                t_check = time.perf_counter()
+                state_now = self.monitor.state          # 只读一次，分段统计也用它
+                active = state_now != DetectorState.IDLE
                 if active:
                     if episode is None:
                         episode = EpisodeStats(timing[0] if timing else time.perf_counter())
@@ -203,16 +278,44 @@ class AntiCheatLoop(threading.Thread):
                                 "处理到的帧采集间隔 p50/p90 %s ms；开始处理间隔 p50/p90 %s ms；帧龄 p50/p90 %s ms；"
                                 "没有新帧的空转 %d 次", e["frames"], e["seconds"], e["fps"], e["process_ms"],
                                 e["capture_gap_ms"], e["loop_gap_ms"], e["age_ms"], e["stale_polls"])
+                    a = (e.get("phases") or {}).get("ACTIVE")
+                    if a:
+                        log.warning("[M6] 测谎线程分段（小游戏中）：%d 帧 / %.1fs = %.1f 帧/秒；每轮 p50/p90 ms："
+                                    "取帧 %s 录像 %s 识别 %s 事件 %s 鼠标 %s 其余 %s 收尾 %s 合计 %s；轮间等待 %s；"
+                                    "采集间隔 %s，隔帧(>25ms) %s%%；空转 %d 次；新帧被节流丢掉 %d 次",
+                                    a["frames"], a["seconds"], a["fps"], a["grab"], a["media"], a["update"],
+                                    a["events"], a["track"], a["check_other"], a["tick"], a["total"], a["wait"],
+                                    a["capture_gap"], a["skipped_pct"], a["stale_polls"], a["throttled"])
                 set_fast = getattr(self.capture, 'set_fast', None)
                 if set_fast is not None:
                     set_fast(active)
                 if self.on_tick is not None:
                     self.on_tick()
+                t_end = time.perf_counter()
+                if active and episode is not None:
+                    parts = {"grab": t_grab - t_iter, "media": t_media - t_grab, "tick": t_end - t_check,
+                             "total": t_end - t_iter, "wait": 0.0 if last_end is None else t_iter - last_end}
+                    last_timing = getattr(self.monitor, "last_timing", (0.0, 0.0, 0.0))
+                    throttled = timing is not None and last_timing is None
+                    if timing is not None and not throttled:
+                        update_s, events_s, track_s = last_timing
+                        parts.update(update=update_s, events=events_s, track=track_s,
+                                     check_other=max(0.0, (t_check - t_media) - update_s - events_s - track_s))
+                    episode.iteration(state_now.value, t_iter, parts,
+                                      timing[2] if timing and not throttled else None, throttled)
+                fresh = timing is not None
+                last_end = t_end
                 self.last_error = ""
             except Exception as exc:
                 self.last_error = str(exc)
                 log.exception("测谎检测失败")
-            self._stop.wait(max(0.0, t_next - time.perf_counter()))
+                failed = True                # 出错时按原节奏等，免得每 1ms 刷一条错误
+            if active and not failed:
+                # 测谎期间：处理了新帧就马上取下一帧；没有新帧只等 1ms（time.sleep 精确，Event.wait 有 15.6ms 粒度）
+                if not fresh:
+                    time.sleep(PRECISE_POLL_S)
+            else:
+                self._stop.wait(max(0.0, t_next - time.perf_counter()))   # 待机（或出错）按周期等
 
     def stop(self) -> None:
         self._stop.set()
