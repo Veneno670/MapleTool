@@ -12,9 +12,9 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QHe
 from src.common.profiles import BEIJING
 from src.review.archive import Archive
 from src.review.quality import analyze, context
-from src.ui.workspace.widgets import button, heading, label, table
-
 from src.review.report import compare, export_report, METRICS
+from src.ui.workspace.replay import ReplayPanel
+from src.ui.workspace.widgets import button, heading, label, table
 
 EVENTS = {'session_start':'开始', 'session_pause':'暂停', 'session_resume':'继续',
           'session_stop':'停止', 'return_episode':'回台', 'action_failed':'动作失败',
@@ -48,6 +48,9 @@ class HistoryDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(1080, 690)
         self.baseline = None
+        self.runtime = Path(directory).parent
+        self._closed = False
+        self._media_job = False
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='history')
         self.job = self.archive = self.report = self.selected = None
         self.poll = QTimer(self)
@@ -63,7 +66,7 @@ class HistoryDialog(QDialog):
         for control in (self.pin, self.unpin, self.export):
             top.addWidget(control)
             control.setEnabled(False)
-        self.cancel_btn = button('取消读取', self.cancel)
+        self.cancel_btn = button('取消读取', self.cancel_read)
         self.cancel_btn.setEnabled(False)
         top.addWidget(self.cancel_btn)
         top.addWidget(button('关闭', self.close))
@@ -115,6 +118,21 @@ class HistoryDialog(QDialog):
         self.samples.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.samples, 7)
         self.tabs.addTab(timeline, '事件时间线  ·  前后 10 秒')
+        self.replay = ReplayPanel(self)
+        self.tabs.addTab(self.replay, '离线视觉回放')
+        self.tabs.currentChanged.connect(self._tab_changed)
+
+    def _tab_changed(self):
+        if self.tabs.currentWidget() != self.replay:
+            self.replay.pause()
+            if self.job and self._media_job:
+                self.cancel_read()
+
+    def cancel_read(self):
+        self.replay.pause()
+        self.cancel()
+        if self.tabs.currentWidget() == self.replay and not self.replay.pixmap:
+            self.replay.canvas.setText('读取已取消')
 
     def browse(self):
         path = QFileDialog.getExistingDirectory(self, '打开运行目录')
@@ -123,8 +141,12 @@ class HistoryDialog(QDialog):
             self.runs.setCurrentIndex(self.runs.count()-1)
 
     def _shutdown(self):
-        self.cancel()
-        self.pool.shutdown(wait=False, cancel_futures=True)
+        if self._closed:
+            return
+        self._closed = True
+        self.cancel_read()
+        self.pool.submit(self.replay.worker.close)
+        self.pool.shutdown(wait=False)
 
     def cancel(self):
         if self.job:
@@ -135,8 +157,9 @@ class HistoryDialog(QDialog):
         self.poll.stop()
         self.cancel_btn.setEnabled(False)
 
-    def submit(self, title, task, receive):
+    def submit(self, title, task, receive, *, media=False):
         self.cancel()
+        self._media_job = media
         stop = Event()
         percent = [0]
         def progress(n):
@@ -144,9 +167,11 @@ class HistoryDialog(QDialog):
         self.job = (self.pool.submit(task, stop, progress), stop, receive, title, percent)
         self.status.setText(title)
         self.cancel_btn.setEnabled(True)
-        self.poll.start(60)
+        self.poll.start(10 if media else 60)
 
     def _poll(self):
+        if not self.job:
+            return
         future, _, receive, title, progress = self.job
         if not future.done():
             self.status.setText(f'{title}  {progress[0]}%')
@@ -158,11 +183,18 @@ class HistoryDialog(QDialog):
         except CancelledError:
             self.status.setText('已取消')
         except Exception as exc:
+            self.replay.pause()
+            if self._media_job:
+                self.replay.pixmap = None
+                self.replay.caption.setText('画面不可用')
+                self.replay.canvas.setText('无法显示这帧，请检查素材或切换至原图')
             self.status.setText(f'读取失败  ·  {exc}')
 
     def clear_report(self):
         self.cancel()
+        self.replay.reset()
         self.report = self.selected = None
+        self.comparison.hide()
         self.pin.setEnabled(False)
         self.export.setEnabled(False)
         self.info.setText('尚未选择巡逻')
@@ -203,6 +235,7 @@ class HistoryDialog(QDialog):
 
     def show_report(self, report):
         self.report = report
+        self.replay.bind_session(self.runtime, self.selected)
         n = report['samples']
         self.pin.setEnabled(True)
         self.export.setEnabled(True)

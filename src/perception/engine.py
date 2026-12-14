@@ -231,7 +231,7 @@ def root_runtime(template_root) -> Path:
 
 
 class PerceptionEngine:
-    def __init__(self, template_root: Path, mob_ids, cfg: dict):
+    def __init__(self, template_root: Path, mob_ids, cfg: dict, *, persist_player_cache=True):
         self.cfg = cfg.get("perception", {})
         self.runtime_cfg = cfg
         self.skill = selected_skill(cfg)
@@ -254,7 +254,8 @@ class PerceptionEngine:
         from src.player.tracking.tracker import SelfTracker
         self.self_tracker = SelfTracker(directory, tracking_cfg, float(self.cfg.get("screen_to_world", 1.)),
                                         self.cfg.get("exclude", []), map_id=cfg.get('bot', {}).get('map_id', ''),
-                                        cache_dir=root_runtime(template_root)/'player_cache'/directory.name)
+                                        cache_dir=(root_runtime(template_root)/'player_cache'/directory.name
+                                                   if persist_player_cache else None))
         from src.perception.mob_yolo import build_mob_detector
         self.mobs = build_mob_detector(Path(template_root) / "mobs", mob_ids,
                                        {**self.cfg.get("mobs", {}), "exclude": self.cfg.get("exclude", [])},
