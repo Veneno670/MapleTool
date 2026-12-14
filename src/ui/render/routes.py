@@ -69,7 +69,7 @@ def validate_graph(graph, speed):
         if e.id in ids or e.source not in graph.platforms or e.target not in graph.platforms:
             raise ValueError("动作边编号或平台错误")
         ids.add(e.id)
-        if e.action not in ("walk_off", "down_jump", "jump", "climb_up", "climb_down"):
+        if e.action not in ("walk_off", "down_jump", "jump", "climb_up", "climb_down", "climb_jump"):
             raise ValueError("动作边类型错误")
         if not all(math.isfinite(v) for v in (*e.takeoff, *e.landing, e.cost)) or e.cost < 0:
             raise ValueError("动作边耗时或坐标错误")
@@ -252,9 +252,18 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=No
                                   step_spawns=guard.spawn_xs if guard else None).summary()
         except RouteError as exc:
             return PatrolPlan(ids, tuple(actions), False, str(exc), loop_seconds=plan.loop_seconds)
+    elif mode == "multi" and flower is not None:
+        try:
+            check_flower(flower, mode)
+            if flower.get("enabled") and flower.get("platform_id") not in ids:
+                raise RouteError("跨台吃花位必须在已选的两个平台之一上")
+        except RouteError as exc:
+            return PatrolPlan(ids, tuple(actions), False, str(exc), loop_seconds=plan.loop_seconds)
     return PatrolPlan(ids, tuple(actions), closed, "" if closed else "闭环终点不匹配",
                       loop_seconds=plan.loop_seconds, legs=tuple(plan.legs), guards=tuple(guard_summary(plan)),
                       anchor=summary)
 
 
-ACTION_NAMES = {"sweep": "平台内巡逻", "walk": "步行到目标", "jump": "跳跃", "down_jump": "下跳", "walk_off": "走出平台下落", "climb_up": "向上爬绳", "climb_down": "向下爬绳"}
+ACTION_NAMES = {"sweep": "平台内巡逻", "walk": "步行到目标", "jump": "跳跃", "down_jump": "下跳",
+                "walk_off": "走出平台下落", "climb_up": "向上爬绳", "climb_down": "向下爬绳",
+                "climb_jump": "爬绳顶端侧跳"}

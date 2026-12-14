@@ -6,11 +6,11 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pytest
-from PySide6.QtWidgets import QApplication
 
 
 @pytest.fixture(scope="session")
 def app():
+    from PySide6.QtWidgets import QApplication
     instance = QApplication.instance() or QApplication([])
     from src.ui.icons import load_fonts
     load_fonts()

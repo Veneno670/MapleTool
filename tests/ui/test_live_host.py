@@ -97,7 +97,7 @@ def test_live_stale_data_cannot_connect_or_start_even_with_inconsistent_ready_fl
     binding.connect();binding.observe(replace(stale,frame=replace(stale.frame,timestamp=80.)))
     assert not w.connected
     binding.observe(snap);assert w.connected
-    w.routes.addItem('full','__full__');w.routes.setCurrentIndex(w.routes.count()-1)
+    binding.route_rows={'有效路线':{'name':'有效路线','executable':True}}; w.routes.addItem('有效路线','有效路线'); w.routes.setCurrentIndex(w.routes.count()-1)
     binding.observe(stale)
     assert not w.start_btn.isEnabled()
     binding.controller.request_start('sweep')
@@ -116,7 +116,7 @@ def test_death_template_warning_allows_start_but_real_error_blocks(app, paths, t
     binding.timer.stop()
     try:
         window.connected = True
-        window.routes.addItem('全图', '__full__')
+        binding.route_rows = {'有效路线': {'name': '有效路线', 'executable': True}}; window.routes.addItem('有效路线', '有效路线')
         window.routes.setCurrentIndex(window.routes.count() - 1)
         binding.observe(backend.snapshot())
         assert window.start_btn.isEnabled()

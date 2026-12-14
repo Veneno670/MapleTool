@@ -29,7 +29,7 @@ SELF_STATUS_TEXTS = ('人物：—', '人物：直接看见', '人物：看见�
                      '人物：确认中', '人物：已丢失', '人物：缺少模板', '人物：已暂停', '人物：位置不可用')
 
 
-def self_status(state, stale=False):
+def self_status(state, stale=False, *, missing_s=0.0, character_name=''):
     """返回 (状态栏文字, 色调, 悬停提示)。"""
     if stale or not isinstance(state, dict):
         return '人物：—', 'idle', '人物识别：暂无新鲜数据'
@@ -45,11 +45,20 @@ def self_status(state, stale=False):
         px = max(float(error[0]), float(error[1]))
         return (f'人物：估计 ±{px:.0f}px', 'warn',
                 f'人物识别：{reason}，误差 ±{px:.0f}px{ambiguous}')
+    raw_reason = state.get('reason')
+    if raw_reason == 'templates_missing':
+        return '人物：缺少模板', 'warn', f'人物识别：{reason}（请先截取角色模板）'
+    if raw_reason == 'paused':
+        return '人物：已暂停', 'idle', f'人物识别：{reason}'
+    try:
+        missing_val = float(missing_s or 0.0)
+    except (TypeError, ValueError):
+        missing_val = 0.0
+    if missing_val >= 6.0:
+        target = f'「{character_name}」' if character_name else '当前角色'
+        return (f'人物：未找到{target}', 'warn',
+                f'人物识别：已连续 {missing_val:.0f} 秒未找到{target}（{reason}；请检查是否选错角色或名牌被遮挡）')
     text = {'unknown': '人物：未识别', 'acquiring': '人物：确认中', 'lost': '人物：已丢失'}.get(identity)
-    if state.get('reason') == 'templates_missing':
-        text = '人物：缺少模板'
-    elif state.get('reason') == 'paused':
-        text = '人物：已暂停'
-    elif text is None:
+    if text is None:
         text = '人物：位置不可用'
     return text, 'idle', f'人物识别：{reason}（攻击暂停，不会为此移动）'

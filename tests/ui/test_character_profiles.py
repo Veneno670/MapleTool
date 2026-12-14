@@ -116,29 +116,6 @@ def test_ui_switches_character_settings_and_discard_restores_selected_profile(ap
     settings.close()
 
 
-def test_focus_return_setting_saved_for_restart(app, paths, tmp_path):
-    from src.ui.character_profiles import CharacterProfiles
-    from src.ui.live_config import LiveConfigStore
-    from src.ui.workspace.settings import WorkspaceSettings
-    root = base_root(tmp_path)
-    profiles = CharacterProfiles(root)
-    readable_capture(profiles)
-    startup = load_config(root/'config')
-    settings = WorkspaceSettings(paths, startup, store=LiveConfigStore(root,startup=startup))
-    assert not settings.focus_auto_return.isChecked()
-    settings.enabled.setChecked(False)
-    assert settings.focus_auto_return.isEnabled()
-    settings.focus_auto_return.setChecked(True)
-    settings.save()
-    assert not settings.dirty and settings.restart_pending
-    assert not startup.get('combat', {}).get('focus_auto_return', False)
-    assert load_config(root/'config')['combat']['focus_auto_return'] is True
-    settings.focus_auto_return.setChecked(False)
-    settings.save()
-    assert load_config(root/'config')['combat']['focus_auto_return'] is False
-    settings.close()
-
-
 def test_capture_saves_full_body_template_and_offset(tmp_path):
     import cv2, json
     from src.ui.character_profiles import CharacterProfiles
@@ -256,25 +233,22 @@ def test_motion_video_switch_saved_for_restart(app, paths, tmp_path):
     settings.close()
 
 
-def test_hardware_input_switch_saved_to_local_config(app, paths, tmp_path):
+def test_saving_character_never_overwrites_local_input_backend(app, paths, tmp_path):
     from src.ui.character_profiles import CharacterProfiles
     from src.ui.live_config import LiveConfigStore
     from src.ui.workspace.settings import WorkspaceSettings
     root = base_root(tmp_path)
+    (root / 'config/local.yaml').write_text('input:\n  backend: esp32\n', encoding='utf-8')
     readable_capture(CharacterProfiles(root))
-    startup = load_config(root/'config')
+    startup = load_config(root / 'config')
     settings = WorkspaceSettings(paths, startup, store=LiveConfigStore(root, startup=startup))
-    assert settings.isAncestorOf(settings.hardware_input) and not settings.hardware_input.isChecked()
-    settings.hardware_input.setChecked(True)
-    assert settings.section_dirty('config') and not settings.section_dirty('lie')
+    assert not hasattr(settings, 'hardware_input') and not hasattr(settings, 'focus_auto_return')
+    settings.speed.setValue(115)
     settings.save_btn.click()
     assert not settings.dirty and settings.restart_pending
-    assert load_config(root/'config')['input']['backend'] == 'esp32'
-    local = yaml.safe_load((root/'config/local.yaml').read_text(encoding='utf-8'))
+    assert load_config(root / 'config')['input']['backend'] == 'esp32'
+    local = yaml.safe_load((root / 'config/local.yaml').read_text(encoding='utf-8'))
     assert local['input']['backend'] == 'esp32'
-    settings.hardware_input.setChecked(False)
-    settings.save()
-    assert load_config(root/'config')['input']['backend'] == 'sendinput'
     settings.close()
 
 

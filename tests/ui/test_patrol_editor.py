@@ -40,6 +40,16 @@ def test_store_and_invalid_selection(paths):
         validate_route(r,t,"demo-map")
 
 
+def test_two_platform_multi_route_accepts_chase_and_cross_platform_flower(paths):
+    t = topo([[1, 2], [2, 1]])
+    r = dict(route(t, "multi"), chase_on_platform=True,
+             flower={"enabled": True, "platform_id": 2, "x": 50.0, "lead_s": 15})
+    store = PatrolStore(paths)
+    store.save(r)
+    assert store.load("demo-map", r["name"])["flower"]["platform_id"] == 2
+    assert validate_route(r, t, "demo-map")["verified"]
+
+
 def test_backend_route_rechecks_saved_signature(paths):
     from tests.ui.fakes.demo import DemoBackend
     b=DemoBackend(); b.patrol_store=PatrolStore(paths)

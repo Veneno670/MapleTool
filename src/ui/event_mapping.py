@@ -11,9 +11,10 @@ def normalize_event(event, received_at):
                               "瞬时误触发，原巡逻继续" if payload.get('transient') and payload.get('ok') is True else
                               "已按原策略恢复战斗" if payload.get("ok") is True else "恢复失败：" + str(payload.get("error", "暂无原因")))
     elif kind == "lie_detector_confirm":
-        payload["message"] = {"confirmed": f"已点击测谎通过弹窗的确认（{payload.get('clicks')} 次）",
+        n = payload.get("attempts", 1)
+        payload["message"] = {"confirmed": f"已按 ESC 关闭测谎通过弹窗（{n} 次）",
                               "gone": "测谎通过弹窗已关闭",
-                              "unconfirmed": f"测谎通过弹窗点击 {payload.get('clicks')} 次后仍未关闭，请手动点击确认",
+                              "unconfirmed": f"测谎通过弹窗按 ESC {n} 次后仍未关闭，已停止巡逻并推送告警",
                               "timeout": "小游戏结束后未出现通过弹窗"}.get(payload.get("result"), "测谎通过弹窗")
     elif kind == 'lie_detector_media':
         payload['message']={'recording_started':'测谎录像已开始',
@@ -32,20 +33,30 @@ def normalize_event(event, received_at):
     return UiEvent(timestamp if type(timestamp) in (float,int) and math.isfinite(timestamp) else received_at, kind, payload)
 
 
-REASONS = {"user_stop":"已停止", "external_stop_or_focus_lost":"游戏失焦超时或急停", "hp_below_threshold":"血量过低", "lie_detector_countdown":"测谎预告，已暂停", "lie_detector_active":"测谎中，已暂停", "core_shutdown":"程序退出", "recovery_failed":"脱困失败，已停止"}
-REASONS['game_disconnected'] = '游戏与服务器连接发生错误，已停止'
+REASONS = {
+    "user_stop": "已停止",
+    "external_stop_or_focus_lost": "采集画面丢失超时或急停",
+    "hp_below_threshold": "血量过低",
+    "lie_detector_countdown": "测谎预告，已暂停",
+    "lie_detector_active": "测谎中，已暂停",
+    "lie_confirm_unconfirmed": "测谎通过弹窗未关闭，已紧急停止",
+    "character_immobile_alert": "疑似阵亡飘墓碑或弹窗锁死，已紧急停止",
+    "core_shutdown": "程序退出",
+    "recovery_failed": "脱困失败，已停止",
+    "game_disconnected": "游戏与服务器连接发生错误，已停止",
+}
 
 
 def stop_reason(reason):
-    return REASONS.get(reason,reason or "模拟数据正常 · 未连接游戏")
+    return REASONS.get(reason, reason or "待机中 · 等待连接采集画面")
+
+
 def focus_pause_notice(combat):
     remaining = combat.get('focus_remaining_s')
     if remaining is None:
-        return '游戏失焦，巡逻已暂停 · 等待游戏窗口恢复前台'
+        return 'PC2 游戏客户区暂不可见，巡逻已暂停 · 等待画面恢复'
     seconds = math.ceil(max(0., remaining))
-    if combat.get('focus_auto_return'):
-        return f'游戏失焦，巡逻已暂停 · {seconds} 秒后自动切回游戏并继续'
-    return f'游戏失焦，巡逻已暂停 · 剩余 {seconds} 秒，切回游戏可继续，超时停止'
+    return f'PC2 游戏客户区暂不可见，巡逻已暂停 · 剩余 {seconds} 秒，画面恢复即继续'
 
 
 ANCHOR_STATES = {"hold": "站定", "recenter": "回站点", "patrol": "巡逻", "chase": "追怪", "flower": "吃花"}

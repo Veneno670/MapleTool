@@ -123,3 +123,36 @@ def test_actual_backend_flags_a_yolo_choice_that_fell_back(app):
     panel.set_snapshot(type('S', (), {'system': {'performance': {**base, 'tier': 2,
         'mob_backend': {'requested': 'yolo', 'actual': 'template', 'device': None}}}})())
     assert '模板匹配' in panel.actual_cells['mob_backend'].text() and '没有权重' in panel.actual_cells['mob_backend'].text()
+
+
+def test_panel_tier_rows_do_not_overlap_at_workspace_canvas_size(app):
+    from PySide6.QtWidgets import QGridLayout, QScrollArea
+    from src.ui.workspace.performance_panel import ROW_HEIGHT
+    from src.ui.workspace.widgets import WORKSPACE_STYLE
+
+    panel = PerformancePanel(
+        None,
+        {'performance': {'tier': 1}, 'perception': {'mobs': {'backend': 'yolo', 'accelerator': 'auto'}}},
+        on_back=lambda: None,
+    )
+    panel.device_state.setText('本机自动会用：Intel 显卡（XPU）（Intel Arc B580 Graphics）')
+    panel.accel_state.setText('本机自动会用：Intel 显卡（XPU）（Intel Arc B580 Graphics）')
+    panel.backend_state.setText('有权重的地图：200010111、200010300；其他地图用模板匹配')
+    panel.status.setText('本次启动用的选择：1 档 · 测谎 YOLO 自动 · 怪物识别加速 处理器（CPU） · 怪物识别 YOLO（有权重的地图）')
+    panel.setStyleSheet(WORKSPACE_STYLE + '\n' + panel.styleSheet())
+    panel.setFixedSize(1088, 712)
+    panel.show()
+    app.processEvents()
+
+    scroll = panel.findChild(QScrollArea)
+    assert scroll is not None
+    box1 = scroll.widget().layout().itemAt(0).widget()
+    grid = next(box1.layout().itemAt(i).layout() for i in range(box1.layout().count())
+                if isinstance(box1.layout().itemAt(i).layout(), QGridLayout))
+    for r in range(grid.rowCount() - 1):
+        curr = grid.itemAtPosition(r, 0).widget()
+        nxt = grid.itemAtPosition(r + 1, 0).widget()
+        assert curr.geometry().bottom() < nxt.geometry().top()
+    assert all(radio.height() == ROW_HEIGHT for radio in panel.radios.values())
+    assert panel.save_btn.geometry().bottom() <= panel.height()
+    panel.close()

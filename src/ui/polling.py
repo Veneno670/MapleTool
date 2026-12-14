@@ -1,4 +1,4 @@
-"""单请求后台采样，不在 GUI 线程读取后端。"""
+"""单请求后台采样，通过完成信号事件驱动回传，消除 5ms 主线程高频空轮询。"""
 from concurrent.futures import ThreadPoolExecutor
 import time
 from PySide6.QtCore import QObject, QTimer, Signal, Qt
@@ -8,11 +8,12 @@ class SnapshotPoller(QObject):
     updated = Signal(object)
     failed = Signal(str)
     events = Signal(object)
+    _worker_done = Signal()
 
     def __init__(self, backend, timeout_s=3, clock=time.monotonic, *, daemon=False):
         super().__init__()
         self.backend = backend
-        self.daemon=daemon
+        self.daemon = daemon
         self.closed = False
         from src.ui.background import DaemonExecutor
         self._pool = (DaemonExecutor if daemon else ThreadPoolExecutor)(max_workers=1, thread_name_prefix="M7Snapshot")
@@ -23,17 +24,26 @@ class SnapshotPoller(QObject):
         self._clock, self.timeout_s = clock, timeout_s
         self._submitted = 0.
         self._timed_out = False
+        self._worker_done.connect(self.collect, Qt.ConnectionType.QueuedConnection)
         self.timer = QTimer(self)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.request)
+        # 保留低频兜底超时检查器，仅防后台阻塞超时，不再 5ms 忙等
         self.collect_timer = QTimer(self)
-        self.collect_timer.setInterval(40)
-        self.collect_timer.timeout.connect(self.collect)
+        self.collect_timer.setInterval(250)
+        self.collect_timer.timeout.connect(self._check_timeout)
 
     def start(self):
         self.timer.start()
         self.collect_timer.start()
         self.request()
+
+    def _notify_done(self, _future):
+        if not self.closed:
+            try:
+                self._worker_done.emit()
+            except RuntimeError:
+                pass
 
     def request(self):
         if self.closed:
@@ -43,7 +53,9 @@ class SnapshotPoller(QObject):
             self._sample_generation = self._generation
             self._submitted = self._clock()
             self._timed_out = False
-            self._future = self._pool.submit(self._sample)
+            fut = self._pool.submit(self._sample)
+            self._future = fut
+            fut.add_done_callback(self._notify_done)
 
     def invalidate(self, drop_events=False):
         """操作发生后丢弃此前采样的状态，保留其已消费的事件。"""
@@ -54,17 +66,22 @@ class SnapshotPoller(QObject):
     def _sample(self):
         return self.backend.snapshot(), self.backend.drain_events(100)
 
+    def _check_timeout(self):
+        if self.closed or self._future is None or self._future.done():
+            return
+        if not self._timed_out and self._clock() - self._submitted >= self.timeout_s:
+            self._timed_out = True
+            self.invalidate()
+            cancel = getattr(self.backend, "cancel_sample", None)
+            if cancel:
+                cancel()
+            self.failed.emit("状态采样超时；旧数据已失效")
+
     def collect(self):
         if self.closed or self._future is None:
             return
         if not self._future.done():
-            if not self._timed_out and self._clock() - self._submitted >= self.timeout_s:
-                self._timed_out = True
-                self.invalidate()
-                cancel = getattr(self.backend, "cancel_sample", None)
-                if cancel:
-                    cancel()
-                self.failed.emit("状态采样超时；旧数据已失效")
+            self._check_timeout()
             return
         future, self._future = self._future, None
         try:
@@ -92,7 +109,6 @@ class FramePoller(SnapshotPoller):
     """Separate worker and generation: no status reads, events, or shared cancellation."""
     def __init__(self, read_frame, fps=15):
         from types import SimpleNamespace
-        # 预览只用于看画面，不影响识别和控制；10-31 默认降到 15 省 CPU
         if isinstance(fps, bool) or not isinstance(fps, (int, float)) or not 1 <= fps <= 60:
             raise ValueError(f'预览帧率须为 1~60，当前为 {fps!r}')
         super().__init__(SimpleNamespace(snapshot=read_frame, drain_events=lambda limit: []),
@@ -100,8 +116,6 @@ class FramePoller(SnapshotPoller):
         self.active = False
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.setInterval(round(1000 / fps))
-        self.collect_timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self.collect_timer.setInterval(5)
 
     def request(self):
         if self.active:

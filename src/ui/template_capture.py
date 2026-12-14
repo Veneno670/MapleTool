@@ -1,7 +1,8 @@
 """Select nameplate, its name text, full body, feet and hat from one explicitly connected raw game frame."""
 from PySide6.QtCore import Qt,Signal,QPointF
-from PySide6.QtGui import QImage,QPixmap,QPen,QPolygonF
+from PySide6.QtGui import QImage,QPixmap,QPen,QPolygonF,QColor
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QGraphicsView,QGraphicsScene,QDialogButtonBox,QComboBox
+from src.ui.theme import STYLE
 from src.ui.workspace.widgets import label,button
 
 
@@ -25,7 +26,7 @@ class CaptureView(QGraphicsView):
             self.selected.emit((point.x(),point.y()));return
         self.origin=point
         if self.mark:self.scene().removeItem(self.mark)
-        self.mark=self.scene().addRect(point.x(),point.y(),0,0,QPen(Qt.GlobalColor.cyan,2))
+        self.mark=self.scene().addRect(point.x(),point.y(),0,0,QPen(QColor('#0A84FF'),2))
     def mouseMoveEvent(self,event):
         if self.origin is None:return
         from PySide6.QtCore import QRectF
@@ -60,7 +61,7 @@ class ZoomRectView(QGraphicsView):
         if event.button()!=Qt.MouseButton.LeftButton:return
         self.origin=self._point(event)
         if self.mark:self.scene().removeItem(self.mark)
-        pen=QPen(Qt.GlobalColor.cyan,2);pen.setCosmetic(True)
+        pen=QPen(QColor('#0A84FF'),2);pen.setCosmetic(True)
         self.mark=self.scene().addRect(self.origin.x(),self.origin.y(),0,0,pen)
     def mouseMoveEvent(self,event):
         if self.origin is None:return
@@ -99,7 +100,7 @@ class PolygonView(QGraphicsView):
         self.points=[];self.redraw()
     def redraw(self):
         if self.mark is not None:self.scene().removeItem(self.mark)
-        pen=QPen(Qt.GlobalColor.cyan,2);pen.setCosmetic(True)
+        pen=QPen(QColor('#0A84FF'),2);pen.setCosmetic(True)
         self.mark=self.scene().addPolygon(QPolygonF([QPointF(x,y) for x,y in self.points]),pen)
         self.changed.emit()
 
@@ -112,6 +113,7 @@ class TemplateCapture(QDialog):
     HINT='名牌只框名字那一条，左右多框些底色；不含下方勋章/称号、公会、宠物或人物身体。使用同一张原始游戏截图；保存后重启生效。'
     def __init__(self,parent,profiles,name,image):
         super().__init__(parent);self.setWindowTitle('截取角色模板 · '+name)
+        self.setStyleSheet(STYLE)
         self.profiles,self.name=profiles,name;self.image=image
         self.nametag=self.name_text=self.body=self.feet=None
         layout=QVBoxLayout(self);self.prompt=label(self.FIRST,'module');layout.addWidget(self.prompt)

@@ -45,8 +45,7 @@ class CoreBackend:
         self.read_only = not commands_enabled
         self.timeout_s = timeout_s
         self.clock, self.wall_clock = clock, wall_clock
-        from src.ui.foreground import focus_status
-        self.focus = focus or focus_status
+        self.focus = focus
         self._lock = threading.RLock()
         self._events = deque(maxlen=event_capacity)
         self.dropped_events = 0
@@ -60,6 +59,8 @@ class CoreBackend:
         self._preview_frame = None
         self._annotated_sample = None
         self._annotated_frame = None
+        self._cached_graph = None
+        self._cached_topology = {}
         self._cancelled_through = -1
         self._resume_status = False
         ref = weakref.ref(self)
@@ -254,7 +255,10 @@ class CoreBackend:
             perception["attack"] = {"box_world":None,"box_screen":None,"in_range":[],"nearest_outside":None}
         motion = getattr(self.core,"motion",None)
         graph = getattr(motion,"graph",None)
-        topology = topology_view(graph)
+        if graph is not self._cached_graph:
+            self._cached_graph = graph
+            self._cached_topology = topology_view(graph)
+        topology = self._cached_topology
         status["map_error"] = getattr(self.core,"map_error","")
         # In-process M6 boxes may be tuples; the JSON-facing M7 contract uses lists.
         anticheat = status.get("anticheat")
@@ -293,7 +297,8 @@ class CoreBackend:
             with self._lock:
                 return self._closed or request_id <= self._cancelled_through
         if cancelled(): return {'running': False, 'stop_reason': 'start_cancelled'}
-        self.focus(self.core.status, cancelled=cancelled)
+        if callable(self.focus):
+            self.focus(self.core.status, cancelled=cancelled)
         if cancelled(): return {'running': False, 'stop_reason': 'start_cancelled'}
         return copy.deepcopy(self.core.start_combat_request(request_id, strategy=strategy, route=route))
 

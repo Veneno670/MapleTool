@@ -132,41 +132,16 @@ def test_bridge_client_full_map_start_omits_route(tmp_path, monkeypatch):
     assert "route" not in seen['body']
 
 
-def test_start_patrol_brings_game_to_foreground_before_starting(tmp_path, monkeypatch):
+def test_start_patrol_invokes_optional_focus_hook_before_starting(tmp_path, monkeypatch):
     import src.ui.bridge_client as client
     root = tmp_path / "repo"
     (root / ".runtime").mkdir(parents=True)
     (root / ".runtime" / "bridge.json").write_text(
         json.dumps({"url": "http://127.0.0.1:1", "token": "t"}), encoding="utf-8")
-    state = {"foreground": False}
-    calls, activated = [], []
-
-    def fake_call(info, method, path, body=None, timeout=60.):
-        calls.append(path)
-        if path == "/status":
-            return 200, json.dumps({"window": {"hwnd": 42, "foreground": state["foreground"],
-                                               "minimized": True}}).encode()
-        assert state["foreground"], "必须先切到游戏前台再发启动请求"
-        return 200, b'{"running": true}'
-
-    def fake_activate(hwnd, minimized):
-        activated.append((hwnd, minimized))
-        state["foreground"] = True
-
-    monkeypatch.setattr(client, "call", fake_call)
-    focus = lambda info: client.focus_game(info, activate=fake_activate, sleep=lambda s: None)
-    assert client.start_patrol(root, "某路线", focus=focus)["running"] is True
-    assert activated == [(42, True)]
-    assert calls[-1] == "/combat/start"
-
-
-def test_focus_game_skips_activation_when_already_foreground(monkeypatch):
-    import src.ui.bridge_client as client
-    monkeypatch.setattr(client, "call", lambda info, m, p, body=None, timeout=60.:
-                        (200, b'{"window": {"hwnd": 7, "foreground": true}}'))
-    activated = []
-    assert client.focus_game(None, activate=lambda *a: activated.append(a)) is True
-    assert activated == []
+    calls = []
+    monkeypatch.setattr(client, "call", lambda info, m, p, body=None, timeout=60.: calls.append(p) or (200, b'{"running": true}'))
+    assert client.start_patrol(root, "某路线", focus=lambda info: calls.append("focus"))["running"] is True
+    assert calls == ["focus", "/combat/start"]
 
 
 # ---- 规划委派 ----

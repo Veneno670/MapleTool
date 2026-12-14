@@ -34,12 +34,14 @@ def serve(cfg, runtime, app, root, *, core_factory, bridge_factory, window_facto
     proxy=CoreProxy(); core=backend=window=bridge=None
     bridge_started=False
     try:
-        b=cfg['bridge']
-        bridge=bridge_factory(proxy,b['host'],int(b['port']),runtime/'bridge.json')
+        b = cfg.get('bridge') or {}
+        if b.get('enabled', False):
+            bridge = bridge_factory(proxy, b['host'], int(b['port']), runtime/'bridge.json')
         core=core_factory(cfg); proxy.core=core
         backend=backend_factory(core,commands_enabled=True,capture_logs=True)
         core.start()
-        bridge.start(); bridge_started=True
+        if bridge is not None:
+            bridge.start(); bridge_started=True
         window=window_factory(paths_factory(runtime/'m7'),root=root,data_root=root/'data/maps',
                               backend=backend,startup=cfg,log_directory=runtime/'logs')
         window.show()
@@ -65,8 +67,8 @@ def main(argv=None):
     from src.ui.launcher import admin, elevate
     if not admin():
         return 0 if elevate(list(argv or []),module='src.ui.host') else 1
-    from src.window import win32
-    win32.enable_dpi_awareness()
+    from src.common.os_env import enable_dpi_awareness
+    enable_dpi_awareness()
     from PySide6.QtWidgets import QApplication, QMessageBox
     from PySide6.QtCore import QLockFile
     from src.common.config import ROOT, load_config, runtime_dir

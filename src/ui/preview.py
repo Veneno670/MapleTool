@@ -23,11 +23,11 @@ class ImageCanvas(QWidget):
             return QRectF()
         scale = min(self.width() / self.image.width(), self.height() / self.image.height())
         w, h = self.image.width() * scale, self.image.height() * scale
-        return QRectF((self.width()-w)/2, (self.height()-h)/2, w, h)
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0b131c"))
+        painter.fillRect(self.rect(), QColor("#111114"))
         if not self.image.isNull():
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             painter.drawImage(self.image_rect(), self.image)
@@ -35,7 +35,7 @@ class ImageCanvas(QWidget):
                 self._painted_key = self.frame_key
                 self.presented.emit(self.frame_key)
         else:
-            painter.setPen(QColor("#8ca2b5"))
+            painter.setPen(QColor("#8E8E93"))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "暂无画面")
 
 

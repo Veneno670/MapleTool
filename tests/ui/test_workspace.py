@@ -285,7 +285,7 @@ def test_lie_detector_settings_live_in_tools_module(app, paths, tmp_path, monkey
         s, tools = w.settings, w.tools
         # 测谎开关不在配置页，而是作为测谎识别模块的「测谎设置」页
         assert not s.isAncestorOf(s.enabled) and tools.isAncestorOf(s.enabled)
-        assert s.isAncestorOf(s.focus_auto_return)
+        assert s.isAncestorOf(s.motion_video)
         w.nav.setCurrentRow(4); tools.open_btn.click()
         assert tools.sections.currentWidget() is s.lie_panel
         tools.tab_buttons['识别记录'].click()
