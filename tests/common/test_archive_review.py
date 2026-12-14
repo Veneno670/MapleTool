@@ -1,0 +1,51 @@
+from concurrent.futures import CancelledError
+import json
+from threading import Event
+
+import pytest
+
+from src.review.archive import Archive
+from src.review.quality import analyze, context
+
+
+def make_archive(root, corrupt=False):
+    root.mkdir(exist_ok=True)
+    (root/'manifest.json').write_text(json.dumps({'source_sha256': {'a': 'xyz'}}))
+    events = [(0, 'session_start'), (1, 'session_pause'), (12, 'session_resume'),
+              (30, 'action_result'), (40, 'return_episode'), (400, 'session_stop')]
+    rows = [dict(kind='event', wall_time=t, data=dict(kind=k, outcome='failed', reason='stop',
+            returned=True, duration_s=3)) for t, k in events]
+    rows += [dict(kind='perception', wall_time=t, data=dict(processing_ms=t, published={'visual':True}))
+             for t in (4, 15, 23)]
+    rows.sort(key=lambda row: row['wall_time'])
+    rows.append(dict(kind='run_end', wall_time=402, data=dict(accepted=len(rows), written=len(rows))))
+    for i, chunk in enumerate([rows[:4], rows[4:]]):
+        (root/f'records-{i:06d}.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in chunk))
+    if corrupt:
+        (root/'records-000002.jsonl').write_bytes(b'{')
+    return Archive(root)
+
+
+def test_two_segments_and_selected_context(tmp_path):
+    a = make_archive(tmp_path)
+    s, = a.sessions
+    r = analyze(a, s)
+    assert not r['issues'] and r['samples']['visual'] == 2
+    assert r['metrics']['active_s'] == 389 and r['metrics']['perception_p95_ms'] == 23
+    assert r['metrics']['failed'] == 1 and r['metrics']['return_mean_s'] == 3
+    assert r['metrics']['cpu_mean_pct'] is None
+    assert r['checks'][0]['verdict'] == '通过' and r['checks'][1]['verdict'] == '跳过'
+    assert [row[0] for row in context(a, s, 30)] == [-7, 0, 10]
+    assert any(m['event'] == 'action_failed' for m in r['timeline'])
+
+
+def test_corrupt_and_cancel(tmp_path):
+    a = make_archive(tmp_path, True)
+    result = analyze(a, a.sessions[0])
+    assert result['issues'] and all(c['verdict'] == '跳过' for c in result['checks'])
+    cancel = Event()
+    cancel.set()
+    with pytest.raises(CancelledError):
+        Archive(tmp_path, cancel)
+    with pytest.raises(CancelledError):
+        analyze(a, a.sessions[0], cancel)

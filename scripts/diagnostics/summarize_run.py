@@ -4,6 +4,11 @@ from collections import Counter
 import json
 import math
 from pathlib import Path
+import sys
+
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from src.review.archive import recording_issues
 
 
 def summarize(directory):
@@ -74,11 +79,8 @@ def summarize(directory):
     status = end or health
     retention_path = directory / 'retention.json'
     retention = json.loads(retention_path.read_text(encoding='utf-8')) if retention_path.exists() else {}
-    complete = (end is not None and not corrupt and not status.get('dropped')
-                and not status.get('write_errors') and not status.get('queued')
-                and status.get('accepted') == status.get('written')
-                and sum(n for kind, n in counts.items() if kind not in ('health', 'run_end')) == status.get('written')
-                and not retention.get('removed_files'))
+    written = sum(n for kind, n in counts.items() if kind not in ('health', 'run_end'))
+    complete = not recording_issues(end, corrupt, written, retention)
     return {'directory': str(directory), 'backend': manifest.get('backend'),
             'opencv_threads': manifest.get('opencv_threads'),
             'started_at': manifest.get('started_at'),

@@ -21,7 +21,7 @@ LEVEL = {
     'topology': 2, 'minimap': 2, 'player': 2, 'world': 2, 'perception': 2,
     'motion': 2, 'recovery': 2, 'anticheat': 2, 'bridge': 2,
     'bundle_parser': 2, 'mapimport': 2,
-    'combat': 3,
+    'combat': 3, 'review': 3,
     'core': 4,
     'ui': 5, 'app': 5,
 }

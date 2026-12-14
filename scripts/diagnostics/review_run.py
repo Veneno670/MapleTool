@@ -39,8 +39,9 @@ STD = {
     'idle_interval_median': (45, 150),  # 平时挪鼠标的间隔中位（配置 [20, 90, 360] 秒）
     'idle_seconds': (.15, 1.5),         # 每次挪鼠标的用时范围
 }
-from src.common.session_review import (console_lines, coverage, detector_windows, sessions_from,
-                                       wall_of)
+from src.common.session_review import (console_lines, coverage, wall_of)
+from src.review.archive import Archive
+from src.review.quality import analyze
 
 
 class Report:
@@ -69,35 +70,18 @@ class Report:
         print(f"\n合计：通过 {c['通过']}，不通过 {c['不通过']}，跳过 {c['跳过']}，仅记录 {c['记录']}")
 
 
-def load(run: Path):
-    records = []
-    for path in sorted(run.glob('records-*.jsonl')):
-        with path.open(encoding='utf-8') as f:
-            for line in f:
-                try:
-                    records.append(json.loads(line))
-                except ValueError:
-                    pass
-    return records, list(console_lines(run))
-
-
-def windows(records, console):
-    segments = sessions_from(records, list(detector_windows(console)))
-    return ([(s.start, s.end) for s in segments], [w for s in segments for w in s.detector],
-            [w for s in segments for w in s.pauses])
-
-
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', nargs='?', type=Path)
     parser.add_argument('--session', type=int)
+    parser.add_argument('--quality', action='store_true', help='输出与诊断页相同的 JSON 复盘')
     args = parser.parse_args()
     run = args.directory or max((ROOT / '.runtime/run_logs').glob('*/'), default=None)
     if run is None or not run.is_dir():
         parser.error('没有运行目录')
-    records, console = load(run)
-    segments = sessions_from(records, list(detector_windows(console)))
+    archive = Archive(run)
+    segments = archive.sessions
     if not segments:
         print('没有巡逻会话')
         return
@@ -107,8 +91,16 @@ def main():
             parser.error(f'会话编号无效，共 {len(segments)} 段')
         segments = [segments[pick-1 if pick > 0 else pick]]
     # Track IDs and action state can reset at session boundaries.
+    if args.quality:
+        print(json.dumps([analyze(archive, s) for s in segments], ensure_ascii=False, indent=2))
+        return
+    if archive.issues:
+        print('记录不完整，不出结论', '、'.join(archive.issues))
+        return
+    console = list(console_lines(run))
     for segment in segments:
-        review(run, records, console, segment)
+        print(f'第 {archive.sessions.index(segment)+1} 段')
+        review(run, archive.rows(segment.start, segment.end), console, segment)
 
 
 def review(run, records, console, segment):
@@ -128,13 +120,17 @@ def review(run, records, console, segment):
         return
 
     # ---- 逐条整理 ----
-    frames, events, per = [], [], []
+    frames, events, cam = [], [], []
+    vis = assessed = 0
+    pauses = Counter()
     seq = defaultdict(list)            # track -> [(t, 对外标签, 原始标签, seen_age, x, y, fresh, in_range)]
     off = None
     for r in records:
         d, w = r['data'], r['wall_time']
         if r['kind'] == 'event' and off is None and d.get('timestamp'):
             off = w - d['timestamp']
+        if r['kind'] == 'event' and d.get('kind') == 'session_pause':
+            pauses[d.get('reason')] += 1
         if not inside(w):
             continue
         if r['kind'] == 'mob_tracks':
@@ -145,7 +141,14 @@ def review(run, records, console, segment):
         elif r['kind'] == 'event':
             events.append(d)
         elif r['kind'] == 'perception':
-            per.append(d)
+            visual = (d.get('published') or {}).get('visual')
+            if isinstance(visual, bool):
+                assessed += 1
+                vis += visual
+            camera = (d.get('self') or {}).get('world_camera')
+            raw = (d.get('pose') or {}).get('raw')
+            if camera and raw:
+                cam.append(camera[0]-raw[0])
     ev = Counter(e.get('kind') for e in events)
     G = '一、多次施法击杀'
 
@@ -403,11 +406,9 @@ def review(run, records, console, segment):
 
     # ---- 五、其他清单项 ----
     G = '五、其他'
-    vis = sum(1 for d in per if (d.get('published') or {}).get('visual'))
-    rep.check(G, '视觉定位占比', vis / max(1, len(per)) >= STD['visual_min'], f'{vis/max(1, len(per)):.1%}',
-              f"≥{STD['visual_min']:.0%}", evidence=per)
-    cam = [(d.get('self') or {}).get('world_camera')[0] - (d.get('pose') or {}).get('raw')[0] for d in per
-           if (d.get('self') or {}).get('world_camera') and (d.get('pose') or {}).get('raw')]
+    rate = vis / assessed if assessed else 0.
+    rep.check(G, '视觉定位占比', rate >= STD['visual_min'], f'{rate:.1%}',
+              f"≥{STD['visual_min']:.0%}", evidence=assessed)
     if len(cam) > 50:
         rep.check(G, '镜头坐标偏差稳定', st.pstdev(cam) <= STD['camera_sd_max'],
                   f'中位 {st.median(cam):+.1f}px，标准差 {st.pstdev(cam):.1f}px', f"标准差 ≤{STD['camera_sd_max']}")
@@ -418,9 +419,6 @@ def review(run, records, console, segment):
     rep.check(G, '吃花错过', ev['flower_missed'] <= STD['flower_missed_max'], f"吃到 {ev['flower_got']}，错过 {ev['flower_missed']}",
               f"≤{STD['flower_missed_max']}", evidence=ev['flower_got'] or ev['flower_missed'])
     # 暂停事件本身落在扣除区间的起点，events 里已被滤掉：直接按巡逻段从原始记录数
-    pauses = Counter(r['data'].get('reason') for r in records if r['kind'] == 'event'
-                     and r['data'].get('kind') == 'session_pause'
-                     and any(a <= r['wall_time'] <= b for a, b in sessions))
     rep.add(G, '失焦暂停（切显示器等）', '记录', dict(pauses) or '无')
     rep.add(G, '测谎', '跳过' if not lies else '记录', '无法主动触发' if not lies else f'{len(lies)} 次，需单独看鼠标轨迹')
     review_11_26(rep, run, console, sessions, lies, cfg, comp)
