@@ -68,8 +68,8 @@ def test_host_owns_shutdown_and_reserves_port_before_core(tmp_path,fail):
         def close_live(self):trace.append('window stop')
     kwargs=dict(core_factory=Core,bridge_factory=Bridge,window_factory=Window,backend_factory=Backend,paths_factory=lambda p:p)
     if fail:
-        with pytest.raises(RuntimeError):serve({'bridge':{'host':'localhost','port':1}},tmp_path,NS(exec=lambda:0),tmp_path,**kwargs)
-    else:assert serve({'bridge':{'host':'localhost','port':1}},tmp_path,NS(exec=lambda:0),tmp_path,**kwargs)==0
+        with pytest.raises(RuntimeError):serve({'bridge':{'enabled':True,'host':'localhost','port':1}},tmp_path,NS(exec=lambda:0),tmp_path,**kwargs)
+    else:assert serve({'bridge':{'enabled':True,'host':'localhost','port':1}},tmp_path,NS(exec=lambda:0),tmp_path,**kwargs)==0
     assert trace.index('bind')<trace.index('core create')<trace.index('core start')
     assert trace[-3:]==['backend close','bridge stop','core shutdown']
 

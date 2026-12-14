@@ -228,13 +228,21 @@ def test_overlay_is_a_copy_of_processed_frame(tmp_path):
     assert not np.any(snapshot.observation.packet.image)
 
 
-def test_missing_map_keeps_console_diagnostic_bridge_available(tmp_path):
+@pytest.fixture
+def offline_devices(monkeypatch):
+    from src import core
+    from src.capture.card import RemoteScreen
+    monkeypatch.setattr(core, 'RemoteScreen', lambda cfg, **kw: RemoteScreen(cfg, start=False, **kw))
+    return SimpleNamespace(send=lambda key, down: None, mouse_backend=lambda **kw: SimpleNamespace())
+
+
+def test_missing_map_keeps_console_diagnostic_bridge_available(tmp_path, offline_devices):
     from src.core import ConsoleCore
     cfg = load_config()
     cfg["runtime"]["dir"] = str(tmp_path)
     cfg["bot"]["map_id"] = "missing-map-for-test"
     cfg["window"]["title"] = "__not_a_game__"
-    core = ConsoleCore(cfg, input_backend=SimpleNamespace(send=lambda key, down: None))
+    core = ConsoleCore(cfg, input_backend=offline_devices)
     try:
         assert not core.pose()["ok"]
         assert core.perception_status()["ready"] is False
@@ -242,13 +250,13 @@ def test_missing_map_keeps_console_diagnostic_bridge_available(tmp_path):
         core.shutdown()
 
 
-def test_startup_log_names_constructed_recognizers(tmp_path):
+def test_startup_log_names_constructed_recognizers(tmp_path, offline_devices):
     from src.core import ConsoleCore
     cfg = load_config()
     cfg["runtime"]["dir"] = str(tmp_path)
     cfg["bot"]["map_id"] = "103010000"
     cfg["window"]["title"] = "__not_a_game__"
-    core = ConsoleCore(cfg, input_backend=SimpleNamespace(send=lambda key, down: None))
+    core = ConsoleCore(cfg, input_backend=offline_devices)
     try:
         summary = core.localization_summary()
         assert '小地图=StandaloneMinimap，' in summary and '人物=SelfTracker，' in summary
