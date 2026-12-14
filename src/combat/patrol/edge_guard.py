@@ -25,9 +25,10 @@ class PlatformGuard:
 
 @dataclass
 class GuardContext:
-    """规划时需要的地图信息：每个平台的出生点 x，及运行期已加收量。"""
+    """规划时需要的地图信息：每个平台的出生点 x、蒸汽喷口 x，及运行期已加收量。"""
     spawn_xs: dict = field(default_factory=dict)       # pid -> [x, ...]
     runtime_extra: dict = field(default_factory=dict)  # (pid, 'left'|'right') -> px
+    steam_xs: dict = field(default_factory=dict)       # pid -> [x, ...]
 
 
 def settings(cfg):
@@ -119,4 +120,13 @@ def spawn_xs_by_platform(spawns):
 
 def context_from_map(map_doc, graph, cfg):
     from src.combat.sites import load_spawns
-    return GuardContext(spawn_xs_by_platform(load_spawns(map_doc, graph, cfg)))
+    steam = {}
+    tol = float(cfg['combat'].get('platform_tolerance_px', 18))
+    for tr in (map_doc or {}).get('traps') or ():
+        if tr.get('kind') == 'steam':
+            cx = (float(tr.get('x1', 0)) + float(tr.get('x2', 0))) / 2.0
+            cy = max(float(tr.get('y1', 0)), float(tr.get('y2', 0)))
+            p = graph.platform_below(cx, cy - 8.0, tolerance=tol + 24.0)
+            if p is not None:
+                steam.setdefault(p.id, []).append(cx)
+    return GuardContext(spawn_xs_by_platform(load_spawns(map_doc, graph, cfg)), steam_xs=steam)

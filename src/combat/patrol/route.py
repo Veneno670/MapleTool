@@ -20,7 +20,7 @@ MODES = ('single', 'multi', 'anchor')
 ANCHOR_KEYS = ('x', 'tolerance_px')
 # 旧定点路线的字段：offset_px 仍用于换算没有 x 的旧定点；定时巡逻与旧小步追开关读入时忽略，保存时不再写出。
 LEGACY_ANCHOR_KEYS = ('offset_px', 'interval_factor', 'interval_s', 'sweep_laps', 'chase_on_platform')
-FLOWER_KEYS = ('enabled', 'lead_s', 'max_wait_s', 'retry_s', 'tolerance_px', 'x')
+FLOWER_KEYS = ('enabled', 'lead_s', 'max_wait_s', 'retry_s', 'tolerance_px', 'x', 'platform_id')
 _BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _RESERVED = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
 
@@ -57,6 +57,7 @@ class ResolvedRoute:
     warnings: list = field(default_factory=list)
     plan: object = None          # PatrolRoutePlan；固定平台模式为单点计划
     single: SinglePlan | None = None   # 单平台的追怪范围、站点、追怪与吃花参数
+    multi_flower: dict | None = None   # 多平台（双台）吃花配置：{'platform_id', 'x', 'tolerance_px', 'opts'}
 
 
 def new_route(map_id, name, patrol_mode, topology_signature, platforms, anchor=None, chase_on_platform=None,
@@ -115,8 +116,6 @@ def validate_route(route):
         if route.patrol_mode == 'multi':
             raise RouteError('anchor 参数只用于单平台模式')
         check_anchor(route.anchor)
-    if route.patrol_mode == 'multi' and (route.chase_on_platform is not None or route.flower is not None):
-        raise RouteError('追怪与吃花只用于单平台模式')
     if route.chase_on_platform is not None and not isinstance(route.chase_on_platform, bool):
         raise RouteError(f'chase_on_platform 必须是 true/false：{route.chase_on_platform!r}')
     if route.flower is not None:
@@ -162,7 +161,9 @@ def check_flower(flower, mode):
             raise RouteError(f'flower.{key} 必须是正数：{flower[key]!r}')
     if flower.get('x') is not None and not _number(flower['x']):
         raise RouteError(f'flower.x 必须是有限数字：{flower["x"]!r}')
-    if flower.get('enabled') and mode == 'single' and flower.get('x') is None:
+    if flower.get('platform_id') is not None and (isinstance(flower['platform_id'], bool) or not isinstance(flower['platform_id'], int)):
+        raise RouteError(f'flower.platform_id 必须是整数：{flower["platform_id"]!r}')
+    if flower.get('enabled') and mode in ('single', 'multi') and flower.get('x') is None:
         raise RouteError('吃花需要在平台上选择位置')
     return flower
 
@@ -280,6 +281,25 @@ def resolve_route(route, graph, map_id, signature, cfg, guard=None):
             resolved.points = list(resolved.single.endpoints)     # 合并小台阶、吃花限制后的巡逻端点
         if resolved.single.point_source == 'legacy_auto':
             resolved.warnings.append('旧定点路线用「中点 + 偏移」设站点，已按原规则换算；在编辑器里打开再保存即可')
+    elif route.patrol_mode == 'multi' and route.flower and route.flower.get('enabled'):
+        from src.combat.flower import flower_settings
+        from src.combat.patrol.platform_plan import auto_tolerance, walk_bounds
+        raw_pid = route.flower.get('platform_id')
+        if raw_pid is not None and remapped:
+            orig_ids = [e.platform_id for e in route.platforms]
+            f_pid = ids[orig_ids.index(raw_pid)] if raw_pid in orig_ids else raw_pid
+        else:
+            f_pid = ids[0] if raw_pid is None else int(raw_pid)
+        if f_pid not in ids:
+            raise RouteError(f'双台吃花平台 P{f_pid} 不在所选路线平台 {ids} 中')
+        _, f_lo, f_hi = walk_bounds(graph, f_pid, cfg)
+        fx = float(route.flower['x'])
+        if not f_lo <= fx <= f_hi:
+            raise RouteError(f'P{f_pid} 吃花位 x={fx:g} 超出平台安全范围 {f_lo:g} → {f_hi:g}')
+        tol = route.flower.get('tolerance_px')
+        tol = float(tol) if tol is not None else auto_tolerance(f_hi - f_lo, cfg)
+        resolved.multi_flower = {'platform_id': f_pid, 'x': fx, 'tolerance_px': tol,
+                                 'opts': flower_settings(cfg, route.flower)}
     resolved.warnings.extend(plan.warnings)
     if remapped:
         resolved.warnings.append('拓扑签名已变化，平台按点选位置重新定位，请在编辑界面核对')
@@ -300,7 +320,8 @@ def route_single_plan(route, graph, platform_id, x_range, cfg, endpoints, guard=
     return single_plan(graph, platform_id, cfg, x_range, anchor_on=True,
                        anchor=route.anchor, chase=route.chase_on_platform is not False, flower=route.flower,
                        spawn_xs=guard.spawn_xs.get(platform_id, []) if guard else [],
-                       step_spawns=guard.spawn_xs if guard else None)
+                       step_spawns=guard.spawn_xs if guard else None,
+                       steam_xs=guard.steam_xs.get(platform_id, []) if guard and hasattr(guard, 'steam_xs') else ())
 
 
 def list_routes(directory, graph, map_id, signature, cfg, guard=None):

@@ -13,7 +13,7 @@ import logging
 import time
 from collections.abc import Callable
 
-from src.input.humanize import hold_s
+from src.input.humanize import HoldSampler, hold_s
 from src.input.input_driver import InputBlocked, InputDriver
 from src.topology.builder import Physics
 from src.topology.model import Edge, TopologyGraph
@@ -59,6 +59,12 @@ class MotionController(TeleportMixin, JumpMixin, ClimbMixin):
         self.goal_x: float | None = None
         self._last_teleport = float('-inf')
         self._teleport_gap_s = 0.0      # 这次瞬移之后到下一次的间隔（按下时随机取，input.humanize.teleport_gap）
+        self._teleport_miss_streak = 0  # 12-04 连续未跳变瞬移次数：≥2 次时退避，避免原地连空按 6~10 次
+        self._tail_sampler = (HoldSampler({"tail": self.p.teleport_walk_tail_px}, 0.5)
+                              if self.p.teleport_walk_tail_px is not None
+                              and self.p.teleport_walk_tail_px[2] > self.p.teleport_walk_tail_px[0]
+                              else None)
+        self._current_tail_px: float | None = None
         self.teleport_stats = {'used': 0, 'jumped': 0}
         # 11-18 实测统计：绳顶出绳走视觉确认 / 视觉中途丢了退回原办法 / 走原办法（小地图）的次数
         self.rope_exit_stats = {'visual': 0, 'visual_fallback': 0, 'minimap': 0}
@@ -149,7 +155,7 @@ class MotionController(TeleportMixin, JumpMixin, ClimbMixin):
         try:
             down(key)
             try:
-                sleep(.05)
+                sleep(hold_s(self.driver, 'resync_tap', 0.05))
             finally:
                 up(key)
         except Exception:                 # 失焦松键等：不影响原来的中止 / 返回
@@ -157,8 +163,13 @@ class MotionController(TeleportMixin, JumpMixin, ClimbMixin):
             return False
         return True
 
-    def _tap(self, key: str, hold_s: float) -> None:
+    def _key_down(self, key: str) -> None:
+        if self.cancel.is_set():
+            raise MotionAborted("急停")
         self.driver.key_down(key)
+
+    def _tap(self, key: str, hold_s: float) -> None:
+        self._key_down(key)
         try:
             self.sleep(hold_s)
         finally:
@@ -220,6 +231,13 @@ class MotionController(TeleportMixin, JumpMixin, ClimbMixin):
         with self.activity.doing('walk'):
             return self._walk_to_x(target, tolerance, bounds, timeout, keep_direction)
 
+    def sample_walk_tail_px(self) -> float | None:
+        if self._tail_sampler is not None:
+            return self._tail_sampler.ms("tail", self.p.teleport_walk_tail_px[1])
+        if self.p.teleport_walk_tail_px is not None:
+            return float(self.p.teleport_walk_tail_px[1])
+        return None
+
     def _walk_to_x(self, target: float, tolerance: float | None = None,
                    bounds: tuple[float, float] | None = None, timeout: float | None = None,
                    keep_direction: bool = False) -> bool:
@@ -231,6 +249,7 @@ class MotionController(TeleportMixin, JumpMixin, ClimbMixin):
         start = self._pose().x
         limit = timeout or (abs(target - start) / self.walk_speed * 1.6 + 2.0)
         t0 = self.clock()
+        self._current_tail_px = self.sample_walk_tail_px()
         try:
             while self.clock() - t0 < limit:
                 pose = self._pose()
@@ -239,7 +258,7 @@ class MotionController(TeleportMixin, JumpMixin, ClimbMixin):
                 if abs(dx) <= tol:
                     if not keep_direction:
                         self._release("left", "right")
-                        self.sleep(self.p.settle_ms / 1000)
+                        self.sleep(hold_s(self.driver, "settle", self.p.settle_ms / 1000))
                     return True
                 key, other = ("right", "left") if dx > 0 else ("left", "right")
                 self._release(other)
@@ -248,20 +267,21 @@ class MotionController(TeleportMixin, JumpMixin, ClimbMixin):
                         self.teleport_toward(pose, target)
                         continue
                     if key not in self.driver.active:
-                        self.driver.key_down(key)
+                        self._key_down(key)
                     self._tick()
                 else:  # 接近目标：点按，抵消松键滑行
                     if key in self.driver.active:       # 刚从满速松键：先等滑行结束再看还差多少
                         self._release(key)
                         self._wait_still(timeout=0.8)
                         continue
-                    self.driver.key_down(key)
-                    self.sleep(self.p.pulse_on_ms / 1000)
+                    self._key_down(key)
+                    self.sleep(hold_s(self.driver, "pulse_on", self.p.pulse_on_ms / 1000))
                     self.driver.key_up(key)
                     # F31：定位滞后 ≈100ms，按固定间隔连续点按会用旧读数多按 1~2 下而冲过头
                     self._wait_still(timeout=0.6)
             return False
         finally:
+            self._current_tail_px = None
             if not keep_direction:
                 self._release("left", "right")
 
@@ -285,6 +305,7 @@ class MotionController(TeleportMixin, JumpMixin, ClimbMixin):
             self._ground_preflight(edge.source, edge)
             handler = {"walk_off": self._walk_off, "down_jump": self._down_jump,
                        "jump": self._jump, "climb_up": self._climb,
+                       "climb_jump": self._climb,
                        "climb_down": self._climb, "teleport": self._teleport_step}[edge.action]
             landed, reason = handler(edge)
             ok = landed == edge.target
@@ -296,7 +317,7 @@ class MotionController(TeleportMixin, JumpMixin, ClimbMixin):
         except (MotionAborted, InputBlocked) as exc:
             landed, ok, reason, knocked = None, False, str(exc), False
         finally:
-            self.driver.release_all()
+            getattr(self.driver, 'release_soft', self.driver.release_all)()
         return EdgeResult(ok, edge.id, edge.action, landed, reason,
                           round(self.clock() - t0, 3), self.samples, knocked)
 

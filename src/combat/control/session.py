@@ -6,8 +6,7 @@ import time
 
 from src.bridge.actions import ExecutorBusy
 from src.combat.action_result import OUTCOMES
-from src.combat.fsm import CombatFSM, CombatState
-from src.combat.patrol.progress import PatrolPoint, PlatformPatrolFSM
+from src.combat.models import CombatStats
 from src.combat.targeting import can_attack
 from src.player.contract import TrackingContext
 
@@ -27,8 +26,6 @@ class SessionMixin:
                 if self.running or not self.stop_reason:
                     self.stop_session('start_cancelled')
                 else:
-                    # Invalidate in-flight preparation without overwriting the
-                    # reason/state of an explicit stop that already completed.
                     self._start_generation += 1
 
     def start_session(self, approved=False, strategy=None, route=None, *, request_id=None):
@@ -43,7 +40,7 @@ class SessionMixin:
         with self._lock:
             if self.running:
                 return self.status()
-        # 首次规划和磁盘缓存不持会话锁；期间tick/status/stop仍可正常响应。
+        # 首次规划不持会话锁；期间 tick/status/stop 仍可正常响应。
         prepared = self._prepare_sweep() if route is None else self._prepare_patrol_route(route)
         with self._lock:
             if self._start_cancelled(request_id, generation):
@@ -94,7 +91,7 @@ class SessionMixin:
         if detector is not None and detector.is_active():
             raise RuntimeError('测谎期间不能启动巡逻')
         if not ready or self.core.motion is None or self.core.navigator is None:
-            raise RuntimeError('需允许控制、游戏前台及有效 M3 导航')
+            raise RuntimeError('需允许控制、采集画面就绪及有效 M3 导航')
         if getattr(self.core,'character_ready',True) is False:
             raise RuntimeError('当前角色缺少名牌或称号模板，请截取模板并重启')
         if not self.core.executor._busy.acquire(blocking=False):
@@ -102,70 +99,60 @@ class SessionMixin:
         self._owns_control = True
 
     def _init_sweep_session(self, prepared, route_source):
-        """按准备好的路线建立本次会话：统计、路线进度、定点、自适应塔楼与扫荡计数。"""
+        """按准备好的路线建立本次会话：统计、路线进度、单平台/双平台追怪与吃花。"""
         self.route_source = route_source
         self._custom_route = None
-        self._anchor = self._single = self._flower = None
-        self.spawns, self.sweep, prepared_costs = prepared
-        route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.points]
-        if not route:
+        self._anchor = self._single = self._flower = self._multi_flower = None
+        self._multi_chase_session = None
+        self._multi_clear_since = None
+        self.spawns, self.sweep, _ = prepared
+        if not self.sweep.points:
             raise RuntimeError('地图没有可用怪物巡逻点')
-        # 战斗状态机只作统计与冷却计时（击杀、施法次数、上次施法时间）。
-        self.fsm = CombatFSM(self.core.motion.graph, self.cfg)
+        self.stats = CombatStats(session_start=time.time())
+        self._visited_platforms = set()
+        self._visited_points = set()
+        self._last_cast_time = self.caster.last_cast_time
         initial = self.core.perception_status()
-        # 路线进度沿用巡逻状态机记录（到达点、索引、访问）。
-        self.patrol = PlatformPatrolFSM(route, self.cfg, self.core.motion.graph)
-        self.fsm.last_cast_time = self.caster.last_cast_time
-        if self.caster.last_cast_time is not None and not self.caster.ready():
-            self.fsm.state = CombatState.COOLDOWN
-        self.fsm.stats.session_start = time.time()
         self._session_started = self._progress = time.perf_counter()
         self._status_now = self._session_started
-        # B11按本次会话计量，旧会话的启动峰值不能污染新一轮实测。
+        rhythm = getattr(self, '_rhythm', None)
+        if rhythm is not None:
+            rhythm.reset(self._session_started)
+            rhythm.apply_scales(self.core.driver, self.caster)
         self.last_tick_ms = self.max_tick_ms = 0.
         self.max_tick_phases_ms = {}
         self.last_tick_profile = {}
         self.max_tick_profile = {}
-        self.memory = None
-        self.costs = prepared_costs
-        self._sweep_learning = None
-        if self.costs:
-            from src.combat.sweep.learning import SweepLearning
-            self._sweep_learning = SweepLearning(self.costs, self.cfg)
-        self._sweep_rebuild = self._sweep_rebuilt = None
-        self._sweep_adaptive = None
         self._sweep_attributed_kills = 0
-        self._sweep_seen_laps = self._sweep_seen_towers = 0
         self._select_sweep_skill()
-        self.sweep_hazards = getattr(self.sweep, 'hazard_store', None)
-        self._sweep_occluded_since = None
-        self._sweep_occlusion_reported = False
-        self._sweep_holding_since = None
-        self._sweep_tower_returning = False
-        # 用户指定路线没有补环，也不能被自动规划结果替换（后台重建在边界处同样跳过）。
         self._custom_route = getattr(self.sweep, 'patrol_route', None)
         single_plan = getattr(self.sweep, 'single_plan', None)
+        multi_flower = getattr(self.sweep, 'multi_flower', None)
         if single_plan is not None:
             from src.combat.patrol.single import SinglePlatformPatrol
             self._single = SinglePlatformPatrol(single_plan, self.cfg, self._session_started)
             if getattr(single_plan, 'station_note', ''):
                 log.warning('单平台站点：%s', single_plan.station_note)
             elif getattr(single_plan, 'point_source', '') == 'spawn_avoid':
-                log.info('单平台站点：刷新点中点 %.1f 压在刷新点上，挪到 %.1f（离刷新点 %.0fpx，容差 ±%.0fpx）',
-                         single_plan.spawn_center_x, single_plan.point.x, single_plan.spawn_clearance_px,
+                log.info('单平台站点：刷新点中点 %.1f 挪到 %.1f（离刷新点 %spx，容差 ±%.0fpx）',
+                         single_plan.spawn_center_x, single_plan.point.x,
+                         '无' if single_plan.spawn_clearance_px is None else f'{single_plan.spawn_clearance_px:.0f}',
                          single_plan.tolerance_px)
-            # 定点开时沿用原定点模式的各项处理（脱困回定点、走不动先打怪、跟踪上下文）
             self._anchor = self._single if self._single.anchor_on else None
             self.sweep.precise_arrival = True
             if single_plan.flower:
                 from src.combat.flower import FlowerSchedule
                 self._flower = FlowerSchedule(single_plan.flower, self._session_started)
-        # 选路避开有怪的平台只用于定点巡逻（掉台回定点）；单平台、多平台、全图巡逻本来就要去有怪的地方打
+        elif self._custom_route and self._custom_route.get('patrol_mode') == 'multi':
+            from src.combat.chase import ChaseSession
+            self._multi_chase_session = ChaseSession(self.cfg)
+            if multi_flower:
+                from src.combat.flower import FlowerSchedule
+                self._multi_flower = dict(multi_flower, arrived=False)
+                self._flower = FlowerSchedule(multi_flower['opts'], self._session_started)
         navigator = getattr(self.core, 'navigator', None)
         if navigator is not None:
             navigator.avoid_mobs = self._anchor is not None
-        if self.cfg['sweep'].get('tower_trigger', 'laps') == 'adaptive' and not self._custom_route:
-            self._enable_sweep_adaptive(bool(self.costs and not self.costs.cache_loaded))
         if not initial.get('stale', True) and not initial.get('error') and can_attack(initial):
             self.sweep.start(initial['pose'])
         self._patrol_reset(initial.get('pose', {}))
@@ -198,35 +185,45 @@ class SessionMixin:
         self._step_drop = None
         self._dead_tracks = {}
         self._hurt = {}
+        self._hurt_out_since = {}
+        self._hurt_step_at = -1e9
+        self._hurt_step_targets = frozenset()
+        self._hold_progress_at = None
+        self._hold_kills = 0
+        self._hold_hp_drop_seen = False
+        self._hold_min_hp = {}
+        self._hold_seen_ids = set()
+        self._vanish_candidates = {}
+        self._recent_kill_spots.clear()
 
     def _record_session_start(self):
-        self._record({'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy})
+        from src.perception.mob_yolo import mob_backend
+        engine = getattr(getattr(self.core, 'perception', None), 'engine', None)
+        backend = mob_backend(getattr(engine, 'mobs', None)) if engine is not None else None
+        skill_name = self.caster.skill_name
+        skill_cfg = (self.cfg.get('skills') or {}).get(skill_name) or {}
+        self._record({
+            'timestamp': self._session_started, 'kind': 'session_start', 'strategy': self.strategy,
+            'map_id': str(self.cfg.get('bot', {}).get('map_id', '')),
+            'character': self.cfg.get('character', {}).get('name', ''),
+            'skill': skill_name,
+            'cast_recovery_ms': round(self.caster.recovery_s() * 1000, 1),
+            'skill_box': skill_cfg.get('lt', None),
+            'mob_backend': backend,
+            'max_unhittable_s': self.cfg.get('sweep', {}).get('max_unhittable_s'),
+            'route': self.route_source if isinstance(self.route_source, str) else getattr(self.route_source, 'name', None),
+        })
         self._record({'timestamp': self._session_started, 'kind': 'sweep_route_selected',
                       **self.sweep.status()})
-        for group in self.sweep.status().get('unreachable_groups', []):
-            self._record({'timestamp': self._session_started, 'kind': 'sweep_unreachable_group', **group})
-        # 启动后才建的常驻对象（换图后的模板、路线规划、测谎模型）在开始巡逻时补冻一次
-        from src.common.gc_tuning import refreeze
-        refreeze('开始巡逻')
 
     def stop_session(self, reason='user_stop', emergency=False):
         with self._lock:
-            self.caster.release('session_stop')
+            self._release_cast('session_stop')
             self._cancelled_through = max(self._cancelled_through, self._latest_start_request)
             self._start_generation += 1
             was_running = self.running
             if was_running:
                 self._session_ended = time.perf_counter()
-                if self.sweep_hazards:
-                    try:
-                        self.sweep_hazards.save()
-                    except OSError:
-                        log.exception('扫荡地图风险保存失败')
-                if self.costs:
-                    try:
-                        self.costs.save()
-                    except OSError:
-                        log.exception('M5成本保存失败')
             self.running, self.stop_reason = False, reason
             self.paused = self._paused_at = None
             self.state = 'emergency' if emergency else 'stopped'
@@ -237,7 +234,10 @@ class SessionMixin:
             if self._owns_control:
                 self._action_cancel.set()
                 self.core.executor.cancel.set()
-                self.core.driver.release_all()
+                if emergency:
+                    self.core.driver.release_all()
+                else:
+                    getattr(self.core.driver, 'release_soft', self.core.driver.release_all)()
             if was_running:
                 for episode in self._return_meter.finish(time.perf_counter(), reason):
                     self._record(episode)
@@ -252,10 +252,10 @@ class SessionMixin:
             if not self.running or self.paused:
                 return False
             self.paused, self._paused_at = reason, time.perf_counter()
-            self.caster.release('pause')
+            self._release_cast('pause', self._paused_at)
             self.state = 'paused'
             self._cancel_action(reason)
-            self.core.driver.release_all()
+            getattr(self.core.driver, 'release_soft', self.core.driver.release_all)()
             self.recovery.freeze(self._paused_at)
             self._record({'timestamp': self._paused_at, 'kind': 'session_pause', 'reason': reason})
             return True
@@ -268,6 +268,9 @@ class SessionMixin:
             now = time.perf_counter() if now is None else now
             self._record({'timestamp': now, 'kind': 'session_resume', 'reason': self.paused,
                           'paused_s': round(now-self._paused_at, 3)})
+            rhythm = getattr(self, '_rhythm', None)
+            if rhythm is not None and self._paused_at is not None:
+                rhythm.note_rest(now - self._paused_at)
             self.paused = self._paused_at = None
             self.state = 'running'
             self._progress = now
@@ -278,13 +281,11 @@ class SessionMixin:
             return True
 
     def _check_gate(self, now):
-        """急停/关闭允许控制立即停止；仅游戏失焦则暂停会话，focus_resume_s 内回到游戏即原路线继续。"""
+        """急停/关闭允许控制立即停止；采集卡短暂丢失客户区则暂停会话，focus_resume_s 内恢复即原路线继续。"""
         core = self.core
         if core.executor.cancel.is_set() or not getattr(core, 'allowed', True):
             self.stop_session('external_stop_or_focus_lost'); return
         if getattr(core, 'user_paused', False) is True:
-            # 用户按暂停键：不限时长。已在失焦暂停就改记为用户暂停（不再走失焦超时）；
-            # 测谎暂停期间不动，测谎恢复会话后下一拍再暂停。
             if self.paused is None:
                 self.pause('user_pause')
             elif self.paused == 'focus_lost':
@@ -300,24 +301,12 @@ class SessionMixin:
             if self.paused is None:
                 self.pause('focus_lost')
             elif self.paused == 'focus_lost' and now-self._paused_at >= float(self.cfg['combat'].get('focus_resume_s', 30.)):
-                if self.cfg['combat'].get('focus_auto_return', False):
-                    try:
-                        core.focus_game_window()
-                        if core._gate():
-                            self.resume(now)
-                            return
-                    except Exception:
-                        log.exception('失焦后自动切回游戏失败')
                 self.stop_session('external_stop_or_focus_lost')
         elif self.paused == 'focus_lost':
             self.resume(now)
 
     def tracking_context(self) -> TrackingContext:
-        """本帧跟踪上下文（06B §9.2）。
-
-        ``VisionLoop`` 在另一线程读取，必须在锁内取一致快照：模式、会话代号与定点锚点要来自
-        同一时刻，不能拼出“上一会话的定点 + 这一会话的代号”。
-        """
+        """本帧跟踪上下文（06B §9.2）。"""
         with self._lock:
             session = self._start_generation
             if not self.running:
@@ -325,7 +314,6 @@ class SessionMixin:
             if self.paused:
                 return TrackingContext('paused', session)
             if self.recovery.state == 'active':
-                # 脱困接管期间人物识别按“人物在移动”处理，不享受定点无上限估计
                 return TrackingContext('recovering', session)
             anchor = self._anchor
             if anchor is not None and anchor.state == 'hold':
@@ -337,12 +325,17 @@ class SessionMixin:
 
     def status(self):
         with self._lock:
-            stats = asdict(self.fsm.stats) if self.fsm else None
-            if stats:
-                stats['platforms_visited'] = len(self.patrol.visited)
+            stats = asdict(self.stats) if self.stats else None
+            if stats and getattr(self, '_session_started', None) is not None:
+                stats['platforms_visited'] = len(self._visited_platforms)
                 end = self._session_ended if self._session_ended is not None else time.perf_counter()
                 elapsed = max(0., end-self._session_started)
                 stats['avg_kills_per_minute'] = stats['total_kills']*60/elapsed if elapsed > 0 else 0.
+            points = list(self.sweep.main) if self.sweep else []
+            cur_pt = self.sweep.current if self.sweep and points else None
+            combat_state = ('attack' if self.caster.holding
+                            else 'cooldown' if (self.caster.last_cast_time is not None and not self.caster.ready())
+                            else 'idle')
             return {'running': self.running, 'state': self.state, 'stop_reason': self.stop_reason,
                     'attack_mode': 'hold' if self.caster.hold_mode else 'tap',
                     'attack_key_held': self.caster.holding,
@@ -350,23 +343,23 @@ class SessionMixin:
                     'focus_remaining_s': (max(0., float(self.cfg['combat'].get('focus_resume_s', 30.))
                                               - (time.perf_counter()-self._paused_at))
                                           if self.paused == 'focus_lost' and self._paused_at is not None else None),
-                    'focus_auto_return': bool(self.cfg['combat'].get('focus_auto_return', False)),
-                    'combat_state': self.fsm.state.value if self.fsm else 'idle',
-                    'patrol_state': self.patrol.state.value if self.patrol else 'combat',
-                    'current_target': asdict(self.fsm.target) if self.fsm and self.fsm.target else None,
-                    'current_platform': self.patrol.current.platform_id if self.patrol and self.patrol.current else None,
+                    'combat_state': combat_state,
+                    'patrol_state': 'combat',
+                    'current_target': None,
+                    'current_platform': cur_pt.platform_id if cur_pt else None,
                     'stats': stats,
                     'action_running': bool(self.worker and self.worker.is_alive()),
-                    'route': [asdict(p) for p in self.patrol.route] if self.patrol else [],
-                    'visited': sorted(self.patrol.visited) if self.patrol else [],
-                    'skipped': sorted(self.patrol.skipped) if self.patrol else [],
-                    'route_index': self.patrol.index if self.patrol else None,
-                    'visited_points': sorted(self.patrol.visited_points) if self.patrol else [],
-                    'skipped_points': sorted(self.patrol.skipped_points) if self.patrol else [],
-                    'covered_spawn_count': self.patrol.covered_spawn_count if self.patrol else 0,
-                    'planned_spawn_count': sum(len(p.spawn_xs) for p in self.patrol.route) if self.patrol else 0,
-                    'planned_spawn_points': sum(bool(p.spawn_xs) for p in self.patrol.route) if self.patrol else 0,
-                    'visited_spawn_points': sum(bool(self.patrol.route[i].spawn_xs) for i in self.patrol.visited_points) if self.patrol else 0,
+                    'route': [{'platform_id': p.platform_id, 'x': p.x, 'density': 0,
+                               'spawn_xs': [], 'transit': False} for p in points],
+                    'visited': sorted(self._visited_platforms),
+                    'skipped': [],
+                    'route_index': self.sweep.index if self.sweep else None,
+                    'visited_points': sorted(self._visited_points),
+                    'skipped_points': [],
+                    'covered_spawn_count': 0,
+                    'planned_spawn_count': 0,
+                    'planned_spawn_points': 0,
+                    'visited_spawn_points': 0,
                     'last_tick_ms': round(self.last_tick_ms, 3), 'max_tick_ms': round(self.max_tick_ms, 3),
                     'last_tick_phases_ms': self.last_tick_phases_ms,
                     'max_tick_phases_ms': self.max_tick_phases_ms,

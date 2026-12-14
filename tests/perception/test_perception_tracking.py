@@ -197,7 +197,43 @@ def test_hp_bar_false_alarm_on_a_living_mob_is_dropped_after_hold():
     for t in (.3, .6, .9):        # 一直在画面里、读成活体：保持期内仍是死亡迹象
         assert mot.update([det(ts=t, action="stand")], t)[0].action == "hit_suspect"
     alive, = mot.update([det(ts=1.25, action="stand")], 1.25)
-    assert alive.action == "stand" and not alive.killed_by_hp
+    assert alive.action == "stand" and not alive.killed_by_hp and not alive.hp_empty
+
+
+def test_empty_hp_bar_is_flagged_until_death_is_confirmed():
+    mot = tracker()
+    mot.update([det()], 0)
+    assert not mot.predict(0)[0].hp_empty
+    mot.mark_killed([1], .1, 1.5)
+    suspect, = mot.predict(.15)
+    assert suspect.action == "hit_suspect" and suspect.hp_empty
+    dead, = mot.predict(.6)
+    assert dead.killed_by_hp and not dead.hp_empty
+
+
+def test_empty_hp_bar_flag_expires_while_the_mob_is_still_alive():
+    """11-29 实测：剩一丝血读成空条、挨打一直读成 hit1，原来就一直不打；第一次空条后 hp_release_s 内才标空，
+    之后每帧再读到空条也不重新开始。"""
+    mot = tracker(hp_release_s=.6)
+    mot.update([det()], 0)
+    flags = []
+    for t in (.1, .3, .5, .7, .9):
+        mot.mark_killed([1], t, 1.5)
+        flags.append(mot.update([det(ts=t, action="hit1")], t)[0].hp_empty)
+    assert flags == [True, True, True, False, False]
+
+
+def test_hp_release_ms_samples_per_track_lognormal_window():
+    mot = tracker(hp_release_ms=[450, 580, 850])
+    durs = []
+    for i in range(1, 40):
+        t0 = float(i)
+        mot.update([det(x=100 + i * 200, ts=t0)], t0)
+        tid = max(mot._tracks)
+        mot.mark_killed([tid], t0, 1.5)
+        tr = mot._tracks[tid]
+        durs.append((tr.hp_release_until - tr.hp_since) * 1000)
+    assert min(durs) >= 450 and max(durs) <= 850 and len({round(d, 1) for d in durs}) > 15
 
 
 def test_isolated_die_animation_does_not_create_track():

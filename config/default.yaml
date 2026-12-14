@@ -7,11 +7,9 @@ diagnostics:
   cleanup_interval_s: 30       # 后台定期清理，活动分段与当前日志受保护
   frame_sample_hz: 5           # 逐帧识别记录（定位/感知）每秒最多条数；识别状态变化的帧总会记录；0=每帧都记
   detail_sample_hz: 1          # 人物识别明细 self.diag 每秒最多保留条数；状态变化时总会保留；0=每条都带
-  mob_tracks: true             # 每次怪物识别写一条 mob_tracks 记录（人物位置+每只怪的位置/速度/动作），离线分析追怪、刷新点用；约 30–60 MB/小时。
-                               # 11-18：站点挪开刷新点、追完按节拍回站点还要靠它实测，这一轮实测完再改为 false
-  # 11-18 已删：空血条裁图 hp_bar_evidence、刷新点无损连续帧 spawn_capture、小地图黄点裁图 minimap_evidence（对应功能已验证完）
+  mob_tracks: false            # 每次怪物识别写一条 mob_tracks 记录，仅离线分析开启；正式挂机默认关闭省磁盘
   motion_video:                # 会话中出现异常移动时存事发前后的游戏录像到 .runtime/recordings/motion（AVI+同名 JSON）
-    enabled: true
+    enabled: false
     fps: 10                    # 录像帧率；后台线程每秒编码这么多帧（1366×768 实测约 3ms/帧）
     pre_s: 10                  # 事发前保留秒数（内存环形缓存，约 30MB；一段 18 秒录像约 60MB）
     post_s: 8                  # 事发后继续录的秒数；期间再触发会延长
@@ -37,12 +35,8 @@ window:
   client_size: [1366, 768]     # 期望的 Client Area 尺寸
 
 capture:
-  backend: wgc                 # wgc（主）/ screen（屏幕 BitBlt 回退）/ card（双机：游戏在 PC2，画面走采集卡，必须配 ESP32）
-  fallback: screen
-  wgc_min_interval_ms: 16      # WGC 最小推帧间隔
-  wgc_idle_interval_ms: 20     # 无测谎时整帧拷贝最小间隔（60Hz 下隔帧拷≈30fps；设 30 会因帧抖动掉到 25fps）；测谎预告/小游戏期间全速；0=不限
-  window_refresh_ms: 250       # 重新读取窗口几何的间隔
-  card:                        # 双机（backend: card）：PC2 整屏经采集卡进本机，游戏须窗口化 1366×768、整个在屏幕内、不被遮挡
+  backend: card                # 纯双机架构：PC2 画面走采集卡，键鼠走插在 PC2 上的 ESP32（固件 4）
+  card:                        # PC2 整屏经采集卡进本机，游戏须窗口化 1366×768、整个在屏幕内、不被遮挡
     device: 0                  # DirectShow 设备序号或名称（GC553 = "Live Gamer Ultra-Video"）；打开需要管理员
     size: [1920, 1080]         # PC2 输出分辨率（缩放 100%、单显示器、关 HDR）；ESP32 鼠标绝对坐标也按它换算
     fps: 60
@@ -54,27 +48,62 @@ capture:
     retry_open_s: 5            # 打不开设备时的重试间隔
 
 input:
-  backend: sendinput           # sendinput 或 esp32（硬件键鼠，见 firmware/README.md；连不上时不回退，也无法打开允许控制）
+  backend: esp32               # 纯双机硬件键鼠（ESP32-S3 固件 4）；连不上时不回退，也无法打开允许控制
   esp32:
     port: auto                 # auto 按握手自动查找，也可写 COM4
+    usb_id: VID_062A&PID_4101  # 须与 firmware/maple_hid/usb_identity.h 一致
     baud: 921600
     heartbeat_ms: 100          # 须明显小于固件看门狗的 300ms
-    usb_id: VID_1209&PID_0001  # 固件 firmware/maple_hid/usb_identity.h 的 VID/PID；单机模式靠它在 Raw Input 里认出 ESP32 键盘（11-25 前是 VID_303A&PID_1001，没重烧固件就改回这个）
-  repeat_guard_ms: 7           # ESP32：方向键在自动重复时，松键要离上一次重复至少这么久（11-09 三次卡键都落在重复后 0.2~4.4ms）；0=关闭
-  min_direction_hold_ms: 30    # 左右键至少按住这么久才松（11-12 一次 0ms 点按被游戏漏了松开，人物一直走到掉下平台）；0=关闭
+  min_direction_hold_ms: 30    # 左右键至少按住这么久才松（防 0ms 点按被游戏漏掉松开）；0=关闭
   humanize:                    # 11-25 点按时长随机（src/input/humanize.py）：偏右的对数正态，取值=下限+(中位−下限)×e^(σ·z)，超过上限重抽
     enabled: true              # false=全部回到原来的固定值（motion.teleport_tap_ms 等）
     sigma: 0.5                 # 0.5 时约 90% 落在 下限+(中位−下限)×[0.44, 2.27]
     holds_ms:                  # 名字: [下限, 中位, 上限]（毫秒）；没列的动作用固定值
       jump: [60, 85, 150]          # 跳跃键（原写死 80ms）；起跳在按下那一刻，按多久不影响跳多高
+      pre_run: [20, 32, 55]        # 12-04 原地起跳前方向键提前量（原写死 motion.pre_run_ms=30）
       down_jump: [80, 105, 170]    # 下跳的跳跃键（原写死 100ms）
-      teleport: [50, 62, 95]       # 瞬移键（原 60ms，11-17 日志 21 次里 20 次正好 60±1ms）；上限要明显小于 motion.teleport_release_after_s 的 120ms，免得和方向键同一刻松开（11-15 卡键）
-      teleport_lead: [8, 12, 20]   # 方向键先于瞬移键（原 10ms）；超过 20ms 会先走出去
-      facing: [30, 40, 70]         # 出手前转身点按（原 combat.facing_tap_ms 30）；下限=min_direction_hold_ms，90ms 以下不产生位移
+      down_jump_lead: [45, 65, 105]  # 12-04 下跳时 ↓ 先于跳跃键的提前量（原写死 60ms）
+      down_jump_hold: [190, 250, 340]  # 12-04 下跳松开跳跃键后继续按住 ↓ 的时长（原写死 250ms）
+      pulse_on: [75, 92, 125]      # 12-04 微调走位与试抓绳点按时长（原写死 motion.pulse_on_ms=90；下限 75ms 保证起步位移）
+      settle: [120, 155, 220]      # 移动停稳等待（原写死 motion.settle_ms=150）
+      rope_run: [215, 255, 315]    # 常规助跑抓绳时长（原写死 motion.rope_run_ms=250）
+      rope_up_lead: [12, 24, 48]   # 抓绳跳跃与 ↑ 错开微提前量，消除 0ms 同帧齐按
+      rope_cross: [430, 510, 630]  # 抓绳等待窗口（原写死 motion.rope_cross_ms=500）
+      rope_exit: [430, 510, 640]   # 绳顶继续按 ↑ 时长（原写死 motion.rope_exit_ms=500）
+      rope_side_jump: [65, 88, 145] # 悬空锁链顶端侧跳出绳按键时长（原写死 80ms）
+      resync_tap: [40, 56, 95]     # 防卡键补按点按时长（原写死 50ms）
+      recovery_step_back: [320, 410, 540]  # 12-04 脱困反向小步按住时长（原写死 recovery.step_back_ms=400）
+      recovery_hop: [60, 85, 145]  # 12-04 脱困小跳跳跃键按住时长（原写死 recovery.hop_ms=80）
+      release_stagger: [6, 14, 32] # 12-04 正常松开多键时的逐键错峰间隔（H9：避免同一 1ms USB 帧齐清）
+      teleport: [50, 62, 95]       # 瞬移键（原 60ms，11-17 日志 21 次里 20 次正好 60±1ms）；上限要明显小于 teleport_release_after 下限 120ms，免得和方向键同一刻松开（11-15 卡键）
+      teleport_lead: [15, 25, 45]  # 12-04 方向键先于瞬移键（偏右随机，上限收至 45ms 防靠近跌落边先走出边距）
+      teleport_release_after: [120, 145, 190]  # 12-04 瞬移按下后方向键延续按住时长（原写死 120ms），下限 120ms 仍远高于 teleport 上限 95ms 防卡键
+      teleport_settle: [80, 110, 160]          # 12-04 瞬移跳变后稳定等待（原写死 100ms）
+      teleport_miss_backoff: [1200, 1550, 2200]  # 12-04 连续 ≥2 次瞬移未跳变时的退避间隔，避免原地连空按 6~10 次
+      cast_to_teleport: [300, 350, 440]  # 12-04 松开攻击键到任意入口瞬移的等待时间（3段长测实证 300ms 起生效率 95~98%，越过魔法狂暴冰咆哮前摇）
+      teleport_to_cast: [170, 210, 280]  # 12-04 瞬移按下到允许出手的偏右随机底线（保出手速度同时消除 145~150ms 凑巧硬底）
+      cast_recovery_jitter: [15, 35, 90] # 12-04 施法后摇 525ms 后叠加的偏右随机余量，打散后摇边界瞬切方向键
+      facing: [45, 62, 92]         # 出手前转身点按（原 30-70ms 偏窄）；下限>=min_direction_hold_ms，92ms 以下不产生位移
+      turn_after_move: [75, 115, 195]      # 松开相反方向移动键后到反向转身按下的间隙（单手双键换向反应）
+      turn_after_teleport: [115, 165, 255] # 瞬移落点后到反向转身按下的间隙（视觉确认+换向）
+      turn_to_cast: [45, 80, 155]          # 控向转身松开到攻击键按下的独立反应间隙
+      post_hold_turn_extra: [40, 95, 220]        # 施法后摇基础时长（如冰咆哮 780ms）之上叠加的偏右随机转身尾窗余量，消除固定等待尖峰
+      mid_hold_break_cooldown: [1800, 2150, 2900] # 长按中途防吸脸熔断冷却（毫秒，替代固定 2.0s 消除整周期节拍）
+      kb_turn_cooldown: [1900, 2300, 3200]       # 常规控向转身冷却（毫秒，替代固定 2.2s）
+      kb_collision_cooldown: [680, 850, 1250]    # 紧急防撞转身冷却（毫秒，替代固定 0.8s）
       attack: [40, 60, 110]        # 技能键点按（原 combat.attack_ms 50）；只有 attack_mode: tap 用，按住模式按多久由怪决定、本来就是散开的
+      attack_min: [60, 80, 130]    # 12-04 按住模式攻击键最短按住时长（仅对 no_target 生效，急停/切动作仍立即松开），消除 0~20ms 超短微按
+      attack_repress: [90, 115, 180]  # 12-04 攻击键松开到再次按下的最小间隔（偏右对数正态，紧凑保出手速度），防 0ms 瞬断重按
+      action_gap: [25, 38, 75]     # 12-04 先松方向键再按攻击键间隔（偏右对数正态，紧凑保出手速度），打散原固定 30ms 尖峰
       tap: [40, 55, 100]           # 其余没指定时长的点按（ESC 等，原 50ms）
       teleport_gap: [800, 900, 1100]  # 两次瞬移按下的间隔（原 motion.teleport_gap_ms 900，连续瞬移都贴着 0.9s）；下限不能低于 610（11-14 实测 560 被吞）
       min_direction: [30, 40, 70]  # 方向键刚按下就要松开时补足到的时长（原正好 30ms）；下限=min_direction_hold_ms，90ms 以下不产生位移
+      direction_reverse_gap: [55, 82, 145]  # 左右方向键反向切换间隙（消除日志 0.9~50ms 瞬间换向）
+      rope_dir_gap: [45, 72, 130]           # 爬绳松 ↑/↓ 与按左右方向键的切换间隙
+      climb_down_probe: [290, 360, 480]     # 下抓绳梯每次按住 ↓ 的试探时长（原写死 350ms）
+      jump_retry_wait: [125, 165, 260]      # 跳跃键被吞后的重跳等待（原写死 150ms）
+      rope_repress: [85, 115, 190]          # 爬绳卡住松键重按 ↑/↓ 的间隔（原写死 100ms）
+      tap_interval_jitter: [15, 42, 115]    # attack_mode: tap 时的施法间隔正右偏抖动
   exclusive_keys: true         # 11-08 按手动习惯：移动键（方向/跳/瞬移）和攻击键不同时按住；攻击松开后等施法后摇做完再移动
   # 逻辑键 → 物理键。桥接与上层模块只使用逻辑键名。
   keys:
@@ -112,17 +141,47 @@ skills:
 
 combat:                       # M5 自动战斗；仅 /combat/start 明确启动后发键
   attack_mode: hold           # 有可攻击活怪时持续按键；tap才按cast_interval_ms定时点按
+  release_on_empty_bar: true  # 11-29 怪头顶出现清空血条就不再为它按住/出手（死亡确认要等怪消失，晚中位约 0.68s，冰咆哮一轮 525ms，原来怪死后常多放一次）；误报撤销后恢复成目标
   knockback_hold_s: 0.5       # 按住技能时被怪撞得短暂离地（击退小跳），这么久内不松键，落地接着放（11-25：「不能出手」松键 244 次只有 39 次是长时间离地）；0=离地立即松
-  attack_reaction:            # 11-28 新进技能框的怪第一次出手前等一个人的反应时间（从工具第一次看到它进框的那一帧算起）；
-                              # 11-27 实测原来 72% 不到 100ms。只管新进框的第一次出手，松键后同一只怪重新出手不等；enabled: false=立即出手
+  attack_reaction:            # 11-28/12-04 怪进框出手反应延迟（从采集帧起算，游戏侧约再加 40ms 采集卡固有延迟，偏右对数正态）；
+                              # 遵循「保出手速度 + 偏反应极限下限」：仅收敛超快极值、保住中位出手速度；enabled: false=立即出手
     enabled: true
-    sudden_ms: [90, 170, 350]   # 进框前看到它不到 sudden_within_s（刚刷新、从画面外进来）：[下限, 中位, 上限]，偏右对数正态
-    expected_ms: [30, 60, 150]  # 早就看得见（自己走过去、看着它走进来）
+    sudden_ms: [110, 165, 310]   # 进框前看到不到 sudden_within_s（游戏侧约 [150, 205, 350]ms）
+    expected_ms: [40, 65, 145]   # 早就看得见走进来（游戏侧约 [80, 105, 185]ms，保留预判抢先手）
+    recast_ms: [85, 120, 220]    # 12-07 同一只怪松键后重新确认未死再出手（保持 ~120ms 中位，拓宽 med-lo 消除窄峰）
     sudden_within_s: 0.5
+  release_reaction:           # 12-07 技能框空怪后松开攻击键的人类反应延迟（30Hz YOLO 下拓宽 med-lo 至 50ms，消除 152~171ms 扎堆同时保持 ~165ms 中位）
+    enabled: true
+    delay_ms: [115, 165, 280]
+  human_rhythm:               # 12-04 长时挂机慢变节律漂移 + 安全间隙微停顿（偏右对数正态），打破 5~10 小时恒定稳态
+    enabled: true
+    drift:
+      enabled: true
+      interval_s: [900, 1800, 3000]       # 每隔 15~50 分钟微调一次节律倍率（仅缩放中位偏移，绝不突破 [lo, hi]）
+      fatigue_per_hour: 0.025             # 每连续 1 小时轻微上漂 2.5%，长休息后回落
+      fatigue_cap: 0.14
+      scale_min: 0.92
+      scale_max: 1.28
+      attack_scale_cap: 1.10              # 保出手速度：进攻首拍漂移封顶 1.10x
+    micro_breaks:
+      enabled: true
+      short_interval_s: [480, 960, 1800]  # 每 8~30 分钟一次短发呆（适配 7s 固定刷新周期，每小时 ~3~4 次）
+      short_duration_s: [3.0, 6.0, 12.0]  # 偏右对数正态，中位 6s（跨 0.5~1.5 波刷新）
+      long_interval_s: [2700, 4500, 7200] # 每 45~120 分钟一次中段歇手（替代原 25~110s 原地硬扛）
+      long_duration_s: [10.0, 16.0, 28.0] # 偏右对数正态，中位 16s
+      wave_min_left_s: 3.0                # 起手对齐刚清完波（距下次刷新 3.0~5.5s），避开刷新瞬间回绕区
+      wave_max_left_s: 5.5                # 上限防 WaveClock 在新波刚到未认出前跳到 6.9s 时误判为空场
+      wave_max_wait_s: 15.0               # 等不到干净波次窗口时的最迟切入兜底（秒）
+      min_empty_s: 0.4                    # 施法框须连续真正空怪满 0.4s 才起停顿，滤掉单帧/残血闪烁
+      wake_proximity_px: 55.0             # 短停顿期间同层活怪逼近 ±55px（略大于 48px 接触半径）立刻唤醒
+      long_wake_proximity_px: 50.0        # 中停顿贴身唤醒距离（保守防挨打；高坦度角色可设 0 仅靠位移/堆积唤醒）
+      wake_vertical_px: 60.0              # 同层贴身判定的纵向容差（世界 px）
+      wake_knockback_px: 25.0             # 停顿期间被撞位移 ≥25px 立刻唤醒防击落
+      wake_crowd_count: 3                 # 短停顿框内同时出现 ≥3 只活怪时立刻唤醒清场
+      long_wake_crowd_count: 4            # 中停顿怪量堆积唤醒阈值
   skill: thunderbolt          # 所有战斗策略与识别统一使用的主攻技能名
-  fps: 5                      # 基础决策/安全检查频率；技能间隔到期提前唤醒，导航独立执行
-  focus_auto_return: false    # 失焦超时后尝试切回游戏并继续；失败仍停止
-  focus_resume_s: 30.0        # 游戏失焦只暂停会话（松开按键、保留路线进度）；超过此时长仍未回到游戏才停止
+  fps: 30                     # 基础决策/安全检查频率（与 30Hz 感知对齐，减少走停/落地/中途防吸脸检查延迟）；技能间隔到期仍提前唤醒，导航独立执行
+  focus_resume_s: 30.0        # 采集画面暂时中断只暂停会话（松开按键、保留路线进度）；超过此时长仍未恢复才停止
   approach_timeout_s: 15.0    # 单目标/巡逻点导航总时限（秒）
   approach_offset_px: 80      # 目标附近候选站位偏移；选最多覆盖六只的站位
   attack_range_margin_px: 20  # 逼近站位用技能框内缩余量（世界 px）
@@ -138,6 +197,39 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   selection_retry_s: 2.0      # 没有目标时重试间隔（秒）
   attack_ms: 50               # 攻击逻辑键按住时长（毫秒）
   facing_tap_ms: 30           # needs_facing=true 时方向键点按时长（毫秒）
+  knockback_facing:           # 2026-12-08 实测：冰咆哮等对称群攻的击退/吸引均沿人物朝向、约 21px/发；静止起手按距离选朝向，不打断按住
+    enabled: true             # 仅对 needs_facing=false 的技能在静止起手时生效
+    step_px: 21.0             # 单发受击位移（2026-12-08 200010300 实测：击退中位 20.4px、吸引中位 21.5px）
+    default_hits: 4.0         # 推远侧按预计击杀前击退次数估算（5 发打死→前 4 发产生位移 ≈ 84px）
+    pull_hits: 5.0            # 2026-12-08 实测：黑狮 5 发必杀，背后吸引侧按满血 5 发=105px 保守估算（按 hp_ratio 缩放）
+    pull_margin_px: 20.0      # 未受伤/无血条怪首发射中冻结前的停步惯性/起走余量（已掉血 <0.98 不叠加）
+    approach_lead_s: 0.45     # 向人靠近的怪在首发射中冻结前的前瞻时间（秒）
+    max_approach_px: 65.0     # 速度前瞻上限（世界 px）
+    max_mob_speed: 220.0      # 速度噪声过滤上限（px/s）
+    min_vel_track_age_s: 0.2  # 轨迹年龄不足此时长时不使用速度
+    collision_px: 60.0        # 同层背后怪预计被吸到此半径内或穿身视为撞身风险（接触半径 ~48px + 余量）
+    center_deadzone_px: 15.0  # 怪中心已在人物 ±15px 内时不区分前后，避免贴身噪声抖动
+    same_layer_y_px: 55.0     # 同层碰撞判定的纵向容差（世界 px）；跨层怪只算推出框不算撞身
+    outer_slack_px: 5.0       # 有效出框中心距 = 技能半宽 + outer_slack_px（冰咆哮 205px）
+    cliff_danger_px: 220.0    # 距高危跌落边小于此值时，把平台内侧怪吸向自己撞身的风险加倍
+    cliff_collision_mult: 2.0 # 高危跌落边内侧撞身惩罚倍率
+    push_out_weight: 1.0      # 每推出射程外 1px 的惩罚权重
+    collision_weight: 2.5     # 每侵入碰撞区 1px 的惩罚权重（防撞身优先于防推出）
+    cross_body_penalty: 120.0 # 背后怪预计直接被吸到穿身（过人物中心）的额外重罚
+    min_gain: 32.0            # 反向惩罚至少比当前朝向低这么多才转身（形成死区滞回，降触发频率）
+    turn_cooldown_s: 2.2      # 两次主动控向转身之间的最小间隔兜底/开关（秒；0=关闭，拟人开启时优先用 holds_ms.kb_turn_cooldown）
+    avoid_collision_cooldown_s: 0.8 # avoid_collision / mixed 紧急防撞转身最小间隔兜底/开关（秒；拟人开启时优先用 holds_ms.kb_collision_cooldown）
+    post_hold_turn_safe_s: 0.82 # 多发/重按/连按松键后的安全尾窗兜底/开关（秒；0=关闭，拟人开启时为 recovery_s + holds_ms.post_hold_turn_extra，瞬移取消后摇后自动清零）
+    post_hold_min_s: 0.30     # 触发安全尾窗的最短按住时长（秒，低于 mid_hold_break_min_s 0.35s，确保所有中途熔断与重复窗口松键都被安全尾窗覆盖）
+    pull_far_skip_prob: 0.18  # 非防撞 pull_far 的随机跳过概率（不跳过 avoid_collision），打破 100% 必转节奏
+    turn_after_move_ms: 115   # 相反方向移动松键后的最小换向延迟默认（毫秒，humanize.holds_ms.turn_after_move 兜底）
+    turn_after_teleport_ms: 165 # 瞬移落点后的最小换向延迟默认（毫秒，humanize.holds_ms.turn_after_teleport 兜底）
+    turn_to_cast_ms: 80       # 转身松开后到出招的独立间隙默认（毫秒，humanize.holds_ms.turn_to_cast 兜底）
+    mid_hold_break_enabled: true    # 长按期间背后同层怪逼近危险区时主动松键，供下次起手翻面推开
+    mid_hold_break_px: 110.0        # 触发长按中途防吸脸检查的背后横向半径（世界 px，含向人移速前瞻）
+    mid_hold_break_min_s: 0.35      # 按住至少满此时长才允许中途熔断，避免打断起手第一发
+    mid_hold_break_cooldown_s: 2.0  # 两次中途防吸脸熔断的最小间隔兜底/开关（秒；0=关闭，拟人开启时优先用 holds_ms.mid_hold_break_cooldown）
+    mid_hold_break_min_gain: 32.0   # 翻面后碰撞惩罚至少净降这么多才松键，防前后夹击盲翻
   cast_recovery_ms: 525       # 一次施法动作时长（Bundle 特效 7 帧×75ms）：松开技能键后等这一次做完才按移动键；0=不等
   cast_while_walking: false   # 11-09 用户定：走着遇怪先松方向键、下一拍再按技能（全程只按一个键）。
                               # true=按下技能同时松方向键（更快），但 ESP32 下方向键自动重复中「技能↓→1ms 后方向↑」仍会让游戏漏掉松键（11-09 01:51 卡右键跌落）
@@ -149,15 +241,28 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   profile_tick_details: false # 诊断开关：定位/落地/事件输出分别记录墙钟和本线程CPU耗时
   motion_progress_px: 20     # 新鲜M3定位朝动作目标累计至少20px净接近才算移动进展，忽略抖动
   chase:                      # 单平台追怪（docs/backlog/MOB_CHASE.md §4.1–§4.5）；开关在路线文件 chase_on_platform
+    cast_to_teleport_ms: 300  # 未启用上方 cast_to_teleport 随机配置时的通用施法完→瞬移兜底间隔（毫秒，所有瞬移入口共用）
     respawn_s: 7.0            # 刷新间隔（Bundle 里没有，服务器控制；11-03 200010111 轨迹实测每 7.0s 一轮）；运行中按新出现的怪自动校准
     wave_clear: true          # 清残怪（11-09）：离下一次刷新不到 wave_urgent_s 时，不等怪自己进框、不管方向承诺和追击间隔，赶在刷新前打掉够得着的残怪
     wave_urgent_s: 2.0
-    hurt_s: 4.0               # 残怪：技能按着时在框里的活怪算挨过打，这么久内没再挨打就不算（11-25 打不死一击：追怪 29 次里 16 次丢下残怪去追新怪）
-    hurt_stay_px: 200         # 同层这么近内有残怪时不收工追击、不回站点，先等它回来或去补完（11-25：回站点 75 次里 22 次丢下残怪，残怪离人中位 92px）
+    hurt_s: 7.0               # 残怪记忆窗口：覆盖冰咆哮完整冰冻与解冻期，防止半血远程怪被推到框外后丢下不补刀
+    hurt_stay_px: 240         # 同层这么近内有残怪时不收工追击、不回站点，先补完残怪
+    hurt_min_walk_px: 28      # 刚被冰咆哮推到框外的残怪最短迈步门槛（不必满 60px，趁冰冻贴上去补死）
+    hurt_step_enabled: true   # 框内还有别的怪时，若框外不远有同层残怪未打死，主动顺步靠拢一起圈住补刀
+    hurt_step_out_s: 0.7      # 残怪连续留在攻击框外满此时长才触发靠步（避开击退/边缘短暂出框闪烁）
+    hurt_step_max_gap_px: 150.0 # 只处理技能框外这么远以内的同层残怪（远程怪解冻开炮常见距离）
+    hurt_step_min_walk_px: 30.0 # 靠步最短位移（px），避免原地微抖
+    hurt_step_max_walk_px: 180.0 # 靠步最远位移（px），防为补一只残怪横穿半张图
+    hurt_step_inset_px: 35.0  # 目标残怪落到攻击框内侧这么深才算安全套牢，防刚挂边又被一发推出
+    hurt_step_stop_margin_px: 20.0 # 迈步途中目标残怪进到框内此深度即提前停步出手
+    hurt_step_min_hold_s: 0.45 # 当前这一轮技能至少按住满此时长再松键靠步，避免打断第一发
+    hurt_step_cooldown_s: 2.8 # 两次框内靠步补刀的最小间隔（秒），防来回左右折返
+    hurt_step_avoid_px: 55.0  # 靠步落点尽量避开同层怪中心 ±55px（防一脚踩进贴身撞飞区）
     max_chase_px: null        # null=按一轮刷新走得到的距离：定点开往返算（7×走速÷2≈460px），定点关单程（≈920px）；
                               # 追击开始后一轮刷新时间内还没打到也放弃
     stand_px: 80              # 落点离怪这么远（比技能半宽近，一次走够；怪一进框就停）
     min_walk_px: 60           # 落点离人不到这么远就不走（避免小碎步）
+    goal_jitter_px: 18        # 12-04 追怪落点安全内缩抖动半径（仅在命中数不减时生效，打破 53% 贴边界定点 -390/30）
     predict_s: 0.5            # 速度外推最多看这么远（11-03：0.5s 内误差中位约 8px，再远不如当作不动）
     max_predict_px: 60        # 预测位移限幅
     max_mob_speed: 180        # 速度超过此值视为测量噪声（红独角狮实测 p90 约 142px/s）
@@ -173,94 +278,44 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
     commit_s: 1.5             # 方向承诺：这段时间内不反向追
     cooldown_s: 1.0           # 一次追击结束到下一次开始的最小间隔
     engage_hold_s: 1.0        # 进框停下后至少站这么久才走下一段
+    near_wait_range_s: [0.75, 1.05, 1.75]    # 12-14 偏右随机化（替代固定 1.0s）
+    cooldown_range_s: [0.75, 1.05, 1.75]
+    engage_hold_range_s: [0.75, 1.05, 1.75]
     arrive_grace_s: 1.0       # 走到落点后等目标进框的时间，超过记一次失败
     max_failures: 3           # 同一只怪失败这么多次就暂时不追
     unreachable_s: 60.0
-  # 飞侠适配未完成、已暂停（docs/backlog/ROGUE_ADAPTATION.md），下面的盲区处理未经实测
-  blind_zone:                 # 攻击盲区（双飞斩身前65px才找怪）：只对飞侠系/弓箭手系且技能有近端空档时生效，魔法师不受影响
-    enabled: true
-    clear_px: 20              # 怪中心离人 近端空档+此值 才算走出盲区（重叠面积要够）
-    min_speed: 20             # 怪速度低于此值（px/s）当作不动：不等它穿过，直接退步
-    same_level_px: 40         # 怪脚底与人脚底高差在此内才算同一层的盲区怪
-    hold_s: 2.0               # 退步后这段时间内站着打，不立刻走回站点
-    start_s: 0.15             # 退步起步加速与松键的额外耗时估计（秒），与等穿过比快慢时用
-    step_margin_px: 10        # 退步多走一点余量
 
-patrol:                       # 巡逻路线进度（扫荡/指定路线/定点共用）
+patrol:                       # 巡逻路线进度
   max_dwell_s: 20.0           # 每巡逻点战斗停留上限；到时转往下一点，纵向移动先安全回收
   idle_threshold_s: 5.0       # 当前平台无新鲜活怪五秒后清完
   spawn_wait_s: 10.0          # 空巡一圈后等待刷新时长（秒）
   max_nav_failures: 3         # 巡逻点导航失败三次跳过；全不可达停止
 
-sites:                        # 出生点区域采样与清完判定
-  sample_step_px: 10         # 站位级技能可打关系采样步长（世界px）
-  clear_s: 2.0               # 窗口可观测且连续无活怪的区域清完门限
-view:
-  observe_min_fraction: 0.8  # 窗口可见比例达到此值才更新区域观测
-  margin_px: 10              # 主视口边缘内缩；T1同帧回放核查跨层临界视野
-  zone_confirm_s: 3.0        # 活动区须在该窗口内完整观测且无活怪才确认清空
-spawn:
-  respawn_tau_s: 10.0        # 刷新时间常数先验；必须由Phase 0实测替换
-  prior_fill: 0.6            # 从未观测工作点的先验填充率，仅用于调度
-costs:
-  rebuild_min_samples: 3     # 单边达到此样本数才参与扫荡重建判断
-  file: nav_costs.json       # M5耗时缓存，存于.runtime/combat并按拓扑签名作废
-  ewma_alpha: 0.2            # 在线耗时指数移动平均系数
-  prior:                    # M5耗时先验；不修改M3 physics.cost_*配置
-    walk_factor: 1.0         # 步行预计时间倍率，按设计保守取1.0
-    jump: 3.1                # 跳跃边预计秒数，含对位与落地开销
-    down_jump: 1.0           # 下跳边预计秒数
-    walk_off: 1.0            # 走落边预计秒数
-    climb_extra: 2.0         # 爬绳边在原edge.cost上增加的执行秒数
-    leg: 1.0                 # 用户确认修订：42段回放MAE1.484s、实际/预测中位1.019；非新架构实测
-
-sweep:                        # combat-start --strategy sweep：长平台蛇形扫荡（M5_SWEEP_PROPOSAL）；走着遇怪停步出手
-  backbone: ratio             # ratio=刷新饱和收益与覆盖下限；legacy=旧两平台骨干对照
-  main_insert_gain: 0.01      # 达到覆盖下限后，新增单元需提高速率至少此比例
-  main_min_coverage: 0.5      # 可达工作组最低有效覆盖比例；待R2标定，0关闭约束
-  kill_cost_s: 1.0            # 每只怪的施法时间先验；待R2标定
-  min_loop_s: 5.0             # 单点或极短环预测时间下限
-  holding_lap_s: 10.0         # 单点守点的补环/校准判定周期，避免每tick虚增圈数
-  backbone_calibrated: false # 刷新/施法耗时/覆盖比例是否已有R2受控标定
-  online_costs: true          # 使用并校准CostModel；false沿用edge_overhead_s对照
-  cache_max_files: 32         # 路线缓存全目录保留最近32份（含当前使用）；0关闭清理
-  rebuild_threshold: 0.15     # 圈成本变化超过此比例时后台重建；0关闭
-  calibration_laps: 1         # 新图前N圈仅走主环积累成本样本；0关闭
-  tower_trigger: adaptive     # adaptive=积怪收益/拥挤/债务；laps=固定圈数对照
-  rate_window_laps: 2         # 主环击杀率统计最近圈数
-  tower_crowd_trigger: 5       # 补环最近可见活怪达到阈值，在圈边界触发
-  tower_crowd_ttl_laps: 1.0    # 拥挤观测最多保留最近一圈主环耗时；0关闭时效对照
-  tower_max_age_s: 300.0      # 补环出生点最长未清时间兜底
-  hazard_enabled: true       # 风险点记录与路线规避；false关闭
-  hazard_clear_px: 60         # 路线点避开风险簇的安全距离
-  hazard_jump_ahead_px: 30    # 已记录台阶前方提示距离
-  hazard_stall_s: 0.3         # 已记录台阶处补跳前的停滞时长
+sweep:                        # 指定单/双台路线共用的顺滑移动与施法停步参数
   prewalk_min_px: 200         # 起跳点在当前平台超过此距离时先单独行走，行走中允许施法
   prewalk_stop_px: 60         # 预走停在起跳点前该距离，保留M3助跑空间
-  continuous_descents: true  # 明确walk_off到低平台时连续走出；false保留边缘停稳对照
-  replan_with_penalties: true  # 失败改道后，预走与超时预算沿用执行器选路惩罚；false保留旧对照
-  flow_walk: true             # 扫荡行走连续按住、按滑行提前松键，不刹车点按、不回头；false用M3 walk_to_x对照
-  flow_coast_px: 0            # 满速松键到停点的距离初值；0=走速×(定位滞后+输入延迟)+客户端walkDrag滑行（≈30px），预走停稳时在线修正
-  flow_route: true            # 到点余量/重叠地面/途经点/M3动作预置走位；false保留旧逐点到达对照
-  arrive_slack_px: 40         # 同一地面上距路线点不超过此值即算到达，不为几十px回头（技能半宽169）
+  continuous_descents: true  # 明确walk_off到低平台时连续走出
+  replan_with_penalties: true # 失败改道后，预走与超时预算沿用执行器选路惩罚
+  flow_walk: true             # 连续按住、按滑行提前松键，不刹车点按、不回头
+  flow_coast_px: 0            # 满速松键到停点的距离初值；0=自动推算，在线修正
+  flow_route: true            # 到点余量/重叠地面/途经点/M3动作预置走位
+  arrive_slack_px: 40         # 同一地面上距路线点不超过此值即算到达
   surface_match_px: 10        # 两平台在同一x处表面高差不超过此值视为同一地面（重叠foothold）
-  continuous_joints: true     # 同高无缝衔接的walk_off按连续行走穿过，不在接缝停稳/落地等待
-  chain_descents: true        # 同方向连续下台阶一次按住方向键走完：中间台不空中松键、不等落地；false逐台派发对照
-  stop_grace_s: 1.0           # flow_route下持续未确认落地超过此时长才停步施法（下落≈0.25s+落地确认0.3s+tick，斜坡仍会停）
-  max_stop_s: 2.0             # 斜坡无法通过300ms落地确认时停下等待施法的上限；超时后同样时长内不再停
-  max_nav_failures: 3         # 连续导航失败/无路径次数上限，达到即停止会话
-  nav_timeout_k: 2.0          # 导航超时=k×规划耗时+margin，且不低于min；实测跳边约为规划3倍
+  continuous_joints: true     # 同高无缝衔接的walk_off按连续行走穿过
+  chain_descents: true        # 同方向连续下台阶一次按住方向键走完
+  stop_grace_s: 1.0           # flow_route下持续未确认落地超过此时长才停步施法
+  max_stop_s: 6.5             # 兜底停步施法软上限（多段打怪按 max_unhittable_s 随机抽样，正常掉血不截断）
+  max_unhittable_s: [5.5, 6.4, 7.5] # 框内怪连续这么久完全打不到血（真隔墙/斜坡）才松手走开，消除 2.0s 腰斩
+  multi_clear_idle_s: [0.8, 1.05, 1.45] # 双台模式本台清完活怪后自然微顿再换台
+  steam_clear_px: 45          # 自动驻点与发呆微停顿避开地图蒸汽喷口（trap/steam）的安全半宽
+  max_nav_failures: 3         # 连续导航失败/无路径次数上限
+  nav_timeout_k: 2.0          # 导航超时=k×规划耗时+margin，且不低于min
   nav_timeout_margin_s: 5.0
   nav_timeout_min_s: 8.0
-  point_span_px: 160          # 支线/塔楼平台出生坐标跨度不超过此值只站一个点，否则两端横扫
-  spur_max_s_per_spawn: 4.0   # 插入主环的支线平台，每个出生点的预计额外路程上限（秒）；超过留给塔楼
-  tower_every_laps: 2         # 每完成N圈主环插一次塔楼补环；0关闭。E3b每3圈积怪约9只致感知超时，E4每圈11.8只/分钟低于E3b前4分钟
-  unstick_after_s: 1.5        # 扫荡walk按住方向键而M3定位不动超过此时长，补一次跳跃越过未建模的小台阶墙
-  unstick_px: 4               # 定位变化小于此值视为未移动（M3量化约16px，点按阶段不按住方向键不计）
-  unstick_cooldown_s: 2.0     # 两次跳跃最小间隔，失败后仍由30秒无进展保护停止
-  unstick_jump_ms: 80         # 跳跃键按住时长
-  tower_max_s_per_spawn: 15.0 # 塔楼中单位出生点额外路程超过此值的平台剔除（如P4需爬绳且只有1个出生点）
-  edge_overhead_s: {jump: 3.0, climb_up: 3.0, climb_down: 3.0, down_jump: 1.0, walk_off: 1.0, default: 2.0} # 第十一轮42段拟合的执行开销
+  unstick_after_s: 1.5        # 扫荡walk按住方向键而定位不动超过此时长，补一次跳跃越过未建模的小台阶墙
+  unstick_px: 4
+  unstick_cooldown_s: 2.0
+  unstick_jump_ms: 80
 
 patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；不带路线启动时sweep行为不变
   pick_above_px: 20           # 点选位置在平台表面下方此距离内仍可命中（权重加倍）
@@ -287,12 +342,17 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
     tolerance_ratio: 0.125    # default_tolerance_px 设为 null 时才用：按可走跨度×此比例自适应
     keep_hit_px: 30           # 容差上限=技能半宽-此值：站在容差边上技能仍覆盖中点
     idle_s: 1.0               # 技能范围内持续无怪此时长才回定点 / 结束追击，避免刷怪间隙来回走
+    idle_range_s: [0.75, 1.05, 1.85]  # 12-14 清完怪后回站点等待（打破日志 1.003~1.008s 巨峰）
+    recenter_jitter_px: 30    # 12-04 每次回站点在 anchor_x ± min(tolerance*0.7, 30px) 内随机落点，打破 100% 精确站同一点
     wave_wait: true           # 11-18：追完离站点远、下一波刷新比走回去（+wave_walk_margin_s）还快到，就原地等这一波，
                               # 刷出来 wave_settle_s 后没有要追的再回站点（11-17 回站点有 26% 走到一半又掉头追新怪）
     wave_walk_margin_s: 0.5
     wave_settle_s: 0.8
   flower:                     # 吃花（MOB_CHASE §4.9）：队友神圣祈祷，剩余时间读右上角状态栏；路线文件 flower 可覆盖
     lead_s: 15.0              # 剩余≤此值+走回定点所需时间就去定点等（刷新实测在剩约2.7s时）
+    lead_extra_s: [0.0, 1.2, 3.0]  # 12-04 每轮吃花独立抽样的提前量偏右随机抖动，打破 117.3s 严密钟表周期并减少迟到漏花
+    linger_s: [0.25, 0.65, 1.8]    # 12-04 吃到花后自然滞留一小会儿再回站点（偏右对数正态）
+    jitter_px: 20             # 12-14 吃花落点安全微偏（上限自动钳至 tolerance * 0.65）
     max_wait_s: 30.0          # 剩余归零后在定点最多等这么久，没刷新记错过
     stay_px: 100.0            # 11-18 用户：到过吃花位后被撞开这么远以内仍算在点上，原地接着打、不回走
                               # （神圣祈祷范围祭司左右各 300px；长测被撞开 100px 内占 77%）；超出后先打完框里的怪、1s 没再打才回
@@ -322,12 +382,11 @@ preview:
   fps: 15                     # 主界面预览刷新帧率：只用于看画面，不影响识别和控制（10-31 由 30 降到 15 省 CPU）
 
 perception:
-  fps: 12                     # 怪物识别次数/秒，目标 10~15。11-10 试过 24：实际 18.7 次，CPU +37%，出手反应没变快（74→78ms），已改回
-  tracking_fps: 30            # 30 FPS 同帧预览；两次模板扫描之间按当前帧投影外推轨迹
+  fps: 30                     # YOLO 默认 30 次/秒（9800X3D+B580 实测总 CPU 仅 ~7%）；无权重回退模板匹配时自动限频至 template_max_fps
+  tracking_fps: 30            # 30 FPS 同帧预览；两次扫描之间按当前帧投影外推轨迹
   opencv_threads: 2           # OpenCV 全局线程数，兼顾测谎处理与小地图定位
   parallel_detection: true   # 同帧玩家/怪物检测并行；单个后台工作线程，合并后再跟踪
   stale_s: 0.5                # 超时帧不输出有效攻击范围
-  spawn_wait_client: false    # true=新出现的怪物按客户端 regen 出生动画时长（data/mobs/client-timing.json）延迟 attack_ready；spawn_wait_ms 手写值优先
   screen_to_world: 1.0        # 同帧相对比例；两组平台高差180/180、60/60实测
   exclude:                    # Client Area 固定 UI，XYWH，与之重叠的怪物框全部丢弃
     - [0, 0, 222, 215]        # 小地图
@@ -350,7 +409,8 @@ perception:
   mobs:
     backend: yolo            # 怪物识别方式：yolo 用 data/models/mobs/<地图编号>/ 的权重（11-17 起默认：P18 5 小时对 6 小时模板，击杀持平、新怪早认出约 200ms、没打死的目标 18.6% 对 21.1%、CPU 不更高）；没有该地图权重时自动用模板匹配，加载失败时也退回模板匹配并提示。template 只用模板匹配，在「性能档位」页可切换
     yolo:
-      conf: 0.7              # 最低置信度。11-17 实机：队友的粉色爱心气球被认成怪，分数 0.26~0.65（真怪多在 0.85~0.95）；0.5→0.7 在 1205 张实机图上只多漏 8/1179 只模板认出的活怪
+      conf: 0.7              # 活怪最低置信度。11-17 实机：队友粉色爱心气球 0.26~0.65（真活怪多在 0.85~0.95），守住 0.7 防组队误认
+      death_conf: 0.35       # 死亡类独立置信度下限（死亡类永不触发出手；多段冰咆哮冰晶+飘字半遮挡的淡出死亡帧常在 0.35~0.65）
       iou: 0.5               # NMS 重叠门槛
       imgsz: 0               # 推理尺寸；0=用权重 meta.json 里的训练尺寸
       device: auto           # auto（英伟达→Intel 显卡→CPU）/ cuda / xpu / cpu
@@ -360,13 +420,14 @@ perception:
     scale: 1.0               # Bundle原尺寸实景匹配；五种怪都有真实回放支持
     coarse_scale: 0.5        # 搜索画面金字塔比例
     enable_opencl: false     # OpenCL加速开关；实测9800X3D+B580反而慢2-5ms（传输开销>收益），默认禁用
-    accelerator: cpu         # sparse_parts 整帧颜色索引在哪算：cpu / cuda / xpu / auto（有 N 卡用 cuda，否则 CPU）；需 torch，结果与 CPU 逐位相同。11-01 本机 B580：怪物检测 11.4→4.0ms
+    accelerator: auto        # sparse_parts 整帧颜色索引在哪算：cpu / cuda / xpu / auto（英伟达→Intel XPU→CPU）
+    template_max_fps: 12     # 回退到模板匹配时的识别频率上限（省 CPU）
     coarse_threshold: 0.75   # 粗层候选最低分
     match_threshold: 0.85    # 60帧标注对比：降低门限仍保持>95%精确率
     method: ccorr            # 实景对比后采用 CCORR+颜色门控，耗时较低
     nms_iou: 0.4             # 同60帧局部锚点：0.35吞掉相邻树桩；0.4仍重复0
-    nms_anchor_px: [12, 14]  # 同种怪落脚点横/纵相差这么多以内算同一只（攻击帧光效框大，IoU 去不掉；11-10 实测重复框差 2/10px，挨着的两只怪最近 24px）
-    actions: [stand, move, hit, die, jump, attack]  # 加载哪些动作的模板（前缀）。jump：独角狮刷新后立刻起跳；attack：会放攻击的怪不跟丢（攻击帧多，识别耗时约 +50%；重复框见 docs/guides/MOB_DETECTION.md 待实测）
+    nms_anchor_px: [12, 14]  # 同种怪落脚点横/纵相差这么多以内算同一只
+    actions: [stand, move, hit, die, jump, attack, skill]  # 加载动作前缀（含 211042200 火精灵 skill1 施法帧）
     proposal_mode: sparse_parts # 分散局部纹理直接提名，共享颜色索引替代逐模板整图扫描
     part_seeds: 8            # 树/蜗牛等全身分散Sobel峰；同60帧遮挡召回对比
     part_seeds_by_id:
@@ -418,14 +479,7 @@ perception:
     vertical_px: 4           # 纵向（实测 p99 2.8）
     settle_s: 1.0
     long_lost_s: 2.0
-  spawn_fade:                # 淡入期识别：刷新的怪淡入时用灰度归一化相关提前认出（src/perception/spawn_fade.py，11-10 离线验证中位提前约 400ms）
-    enabled: true
-    threshold: 0.6           # 归一化相关门槛（离线：0.6 时 84/99 段提前、空画面误认约 1%）
-    confirm: 2               # 连续几帧达标才算认出
-    window_before_s: 1.0     # 学到刷新节拍后，只在预计认出时刻前 1 秒到后 0.4 秒内扫空刷新点
-    window_after_s: 0.4
-    max_points: 4            # 每帧最多扫几个刷新点（每个约 2.6ms）
-  hp_bars:                   # 怪物头顶清空血条 → 死亡迹象（一击必杀时可靠；11-25 起和死亡动作一样等怪消失再确认，多段血会误报）
+  hp_bars:                   # 怪物头顶血条辅助识别（严格全黑 fill==0.0 判空血，飘字遮挡时交由本体动作判死）
     enabled: true
     roi_half_width: 350      # 只扫人物脚底左右这么宽
     roi_above: 260           # 脚底以上这么高（血条在怪物框顶上方约 20px）
@@ -449,9 +503,12 @@ perception:
     max_speed: 500           # 有限速度上限 px/s
     max_dt: 0.6              # 计算速度的最大可信间隔 s
     death_vanish_s: 0.5      # 有死亡迹象（YOLO 死亡动作 / 清空血条）后，怪从画面消失满这么久才算真死；还在画面里就当受击的活怪（11-25：连续挨打时受击被连续认成死亡，「死亡标签满 0.4s」46% 过早，消失 0.5s 回放 8%）
+    hp_release_s: 0.6        # 11-29 第一次看到清空血条后这么久内不当出手目标（未配 hp_release_ms 时的固定回退值）
+    hp_release_ms: [450, 580, 850]  # 12-04 每只怪独立抽样的空血暂放窗口（毫秒，偏右对数正态），打散原固定 600ms 复打尖峰
     death_hold_s: 1.0        # 确认死亡后保持这么久，死亡动画末尾偶尔读成活体动作也不复活（取代单平台原来的 30 秒判死）
 
 bridge:
+  enabled: false               # 正式挂机默认关闭本地 HTTP 调试端口；离线物理标定实验时可手动改 true
   host: 127.0.0.1
   port: 0                      # 系统分配可用端口，避开 Windows 保留范围；实际端口写入 .runtime/bridge.json
   max_sequence_ms: 10000       # 单个动作序列的总时长上限
@@ -492,40 +549,56 @@ anticheat:                     # M6 测谎小游戏检测（baseline-v2.6，用�
   interrupt_key: F7            # 小游戏中按下立即停止本轮鼠标跟随，交回手动
   mouse_smoothing:             # 测谎鼠标跟随滤波
     enabled: true
-    mode: human_pursuit        # 用户 human_mouse.py 的 B：OU 漂移 + Bézier 追踪；one_euro 可切回旧方案
-    # 以下参数仅对 one_euro 模式生效；human_pursuit 使用 B 原版内置参数。
-    min_cutoff_hz: 4.0         # 越小越平滑、越慢跟上；29 局记录评测 4Hz 时方向反复 29%→10%、偏差不变
-    beta: 0.02                 # 随速度放开的程度，越大快速移动时越跟手
-    # 11-19 One Euro 之后的跟随整形，29 局记录离线评测（方向反复 / 偏差 p90 / 开局 0.3 秒内偏差 p90）：
-    deadzone_px: 1.5           # 静止死区：目标几乎不动时小于此位移不发；反复 11.3%→10.7%、移动次数 -6%、偏差不变；0=关
-    still_speed: 60            # 速度估计低于此（px/s）算静止
-    lateral_speed: 0           # 横向限幅：走动时垂直于前进方向最快 px/s；评测反复不降、偏差 p90 5.5→5.8~6.9，默认关
-    moving_speed: 120          # 横向限幅只在速度高于此（px/s）时生效
-    entry_s: 0                 # 进场滑入：开局/重新找回时从光标平滑过去的秒数；评测开局偏差 3.3→16~139px，默认关
+    mode: clean_follow         # 11-29 清洗+跟随（src/anticheat/clean_follow.py，待实机验收）；human_pursuit = 原 B 方案（OU 漂移 + Bézier，内置参数），验收前保留可切回
+    # clean_follow 参数（28 局离线：折返 0.78→0.07 次/秒、4Hz 以上抖动 47→13%、尖峰 2.1→0.94 次/秒；离图形 p50 +2px、p90 +6px）：
+    clean_q: 150               # 卡尔曼过程噪声（px²/s³）：越小越平滑、拐弯越慢跟上（实际只有 q/r² 起作用）
+    clean_r: 6.0               # 坐标噪声（px）
+    follow_w: 60               # 跟随层自然频率（rad/s）：只负责把输出接得连续，越小越顺但越慢
+    jump_px: 60                # 坐标离预测超过这么远先不信（按预测往前推）；0=不做跳变处理
+    jump_confirm: 3            # 连续这么多帧落在同一个新位置才认定目标换了位置（重置后滑过去，不冲过头）；回到预测附近就当尖峰丢掉
+    jump_hold_s: 0.15          # 远点攒够这么久仍不一致也认定换位置，免得一直按预测往前推
+    # 拿不准先不跟（11-29）：跟踪器自己拿不准时，不跟到远处的新位置、沿原路径滑行（借鉴 SpinOrbitEngine 的长处）；
+    # 36 局回放：滑向新位置 27→14 次、折返 0.09→0.03 次/秒，正常跟随距离不变；02:53 那局认错 0.5 秒时离原路径 136→71px
+    unsure_gate: true          # false = 关掉，行为回到普通 clean_follow
+    unsure_spread_px: 20       # 候选分歧（加权输出离最优假设）超过这么多 px 算拿不准
+    unsure_conf: 0.5           # 或置信度低于这个算拿不准
+    unsure_hold_s: 0.5         # 拿不准时远处的新位置最多先不认这么久，超时照常认
+    still_px: 3                # 倒计时静止保持（11-29）：图形原地旋转、光标离它不到这么多 px 时完全冻住（不再 1px 来回翻）；
+                               # 目标离开 5px 或 >30px/s 立刻解冻；图形真的开始移动（持续 >30px/s 0.15s，或离开倒计时位置 15px）后本局不再冻结。
+                               # 最近 15 局完整链路（同随机数对照）：原地抖动 -73%（上限 5 秒时 -88%），开局滑入逐帧不变，
+                               # 小游戏阶段 0 帧冻结，开始后 1 秒内最多多偏 2.2px；0=关
+    still_window_s: 4          # 冻结时间上限：本局开始后超过这么久一律不再冻结（小游戏倒计时固定 5 秒，11-29 用户定为 4 秒）
+    # 真人手动习惯跟随（12-03 基于 20 局真人手玩运动学指纹升级）：
+    # 用「钟形推进子动作 ↔ 自然短微停」替代原连续弹簧黏着，消除 1~2px 微抖折返，每局随机化手感画像
+    human_habit: true          # false = 切回原版二阶临界阻尼连续跟随
+    pause_scale: 1.0           # 微停倾向倍率（1.0 ≈ 停顿时间占比 15~20%，单次 p50 ~95ms）
+    stroke_tempo: 1.0          # 单笔推进时长倍率（1.0 ≈ 240~380ms，越小越急促）
+    bow_scale: 1.0             # 手腕自然微弧倍率（1.0 ≈ 弯弓 5~7%；0 = 纯直线推进）
   mouse_reaction_ms: [180, 300, 600]  # 11-25 小游戏出现后等这么久才开始跟随（人看到图形再动手）：[下限, 中位, 上限]，偏右对数正态；删掉=立即跟随
   idle_mouse:                  # 11-25 鼠标位置与拟人移动（src/anticheat/idle_mouse.py）；位置记录在 .runtime/mouse_position.json
     enabled: true
     interval_s: [20, 90, 360]  # 平时每隔这么久挪一次鼠标 [下限, 中位, 上限]（只在双机：PC1 读不到 PC2 光标，挪过才知道在哪）
     region: [300, 140, 1300, 620]  # 平时落点范围（客户区 x1,y1,x2,y2）：避开左上角小地图和底部状态栏；不点击
     avoid_player_px: 200       # 落点离人物至少这么远，免得光标挡住名字和身体
+    hand_quiet_s: [0.8, 1.3, 2.5]  # 12-04 防三只手：松开方向/移动键满此偏右随机静默时长后才允许平时挪鼠标；挪动中途按移动键立即停手
     home_cooldown_s: 120       # 双机整屏都找不到光标时推到屏幕左上角归位；两次归位至少隔这么久（测谎预告前不受限，11-27）
     stage:                     # 测谎预告倒计时里先把鼠标挪到画面中央附近（30 局小游戏开局目标都在 (682,365)±10px）
       enabled: true
       center: [682, 365]
       radius_px: [60, 140]     # 离中心这么远的一圈里随机取点：不正对目标，免得光标挡住开局识别
-      delay_s: [0.3, 0.9]      # 预告出现后先「看一眼」再动
+      delay_s: [0.3, 0.55, 1.05]  # 12-04 预告出现后先「看一眼」再动（偏右对数正态）
+      skip_within_px: 220      # 12-04 光标已在中央 220px 内时有概率不预挪，避免每次 100% 条件反射挪入固定圆环
+      skip_prob: 0.35
   auto_resume: true            # 小游戏结束回到待机后继续被暂停的会话；false = 结束该会话
   resume_delay_s: 2.0          # 回到待机后至少等待该时长再恢复（并且通过弹窗已确认关闭）
-  auto_confirm: true           # 小游戏结束后自动关闭「成功通过测谎仪的测试」弹窗
-  confirm_method: esc          # esc：弹窗出现后随机等 confirm_esc_delay_s 再经键盘（ESP32）按一次 ESC（11-19 用户指定，不点鼠标）；
-                               # click：点「确认」按钮（按钮位置取客户端 UIAntiMacroNotice prefab，1366×768 时 (800,442)）
-  confirm_esc_delay_s: [1.0, 1.5]  # 弹窗出现到按 ESC 的随机等待（秒）
-  confirm_esc_wait_s: 2.0      # 按 ESC 后弹窗仍在超过此时长判为未关闭（只按一次，不重发）
-  confirm_clicks: 3            # click 方式：弹窗仍在时最多点击次数（防止没点到）
-  confirm_interval_s: 0.35     # 两次点击间隔
+  resume_delay_extra_s: [0.0, 0.45, 1.35]  # 12-14 叠加在 resume_delay_s 之上的偏右随机等待（resume_delay_s==0 时不加）
+  auto_confirm: true           # 小游戏结束后统一经硬件键盘（ESP32）按 ESC 关闭「成功通过测谎仪的测试」弹窗
+  confirm_esc_delay_s: [1.0, 1.35, 2.5]  # 12-04 弹窗出现到按 ESC 的偏右对数正态等待（秒）
+  confirm_esc_retry_s: [1.2, 1.65, 2.5]  # 首次 ESC 未关掉弹窗时的单次拟人重试等待
+  confirm_esc_wait_s: 2.0      # 按 ESC 后弹窗仍在超过此时长判为未关闭
   confirm_watch_s: 8.0         # 小游戏结束后最多等弹窗出现的时间
   confirm_score: 0.75          # 弹窗模板匹配分数（弹窗帧 ≥0.8，其余帧最高 0.37）
-  confirm_resume_delay_s: 0.5  # 弹窗关闭后再等此时长才继续巡逻
+  confirm_resume_delay_s: [0.75, 1.05, 2.2]  # 12-04 弹窗关闭后再等偏右随机时长才继续巡逻
 
 physics:                       # 运动常量全部取自客户端快照，见 docs/specs/CLIENT_PHYSICS.md
   client_snapshot: data/physics/client-20261022.json   # Physics.wzjson 导出；走速/跳速/重力/下落上限/地面与空中阻力
@@ -654,7 +727,8 @@ motion:                        # MotionController；起步/滑行由客户端 wa
   down_jump_land_margin_px: 80 # 下跳落点离目标平台两端至少 80px（10-31 P11→P18 落在离 P18 右端 18–26px，被推到 P20）；0=选离当前位置最近的点
   teleport: 1                  # 平台内走位用水平瞬移（快速移动）；角色没配 input.keys.teleport 自动不用；0=关闭
   teleport_px: 150             # 瞬移距离（20 级，11-14 实测 ≈151）
-  teleport_fall_margin_px: 80  # 朝瞬移方向是跌落边：瞬移后还要留一次击飞距离（150+80=230px 内不用；11-14 用户先从 100 略缩到 80）
+  teleport_walk_tail_px: [35, 65, 115] # 瞬移赶路接近目的地只剩最后几步（35~115px）时顺势改走路停稳，还原手操习惯
+  teleport_fall_margin_px: 80  # 朝瞬移方向是跌落边：瞬移后还要留一次击飞距离（150+80=230px 内不用）
   teleport_gap_ms: 900         # 两次瞬移按下间隔（11-14 实测 560ms 被吞、≥610 全成功；11-15 用户从 700 调到 900）
   teleport_lead_ms: 10         # 方向键先于瞬移键
   teleport_tap_ms: 60
@@ -694,8 +768,8 @@ route_risk:
 # ---- 统一脱困（06B）。所有阈值在这里；每一轮都必须经预算检查。----
 recovery:
   clear_mobs_s: 2.0         # 恢复途中落地后原地清怪上限；技能收招后重新定位，再继续移动
-  clear_assume_kill: true   # 放完技能即把框中的怪当作已死、收招后就走，不等死亡动作识别（约省 1~1.5s/次）
-  clear_kill_grace_s: 0.8   # 收招后再过这么久仍被识别为活怪，重新当作目标
+  clear_assume_kill: true   # 放 1 下冰咆哮秒小怪/冰冻定身大狗后立刻趁冰冻抓锁链脱身，不原地恋战
+  clear_kill_grace_s: 1.8   # 覆盖冰冻脱身起跳窗口，避免刚冻住怪走到绳口又重复放第 2 下
   clear_handback_s: 1.0     # 收招后最多等这么久拿一帧新的小地图定位再交还导航；拿不到也照常交还，不算这一跳失败
   episode_budget_s: 300.0   # 一次脱困的总预算（秒）
   wait_cap_s: 180.0         # 连等待类动作也算进等待预算，避免无限等

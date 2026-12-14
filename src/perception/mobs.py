@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cached_property
 import json
+import logging
 from pathlib import Path
 import time
 from typing import Iterable
@@ -12,6 +13,8 @@ import warnings
 
 import cv2
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 
 class UnmatchableFrame(ValueError):
@@ -124,7 +127,7 @@ class _TorchColorIndex(_ColorIndex):
 
 
 def _torch_device(requested):
-    """accelerator 配置 → torch 设备名；auto 只在有 CUDA 时用显卡。不可用时返回 (None, 原因)。"""
+    """accelerator 配置 → torch 设备名；auto 自动检测 CUDA / Intel XPU。不可用时返回 (None, 原因)。"""
     requested = str(requested or 'cpu').lower()
     if requested == 'cpu':
         return None, ''
@@ -135,7 +138,7 @@ def _torch_device(requested):
     if requested in ('auto', 'cuda') and torch.cuda.is_available():
         return 'cuda', ''
     xpu = getattr(torch, 'xpu', None)
-    if requested == 'xpu' and xpu is not None and xpu.is_available():
+    if requested in ('auto', 'xpu') and xpu is not None and xpu.is_available():
         return 'xpu', ''
     return None, '' if requested == 'auto' else f'{requested} 不可用'
 
@@ -186,9 +189,9 @@ class MobDetector:
                     cv2.ocl.setUseOpenCL(True)
                     device = cv2.ocl.Device.getDefault()
                     self._opencl_enabled = True
-                    print(f"[MobDetector] OpenCL 已启用: {device.name()}")
+                    log.info("MobDetector OpenCL 已启用: %s", device.name())
             except Exception as e:
-                print(f"[MobDetector] OpenCL 初始化失败: {e}")
+                log.warning("MobDetector OpenCL 初始化失败: %s", e)
 
         self.last_ms = 0.
         self.last_error = ""

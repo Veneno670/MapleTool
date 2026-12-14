@@ -88,7 +88,7 @@ class Edge:
 
     @property
     def uses_rope(self) -> bool:
-        return self.action in ("climb_up", "climb_down")
+        return self.action in ("climb_up", "climb_down", "climb_jump")
 
 
 @dataclass

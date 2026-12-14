@@ -1,8 +1,11 @@
-"""角色档案的底层工具：名字校验、原子写入、档案路径。配置加载、感知与 UI 共用，不依赖 Qt。"""
+"""角色档案与公共基础工具：北京时间、深合并、原子写入、角色路径校验。配置加载、感知与 UI 共用，不依赖 Qt。"""
 import copy
+from datetime import timedelta, timezone
 import os
 from pathlib import Path
 import tempfile
+
+BEIJING = timezone(timedelta(hours=8), 'Asia/Shanghai')
 
 
 def character_name(value):
@@ -16,11 +19,17 @@ def character_name(value):
     return value
 
 
-def merge(base,extra):
-    result=copy.deepcopy(base)
-    for key,value in extra.items():
-        result[key]=merge(result.get(key,{}) if isinstance(result.get(key),dict) else {},value) if isinstance(value,dict) else copy.deepcopy(value)
+def deep_merge(base, extra):
+    result = copy.deepcopy(base) if isinstance(base, dict) else {}
+    for key, value in (extra or {}).items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
     return result
+
+
+merge = deep_merge
 
 
 def atomic_write(path,payload):

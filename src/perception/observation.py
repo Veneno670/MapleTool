@@ -48,9 +48,12 @@ class ObservationStore:
             raise ValueError("截图与 Pose 必须来自同一帧")
         if not isinstance(context, TrackingContext):
             raise ValueError("跟踪上下文必须是 TrackingContext")
-        # WGC 缓冲可能由别的消费者持有；给感知与 HTTP 读取者独立的只读像素。
-        pixels = packet.image.copy()
-        pixels.setflags(write=False)
+        # 采集卡原始帧已标记只读时直接零拷贝透传；测试传入可写数组时拷贝一份冻结，防外部原地修改。
+        if packet.image.flags.writeable:
+            pixels = packet.image.copy()
+            pixels.setflags(write=False)
+        else:
+            pixels = packet.image
         snapshot = FrameObservation(replace(packet, image=pixels), pose, frozenset(keys), facing,
                                     context)
         with self._lock:

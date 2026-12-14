@@ -135,7 +135,7 @@ class RunDiagnostics:
 
     def _write(self, row):
         try:
-            if row['kind'] not in ('health', 'run_end') and self.storage_status is not None:
+            if row['kind'] not in ('health', 'run_end', 'event') and self.storage_status is not None:
                 storage = self.storage_status() or {}
                 if storage.get('pressure'):
                     self.storage_dropped += 1

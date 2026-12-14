@@ -183,3 +183,29 @@ def test_retention_protects_latest_combat_segment_not_base_file(tmp_path):
     cleaner.prune()
     assert latest.exists()
     assert not base.exists()
+
+
+def test_prune_leaves_headroom_and_does_not_trigger_early(tmp_path):
+    """12-03：未超上限时不提前删；超上限后多清出 headroom，防止并发写入几 KB 立刻又触发 pressure。"""
+    old = tmp_path / 'run_logs' / 'old'
+    old.mkdir(parents=True)
+    files = []
+    for i in range(4):
+        p = old / f'records-{i + 1:06d}.jsonl'
+        p.write_bytes(b'x' * 100)
+        os.utime(p, (i + 1, i + 1))
+        files.append(p)
+    # 总计 400B <= limit 450B（尽管 > 450 - 150 = 300B）：不触发清理
+    cleaner = LogRetention(tmp_path, limit_bytes=450, min_free_bytes=0, headroom_bytes=150)
+    assert cleaner.prune() == 0
+    assert all(p.exists() for p in files)
+    # 超过上限 10B（460B > 450B）：触发清理并至少清到 <= 450 - 150 = 300B
+    extra = old / 'records-000005.jsonl'
+    extra.write_bytes(b'x' * 60)
+    os.utime(extra, (5, 5))
+    removed = cleaner.prune()
+    assert removed == 2
+    assert not files[0].exists() and not files[1].exists()
+    assert files[2].exists() and files[3].exists() and extra.exists()
+    assert cleaner.status()['usage_bytes'] <= 300 + 256  # retention.json 少量元数据
+    assert not cleaner.status()['pressure']

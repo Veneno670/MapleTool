@@ -112,3 +112,23 @@ def test_chase_steps_away_from_a_mob_inside_the_near_gap():
     plan, reason = plan_chase(perception, platform, (0, 3000), cfg, now=10.)
     assert reason == 'ok' and abs(plan.goal_x-1000) >= cfg['combat'].get('chase', {}).get('min_walk_px', 60)
     assert abs(plan.goal_x-1030) >= 65
+
+
+def test_frozen_hurt_mob_ignores_residual_incoming_velocity():
+    """12-07 200010300 实测：冰冻残怪被冰咆哮推到框外 11~40px，不应因冻结前残留朝向玩家的速度被判 incoming 干等。"""
+    from src.combat.chase import plan_chase
+    from src.common.config import load_config
+    cfg = load_config()
+    platform = SimpleNamespace(surface_y_at=lambda x: 83.)
+    # 雷电术半宽 170，怪在 x=405（离 x=200 的玩家 gap=35px），残留速度 vx=-80（朝玩家）
+    mob = dict(track_id=96, world=(405., 83.), world_bbox=(375., 10., 60., 73.), fresh=True,
+               in_range=False, action='stand', attack_ready=True, first_seen=5.0, velocity=(-80.0, 0.0))
+    perception = {'pose': {'ok': True, 'x': 200., 'feet_y': 83.}, 'mobs': [mob], 'age_s': 0.,
+                  'stale': False, 'error': ''}
+    # 未受伤满血怪：正朝玩家走来，返回 incoming 原地等
+    plan_fresh, reason_fresh = plan_chase(perception, platform, (0., 1000.), cfg, now=10., near_ok=False)
+    assert plan_fresh is None and reason_fresh == 'incoming'
+    # 已受伤冰冻残怪（hurt={96}）：忽略残留 incoming 与 near 等待，按 hurt_min_walk_px 立即贴近补刀
+    plan_hurt, reason_hurt = plan_chase(perception, platform, (0., 1000.), cfg, now=10.,
+                                        near_ok=False, hurt=frozenset({96}))
+    assert reason_hurt == 'ok' and plan_hurt is not None and plan_hurt.hurt == 1

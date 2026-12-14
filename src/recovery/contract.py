@@ -64,6 +64,7 @@ class RecoveryInputs:
     self_brief: dict | None = None
     facing: str | None = None
     goal: tuple | None = None
+    cannot_attack: bool = False
 
     def __post_init__(self):
         if not finite(self.now, self.progress_ts):

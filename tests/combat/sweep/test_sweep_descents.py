@@ -277,3 +277,44 @@ def test_descent_source_step_recovery_requires_grounding(tmp_path, grounded):
         assert ('jump' in core.driver.downs) == grounded
     finally:
         combat.stop_session()
+
+
+def test_descent_chain_uses_release_soft_for_internal_cancel_and_release_all_for_emergency():
+    import threading
+    from src.combat.loop import MotionCancellation
+    from src.combat.sweep.motion import execute_descent_chain
+    world, motion, cancel, edge, _ = simulated_descent('right')
+    external = threading.Event()
+    internal = threading.Event()
+    motion.cancel = MotionCancellation(external, internal)
+    calls = []
+    orig_soft = motion.driver.release_soft
+    orig_all = motion.driver.release_all
+    motion.driver.release_soft = lambda: (calls.append('soft'), orig_soft())
+    motion.driver.release_all = lambda: (calls.append('all'), orig_all())
+
+    orig_sleep = motion.sleep
+    def abort_internal(dt):
+        orig_sleep(dt)
+        if world.t >= 0.05:
+            internal.set()
+    motion.sleep = abort_internal
+    res = execute_descent_chain(motion, [edge])
+    assert not res[0].ok and calls == ['soft']
+
+    calls.clear()
+    internal.clear()
+    world2, motion2, _, edge2, _ = simulated_descent('right')
+    external2 = threading.Event()
+    internal2 = threading.Event()
+    motion2.cancel = MotionCancellation(external2, internal2)
+    motion2.driver.release_soft = lambda: calls.append('soft')
+    motion2.driver.release_all = lambda: (calls.append('all'), motion2.driver.active.clear())
+    orig_sleep2 = motion2.sleep
+    def abort_external(dt):
+        orig_sleep2(dt)
+        if world2.t >= 0.05:
+            external2.set()
+    motion2.sleep = abort_external
+    res2 = execute_descent_chain(motion2, [edge2])
+    assert not res2[0].ok and calls == ['all']

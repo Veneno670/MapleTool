@@ -119,6 +119,32 @@ def test_flow_walk_teleports_then_keeps_walking():
     assert abs(w.x - 700) <= 60
 
 
+def test_chase_teleport_counts_elapsed_time_and_direction_lead():
+    for elapsed in (0., .04, .12):
+        w, mc = setup(100, exclusive=True)
+        released = w.t
+        w.sleep(elapsed)
+        mc.driver.hold_movement_until(released + .5)
+        assert flow_walk(mc, 265, teleport_not_before=released + .080)
+        expected = released + max(.080, elapsed + TP.teleport_lead_ms / 1000)
+        assert abs(mc._last_teleport - expected) < .001
+
+
+def test_cancel_chase_while_waiting_for_teleport():
+    import pytest
+    from src.motion.base import MotionAborted
+
+    w, mc = setup(100, exclusive=True)
+    def cancel_wait(dt):
+        assert dt > .02
+        raise MotionAborted('追击取消')
+
+    mc.sleep = cancel_wait
+    with pytest.raises(MotionAborted):
+        flow_walk(mc, 265, teleport_not_before=w.t + .080)
+    assert not mc.teleport_stats['used'] and not mc.driver.active
+
+
 def test_teleport_cancels_cast_recovery_instead_of_waiting():
     # 11-14 用户：瞬移会取消技能后摇；刚放完技能（后摇 0.5s）要走远路时直接瞬移，不等后摇
     w, mc = setup(100, exclusive=True)
@@ -151,7 +177,7 @@ def test_engage_cancel_right_after_teleport_never_presses_direction():
     w, mc = setup(100, exclusive=True)
     original = mc.teleport_toward
 
-    def teleport_then_cancel(pose, target):
+    def teleport_then_cancel(pose, target, **kwargs):
         w_cancel_at = w.t + .12                 # 跳变后等待期内（模拟世界里跳变几乎即时）战斗叫停
         orig_tick = mc._tick
 
@@ -161,7 +187,7 @@ def test_engage_cancel_right_after_teleport_never_presses_direction():
             orig_tick()
         mc._tick = tick
         try:
-            return original(pose, target)
+            return original(pose, target, **kwargs)
         finally:
             mc._tick = orig_tick
     mc.teleport_toward = teleport_then_cancel
@@ -247,3 +273,78 @@ def test_failed_teleport_drifting_backwards_resyncs_the_stuck_key():
     assert any(k == 'LEFT' and not d for _t, k, d in log)
     assert 'left' not in w.keys                  # 补按后游戏里的左键松开了
     assert w.platform is not None and abs(w.x - 900) <= 16
+
+
+def test_driver_teleport_ready_at_applies_to_all_entries_and_sets_cast_ready_at():
+    """12-04：施法完→瞬移间隔经 driver.teleport_ready_at 统一约束所有入口，同时瞬移按下写入 driver.cast_ready_at。"""
+    import random
+    from src.input.humanize import HoldSampler
+    w, mc = setup(100)
+    mc.driver.holds = HoldSampler({
+        'teleport_lead': [15, 25, 45],
+        'teleport': [50, 62, 95],
+        'teleport_release_after': [120, 145, 190],
+        'teleport_settle': [80, 110, 160],
+        'teleport_to_cast': [170, 210, 280],
+    }, rng=random.Random(19))
+    log = []
+    orig = w.send
+    w.send = lambda physical, down: (log.append((w.t, physical, down)), orig(physical, down))
+    mc.driver.last_cast_release_at = w.t
+    mc.driver.teleport_ready_at = w.t + 0.340    # 模拟 CastController._hold_movement 写入
+    assert mc.teleport_toward(w.pose(), 500)     # 不传 not_before（如 _walk_to_x / _teleport_step）也必须遵守
+    tp_down = next(t for t, k, d in log if k == 'SPACE' and d)
+    assert tp_down >= 0.340 - 1e-3
+    assert abs(mc.driver.last_teleport_at - tp_down) <= 1e-3
+    assert tp_down + 0.170 <= mc.driver.cast_ready_at <= tp_down + 0.280 + 1e-6
+
+
+def test_interrupted_teleport_rechecks_jumped_in_finally():
+    """12-04：瞬移按下后立刻被战斗叫停，等完 release_after 后补看一次定位，应正确记 jumped=1。"""
+    from src.motion.base import MotionAborted
+    w, mc = setup(100)
+    orig_tap = mc._tap
+    def tap_then_cancel(key, hold_s):
+        orig_tap(key, hold_s)
+        if key == 'teleport':
+            mc.cancel.set()
+    mc._tap = tap_then_cancel
+    try:
+        mc.teleport_toward(w.pose(), 700)
+    except MotionAborted:
+        pass
+    assert mc.teleport_stats['jumped'] == 1
+
+
+def test_teleport_walk_tail_px_works_for_walk_to_x_and_flow_walk():
+    tail_tp = replace(TP, teleport_walk_tail_px=(35.0, 65.0, 115.0))
+    # Remaining distance 175 < 150 + 35 (min tail) -> walks cleanly without AttributeError or teleporting
+    w, mc = setup(300, params=tail_tp)
+    assert mc.walk_to_x(475)
+    assert not w.teleports
+
+    w2, mc2 = setup(300, params=tail_tp)
+    assert flow_walk(mc2, 475, bounds=(0, 1000))
+    assert not w2.teleports
+
+    # Long distance still teleports
+    w3, mc3 = setup(100, params=tail_tp)
+    assert flow_walk(mc3, 700, bounds=(0, 1000))
+    assert w3.teleports
+
+
+def test_resync_key_uses_resync_tap_sampler():
+    import random
+    from src.input.humanize import HoldSampler
+    w, mc = setup(300)
+    mc.driver.holds = HoldSampler({"resync_tap": [40, 56, 95]}, rng=random.Random(9))
+    log = []
+    orig = w.send
+    w.send = lambda physical, down: (log.append((w.t, physical, down)), orig(physical, down))
+    durs = []
+    for _ in range(15):
+        log.clear()
+        assert mc._resync_key("left", "test")
+        durs.append(round((log[1][0] - log[0][0]) * 1000, 1))
+    assert min(durs) >= 40.0 - 1e-3 and max(durs) <= 95.0 + 1e-3
+    assert len(set(durs)) > 5

@@ -4,7 +4,6 @@ import pytest
 from src.common.config import load_config
 from src.combat.patrol.platform_plan import single_plan, single_platform_points, short_patrol_bounds, RouteError
 from src.combat.sweep.route import SweepRoute, SweepPoint
-from src.combat.sweep.plan import _platform_points
 from src.topology.model import Edge, LadderRope
 from tests.combat.patrol.test_single_patrol import graph, flat
 
@@ -44,10 +43,9 @@ def test_short_oscillation_requires_actual_motion_to_each_endpoint():
     assert route._reached(1, 60, points[1])
 
 
-def test_multi_and_full_map_do_not_add_short_oscillation():
+def test_multi_does_not_add_short_oscillation():
     cfg = load_config(); g = graph(flat(1, 0, 100))
     assert len(single_platform_points(g, 1, cfg)) == 1
-    assert len(_platform_points([], 1, g, cfg)) == 1
 
 
 def test_single_ignores_rope_but_multi_avoids_it():

@@ -36,6 +36,24 @@ class StandaloneMinimap:
             if self.timings is not None and self._dot_ms > 0:
                 self.timings.add('minimap_dot', self._dot_ms)
 
+    def _padded_canvas(self, w: int, h: int):
+        """扁平/窄小地图（如 211042200 高 76px、游戏框高 91px）：按游戏同款深灰底补齐再对齐，偏移换算回原图坐标。"""
+        ch, cw = self.canvas.shape[:2]
+        px, py = max(0, int(w) - cw), max(0, int(h) - ch)
+        if px == 0 and py == 0:
+            return self.canvas, self.gray, self.opaque, 0, 0
+        key = (px, py)
+        cached = getattr(self, '_pad_cache', None)
+        if cached is not None and cached[0] == key:
+            return cached[1], cached[2], cached[3], px, py
+        bg = tuple(int(v) for v in self.params.background_bgr)
+        bg_gray = int(round(0.114 * bg[0] + 0.587 * bg[1] + 0.299 * bg[2]))
+        p_canvas = cv2.copyMakeBorder(self.canvas, py, py, px, px, cv2.BORDER_CONSTANT, value=bg)
+        p_gray = cv2.copyMakeBorder(self.gray, py, py, px, px, cv2.BORDER_CONSTANT, value=bg_gray)
+        p_opaque = cv2.copyMakeBorder(self.opaque, py, py, px, px, cv2.BORDER_CONSTANT, value=0)
+        self._pad_cache = (key, p_canvas, p_gray, p_opaque)
+        return p_canvas, p_gray, p_opaque, px, py
+
     def _update(self, frame, timestamp):
         started = time.perf_counter()
         result = self.native.detect(frame)
@@ -48,18 +66,16 @@ class StandaloneMinimap:
         x, y, w, h = box
         if min(x, y) < 0 or min(w, h) <= 0 or x+w > frame.shape[1] or y+h > frame.shape[0]:
             return MinimapResult(False, 'standalone_canvas_invalid', timestamp=timestamp)
-        # Every published coordinate needs artwork alignment from THIS frame.
-        # A valid yellow marker alone cannot prove the map or scrolling offset.
-        match = match_opaque_viewport(frame[y:y+h, x:x+w], self.gray, self.opaque)
+        crop = frame[y:y+h, x:x+w]
+        p_canvas, p_gray, p_opaque, pad_x, pad_y = self._padded_canvas(w, h)
+        match = match_opaque_viewport(crop, p_gray, p_opaque)
         if match is None:
             return MinimapResult(False, 'standalone_canvas_unmatched', **missing)
-        score, offset = match
+        score, (raw_ox, raw_oy) = match
+        offset = (int(raw_ox) - pad_x, int(raw_oy) - pad_y)
         if not result.is_detected or result.subpixel_pos is None:
-            # Recheck dark-background markers against aligned artwork instead
-            # of requiring a bright rim outside every black marker outline.
-            ox, oy = map(int, offset)
-            crop = frame[y:y+h, x:x+w]
-            background = self.canvas[oy:oy+h, ox:ox+w]
+            px, py = int(raw_ox), int(raw_oy)
+            background = p_canvas[py:py+h, px:px+w]
             candidate = None
             if background.shape == crop.shape and score >= .9:
                 started = time.perf_counter()

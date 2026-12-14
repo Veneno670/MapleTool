@@ -63,8 +63,8 @@ def test_unknown_tier_is_rejected(value):
 def test_tier_table_rows_for_the_panel():
     rows = performance.tier_table(load_config())
     assert [row['id'] for row in rows] == [1, 2, 3, 4, 5]
-    assert rows[0]['rates'] == [12, 30, 30, 15] and rows[3]['rates'] == [6, 15, 18, 6]
-    assert performance.tier_table({})[0]['rates'] == [12, 30, 30, 15]     # 拿不到配置时用默认值显示
+    assert rows[0]['rates'] == [30, 30, 30, 15] and rows[3]['rates'] == [6, 15, 18, 6]
+    assert performance.tier_table({})[0]['rates'] == [30, 30, 30, 15]     # 拿不到配置时用默认值显示
 
 
 def test_selected_tier_in_local_yaml_is_applied_on_load(tmp_path):

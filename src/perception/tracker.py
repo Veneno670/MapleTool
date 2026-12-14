@@ -68,6 +68,8 @@ class TrackedMob:
     attack_ready: bool = True
     killed_by_hp: bool = False      # 头顶出现清空血条判死（比死亡动作识别早）
     raw_action: str = ''            # 识别器给出的原始动作（action 是确认死亡后的对外标签）
+    hp_empty: bool = False          # 头顶出现过清空血条、死亡还没确认（怪还在画面里）：按住的技能可以先松开
+    hp_ratio: float | None = None   # 最近未被伤害数字遮挡时读到的血条填充比例 (0, 1]；遮挡期间短暂保留供残怪补刀与卡怪判定
 
     def brief(self):
         result = asdict(self)
@@ -95,6 +97,10 @@ class _Track:
     die_since: float | None = None      # 死亡迹象（死亡动作 / 清空血条）挂起起点，尚未确认
     hp_empty: bool = False              # 挂起期间见过清空血条：确认后标成 die_hp
     hp_until: float | None = None       # 清空血条后到此刻前，读成活体也不撤销死亡迹象
+    hp_since: float | None = None       # 这次挂起里第一次看到清空血条的时刻（不随后续帧刷新）
+    hp_release_until: float | None = None  # 12-04 本只怪本次空血暂放截止时刻（偏右对数正态抽样，避免 600ms 固定尖峰）
+    hp_ratio: float | None = None       # 最近读到的非空血条比例 (0, 1]
+    hp_ratio_ts: float | None = None    # 最近读到非空血条的帧时刻
 
 
 def _is_die(action) -> bool:
@@ -117,7 +123,8 @@ class MobTracker:
         defaults = dict(fresh_s=.5, drop_s=.6, max_distance=90, min_iou=.05,
                         distance_weight=1., iou_weight=.35, ema_alpha=.6,
                         velocity_alpha=.4, max_predict_s=.5, damping=.85,
-                        max_speed=500, max_dt=.6, death_vanish_s=.5, death_hold_s=1.)
+                        max_speed=500, max_dt=.6, death_vanish_s=.5, death_hold_s=1.,
+                        hp_release_s=.6, hp_ratio_ttl_s=3.5)
         self.cfg = {key: _time(cfg.get(key, value)) for key, value in defaults.items()}
         for key, value in self.cfg.items():
             if value < 0:
@@ -127,6 +134,11 @@ class MobTracker:
                 raise ValueError(f"{key} 必须在 [0, 1]")
         if self.cfg["max_distance"] <= 0 or self.cfg["max_dt"] <= 0:
             raise ValueError("max_distance/max_dt 必须为正数")
+        hp_rng = cfg.get("hp_release_ms")
+        self._hp_release_sampler = None
+        if isinstance(hp_rng, (list, tuple)) and len(hp_rng) == 3:
+            from src.input.humanize import HoldSampler
+            self._hp_release_sampler = HoldSampler({"hp_release": hp_rng}, float(cfg.get("hp_release_sigma", 0.5)))
         self._tracks: dict[int, _Track] = {}
         self._next_id = 1
         self._ts: float | None = None
@@ -183,7 +195,9 @@ class MobTracker:
         """有死亡迹象后怪从画面消失满 death_vanish_s 才算真死，并保持 death_hold_s。"""
         track.action = (HP_KILLED_ACTION if track.hp_empty
                         else track.raw_action if _is_die(track.raw_action) else 'die1')
-        track.die_since, track.hp_empty, track.hp_until = None, False, None
+        track.die_since = track.hp_until = track.hp_since = track.hp_release_until = None
+        track.hp_empty = False
+        track.hp_ratio = track.hp_ratio_ts = None
         track.killed_until = ts + self.cfg["death_hold_s"]
 
     def _snapshot(self, ts, projection):
@@ -196,6 +210,12 @@ class MobTracker:
             if track.projected:
                 screen = (_box(projection.box_to_screen(box))
                           if projection is not None else track.screen_box)
+            hp_until = (track.hp_release_until if track.hp_release_until is not None
+                        else (track.hp_since + self.cfg["hp_release_s"]) if track.hp_since is not None else None)
+            hp_ratio = (track.hp_ratio if (track.hp_ratio is not None and track.hp_ratio_ts is not None
+                                           and track.killed_until is None
+                                           and ts - track.hp_ratio_ts <= self.cfg["hp_ratio_ttl_s"])
+                        else None)
             result.append(TrackedMob(
                 track.track_id, track.mob_id, screen, track.score, track.action,
                 ts, track.last_seen, track.velocity,
@@ -203,7 +223,11 @@ class MobTracker:
                 box if track.projected and projection is not None else None,
                 ts - track.last_seen <= self.cfg["fresh_s"], track.first_seen,
                 killed_by_hp=track.killed_until is not None and track.action == HP_KILLED_ACTION,
-                raw_action=track.raw_action or track.action))
+                raw_action=track.raw_action or track.action,
+                # 只在第一次看到空血条后 hp_release 窗口内对外标空：剩一丝血读成空条时，过后接着打（11-29/12-04）
+                hp_empty=(track.hp_empty and track.killed_until is None and hp_until is not None
+                          and ts < hp_until),
+                hp_ratio=hp_ratio))
         return tuple(result)
 
     def mark_killed(self, track_ids, ts: float, hold_s: float = 1.5) -> None:
@@ -214,9 +238,32 @@ class MobTracker:
             track = self._tracks.get(key)
             if track is not None and track.killed_until is None:
                 track.hp_empty, track.hp_until = True, float(ts) + float(hold_s)
+                if track.hp_since is None:
+                    track.hp_since = float(ts)
+                    dur = (self._hp_release_sampler.seconds("hp_release", self.cfg["hp_release_s"])
+                           if self._hp_release_sampler is not None else self.cfg["hp_release_s"])
+                    track.hp_release_until = track.hp_since + dur
                 if track.die_since is None:
                     track.die_since = float(ts)
+                track.hp_ratio = 0.0
+                track.hp_ratio_ts = float(ts)
                 track.action = DEATH_SUSPECT_ACTION
+
+    def update_hp_ratios(self, ratios: dict[int, float], ts: float) -> None:
+        """记录未被伤害数字遮挡时读到的非空血条比例；若之前误挂了空血迹象，看到实打实的绿血立即撤销空血标记。"""
+        now = float(ts)
+        for key, fill in ratios.items():
+            track = self._tracks.get(key)
+            if track is None or track.killed_until is not None:
+                continue
+            track.hp_ratio = float(fill)
+            track.hp_ratio_ts = now
+            if track.hp_empty and fill > 0.0:
+                track.hp_empty = False
+                track.hp_until = track.hp_since = track.hp_release_until = None
+                if track.action == DEATH_SUSPECT_ACTION and not _is_die(track.raw_action):
+                    track.die_since = None
+                    track.action = track.raw_action or 'stand'
 
     def update(self, detections, ts: float, projection: Projection | None = None) -> tuple[TrackedMob, ...]:
         ts = self._check_time(ts)
@@ -277,7 +324,9 @@ class MobTracker:
                 continue
             if _is_die(track.action):
                 track.first_seen = seen     # 确认死亡后又在原处出现活怪：当新刷的怪
-            track.die_since, track.hp_empty, track.hp_until = None, False, None   # 站起来了：挂起的死亡是受击僵直
+                track.hp_ratio = track.hp_ratio_ts = None
+            track.die_since = track.hp_until = track.hp_since = track.hp_release_until = None   # 站起来了：挂起的死亡是受击僵直
+            track.hp_empty = False
             track.score, track.action = score, detection.action
             dt = seen - track.last_seen
             if dt > 0:

@@ -3,7 +3,7 @@ from src.common.config import load_config
 
 
 def test_explicit_directory_still_loads_local_override(tmp_path):
-    (tmp_path/'default.yaml').write_text('sweep:\n  rebuild_threshold: 0.15\n', encoding='utf-8')
-    (tmp_path/'local.yaml').write_text('sweep:\n  rebuild_threshold: 0\n', encoding='utf-8')
-    assert load_config(tmp_path)['sweep']['rebuild_threshold'] == 0
-    assert load_config()['sweep']['rebuild_threshold'] == .15
+    (tmp_path/'default.yaml').write_text('perception:\n  mobs:\n    template_max_fps: 12\n', encoding='utf-8')
+    (tmp_path/'local.yaml').write_text('perception:\n  mobs:\n    template_max_fps: 8\n', encoding='utf-8')
+    assert load_config(tmp_path)['perception']['mobs']['template_max_fps'] == 8
+    assert load_config()['perception']['mobs']['template_max_fps'] == 12

@@ -69,6 +69,7 @@ class YoloMobDetector:
             raise ValueError(f"{model_dir}/meta.json 没有 mob_classes")
         self.imgsz = int(ycfg.get("imgsz") or meta.get("imgsz") or 800)
         self.conf = float(ycfg.get("conf", .5))
+        self.death_conf = float(ycfg.get("death_conf", min(self.conf, .35)))
         self.iou = float(ycfg.get("iou", .5))
         # auto：听权重 meta.json 的 death（死亡类在实机上可不可靠只有训练那版知道），没写就用模板判死
         self.death = str(ycfg.get("death", "auto"))
@@ -151,7 +152,9 @@ class YoloMobDetector:
         self.last_error = ""
 
     def _predict(self, frame):
-        result = self.model.predict(frame, imgsz=self.imgsz, conf=self.conf, iou=self.iou,
+        query_conf = (min(self.conf, self.death_conf)
+                      if self.death == "model" and self.death_classes else self.conf)
+        result = self.model.predict(frame, imgsz=self.imgsz, conf=query_conf, iou=self.iou,
                                     device=self.device, verbose=False)[0]
         boxes = result.boxes
         if boxes is None or len(boxes) == 0:
@@ -178,8 +181,16 @@ class YoloMobDetector:
             out = []
             for x1, y1, x2, y2, score, cls in rows:
                 cls = int(cls)
+                score_f = float(score)
                 dead_by_model = cls in self.death_classes and self.death == "model"
-                mob_id = self.mob_classes.get(cls) or (self.death_classes.get(cls) if dead_by_model else None)
+                if dead_by_model:
+                    if score_f < self.death_conf:
+                        continue
+                    mob_id = self.death_classes.get(cls)
+                else:
+                    if score_f < self.conf:
+                        continue
+                    mob_id = self.mob_classes.get(cls)
                 if mob_id is None:        # 主角色、死亡类（判死用模板时）等不当成怪
                     continue
                 box = (float(x1), float(y1), float(x2 - x1), float(y2 - y1))

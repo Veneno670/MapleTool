@@ -85,3 +85,30 @@ def test_recovery_check_ticks_quickly():
     worker.start()
     worker.join(2.)
     assert len(calls) == 3 and calls[2] - calls[0] < 10 * RECOVERY_CHECK_TICK_S
+
+
+def test_tap_mode_cast_adds_right_skewed_interval_jitter():
+    import random
+    from src.combat.cast import CastController
+    from src.common.config import load_config
+    from src.input.humanize import HoldSampler
+    from tests.combat.test_combat import Driver, mob, perception
+
+    cfg = load_config()
+    cfg['combat']['attack_mode'] = 'tap'
+    cfg['combat']['attack_reaction']['enabled'] = False
+    cfg['combat']['knockback_facing']['enabled'] = False
+    clock = [10.0]
+    drv = Driver()
+    drv.holds = HoldSampler({'tap_interval_jitter': [15, 42, 115], 'attack': [40, 60, 110]}, rng=random.Random(7))
+    caster = CastController(drv, cfg, clock=lambda: clock[0], wait=lambda dt: clock.__setitem__(0, clock[0] + dt))
+    p = perception([mob(1, 500, in_range=True)], x=500)
+    intervals = []
+    for _ in range(20):
+        res = caster.cast(p)
+        assert res['ok']
+        intervals.append(caster._tap_interval_s - caster.interval_s)
+        assert not caster.ready(caster.last_cast_time + caster.interval_s + 0.005)
+        clock[0] = caster.last_cast_time + caster._tap_interval_s + 0.001
+        assert caster.ready(clock[0])
+    assert all(0.015 <= j <= 0.115 for j in intervals) and len({round(j, 4) for j in intervals}) > 10

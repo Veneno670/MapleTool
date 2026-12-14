@@ -28,7 +28,8 @@ def _caster(now, cfg=None, seed=3):
 
 def test_config_enables_two_tiers():
     c = load_config()['combat']['attack_reaction']
-    assert c['enabled'] and c['sudden_ms'] == [90, 170, 350] and c['expected_ms'] == [30, 60, 150]
+    assert (c['enabled'] and c['sudden_ms'] == [110, 165, 310]
+            and c['expected_ms'] == [40, 65, 145] and c['recast_ms'] == [95, 115, 200])
 
 
 def test_sudden_mob_waits_its_sampled_delay_then_casts():
@@ -36,7 +37,7 @@ def test_sudden_mob_waits_its_sampled_delay_then_casts():
     caster = _caster(now)
     p = _scene(since=10.0, first_seen=9.9)                     # 进框前只看到 0.1s：突然出现
     plan = caster.reaction_wait(p)
-    assert plan is not None and plan['tier'] == 'sudden' and 0.09 <= plan['delay_s'] <= 0.35
+    assert plan is not None and plan['tier'] == 'sudden' and 0.11 <= plan['delay_s'] <= 0.31
     assert caster.reaction_ready_at == plan['ready_at']
     assert caster.cast(p) == {'ok': False, 'reason': 'reaction_wait'}
     assert not caster.driver.active
@@ -75,15 +76,22 @@ def test_earliest_ready_mob_decides_when_several_are_in_range():
     assert caster.reaction_wait(p)['ready_at'] == min(plans + [r[0] + r[1] for r in caster.reaction._plans.values()])
 
 
-def test_recast_after_release_on_the_same_mob_does_not_wait():
+def test_recast_after_release_waits_compact_recast_delay():
     now = [10.0]
     caster = _caster(now)
     p = _scene(since=10.0, first_seen=9.0)
     now[0] = 10.5
     assert caster.cast(p)['ok']
-    caster.release('cannot_attack')                                  # 被撞开松了键
-    now[0] = 10.8
-    assert caster.reaction_wait(p) is None and caster.cast(p)['ok']
+    caster.release('no_target')                                      # 误判空血松了键
+    now[0] = 11.1
+    p_back = _scene(since=10.0, first_seen=9.0)
+    p_back['timestamp'] = 11.1
+    plan = caster.reaction_wait(p_back)
+    assert plan is not None and plan['tier'] == 'recast' and 0.095 <= plan['delay_s'] <= 0.200
+    assert caster.cast(p_back)['reason'] == 'reaction_wait'
+    now[0] = plan['ready_at']
+    res = caster.cast(p_back)
+    assert res['ok'] and res['react_tier'] == 'recast'
 
 
 def test_holding_the_key_never_waits():

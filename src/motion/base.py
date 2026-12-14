@@ -63,6 +63,7 @@ class MotionParams:
     # 平台内走位用瞬移（快速移动，只用水平）：0=关闭；角色没配 input.keys.teleport 也不用
     teleport: float = 0
     teleport_px: float = 150            # 20 级瞬移距离（11-14 实测 ≈151）
+    teleport_walk_tail_px: tuple[float, float, float] | None = None  # 接近目标只剩最后几步（如 [35,65,115]）时改走路停稳
     teleport_fall_margin_px: float = 100  # 朝瞬移方向是跌落边时，瞬移后还要留出一次击飞的距离（10-31 实测 64–97）
     teleport_gap_ms: float = 900        # 两次瞬移按下间隔（11-14 实测 560ms 被吞、≥610 全成功；11-15 用户调到 900）
     teleport_lead_ms: float = 10        # 方向键先于瞬移键（0–20ms 不预走）
@@ -89,7 +90,20 @@ class MotionParams:
 
     @classmethod
     def from_cfg(cls, c: dict) -> MotionParams:
-        return cls(**{k: float(c[k]) for k in cls.__dataclass_fields__ if k in c})
+        kwargs = {}
+        for k in cls.__dataclass_fields__:
+            if k not in c or c[k] is None:
+                continue
+            v = c[k]
+            if k == "teleport_walk_tail_px":
+                if isinstance(v, (list, tuple)) and len(v) == 3:
+                    kwargs[k] = (float(v[0]), float(v[1]), float(v[2]))
+                elif isinstance(v, (int, float)):
+                    fv = float(v)
+                    kwargs[k] = (fv, fv, fv)
+            else:
+                kwargs[k] = float(v)
+        return cls(**kwargs)
 
 
 @dataclass

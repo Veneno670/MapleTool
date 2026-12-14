@@ -158,8 +158,8 @@ def plan_multi_platform(graph, platform_ids, cfg, x_ranges=None, cost=None, guar
             plan.errors.append(f'P{pid} → P{pids[nxt]} 无路径（可能只能下跳不能上去）')
             continue
         platforms, actions = _leg_detail(graph, cfg, a, b)
-        if 'climb_up' in actions or 'climb_down' in actions:
-            plan.warnings.append(f'P{pid} → P{pids[nxt]} 使用绳梯')
+        if any(act in actions for act in ('climb_up', 'climb_down', 'climb_jump')):
+            plan.warnings.append(f'P{pid} → P{pids[nxt]} 使用绳梯/锁链')
         plan.legs.append(PatrolLeg(pid, a.x, pids[nxt], b.x, round(seconds, 3),
                                    tuple(platforms), actions))
         plan.transition_seconds += seconds

@@ -10,19 +10,22 @@ import re
 import tempfile
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from src.common.profiles import BEIJING, atomic_write
+
 log = logging.getLogger(__name__)
 DEFAULTS = {'enabled': False, 'url': '', 'manual_stop': True}
-BEIJING = timezone(timedelta(hours=8))
 REASONS = {
     'user_stop': '手动停止', 'core_shutdown': '工具关闭',
     'recovery_failed': '自动脱困失败',
-    'external_stop_or_focus_lost': '控制许可关闭或游戏失焦超时',
+    'external_stop_or_focus_lost': '控制许可关闭或游戏画面中断超时',
     'lie_detector_active': '检测到测谎，巡逻已停止',
+    'lie_confirm_unconfirmed': '测谎通过弹窗未能自动关闭，已安全停止巡逻',
+    'character_immobile_alert': '角色疑似死亡或界面锁死无法行动，已紧急停止巡逻',
     'auto_resume_cancelled': '已取消自动恢复',
     'all_patrol_points_unreachable': '所有巡逻点均不可达',
     'empty_patrol_route': '巡逻路线为空',
@@ -72,19 +75,7 @@ def load_settings(path: Path):
 
 def save_settings(path: Path, values):
     values = validate_settings(values)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
-                                         prefix='.bark-', suffix='.tmp', delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(values, stream, ensure_ascii=False, indent=2)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    atomic_write(path, json.dumps(values, ensure_ascii=False, indent=2).encode('utf-8'))
     return values
 
 
@@ -130,7 +121,7 @@ def is_manual(reason):
 
 
 class BarkNotifier:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, outbox_dir: Path | None = None):
         self.path = path
         self.queue = Queue(maxsize=16)
         self._lock = threading.Lock()
@@ -140,7 +131,8 @@ class BarkNotifier:
         self._recovery_episode = None
         self._fall_episode = None
         from src.common.bark_outbox import DisconnectOutbox
-        self.outbox = DisconnectOutbox(path.parent/'bark-outbox', lambda: load_settings(self.path),
+        target_outbox = Path(outbox_dir) if outbox_dir is not None else path.parent / 'bark-outbox'
+        self.outbox = DisconnectOutbox(target_outbox, lambda: load_settings(self.path),
                                        lambda *args: send_push(*args))
 
     def start(self):

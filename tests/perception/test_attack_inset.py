@@ -63,9 +63,8 @@ def test_minimap_jitter_below_threshold_is_not_motion():
     assert inset.error(lost(3., 2.9), 3.) == ((6., 4.), 'settled')
 
 
-def test_engine_and_combat_view_use_the_capped_inset(tmp_path):
-    from src.combat.view import view_rect
-    from tests.perception.test_perception_engine import engine, observation, FakeSelfTracker, config
+def test_engine_uses_the_capped_inset(tmp_path):
+    from tests.perception.test_perception_engine import engine, observation, FakeSelfTracker
 
     class Lost(FakeSelfTracker):
         def update(self, frame, pose, context, ts, frame_id, mob_boxes=(), keys=(), key_facing=None):
@@ -76,9 +75,3 @@ def test_engine_and_combat_view_use_the_capped_inset(tmp_path):
     snapshot = e.process(observation(10.))
     assert snapshot.attack.error_world == (6., 4.) and snapshot.attack.inset_reason == 'settled'
     assert snapshot.self_obs.error_screen == (80., 80.)          # 人物识别自己的误差不变（他人排除、画面误差框照旧）
-    brief = snapshot.brief(now=10.)
-    cfg = {'perception': {**config()['perception'], 'screen_to_world': 1., 'exclude': []}}
-    cfg['perception']['mobs'] = {**cfg['perception']['mobs'], 'search_box': [0, 0, 400, 400]}
-    rect = view_rect({**brief, 'pose': {'ok': True}}, cfg)
-    wide = view_rect({**brief, 'pose': {'ok': True}, 'attack': {}}, cfg)   # 没有出手缩量时退回原始误差
-    assert rect.x1 - rect.x0 == 400 - 2*6 and wide.x1 - wide.x0 == 400 - 2*80

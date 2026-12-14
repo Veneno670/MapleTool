@@ -138,7 +138,6 @@ def test_short_skill_margin_does_not_erase_box():
 
 
 def test_fifteen_targets_are_not_capped_at_six():
-    from src.combat.feedback import HitFeedback
     from tests.combat.test_combat import mob
     cfg = load_config()
     cfg['skills']['large'] = wz({'lt': [-400, -350], 'rb': [400, 250]}, count=15)
@@ -148,28 +147,12 @@ def test_fifteen_targets_are_not_capped_at_six():
     assert coverage_at(view['mobs'], 100, 100, selected_skill(cfg), 0) == 15
     result = CastController(Driver(), cfg, wait=lambda _: False).cast(view)
     assert len(result['track_ids']) == 15
-    feedback = HitFeedback(cfg)
-    feedback.cast(result['track_ids'], 0)
-    assert len(feedback.pending[0][1]) == 15
 
 
 def test_directional_coverage_does_not_combine_two_casts():
     skill = wz({'lt': [-150, -70], 'rb': [-10, 0]})
     mobs = [{'world_bbox':(x, -20, 5, 10)} for x in (-100, -80, 70, 90, 110)]
     assert coverage_at(mobs, 0, 0, skill, 0) == 3
-
-
-def test_effective_coverage_keeps_directional_blind_spot():
-    from tests.combat.test_combat import graph
-    from src.combat.sweep.route import SweepPoint
-    from src.combat.sweep.plan import effective_coverage
-    from src.combat.sites import SpawnPoint
-    cfg = load_config()
-    cfg['combat']['skill'] = 'gap'
-    cfg['skills']['gap'] = wz({'lt': [-200, -70], 'rb': [-50, 0]})
-    cfg['combat']['attack_range_margin_px'] = 0
-    spawns = [SpawnPoint(0, 1, 100., 100., (100., 100.))]
-    assert effective_coverage(spawns, [[SweepPoint(1, 100.)]], graph(), cfg)[0] == 0
 
 
 def test_unknown_selection_fails_instead_of_using_thunderbolt():

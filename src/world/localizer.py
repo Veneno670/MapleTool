@@ -225,9 +225,11 @@ class Localizer:
             latest = self.latest
             waiting = (self.visual_enabled and pose.ok and self._last_fix_t is not None
                        and t-self._last_fix_t <= self.visual_hold_s)
+            self._counted_minimap_t = None
             if not waiting or latest is None or t-latest.t > self.visual_wait_s:
                 self.latest = pose
                 self.counters['minimap'] += 1
+                self._counted_minimap_t = pose.t
         return pose
 
     def stats(self) -> dict:
@@ -246,7 +248,9 @@ class Localizer:
             if world is None:
                 if self.latest is None or self.latest.t < pending.t:
                     self.latest = pending
-                    self.counters['minimap'] += 1
+                    if getattr(self, '_counted_minimap_t', None) != pending.t:
+                        self.counters['minimap'] += 1
+                        self._counted_minimap_t = pending.t
                 return None
             self._last_fix_t = pending.t
             refined = self._refine(pending, float(world[0]), float(world[1]))

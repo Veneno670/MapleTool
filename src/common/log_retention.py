@@ -18,12 +18,15 @@ class LogRetention:
     SUBDIRS = ('run_logs', 'logs', 'combat')
 
     def __init__(self, runtime, *, limit_bytes=12 * 2**30, min_free_bytes=5 * 2**30,
-                 interval_s=30., active_directory=None):
+                 headroom_bytes=None, interval_s=30., active_directory=None):
         self.runtime = Path(runtime).resolve()
         self.limit_bytes = int(limit_bytes)
         self.min_free_bytes = int(min_free_bytes)
+        self.headroom_bytes = None if headroom_bytes is None else int(headroom_bytes)
         self.interval_s = float(interval_s)
-        if self.limit_bytes < 0 or self.min_free_bytes < 0 or not math.isfinite(self.interval_s) or self.interval_s <= 0:
+        if (self.limit_bytes < 0 or self.min_free_bytes < 0
+                or (self.headroom_bytes is not None and self.headroom_bytes < 0)
+                or not math.isfinite(self.interval_s) or self.interval_s <= 0):
             raise ValueError('日志容量与磁盘预留必须非负，清理周期必须为正数')
         self.active = Path(active_directory).resolve() if active_directory else None
         self._halt = threading.Event()
@@ -112,8 +115,14 @@ class LogRetention:
                 files.sort(key=lambda row: (2 if self.active and row[2].parent == self.active
                                             else 0 if row[2].is_relative_to(self.runtime / 'run_logs') else 1,
                                             row[0], str(row[2])))
-                for _, size, path in files:
-                    if total <= self.limit_bytes and free >= self.min_free_bytes:
+                # 触发清理时预留 headroom（默认 8% 容量余量与 5% 磁盘空闲余量滞回缓冲），避免贴线时反复触发微删
+                need_prune = total > self.limit_bytes or free < self.min_free_bytes
+                headroom = (max(0, int(self.limit_bytes * 0.08)) if self.headroom_bytes is None
+                            else min(self.limit_bytes, self.headroom_bytes))
+                target_limit = max(0, self.limit_bytes - headroom) if total > self.limit_bytes else self.limit_bytes
+                target_free = int(self.min_free_bytes * 1.05) if free < self.min_free_bytes else self.min_free_bytes
+                for _, size, path in (files if need_prune else ()):
+                    if total <= target_limit and free >= target_free:
                         break
                     if path in protected:
                         continue

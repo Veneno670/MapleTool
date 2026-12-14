@@ -7,16 +7,26 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import random
 
 from src.combat.targeting import coverage_at, live_mobs
 from src.common.skills import horizontal_reach, near_gap, selected_skill
+from src.input.humanize import HoldSampler, bounded_point
 
-DEFAULTS = {'max_chase_px': None, 'respawn_s': 7., 'stand_px': 80., 'min_walk_px': 60., 'predict_s': .5, 'max_predict_px': 60.,
+_JITTER_RNG = random.Random()
+
+DEFAULTS = {'max_chase_px': None, 'respawn_s': 7., 'stand_px': 80., 'min_walk_px': 60., 'hurt_min_walk_px': 28.,
+            'goal_jitter_px': 0., 'predict_s': .5, 'max_predict_px': 60.,
             'max_mob_speed': 180., 'min_track_age_s': .25, 'incoming_wait_s': 1., 'near_gap_px': 60.,
             'near_wait_s': 1., 'far_gap_px': 150., 'replan_px': 120.,
             'replan_after_s': 1., 'commit_s': 1.5, 'cooldown_s': 1., 'engage_hold_s': 1.,
             'arrive_grace_s': 1., 'max_failures': 3, 'unreachable_s': 60., 'idle_s': 1., 'edge_return_px': 30.,
-            'wave_clear': True, 'wave_urgent_s': 2., 'hurt_s': 4., 'hurt_stay_px': 200.}
+            'wave_clear': True, 'wave_urgent_s': 2., 'hurt_s': 7., 'hurt_stay_px': 240.,
+            'hurt_step_enabled': True, 'hurt_step_out_s': 0.7, 'hurt_step_max_gap_px': 150.0,
+            'hurt_step_min_walk_px': 30.0, 'hurt_step_max_walk_px': 180.0, 'hurt_step_inset_px': 35.0,
+            'hurt_step_stop_margin_px': 20.0, 'hurt_step_min_hold_s': 0.45,
+            'hurt_step_cooldown_s': 2.8, 'hurt_step_avoid_px': 55.0,
+            'near_wait_range_s': None, 'cooldown_range_s': None, 'engage_hold_range_s': None}
 
 
 def chase_settings(cfg):
@@ -105,10 +115,12 @@ def plan_chase(perception, platform, bounds, cfg, *, now=None, home_x=None, unre
     for m in mobs:
         if m['track_id'] in unreachable or abs(m['world'][0]-x) > limit:
             continue
-        vx = _velocity(m, now, opts)
+        is_hurt = m['track_id'] in hurt
+        # 冰咆哮命中的残怪处于冰冻定身状态，忽略冻结前残留的平滑速度，不外推位移也不当作会自己走进框的 incoming
+        vx = 0. if is_hurt else _velocity(m, now, opts)
         mx = float(m['world'][0])
         gap = abs(mx-x)-reach
-        if vx and (mx-x)*vx < 0 and abs(vx) > 20 and gap/abs(vx) <= opts['incoming_wait_s']:
+        if not is_hurt and vx and (mx-x)*vx < 0 and abs(vx) > 20 and gap/abs(vx) <= opts['incoming_wait_s']:
             # 正朝人走来、很快自己进框：等它。只算站在原地打得到高度的怪（上层平台路过的不算）
             box = m.get('world_bbox')
             level = dict(m, world_bbox=None if not box else (box[0]+float(x)-mx, box[1], box[2], box[3]))
@@ -117,9 +129,8 @@ def plan_chase(perception, platform, bounds, cfg, *, now=None, home_x=None, unre
             continue
         dx = max(-opts['max_predict_px'], min(opts['max_predict_px'], vx*min(opts['predict_s'], lead+abs(gap)/speed)))
         candidates.append((m, mx, dx, vx))
-    if incoming:
-        # 有怪马上自己进框时不去追别的怪：11-04 实测 47 次不到 40px 的追怪行走里 17 次是这样——
-        # 刚朝远处的怪迈步，近处这只就进了框，停下打它，往往接着反向（左右来回）
+    if incoming and not any(m['track_id'] in hurt for m, _, _, _ in candidates):
+        # 有怪马上自己进框时不去追别的满血怪；但场上已有冰冻残怪（hurt）时优先贴近补死，避免干等解冻反击
         return None, 'incoming'
     if not candidates:
         return None, 'no_target'
@@ -151,15 +162,142 @@ def plan_chase(perception, platform, bounds, cfg, *, now=None, home_x=None, unre
     if best is None:
         return None, 'no_cover'
     _, goal, hits, hurt_hits = best
-    if abs(goal-x) < opts['min_walk_px']:
+    # 冰咆哮多次释放会把冰冻残怪（红独角狮/火焰猎犬）刚好推到技能框外几十 px；残怪缩短最短迈步门槛，趁冰冻贴上去补死
+    min_walk = float(opts.get('hurt_min_walk_px', opts['min_walk_px'])) if hurt_hits > 0 else float(opts['min_walk_px'])
+    jitter = float(opts.get('goal_jitter_px') or 0.)
+    if jitter > 0 and right > left:
+        # 12-04 安全落点抖动：用集中有界分布替代均匀分布，保留同等命中数与残怪覆盖且不低于 min_walk
+        lo_j, hi_j = max(left, goal - jitter), min(right, goal + jitter)
+        for _ in range(6):
+            cand = round(bounded_point(goal, lo_j, hi_j, rng=_JITTER_RNG), 1)
+            if abs(cand - x) < min_walk:
+                continue
+            cy = platform.surface_y_at(cand)
+            if coverage_at(shifted, cand, cy, skill, inset) < hits:
+                continue
+            if hurt_hits and coverage_at([s for s in shifted if s['track_id'] in hurt], cand, cy, skill, inset) < hurt_hits:
+                continue
+            goal = cand
+            break
+    if abs(goal-x) < min_walk:
         return None, 'close'                 # 太短的一步不走：等怪自己过来或下次一起走
     targets = tuple(ChaseTarget(m['track_id'], mx, mx+dx, vx) for m, mx, dx, vx in candidates
                     if coverage_at([s for s in shifted if s['track_id'] == m['track_id']], goal,
                                    platform.surface_y_at(goal), skill, inset))
     gap = min(abs(t.x_pred-x) for t in targets)-reach if targets else 0.
-    if not near_ok and targets and gap < opts['near_gap_px']:
+    # 冰冻状态的残怪无法自己走进框（解冻后远程怪直接原地喷火），因此 hurt_hits > 0 时不压 near 等待
+    if not near_ok and not hurt_hits and targets and gap < opts['near_gap_px']:
         return None, 'near'
     return ChasePlan(goal, hits, abs(goal-x)/speed, targets, gap, hurt_hits), 'ok'
+
+
+def plan_hurt_step_in(perception, platform, bounds, cfg, *, now=None, dead=frozenset(),
+                      hurt=frozenset(), hurt_out_since=None, unreachable=frozenset()) -> ChasePlan | None:
+    """框内仍有别的怪时，若框外不远有同层残怪滞留，给出把残怪重新圈进攻击框的短距靠步方案。"""
+    opts = chase_settings(cfg)
+    if not opts.get('hurt_step_enabled', True) or platform is None or not hurt or not bounds or len(bounds) != 2:
+        return None
+    pose = (perception or {}).get('pose', {})
+    raw_x = pose.get('x')
+    if raw_x is None or not math.isfinite(float(raw_x)):
+        return None
+    px = float(raw_x)
+    left, right = float(bounds[0]), float(bounds[1])
+    if right < left:
+        return None
+    skill = selected_skill(cfg)
+    reach = float(horizontal_reach(skill))
+    if not math.isfinite(reach) or reach <= 0.:
+        return None
+    speed = float(cfg['physics']['walk_speed'])
+    here_y = platform.surface_y_at(px)
+    mobs = [m for m in live_mobs(perception) if m['track_id'] not in dead]
+    max_gap = float(opts['hurt_step_max_gap_px'])
+    out_s = float(opts['hurt_step_out_s'])
+
+    out_hurt = []
+    for m in mobs:
+        tid = m['track_id']
+        if tid not in hurt or tid in unreachable or m.get('in_range'):
+            continue
+        mx, my = float(m['world'][0]), float(m['world'][1])
+        if abs(my - here_y) > 55.0 or abs(mx - px) - reach > max_gap:
+            continue
+        if hurt_out_since is not None and now is not None and (float(now) - float(hurt_out_since.get(tid, now))) < out_s:
+            continue
+        out_hurt.append(m)
+    if not out_hurt:
+        return None
+
+    inset = min(float(opts['hurt_step_inset_px']), max(0.0, reach - 40.0))
+    min_walk = float(opts['hurt_step_min_walk_px'])
+    max_walk = float(opts['hurt_step_max_walk_px'])
+    stand = min(max(float(opts['stand_px']), near_gap(skill) + float(opts['min_walk_px'])), max(0.0, reach - 20.0))
+    offsets = (max(0.0, reach - inset), max(stand, reach - inset - 35.0), stand)
+    positions = set()
+    for m in out_hurt:
+        mx = float(m['world'][0])
+        side = -1.0 if mx > px else 1.0
+        for off in offsets:
+            cx = round(min(max(mx + side * off, left), right), 1)
+            if min_walk <= abs(cx - px) <= max_walk:
+                positions.add(cx)
+    if not positions:
+        return None
+
+    all_hurt_mobs = [m for m in mobs if m['track_id'] in hurt]
+    avoid_px = float(opts['hurt_step_avoid_px'])
+    best = None
+    for cx in sorted(positions):
+        cy = platform.surface_y_at(cx)
+        out_hits = coverage_at(out_hurt, cx, cy, skill, inset)
+        if out_hits <= 0:
+            continue
+        all_hurt_hits = coverage_at(all_hurt_mobs, cx, cy, skill, 0.0)
+        total_hits = coverage_at(mobs, cx, cy, skill, 0.0)
+        crowd_danger = sum(
+            1 for m in mobs
+            if abs(float(m['world'][1]) - cy) <= 55.0 and abs(float(m['world'][0]) - cx) < avoid_px
+        )
+        key = (-out_hits, crowd_danger, -all_hurt_hits, -total_hits, abs(cx - px))
+        if best is None or key < best[0]:
+            best = (key, cx, cy, out_hits, total_hits)
+    if best is None:
+        return None
+    best_key, goal_x, goal_y, out_hits, total_hits = best
+    best_crowd, best_all_hurt = best_key[1], -best_key[2]
+    jitter = float(opts.get('goal_jitter_px') or 0.)
+    if jitter > 0 and right > left:
+        lo_j, hi_j = max(left, goal_x - jitter), min(right, goal_x + jitter)
+        for _ in range(6):
+            cand = round(bounded_point(goal_x, lo_j, hi_j, rng=_JITTER_RNG), 1)
+            if not (min_walk <= abs(cand - px) <= max_walk):
+                continue
+            cy = platform.surface_y_at(cand)
+            if any(abs(cand - float(m['world'][0])) > max(0.0, reach - inset) for m in out_hurt):
+                continue
+            if coverage_at(out_hurt, cand, cy, skill, inset) < out_hits:
+                continue
+            if coverage_at(all_hurt_mobs, cand, cy, skill, 0.0) < best_all_hurt:
+                continue
+            if coverage_at(mobs, cand, cy, skill, 0.0) < total_hits:
+                continue
+            cand_danger = sum(
+                1 for m in mobs
+                if abs(float(m['world'][1]) - cy) <= 55.0 and abs(float(m['world'][0]) - cand) < avoid_px
+            )
+            if cand_danger > best_crowd:
+                continue
+            goal_x, goal_y = cand, cy
+            break
+    targets = tuple(
+        ChaseTarget(m['track_id'], float(m['world'][0]), float(m['world'][0]), 0.0)
+        for m in out_hurt if coverage_at([m], goal_x, goal_y, skill, inset)
+    )
+    if not targets:
+        return None
+    gap = min(abs(t.x - px) for t in targets) - reach
+    return ChasePlan(goal_x, total_hits, abs(goal_x - px) / speed, targets, gap, out_hits)
 
 
 class ChaseSession:
@@ -174,16 +312,32 @@ class ChaseSession:
         self.failures = {}
         self.unreachable_until = {}
         self.near_since = None
+        self._near_need = None
+        ranges = {}
+        for key, name in (('near_wait_range_s', 'near_wait'), ('cooldown_range_s', 'cooldown')):
+            raw = self.opts.get(key)
+            if isinstance(raw, (list, tuple)) and len(raw) == 3 and float(raw[2]) > float(raw[0]):
+                ranges[name] = tuple(float(v) * 1000.0 for v in raw)
+        self._sampler = HoldSampler(ranges, 0.5, _JITTER_RNG) if ranges else None
 
     def near_allowed(self, now):
         """离框边很近的怪等满 near_wait_s 还没自己进框，才走过去（11-03 实测 28% 的追怪行走不到 40px）。"""
-        return self.near_since is not None and now-self.near_since >= self.opts['near_wait_s']
+        if self.near_since is None:
+            return False
+        if self._sampler is not None and 'near_wait' in self._sampler.ranges:
+            if self._near_need is None or self._near_need[0] != self.near_since:
+                self._near_need = (self.near_since, self._sampler.seconds('near_wait', float(self.opts['near_wait_s'])))
+            need = self._near_need[1]
+        else:
+            need = float(self.opts['near_wait_s'])
+        return now - self.near_since >= need
 
     def note(self, reason, now):
         if reason == 'near':
             self.near_since = now if self.near_since is None else self.near_since
         elif reason != 'ok' or self.near_allowed(now):
             self.near_since = None
+            self._near_need = None
 
     def unreachable(self, now):
         for tid, until in list(self.unreachable_until.items()):
@@ -198,13 +352,16 @@ class ChaseSession:
         return plan is not None and getattr(plan, 'gap_px', 0.) >= self.opts['far_gap_px']
 
     def allows(self, plan, x, now, urgent=False):
-        """方向承诺期内只接受同方向的新落点；两次追击之间至少隔 cooldown_s（目标够远时不隔，见 far）。
+        """方向承诺期内只接受同方向的新落点；两次追击之间至少隔 cooldown_s（目标够远或正在补冰冻残怪时不隔）。
         urgent（快到刷新、清残怪）时两条都不管：残怪活过刷新时刻，它的刷新点这一轮就不补怪。"""
         if urgent:
             return True
         direction = 1 if plan.goal_x > x else -1
-        if now < self.cooldown_until and not self.far(plan):
+        has_hurt = getattr(plan, 'hurt', 0) > 0
+        if now < self.cooldown_until and not self.far(plan) and not has_hurt:
             return False
+        if has_hurt:
+            return True
         return not (self.direction and direction != self.direction and now < self.committed_until)
 
     def start(self, plan, x, now):
@@ -237,5 +394,8 @@ class ChaseSession:
         return True
 
     def finish(self, now):
-        self.cooldown_until = now+self.opts['cooldown_s']
+        cd = (self._sampler.seconds('cooldown', float(self.opts['cooldown_s']))
+              if self._sampler is not None and 'cooldown' in self._sampler.ranges
+              else float(self.opts['cooldown_s']))
+        self.cooldown_until = now + cd
         self.arrived_at = None

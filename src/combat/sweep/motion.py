@@ -64,7 +64,8 @@ class CoastModel:
             self.samples += 1
 
 
-def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=False, match_px=0.):
+def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=False, match_px=0.,
+              teleport_not_before=0.):
     """扫荡行走：满速按住到预计滑行可达目标处松键；不刹车点按、不回头，余差由路线到点余量吸收。
     settle=True 时松键后等停稳（随后的M3动作本来也要停稳），并用实测滑行修正模型。"""
     p = motion.p
@@ -95,15 +96,31 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
         p2 = motion._pose()
         return sign*(target-p2.x) <= coast.value, p2.x
 
+    def press_dir():
+        """按方向键前先检查取消，并在后摇等待期间把取消事件传给驱动，消除瞬移/后摇后的 0ms 幻影点按（12-04）。"""
+        if motion.cancel.is_set():
+            raise MotionAborted('急停')
+        try:
+            motion.driver.key_down(key, cancel=motion.cancel)
+        except TypeError:
+            motion.driver.key_down(key)
+        if motion.cancel.is_set():
+            raise MotionAborted('急停')
+
     try:
+        sampler = getattr(motion, 'sample_walk_tail_px', None)
+        if sampler is not None:
+            motion._current_tail_px = sampler()
         motion._release(other)
         if allowed is not None and allowed(pose, target):
             # 先瞬移再按方向键：刚放完技能还在后摇时，瞬移直接取消后摇（按方向键要等后摇做完）
-            motion.teleport_toward(pose, target)
+            motion.teleport_toward(pose, target, not_before=teleport_not_before)
+            if motion.cancel.is_set():
+                raise MotionAborted('急停')
             done, released = arrived_by_teleport()
             if done:
                 return _settled(motion, settle)
-        motion.driver.key_down(key)
+        press_dir()
         held_since = motion.clock()
         while motion.clock()-start < limit:
             pose = motion._pose()
@@ -121,11 +138,13 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
                 return False
             if allowed is not None and allowed(pose, target):
                 # 瞬移后松了方向键：还没到就重新按下接着走，帧龄补偿从这里重新算
-                motion.teleport_toward(pose, target)
+                motion.teleport_toward(pose, target, not_before=teleport_not_before)
+                if motion.cancel.is_set():
+                    raise MotionAborted('急停')
                 done, released = arrived_by_teleport()
                 if done:
                     return _settled(motion, settle)
-                motion.driver.key_down(key)
+                press_dir()
                 held_since = motion.clock()
                 continue
             # 定位帧滞后：只补偿本段持续按键期间的帧龄。
@@ -141,6 +160,7 @@ def flow_walk(motion, target, bounds=None, timeout=None, coast=None, settle=Fals
         else:
             return False
     finally:
+        motion._current_tail_px = None
         motion._release(key)
     if settle:
         stopped = motion._wait_still()
@@ -292,7 +312,12 @@ def execute_descent_chain(motion, edges, joint_px=0., then_x=None, coast=None):
                               **{'from': edge.source, 'to': edge.target}, ok=False, landed=landed,
                               reason=reason, elapsed=round(motion.clock()-start, 3)))
     finally:
-        motion.driver.release_all()
+        external = getattr(motion.cancel, 'external', None)
+        emergency = bool(external.is_set()) if external is not None else False
+        if emergency:
+            motion.driver.release_all()
+        else:
+            getattr(motion.driver, 'release_soft', motion.driver.release_all)()
     final = edges[-1] if edges else None
     ok = bool(edges) and not reason and landed == final.target
     result = EdgeResult(ok, final.id if final else -1, final.action if final else '', landed, reason,

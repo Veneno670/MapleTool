@@ -439,7 +439,91 @@ def main():
     rep.add(G, '失焦暂停（切显示器等）', '记录', dict(pauses) or '无')
     rep.add(G, '测谎', '跳过' if not lies else '记录', '无法主动触发' if not lies else f'{len(lies)} 次，需单独看鼠标轨迹')
     review_11_26(rep, run, console, sessions, lies, cfg, comp)
+    review_12_04(rep, events, console, sessions, idle, off)
     rep.show()
+
+
+def review_12_04(rep, events, console, sessions, idle, off):
+    """12-04 拟人化专项巡检：防 0ms 瞬断/超短微按、空怪松键延迟、30ms 停步尖峰、防三只手、节律微停顿、测谎恢复抖动。"""
+    G = '七、拟人化专项（12-04）'
+    rels = [e for e in events if e.get('kind') == 'cast_release']
+    holds = [e['held_s'] for e in rels if e.get('held_s') is not None]
+    if holds:
+        short = sum(1 for h in holds if h < 0.06)
+        r = short / len(holds)
+        rep.check(G, '攻击键超短按住（<60ms）', r <= 0.005, f'{short}/{len(holds)} = {r:.2%}（原 1.62%）', '≤0.5%')
+    # release -> next_cast < 50ms
+    rc_gaps, last_rel = [], None
+    for e in events:
+        if e.get('kind') == 'cast_release':
+            last_rel = e['timestamp']
+        elif e.get('kind') == 'cast' and last_rel is not None:
+            g = e['timestamp'] - last_rel
+            if 0 <= g < 2.0:
+                rc_gaps.append(g)
+            last_rel = None
+    if rc_gaps:
+        fast = sum(1 for g in rc_gaps if g < 0.05)
+        r = fast / len(rc_gaps)
+        rep.check(G, '松攻击键后瞬断重按（<50ms）', r <= 0.005, f'{fast}/{len(rc_gaps)} = {r:.2%}（原 5.3%）', '≤0.5%')
+    # 空怪松键反应延迟
+    rd = [e['release_delay_s'] * 1000 for e in rels if e.get('release_delay_s') is not None]
+    if rd:
+        med = st.median(rd)
+        rep.check(G, '空怪松键反应延迟（工具侧）', 130 <= med <= 240,
+                  f'n={len(rd)} 中位 {med:.0f}ms（原 29ms，游戏侧约 +40ms）', '中位 130~240ms')
+    # walk_end -> cast 30-35ms 尖峰
+    wc, last_we = [], None
+    for e in events:
+        if e.get('kind') == 'action_timing':
+            we = (e.get('stages') or {}).get('walk_end')
+            if we is not None:
+                last_we = we
+        elif e.get('kind') == 'cast' and last_we is not None:
+            g = ((e.get('cast_time') or e['timestamp']) - last_we) * 1000
+            if 0 <= g < 500:
+                wc.append(g)
+            last_we = None
+    if wc:
+        spike = sum(1 for g in wc if 30.0 <= g < 35.0)
+        r = spike / len(wc)
+        rep.check(G, '停步出手 30~35ms 单桶集中度', r <= 0.25,
+                  f'{spike}/{len(wc)} = {r:.1%}（原 54.9%），中位 {st.median(wc):.1f}ms', '≤25%')
+    # 平时挪鼠标与方向键行走重叠（防三只手）
+    if idle and off is not None:
+        walks = []
+        for e in events:
+            if e.get('kind') == 'action_timing':
+                s = e.get('stages') or {}
+                if 'walk_start' in s and 'walk_end' in s:
+                    walks.append((s['walk_start'], s['walk_end']))
+        ov = 0
+        for w, m in idle:
+            mt = w - off
+            a, b = mt - m.get('seconds', 0.0), mt
+            if any(wa <= b and wb >= a for wa, wb in walks):
+                ov += 1
+        rep.check(G, '平时挪鼠标与方向键行走重叠（防三只手）', ov == 0,
+                  f'{ov}/{len(idle)} = {ov/len(idle):.1%}（原 31.2%）', '=0')
+    # 节律漂移与安全间隙微停顿
+    drifts = [e for e in events if e.get('kind') == 'rhythm_drift']
+    breaks = [e for e in events if e.get('kind') == 'micro_break_end']
+    rep.add(G, '长时节律漂移与微停顿', '记录',
+            f'漂移 {len(drifts)} 次，微停顿 {len(breaks)} 次（累计 {sum(e.get("actual_s", 0) for e in breaks):.0f}s）')
+    # 测谎确认后恢复巡逻间隔
+    in_run = lambda w: w is not None and any(a - 60 <= w <= b + 60 for a, b in sessions)   # noqa: E731
+    conf_res, t_conf = [], None
+    for line in console:
+        w = wall_of(line)
+        if not in_run(w):
+            continue
+        if '测谎通过弹窗：confirmed' in line:
+            t_conf = w
+        elif '测谎结束，继续原巡逻会话' in line and t_conf is not None:
+            conf_res.append(round(w - t_conf, 3))
+            t_conf = None
+    if conf_res:
+        rep.add(G, '测谎确认→恢复巡逻间隔', '记录', f'{conf_res}s（原全部固定 0.60s）')
 
 
 def review_11_26(rep, run, console, sessions, lies, cfg, comp):

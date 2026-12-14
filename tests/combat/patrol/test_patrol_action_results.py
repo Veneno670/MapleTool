@@ -6,10 +6,8 @@ import pytest
 
 from src.combat.loop import CombatLoop
 from src.combat.models import CombatAction
-from src.combat.sweep.learning import record_sweep_result
 from src.input.input_driver import InputBlocked
 from tests.combat.test_combat_sweep import scene
-from tests.combat.test_combat_costs import model
 
 
 @pytest.mark.parametrize('retry', [False, True])
@@ -41,14 +39,12 @@ def test_same_goal_progress_resets_only_for_independent_action(tmp_path, retry):
 @pytest.mark.parametrize('reason', ['focus_lost', '游戏窗口不在前台或输入已被禁用',
                                    'lie_detector_pause', 'anchor_sweep', 'user_pause'])
 @pytest.mark.parametrize('kind', ['walk', 'navigate'])
-def test_cancelled_actions_neither_count_failures_nor_learn(tmp_path, reason, kind):
+def test_cancelled_actions_do_not_count_failures(tmp_path, reason, kind):
     loop, _ = scene(tmp_path)
     try:
         loop._sweep_kind = loop._action_kind = kind
         loop._sweep_failures = 1  # 暂停不增加，也不清掉之前真实失败。
         loop.recovery.report = Mock()
-        costs, _, _ = model()
-        costs.record_hop = Mock()
         result = dict(ok=False, reason=reason,
                       timing={'walk_start': 1., 'walk_end': 2.},
                       motion_steps=[dict(edge=1, action='jump', elapsed=1., ok=False)])
@@ -56,9 +52,6 @@ def test_cancelled_actions_neither_count_failures_nor_learn(tmp_path, reason, ki
             loop._sweep_result(result, now)
         assert loop._sweep_failures == 1
         loop.recovery.report.assert_not_called()
-        assert record_sweep_result(costs, result, kind=kind,
-                                   start_pid=1, start_x=0., goal_x=200.) == 0
-        costs.record_hop.assert_not_called()
     finally:
         loop.stop_session()
 
@@ -80,7 +73,7 @@ def test_input_blocked_is_structured_cancel_even_with_new_message(tmp_path):
 
 
 @pytest.mark.parametrize('reason', ['motion_failed', 'action_timeout'])
-def test_real_failures_still_reach_recovery_and_learning(tmp_path, reason):
+def test_real_failures_still_reach_recovery(tmp_path, reason):
     loop, _ = scene(tmp_path)
     try:
         loop._sweep_kind = loop._action_kind = 'walk'
@@ -90,10 +83,6 @@ def test_real_failures_still_reach_recovery_and_learning(tmp_path, reason):
         for now in range(3):
             loop._sweep_result(result, now)
         loop.recovery.report.assert_called_once()
-        costs, _, _ = model()
-        costs.record_hop = Mock()
-        assert record_sweep_result(costs, result, kind='walk', start_x=0., goal_x=200.) == 1
-        assert costs.record_hop.call_args.args[-1] is False
     finally:
         loop.stop_session()
 

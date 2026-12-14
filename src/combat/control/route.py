@@ -4,12 +4,11 @@ import logging
 import math
 import time
 
-from src.combat.chase import plan_chase
-from src.combat.costs import CostModel
+from src.combat.chase import chase_settings, plan_chase, plan_hurt_step_in
 from src.combat.models import CombatAction
-from src.combat.patrol.progress import PatrolPoint
 from src.combat.sites import load_spawns
-from src.combat.targeting import finite_position
+from src.combat.targeting import finite_position, live_mobs
+from src.common.skills import horizontal_reach, selected_skill
 from src.recovery.contract import Clue
 
 # 与 CombatLoop 共用记录器名，控制台日志的来源显示不变。
@@ -40,7 +39,6 @@ class RouteMixin:
         from src.combat.patrol.route import PatrolRoute, guard_summary, load_route, resolve_route, route_from_dict
         from src.combat.patrol.platform_plan import RouteError
         from src.combat.sweep.route import SweepRoute
-        from src.combat.sweep.plan import _static_spawns
         graph = self.core.motion.graph
         if isinstance(source, PatrolRoute):
             route = source
@@ -62,27 +60,21 @@ class RouteMixin:
         if not math.isfinite(seconds):
             raise RouteError('路线无法闭环：每圈预计耗时不可用，请检查各段是否有路径')
         spawns = load_spawns(self.map_doc, graph, self.cfg)
-        costs = None
-        if self.cfg['sweep'].get('online_costs', False):
-            costs = CostModel(graph, self.cfg, self.core.runtime/'combat'/self.cfg['costs']['file'],
-                              signature=map_id)
         single = resolved.single
-        # 定点开时只有定点一个路线点（单点守点）；定点关时为两端点往返。追击、吃花的行走另行派发。
+        pids = set(resolved.platform_ids)
+        static_count = sum(1 for s in spawns if s.platform_id in pids)
+        # 定点开时只有定点一个路线点（单点守点）；定点关或多平台时为端点序列。追击、吃花另行派发。
         sweep = SweepRoute([single.point] if single and single.anchor else resolved.points, graph, self.cfg,
-                           transition, _static_spawns(spawns, set(resolved.platform_ids), graph, self.cfg),
-                           tower=())
+                           transition, static_count, total_static_spawns=len(spawns), tower=())
         sweep.precise_arrival = route.patrol_mode in ('single', 'anchor')
         sweep.single_plan = single
-        sweep.costs, sweep.tower_spawn_ids = costs, set()
+        sweep.multi_flower = resolved.multi_flower
+        sweep.costs, sweep.tower_spawn_ids = None, set()
         sweep.lap_by_coverage = True
-        sweep.hazard_store = None
-        if self.cfg['sweep'].get('hazard_enabled', False):
-            # 运行期风险点提示保留；不调用adjust_plan，用户路线点不被平移。
-            from src.combat.sweep.hazards import HazardStore
-            sweep.hazard_store = HazardStore(map_id, self.core.runtime/'combat'/'map_hazards')
         sweep.patrol_route = {'name': route.name, 'patrol_mode': route.patrol_mode,
                               'platforms': list(resolved.platform_ids), 'x_ranges': resolved.x_ranges,
                               'remapped': resolved.remapped, 'warnings': list(resolved.warnings),
+                              'chase_on_platform': route.chase_on_platform is not False,
                               'legs': [{'from_platform': leg.from_platform, 'to_platform': leg.to_platform,
                                         'seconds': leg.seconds, 'via': list(leg.platforms)}
                                        for leg in (plan.legs if plan else [])],
@@ -90,9 +82,14 @@ class RouteMixin:
                               'edge_guard': guard_summary(plan)}
         if single:
             sweep.patrol_route['single'] = single.summary()
-            # 合并的小台阶算在路线内：掉到这里不提交 off_route，不进脱困，Bark 不发跌落（MOB_CHASE §4.10）
             sweep.patrol_route['merged_platforms'] = [s.platform_id for s in single.merged_steps]
-        return spawns, sweep, costs
+        elif resolved.multi_flower:
+            sweep.patrol_route['multi_flower'] = {
+                'platform_id': resolved.multi_flower['platform_id'],
+                'x': round(resolved.multi_flower['x'], 1),
+                'tolerance_px': resolved.multi_flower['tolerance_px'],
+            }
+        return spawns, sweep, None
 
     def edge_guard_context(self):
         """防击落内缩所需的出生点；每次解析路线新建，运行时加收只在本次会话内有效。"""
@@ -172,8 +169,6 @@ class RouteMixin:
         a, b = mine
         left_first = self.sweep.main[a].x <= self.sweep.main[b].x
         self.sweep.main[a], self.sweep.main[b] = (points[0], points[1]) if left_first else (points[1], points[0])
-        if self.patrol:
-            self.patrol.route = [PatrolPoint(p.platform_id, p.x, 0) for p in self.sweep.main]
         for entry in route.get('edge_guard', []):
             if entry['platform_id'] == pid:
                 entry.update(guard_entry(pid, guard))
@@ -307,6 +302,8 @@ class RouteMixin:
                 extra['single']['flower_status'] = self._flower.status(now)
             if self._anchor:
                 extra['anchor'] = extra['single']
+        elif self._flower is not None and now:
+            extra['flower_status'] = self._flower.status(now)
         recovery = self.recovery.status()
         returning = recovery.primary == 'off_route' and recovery.state == 'active'
         return dict(self._custom_route, off_route_count=self._patrol_off_count,
@@ -408,39 +405,6 @@ class RouteMixin:
         """感知线程画总览标注时读取；运行单平台且追怪开时为追怪范围，否则 None。"""
         return getattr(self, '_chase_zone', None) if self.running else None
 
-    def _blind_tick(self, perception, now, single, eligible, dead):
-        """攻击盲区（飞侠系 / 弓箭手系远程技能）：本拍的等穿过 / 退一步决策，并记录盲区事件。
-
-        事件：blind_zone（某只怪第一次被判为卡在盲区，或决策在等 / 退之间切换）、
-        blind_zone_end（这只怪进了技能框、死了或不见了，记从进盲区到结束用了多久）。
-        """
-        from src.combat.blind_zone import plan_blind
-        episodes = self.__dict__.setdefault('_blind_episodes', {})
-        decision = None
-        if eligible and self.caster.blind_zone:
-            decision = plan_blind(perception, single.plan.chase_bounds, self.cfg, now=now, dead=dead)
-        mobs = {m.get('track_id'): m for m in perception.get('mobs') or ()}
-        for track, episode in list(episodes.items()):
-            mob = mobs.get(track)
-            outcome = ('dead' if track in dead or mob is None or not mob.get('fresh') else
-                       'in_range' if mob.get('in_range') else None)
-            if outcome is None and (decision is None or decision['track_id'] != track) and now-episode['last'] > 1.:
-                outcome = 'left'          # 一秒没再被判为盲区（自己走开、被撞开或别的怪先打）
-            if outcome:
-                del episodes[track]
-                self._record({'timestamp': now, 'kind': 'blind_zone_end', 'track_id': track, 'result': outcome,
-                              'action': episode['action'], 'seconds': round(now-episode['start'], 2)})
-        if decision is not None:
-            episode = episodes.get(decision['track_id'])
-            if episode is None or episode['action'] != decision['action']:
-                self._record({'timestamp': now, 'kind': 'blind_zone', 'x': perception['pose'].get('x'),
-                              'state': single.state, **decision})
-                episodes[decision['track_id']] = dict(start=episode['start'] if episode else now,
-                                                      action=decision['action'], last=now)
-            else:
-                episode['last'] = now
-        return decision
-
     def _wave_tick(self, perception, now, single, dead):
         """推进刷怪节拍；返回是否处在「快到刷新、清残怪」窗口。认出新一轮时记一条 wave 事件，
         left = 刷新那一刻选定平台（含合并台阶）上还活着的旧怪数，用来对比清残怪前后的效果。"""
@@ -519,9 +483,12 @@ class RouteMixin:
         # 只认识别层确认过的死亡（有死亡迹象后怪从画面消失 tracker.death_vanish_s 才确认，确认后保持 death_hold_s）。
         # 原来一旦见过死亡就 30 秒都算死（11-04，一击必杀时防将死的怪被读回活怪）；打不死一击的怪挨打时
         # 会被认成死亡，再这样算会丢下还活着的怪去追别的（11-25）。
+        # 头顶已清空血条、等确认的怪也先不当目标（11-29：否则技能按到它消失，怪死后多放一次）；误报撤销后恢复。
+        release_empty = self.cfg['combat'].get('release_on_empty_bar', True)
         self._dead_tracks = dead = {m['track_id']: now for m in perception.get('mobs') or ()
                                     if isinstance(m.get('track_id'), int)
-                                    and (str(m.get('action', '')).startswith('die') or m.get('killed_by_hp'))}
+                                    and (str(m.get('action', '')).startswith('die') or m.get('killed_by_hp')
+                                         or (release_empty and m.get('hp_empty')))}
         in_range = [m for m in in_range if m.get('track_id') not in dead]
         on_route = (isinstance(pid, int) and pose.get('rope') is None and x is not None
                     and self._patrol_on_route(pid, x))
@@ -533,26 +500,112 @@ class RouteMixin:
         cancellable = busy and self._action_kind == 'walk' and owner in ('sweep', 'anchor_chase', 'flower')
         flower_due = self._flower_tick(now, x, on_platform)
         plan = None
-        blind = self._blind_tick(perception, now, single, on_platform and not in_range and not busy
-                                 and not flower_due and single.state == 'hold', dead)
+        reason = None
         urgent = self._wave_tick(perception, now, single, dead)
         hurt, hurt_near = self._hurt_mobs(perception, now, pose)
-        if blind is None and single.plan.chase and on_platform and not in_range and not flower_due:
+        out_since = self.__dict__.setdefault('_hurt_out_since', {})
+        in_range_ids = {m.get('track_id') for m in in_range}
+        live_hurt = [m for m in live_mobs(perception) if m['track_id'] in hurt and m['track_id'] not in dead]
+        live_hurt_ids = {m['track_id'] for m in live_hurt}
+        for tid in list(out_since):
+            if tid not in live_hurt_ids or tid in in_range_ids:
+                out_since.pop(tid, None)
+        for m in live_hurt:
+            tid = m['track_id']
+            if tid not in in_range_ids:
+                out_since.setdefault(tid, now)
+
+        opts = chase_settings(self.cfg)
+        if busy and owner == 'hurt_step_in':
+            reach = float(horizontal_reach(selected_skill(self.cfg)))
+            stop_margin = float(opts.get('hurt_step_stop_margin_px', 20.0))
+            targets = getattr(self, '_hurt_step_targets', frozenset())
+            captured = (x is not None and any(
+                m.get('track_id') in targets and m.get('track_id') in in_range_ids
+                and abs(float(m['world'][0]) - float(x)) <= max(0.0, reach - stop_margin)
+                for m in live_hurt
+            ))
+            all_gone = not (targets & live_hurt_ids)
+            if (captured or all_gone or not on_platform or self._flower_urgent
+                    or (flower_due and not single.flower_waiting(x))
+                    or (single.anchor_on and single.pushed_out(x))):
+                self._hurt_step_targets = frozenset()
+                self._cancel_action('hurt_step_engaged' if captured else 'single_switch')
+
+        if (single.plan.chase and on_platform and in_range and not busy and not self._flower_urgent
+                and (not flower_due or single.flower_waiting(x))
+                and not (single.anchor_on and single.pushed_out(x))
+                and time.perf_counter() >= getattr(self, '_walk_retry_at', 0.)):
+            wait_cd = getattr(self.caster, 'waiting_cast_cooldown', None)
+            held_since = getattr(self.caster, '_held_since', None)
+            hold_ok = (not self.caster.holding) or (
+                held_since is not None and (now - held_since) >= float(opts['hurt_step_min_hold_s'])
+            )
+            step_cd_ok = (now - getattr(self, '_hurt_step_at', -1e9)) >= float(opts['hurt_step_cooldown_s'])
+            if hold_ok and step_cd_ok and not (wait_cd is not None and wait_cd(now)):
+                step_bounds = single.plan.chase_bounds
+                if single.flower_waiting(x) and single.flower_point is not None:
+                    fp = single.flower_point
+                    stay_r = max(single.flower_stay_px, float(single.plan.flower_tolerance_px or 0.))
+                    step_bounds = (max(float(step_bounds[0]), fp.x - stay_r),
+                                   min(float(step_bounds[1]), fp.x + stay_r))
+                platform = self.core.motion.graph.platforms.get(pid)
+                step_plan = plan_hurt_step_in(
+                    perception, platform, step_bounds, self.cfg,
+                    now=now, dead=dead, hurt=hurt, hurt_out_since=out_since,
+                    unreachable=single.session.unreachable(now),
+                )
+                if step_plan is not None:
+                    speed = float(self.cfg['physics']['walk_speed'])
+                    self._hurt_step_at = now
+                    self._hurt_step_targets = frozenset(t.track_id for t in step_plan.targets)
+                    self._sweep_hold_until = None
+                    self._sweep_kind = 'walk'
+                    self._record({
+                        'timestamp': now, 'kind': 'hurt_step_in',
+                        'x': round(float(x), 1), 'goal_x': step_plan.goal_x,
+                        'hurt': step_plan.hurt, 'hits': step_plan.hits,
+                        'gap_px': round(step_plan.gap_px, 1),
+                        'targets': sorted(self._hurt_step_targets),
+                    })
+                    self._submit(
+                        CombatAction('walk', pid, step_plan.goal_x,
+                                     timeout_s=abs(step_plan.goal_x - float(x)) / speed * 2. + 4.),
+                        'hurt_step_in', now,
+                    )
+                    return False
+
+        if single.plan.chase and on_platform and not in_range and (not flower_due or single.flower_waiting(x)):
             platform = self.core.motion.graph.platforms.get(pid)
             plan, reason = plan_chase(perception, platform, single.plan.chase_bounds, self.cfg, now=now,
                                       home_x=single.anchor_x, unreachable=single.session.unreachable(now),
                                       round_trip=single.anchor_on, near_ok=single.session.near_allowed(now) or urgent,
                                       dead=dead, hurt=hurt)
             single.session.note(reason, now)
+            if (plan is None and hurt and reason not in ('engaged', None)
+                    and (reason != self._hurt_skip_last_reason or now - self._hurt_skip_log_at >= 1.0)):
+                self._hurt_skip_last_reason = reason
+                self._hurt_skip_log_at = now
+                reach = horizontal_reach(selected_skill(self.cfg))
+                hurt_rows = [{'id': m['track_id'], 'x': round(float(m['world'][0]), 1),
+                              'gap': round(abs(float(m['world'][0]) - float(x)) - reach, 1),
+                              'hp': m.get('hp_ratio')}
+                             for m in live_mobs(perception) if m['track_id'] in hurt]
+                self._record({'timestamp': now, 'kind': 'chase_skip_hurt', 'reason': reason,
+                              'x': round(float(x), 1), 'hurt_mobs': hurt_rows})
         self._chase_zone = self._chase_zone_view(single, pid, x) if single.plan.chase and on_platform else None
         command = single.update(now, on_platform=on_platform, x=x if x is not None else math.nan,
                                 engaged=bool(in_range), busy=busy, cancellable=cancellable, owner=owner,
                                 chase_plan=plan, flower_due=flower_due,
-                                blind_step=blind['goal_x'] if blind and blind['action'] == 'step' else None,
+                                blind_step=None,
                                 urgent=urgent, flower_urgent=self._flower_urgent,
                                 hurt_near=on_platform and hurt_near)
         while single.events:
-            self._record(single.events.pop(0))
+            ev = single.events.pop(0)
+            if ev.get('kind') == 'chase_start' and plan is not None:
+                ev['hurt_step_in'] = bool(getattr(plan, 'hurt', 0) > 0)
+                ev['hurt_ids'] = sorted(hurt)
+            self._record(ev)
         if command == 'cancel':
             reason = 'chase_engage' if owner == 'anchor_chase' and in_range else 'single_switch'
             self._cancel_action(reason)
@@ -573,3 +626,137 @@ class RouteMixin:
                 record.update(arrived=bool(single.flower_arrived), urgent=bool(getattr(self, '_flower_urgent', False)))
             self._record(record)
         return single.moves
+
+    def _multi_tick(self, perception, now, in_range):
+        """上下双台（multi）增强：支持跨台吃花（含拓扑换台时间与多段清怪余量）与同层追怪清干净后再换台。"""
+        route = self._custom_route
+        if not route or route.get('patrol_mode') != 'multi':
+            return True
+        pose = perception['pose']
+        pid, x = pose.get('platform'), pose.get('x')
+        release_empty = self.cfg['combat'].get('release_on_empty_bar', True)
+        self._dead_tracks = dead = {m['track_id']: now for m in perception.get('mobs') or ()
+                                    if isinstance(m.get('track_id'), int)
+                                    and (str(m.get('action', '')).startswith('die') or m.get('killed_by_hp')
+                                         or (release_empty and m.get('hp_empty')))}
+        in_range = [m for m in in_range if m.get('track_id') not in dead]
+        busy = self.worker is not None
+        owner = self._owner if busy else None
+
+        # 1. 双台跨平台吃花
+        mf = self._multi_flower
+        flower = self._flower
+        self._flower_urgent = False
+        if mf is not None and flower is not None and isinstance(pid, int) and x is not None:
+            f_pid, fx, ftol = mf['platform_id'], mf['x'], mf['tolerance_px']
+            stay_px = max(float(flower.opts.get('stay_px') or 100.), ftol)
+            on_f_plat = pid == f_pid and pose.get('rope') is None
+            if on_f_plat and abs(x - fx) <= ftol:
+                mf['arrived'] = True
+            at_point = on_f_plat and (abs(x - fx) <= ftol or (mf.get('arrived') and abs(x - fx) <= stay_px))
+            reading = self._read_buff(now)
+            speed = float(self.cfg['physics']['walk_speed'])
+            if on_f_plat:
+                nav_s = abs(x - fx) / speed * 1.5
+            else:
+                from src.topology.planner import find_path
+                p = find_path(self.core.motion.graph, pid, float(x), f_pid, speed, goal_x=fx)
+                nav_s = (p.total_time * 1.4) if p is not None else 8.0
+            # 多段血怪图额外预留 4.0s 清场/收招余量
+            due = flower.update(now, reading, at_point=at_point, travel_s=nav_s + 4.0, x=x)
+            while flower.events:
+                self._record(flower.events.pop(0))
+            due = due and pose.get('rope') is None and self.recovery.state != 'active'
+            remaining = flower.remaining if flower.remaining is not None else 0.
+            self._flower_urgent = due and remaining <= float(flower.opts.get('return_before_s', 5.)) + nav_s
+            if not due:
+                mf['arrived'] = False
+                mf.pop('goal_x', None)
+            else:
+                if busy and owner not in ('flower', 'unstuck') and self._action_kind == 'walk':
+                    self._cancel_action('single_switch')
+                    return False
+                if not busy and not at_point and (not self.caster.holding or self._flower_urgent):
+                    goal_fx = mf.get('goal_x')
+                    if goal_fx is None:
+                        flower_cfg = self.cfg.get('patrol_route', {}).get('flower') or {}
+                        jitter_px = float(flower_cfg.get('jitter_px', 0.) or 0.)
+                        span = min(jitter_px, ftol * 0.65) if ftol > 0 else jitter_px
+                        if jitter_px > 0 and span > 1.0:
+                            from src.combat.patrol.platform_plan import walk_bounds
+                            from src.input.humanize import bounded_point
+                            if f_pid in (route.get('platforms') or ()):
+                                idx = route['platforms'].index(f_pid)
+                                xr = route['x_ranges'][idx] if route.get('x_ranges') else None
+                                _, blo, bhi = walk_bounds(self.core.motion.graph, f_pid, self.cfg, xr)
+                            else:
+                                fplat = self.core.motion.graph.platforms.get(f_pid)
+                                blo, bhi = (fplat.x_min, fplat.x_max) if fplat is not None else (fx - span, fx + span)
+                            lo_f, hi_f = max(blo, fx - span), min(bhi, fx + span)
+                            goal_fx = round(bounded_point(fx, lo_f, hi_f), 1) if lo_f <= hi_f else fx
+                        else:
+                            goal_fx = fx
+                        mf['goal_x'] = goal_fx
+                    if on_f_plat:
+                        self._sweep_kind = 'walk'
+                        self._submit(CombatAction('walk', f_pid, goal_fx, timeout_s=abs(goal_fx - x) / speed * 2. + 5.),
+                                     'flower', now)
+                    else:
+                        self._sweep_kind = 'navigate'
+                        self._submit(CombatAction('navigate', f_pid, goal_fx, timeout_s=max(15., nav_s * 2.5 + 6.)),
+                                     'flower', now)
+                    self._record({'timestamp': now, 'kind': 'flower', 'platform_id': pid, 'x': x,
+                                  'goal_platform': f_pid, 'goal_x': goal_fx, 'urgent': bool(self._flower_urgent)})
+                return False
+
+        # 2. 双台同层追怪（把当前平台的怪打干净再换台）
+        if (not route.get('chase_on_platform', True) or self._multi_chase_session is None
+                or not isinstance(pid, int) or pid not in route['platforms'] or pose.get('rope') is not None
+                or x is None):
+            self._multi_clear_since = None
+            return True
+        if in_range:
+            self._multi_clear_since = None
+            if busy and owner == 'anchor_chase' and self._action_kind == 'walk':
+                self._cancel_action('chase_engage')
+            return False
+        if busy:
+            return owner == 'sweep'
+        from src.combat.patrol.platform_plan import walk_bounds
+        idx = route['platforms'].index(pid)
+        xr = route['x_ranges'][idx] if route.get('x_ranges') else None
+        _, lo, hi = walk_bounds(self.core.motion.graph, pid, self.cfg, xr)
+        platform = self.core.motion.graph.platforms.get(pid)
+        hurt, _ = self._hurt_mobs(perception, now, pose)
+        session = self._multi_chase_session
+        plan, reason = plan_chase(perception, platform, (lo, hi), self.cfg, now=now,
+                                  unreachable=session.unreachable(now),
+                                  near_ok=session.near_allowed(now), dead=dead, hurt=hurt)
+        session.note(reason, now)
+        if plan is not None and session.allows(plan, x, now):
+            self._multi_clear_since = None
+            session.start(plan, x, now)
+            speed = float(self.cfg['physics']['walk_speed'])
+            if not self.caster.holding and time.perf_counter() >= getattr(self, '_walk_retry_at', 0.):
+                self._sweep_kind = 'walk'
+                self._submit(CombatAction('walk', pid, plan.goal_x, timeout_s=abs(plan.goal_x - x) / speed * 2. + 5.),
+                             'anchor_chase', now)
+                self._record({'timestamp': now, 'kind': 'chase_start', 'platform_id': pid, 'x': round(float(x), 1),
+                              'reason': 'multi_platform', 'hurt_step_in': bool(getattr(plan, 'hurt', 0) > 0),
+                              **plan.brief(x)})
+            return False
+        # 当前平台已无怪可追：稍作停顿（0.8~1.45s）确认残血动画消失后再换去另一层台子
+        if self._multi_clear_since is None:
+            self._multi_clear_since = now
+            mc_cfg = self.cfg.get('sweep', {}).get('multi_clear_idle_s', (0.8, 1.05, 1.45))
+            default_s = float(mc_cfg[1]) if isinstance(mc_cfg, (list, tuple)) and len(mc_cfg) == 3 else float(mc_cfg or 1.05)
+            sampler = getattr(self, '_multi_clear_sampler', None)
+            if sampler is None and isinstance(mc_cfg, (list, tuple)) and len(mc_cfg) == 3:
+                from src.input.humanize import HoldSampler
+                sampler = HoldSampler({'multi_clear': tuple(float(v) * 1000.0 for v in mc_cfg)}, 0.5)
+                self._multi_clear_sampler = sampler
+            self._multi_clear_need_s = sampler.seconds('multi_clear', default_s) if sampler is not None else default_s
+        if now - self._multi_clear_since < self._multi_clear_need_s:
+            return False
+        self._multi_clear_since = None
+        return True

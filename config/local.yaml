@@ -1,21 +1,13 @@
 bot:
   map_id: '106000130'
-combat:
-  profile_tick_details: true
-  narrow_jump_runup: true
-sweep:
-  continuous_descents: true
-  replan_with_penalties: true
-  online_costs: false
-  hazard_enabled: false
-  tower_trigger: laps
-  tower_every_laps: 1
-  rebuild_threshold: 0
-  calibration_laps: 0
 character:
   name: 林皇
 perception:
+  fps: 30
   mobs:
+    backend: yolo
     accelerator: xpu
 input:
   backend: esp32
+capture:
+  backend: card

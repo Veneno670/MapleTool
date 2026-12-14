@@ -17,7 +17,7 @@ SRC = ROOT / 'src'
 
 LEVEL = {
     'common': 0,
-    'window': 1, 'input': 1, 'capture': 1,
+    'input': 1, 'capture': 1,
     'topology': 2, 'minimap': 2, 'player': 2, 'world': 2, 'perception': 2,
     'motion': 2, 'recovery': 2, 'anticheat': 2, 'bridge': 2,
     'bundle_parser': 2, 'mapimport': 2,

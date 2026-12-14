@@ -9,8 +9,10 @@ update() 返回给战斗循环的指令：None、'cancel'（取消当前行走�
 from __future__ import annotations
 
 import math
+import random
 
 from src.combat.chase import ChaseSession, chase_settings
+from src.input.humanize import HoldSampler, bounded_point
 
 STATES = ('hold', 'recenter', 'patrol', 'chase', 'flower')
 CHASE_OWNER, FLOWER_OWNER, BLIND_OWNER = 'anchor_chase', 'flower', 'blind_step'
@@ -40,6 +42,27 @@ class SinglePlatformPatrol:
         self.wave_wait = bool(anchor_cfg.get('wave_wait', True))
         self.wave_settle_s = float(anchor_cfg.get('wave_settle_s', .8))
         self.wave_walk_margin_s = float(anchor_cfg.get('wave_walk_margin_s', .5))
+        self._rng = random.Random()
+        idle_range_cfg = anchor_cfg.get('idle_range_s')
+        self._idle_sampler = (
+            HoldSampler({'idle': tuple(float(v) * 1000.0 for v in idle_range_cfg)}, 0.5, self._rng)
+            if isinstance(idle_range_cfg, (list, tuple)) and len(idle_range_cfg) == 3
+            and float(idle_range_cfg[2]) > float(idle_range_cfg[0]) else None
+        )
+        self._idle_caches: dict[str, tuple[float, float]] = {}
+        eh_cfg = self.opts.get('engage_hold_range_s')
+        self._engage_hold_sampler = (
+            HoldSampler({'engage': tuple(float(v) * 1000.0 for v in eh_cfg)}, 0.5, self._rng)
+            if isinstance(eh_cfg, (list, tuple)) and len(eh_cfg) == 3
+            and float(eh_cfg[2]) > float(eh_cfg[0]) else None
+        )
+        self.recenter_jitter_px = float(anchor_cfg.get('recenter_jitter_px', 0.) or 0.)
+        self._recenter_x = plan.point.x if plan.point is not None else None
+        self.flower_jitter_px = float(flower_cfg.get('jitter_px', 0.) or 0.)
+        self._flower_goal_x = self.flower_point.x if self.flower_point is not None else None
+        linger_cfg = flower_cfg.get('linger_s')
+        self._flower_linger = (HoldSampler({'linger': tuple(float(v) * 1000.0 for v in linger_cfg)}, 0.5, self._rng)
+                               if isinstance(linger_cfg, (list, tuple)) and len(linger_cfg) == 3 else None)
         self.walk_speed = float(cfg.get('physics', {}).get('walk_speed') or 130.)
         self.recenter_after = 0.
         self.session = ChaseSession(cfg)
@@ -54,6 +77,7 @@ class SinglePlatformPatrol:
         self.engaged_in_chase = False   # 本次追击是否已经打到过（进过框）
         self.walk_started = None
         self.hold_until = 0.
+        self._engage_hold_cur: float | None = None
         self.blind_until = 0.           # 盲区退步后这段时间内站着打，不当作被撞开立刻回站点
         self.blind_hold_s = float(cfg.get('combat', {}).get('blind_zone', {}).get('hold_s', 2.))
         self.blind_steps = 0
@@ -71,6 +95,58 @@ class SinglePlatformPatrol:
         return self.plan.point.x if self.plan.point is not None else None
 
     @property
+    def recenter_x(self):
+        return self.anchor_x if self._recenter_x is None else self._recenter_x
+
+    def _sample_recenter_x(self):
+        ax = self.anchor_x
+        if ax is None or self.recenter_jitter_px <= 0:
+            self._recenter_x = ax
+            return
+        tol = float(self.plan.tolerance_px or 0.)
+        span = min(self.recenter_jitter_px, tol * 0.7) if tol > 0 else self.recenter_jitter_px
+        if span <= 1.0:
+            self._recenter_x = ax
+            return
+        lo, hi = ax - span, ax + span
+        bounds = getattr(self.plan, 'chase_bounds', None)
+        if bounds is not None:
+            lo, hi = max(lo, float(bounds[0])), min(hi, float(bounds[1]))
+        self._recenter_x = round(bounded_point(ax, lo, hi, rng=self._rng), 1) if lo <= hi else ax
+
+    def _idle_elapsed(self, now: float, anchor_ts: float | None, tag: str) -> bool:
+        if anchor_ts is None:
+            return True
+        if self._idle_sampler is None:
+            return now - anchor_ts >= self.idle_s
+        cached = self._idle_caches.get(tag)
+        if cached is None or cached[0] != anchor_ts:
+            cached = (anchor_ts, self._idle_sampler.seconds('idle', self.idle_s))
+            self._idle_caches[tag] = cached
+        return now - anchor_ts >= cached[1]
+
+    def _sample_flower_x(self):
+        fp = self.flower_point
+        fx = fp.x if fp is not None else None
+        if fx is None or self.flower_jitter_px <= 0:
+            self._flower_goal_x = fx
+            return
+        tol = float(self.plan.flower_tolerance_px or 0.)
+        span = min(self.flower_jitter_px, tol * 0.65) if tol > 0 else self.flower_jitter_px
+        if span <= 1.0:
+            self._flower_goal_x = fx
+            return
+        lo, hi = fx - span, fx + span
+        bounds = getattr(self.plan, 'chase_bounds', None)
+        if bounds is not None:
+            lo, hi = max(lo, float(bounds[0])), min(hi, float(bounds[1]))
+        self._flower_goal_x = round(bounded_point(fx, lo, hi, rng=self._rng), 1) if lo <= hi else fx
+
+    @property
+    def flower_goal_x(self):
+        return self.flower_point.x if self._flower_goal_x is None else self._flower_goal_x
+
+    @property
     def moves(self):
         """是否允许扫荡按路线点派发移动：回定点、巡逻时允许；追击、吃花的行走由 update 直接给出。"""
         return self.state in ('recenter', 'patrol')
@@ -85,8 +161,10 @@ class SinglePlatformPatrol:
         previous, self.state, self.since = self.state, state, now
         if state == 'flower':
             self.flower_arrived = False
+            self._sample_flower_x()
         if state == 'recenter':
             self.recenters += 1
+            self._sample_recenter_x()
         elif state == 'chase':
             self.chases += 1
         self.events.append({'timestamp': now, 'kind': 'anchor_state', 'from': previous, 'to': state,
@@ -167,6 +245,7 @@ class SinglePlatformPatrol:
                                 'seconds': round(now-self.chase_started, 2)})
         self.chase_started, self.chase_goal, self.chase_walking, self.replan = None, None, False, None
         self.engaged_in_chase = False
+        self._engage_hold_cur = None
         self.session.finish(now)
 
     def _start_chase(self, plan, x, now, reason, urgent=False):
@@ -180,6 +259,7 @@ class SinglePlatformPatrol:
                                 'state': self.state, **plan.brief(x)})
         self._enter('chase', now, reason)
         self.chase_goal, self.chase_walking, self.replan = plan.goal_x, True, None
+        self._engage_hold_cur = None
         self.walk_started = now
         return ('walk', plan.goal_x, CHASE_OWNER)
 
@@ -217,22 +297,33 @@ class SinglePlatformPatrol:
             if busy or self.at_flower(x):
                 return None
             if not self.flower_arrived:
-                return ('walk', point.x, FLOWER_OWNER)
+                return ('walk', self.flower_goal_x, FLOWER_OWNER)
             # 在吃花位等花时被撞开（11-18 用户：被撞飞先打怪，不急着移动；有瞬移，回去很快）：
             # 等待半径以内原地接着打；超出后等框里的怪打完、idle_s 内没再打才回去；快放花时不管怪直接回
             if self.flower_waiting(x):
+                # 在吃花等待半径内若刚把残怪冰冻推到框外，且补刀落点仍在吃花半径内，顺势迈一小步补完再等花
+                if (not flower_urgent and not engaged and chase_plan is not None
+                        and getattr(chase_plan, 'hurt', 0) > 0
+                        and abs(chase_plan.goal_x - point.x) <= max(self.flower_stay_px, float(self.plan.flower_tolerance_px or 0.))):
+                    return ('walk', chase_plan.goal_x, CHASE_OWNER)
                 return None
             if flower_urgent:
-                return ('walk', point.x, FLOWER_OWNER)
-            idle = not engaged and (self.last_engaged is None or now-self.last_engaged >= self.idle_s)
-            return ('walk', point.x, FLOWER_OWNER) if idle else None
+                return ('walk', self.flower_goal_x, FLOWER_OWNER)
+            idle = not engaged and self._idle_elapsed(now, self.last_engaged, 'flower')
+            return ('walk', self.flower_goal_x, FLOWER_OWNER) if idle else None
         if self.state == 'flower':
             if busy:
                 return 'cancel' if cancellable else None
             # 吃完花附近还有残怪：先站定打完（hold 里 hurt_near 不会回站点），不直接走回站点
             # （11-25 22:12：有残怪仍回站点的 16 次里 7 次是吃完花就走）
-            stay = (self.anchor_on and self.at_point(x, self.return_px)) or (hurt_near and self.anchor_on)
-            self._enter('hold' if stay else self.home_state, now, 'flower_done')
+            # 12-04：配了 linger_s 时吃完花自然在吃花位滞留一小会儿再回站点
+            linger = self._flower_linger.seconds('linger', 0.0) if self._flower_linger is not None else 0.0
+            if linger > 0 and self.anchor_on and not self.at_point(x, self.return_px):
+                self.recenter_after = max(self.recenter_after, now + linger)
+                self._enter('hold', now, 'flower_done')
+            else:
+                stay = (self.anchor_on and self.at_point(x, self.return_px)) or (hurt_near and self.anchor_on)
+                self._enter('hold' if stay else self.home_state, now, 'flower_done')
 
         # ---- 被撞出追怪范围：不管框里有没有怪，走回站点（11-04 长测：站着打、被连续撞退 13 秒掉下左边缘）；
         #      途中只打路线前方的怪、打完接着走，身后的不打（11-08）----
@@ -258,9 +349,16 @@ class SinglePlatformPatrol:
                                         'seconds': round(now-(self.chase_started or now), 2)})
                 self.session.engaged(now)
                 self.chase_walking = False
-                self.hold_until = now+self.opts['engage_hold_s']     # 停下打完这一下再考虑下一段
+                if self._engage_hold_cur is None:
+                    default_eh = float(self.opts['engage_hold_s'])
+                    self._engage_hold_cur = (
+                        self._engage_hold_sampler.seconds('engage', default_eh)
+                        if self._engage_hold_sampler is not None else default_eh
+                    )
+                self.hold_until = now + self._engage_hold_cur     # 停下打完这一下再考虑下一段
                 # 进框即停：怪进了技能框就松方向键原地打，不必走完（§4.3）
                 return 'cancel' if busy and owner == CHASE_OWNER and cancellable else None
+            self._engage_hold_cur = None
             if (not self.engaged_in_chase and self.chase_started is not None
                     and now-self.chase_started > self.opts['respawn_s']):
                 # 一轮刷新的时间还没追到：下一波已经在刷了，不追了（MOB_CHASE §4.5）
@@ -290,11 +388,12 @@ class SinglePlatformPatrol:
             self.replan = None
             # 进框停下后的 engage_hold_s 只用来等近处的怪自己走进来；目标够远就直接走下一段
             # （框里的怪已打完才会有落点；技能后摇没做完时战斗循环本来就不派行走）
-            if (plan is not None and (now >= self.hold_until or urgent or self.session.far(plan))
+            if (plan is not None and (now >= self.hold_until or urgent or self.session.far(plan)
+                                      or getattr(plan, 'hurt', 0) > 0)
                     and self.session.allows(plan, x, now, urgent)):
                 return self._start_chase(plan, x, now, 'mob_on_platform', urgent)
-            quiet = self.last_engaged is None or now-self.last_engaged >= self.idle_s
-            if quiet and now-self.since >= self.idle_s and self.session.arrived_at is None:
+            quiet = self._idle_elapsed(now, self.last_engaged, 'engaged')
+            if quiet and self._idle_elapsed(now, self.since, 'since') and self.session.arrived_at is None:
                 if hurt_near:
                     self._note_hurt_stay(now, x)
                     return None
@@ -315,7 +414,7 @@ class SinglePlatformPatrol:
             return None
         if (self.state == 'hold' and not busy and not self.at_point(x, self.return_px) and now >= self.blind_until
                 and now >= self.recenter_after):
-            idle = not engaged and (self.last_engaged is None or now-self.last_engaged >= self.idle_s)
+            idle = not engaged and self._idle_elapsed(now, self.last_engaged, 'engaged')
             # 追怪关：被撞开就立刻走回站点，路上前方有怪停步打完再走（用户 11-03、11-08）；追怪开时先把眼前的怪打完
             if idle and hurt_near and self.plan.chase:
                 self._note_hurt_stay(now, x)

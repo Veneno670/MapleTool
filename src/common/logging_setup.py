@@ -218,7 +218,7 @@ def setup_logging(runtime: Path, level: int = logging.INFO, *, config=None) -> N
     for handler in handlers:
         handler.addFilter(_NoStdio())
     _stdio = logging.handlers.RotatingFileHandler(
-        _run_directory / 'stdio.log', maxBytes=16 * 2**20, backupCount=3, encoding='utf-8')
+        _run_directory / 'stdio.log', maxBytes=16 * 2**20, backupCount=3, encoding='utf-8', delay=True)
     _stdio.terminator = ''
     _stdio.setFormatter(logging.Formatter('%(message)s'))
     _stdio.addFilter(_OnlyStdio())

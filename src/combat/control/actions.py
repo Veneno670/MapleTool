@@ -37,6 +37,7 @@ class ActionMixin:
     # 动作线程只看到通用的 MotionAborted('急停')；日志按真实来源区分。
     _CANCEL_LABELS = {
         'chase_engage': '追到怪物，停步出手', 'single_switch': '单平台改换目标',
+        'hurt_step_engaged': '残怪重新进框，停步补刀',
         'sweep_stop_cast': '停步施法', 'sweep_attack': '走着出手，停步', 'patrol_off_route': '偏离路线',
         'recovery_takeover': '脱困接管', 'action_timeout': '动作超时',
         'focus_lost': '游戏失焦暂停', 'lie_detector_pause': '测谎暂停', 'user_pause': '用户暂停',
@@ -60,7 +61,8 @@ class ActionMixin:
             raise RuntimeError('动作线程尚未回收')
         if action.kind != 'cast':
             # 按手动习惯：先松开技能键再移动（驱动会等这次施法的后摇做完才按方向键）
-            self.caster.release('action_' + str(action.kind))
+            reason = f'action_{owner}' if owner else f'action_{action.kind}'
+            self._release_cast(reason, now)
         self._owner, self._result, self._cancel_reason = owner, None, ''
         self._action_kind = action.kind
         self._action_edge_id = action.edge_id
@@ -88,8 +90,9 @@ class ActionMixin:
         self._action_cancel.clear()
         stages = {'dispatch': time.perf_counter(), 'transition': now}
         flow_options = {}
-        if owner in ('sweep', 'flower', 'anchor_chase') and self.sweep is not None:
+        if owner in ('sweep', 'flower', 'anchor_chase', 'hurt_step_in') and self.sweep is not None:
             # 派发时固定参数；预走后接M3动作本来要停稳，借此校准滑行距离。
+            # 施法完→瞬移间隔已统一写入 core.driver.teleport_ready_at，此处不再单独传参。
             flow_options = dict(coast=self._sweep_coast, settle=self._sweep_kind == 'prewalk',
                                 match_px=self.sweep._match_px())
 
@@ -171,7 +174,7 @@ class ActionMixin:
                                     # 不必走到正中心——满速按住、按滑行提前松键，不再点按刹车（原来最后 34px
                                     # 一下下 90ms 点按，就是回站点的小碎步）；停在容差外由状态机再派一段。
                                     single_glide = (self._platform_patrol_no_rope() and action.kind == 'walk'
-                                                    and owner in ('sweep', 'flower', 'anchor_chase'))
+                                                    and owner in ('sweep', 'flower', 'anchor_chase', 'hurt_step_in'))
                                     if single_glide or (owner == 'sweep' and action.kind == 'walk'
                                             and not self._platform_patrol_no_rope() and self.cfg['sweep'].get('flow_walk', False)):
                                         # 扫荡行走不追求精确停点：连续按住、提前松键，不刹车点按、不回头。
@@ -207,8 +210,10 @@ class ActionMixin:
                     for key in tuple(self.core.driver.active):
                         if key != self.cfg['skills'][self.caster.skill_name]['key']:
                             self.core.driver.key_up(key)
-                else:
+                elif self.core.executor.cancel.is_set():
                     self.core.driver.release_all()
+                else:
+                    getattr(self.core.driver, 'release_soft', self.core.driver.release_all)()
                 stages['worker_end'] = time.perf_counter()
                 if clear is not None:
                     result['recovery_clear_events'] = list(clear.events)

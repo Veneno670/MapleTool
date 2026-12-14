@@ -17,9 +17,9 @@ from src.perception.attack import AttackView, evaluate_attack
 from src.perception.observation import FrameObservation
 from src.perception.projection import WorldProjection
 from src.perception.hp_bars import find_hp_bars
+from src.perception.mob_yolo import mob_backend
 from src.perception.tracker import DEATH_SUSPECT_ACTION, MobTracker, TrackedMob
 from src.player.contract import SelfObservation
-from src.perception import client_mobs
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ def _mob_rows(snapshot, now):
 # 怪物轨迹记录每只怪一行的列（docs/backlog/MOB_CHASE.md 阶段 0，离线验证追怪用）
 MOB_TRACK_COLUMNS = ('track_id', 'mob_id', 'world_x', 'world_feet_y', 'world_bbox', 'velocity',
                      'action', 'seen_age_s', 'fresh', 'in_range', 'attack_ready', 'killed_by_hp',
-                     'score', 'bbox', 'first_seen_age_s', 'raw_action')
+                     'score', 'bbox', 'first_seen_age_s', 'raw_action', 'hp_empty')
 
 
 def _rounded(values, digits=1):
@@ -64,7 +64,7 @@ def _mob_track_record(snapshot, observation):
                      mob.track_id in in_range, mob.attack_ready, mob.killed_by_hp,
                      round(mob.score, 3), _rounded(mob.bbox),
                      None if mob.first_seen is None else round(ts - mob.first_seen, 3),
-                     getattr(mob, 'raw_action', '') or mob.action])
+                     getattr(mob, 'raw_action', '') or mob.action, getattr(mob, 'hp_empty', False)])
     pose, me = observation.pose, snapshot.self_obs
     return {'frame_id': observation.packet.frame_id, 'timestamp': ts,
             'context': observation.context.brief(), 'keys': sorted(observation.keys),
@@ -246,7 +246,9 @@ class PerceptionEngine:
             directory=(root/relative).resolve() if relative else expected
             if not directory.is_relative_to(expected):raise ValueError('角色模板路径越界')
         # 人物识别的门面（06A §10.1）；self.tracker 是怪物跟踪器，名字不能复用。
-        tracking_cfg = self.cfg.get("self_tracking", {})
+        kb_facing = bool(((cfg.get("combat") or {}).get("knockback_facing") or {}).get("enabled", False))
+        tracking_cfg = {"needs_facing": bool(self.skill.get("needs_facing", False)) or kb_facing,
+                        **self.cfg.get("self_tracking", {})}
         # 2026-11 重写的识别器（docs/specs/PLAYER_RECOGNITION_REWRITE.md）；学到的勋章模板、外貌样本按角色模板目录存盘。
         # 11-18 旧识别器（standalone，参考实现）已删
         from src.player.tracking.tracker import SelfTracker
@@ -285,8 +287,6 @@ class PerceptionEngine:
             self.self_tracker.map_id = str(self.runtime_cfg.get('bot', {}).get('map_id', ''))
             self.self_tracker.reset('map_changed')
             self.attack_inset.reset()
-            if getattr(self, 'spawn_fade', None) is not None:
-                self.spawn_fade.reset()
 
     def _apply_hp_bars(self, observation, self_obs, mobs):
         """一击必杀时怪物头顶会短暂出现清空血条（52×10 黑框白线），比死亡动作识别早得多：
@@ -301,7 +301,7 @@ class PerceptionEngine:
         half, above, below = (float(cfg.get(k, d)) for k, d in
                               (('roi_half_width', 350), ('roi_above', 260), ('roi_below', 60)))
         bars = find_hp_bars(packet.image, (fx-half, fy-above, 2*half, above+below))
-        killed, links = set(), {}
+        killed, hp_ratios, hp_costs, links = set(), {}, {}, {}
         max_dx = float(cfg.get('max_dx', 24))
         gap_lo, gap_hi = (float(v) for v in cfg.get('gap', (10, 48)))
         # 10-31 长测：独角狮尾巴、移动滞后让框中心偏 16–25px、框顶偏低到 48px，3/4 随后 0.1–0.45s 被死亡动作判死
@@ -328,20 +328,37 @@ class PerceptionEngine:
             chosen = best or nearest
             if chosen is None:
                 continue
-            _, mob, dx, gap = chosen
+            cost, mob, dx, gap = chosen
             # 没关联上的也记最近的怪（linked=False），用来判断对应范围该不该放宽
             links[index] = {'track_id': mob.track_id, 'mob_id': mob.mob_id, 'action': mob.action,
                             'fresh': mob.fresh, 'dx': round(dx, 1), 'gap': round(gap, 1), 'linked': best is not None}
-            if best is not None and bar.empty and mob.fresh and not str(mob.action).lower().startswith('die'):
-                killed.add(mob.track_id)
+            if best is not None and mob.fresh and not str(mob.action).lower().startswith('die'):
+                if bar.empty:
+                    killed.add(mob.track_id)
+                elif bar.fill > 0.0 and (mob.track_id not in hp_costs or cost < hp_costs[mob.track_id]):
+                    hp_ratios[mob.track_id] = bar.fill
+                    hp_costs[mob.track_id] = cost
+        for tid in killed:
+            hp_ratios.pop(tid, None)
         timings = getattr(self, 'timings', None)
         if timings is not None:
             timings.add('hp_bars', (time.perf_counter()-started)*1000)
-        if not killed:
+        if hp_ratios and hasattr(self.tracker, 'update_hp_ratios'):
+            self.tracker.update_hp_ratios(hp_ratios, packet.timestamp)
+        if killed:
+            # 清空血条只算死亡迹象（多段血时会误报），和死亡动作一样等怪消失再确认，见 tracker.mark_killed
+            self.tracker.mark_killed(killed, packet.timestamp, float(cfg.get('kill_hold_s', 1.5)))
+        if not killed and not hp_ratios:
             return mobs
-        # 清空血条只算死亡迹象（多段血时会误报），和死亡动作一样等怪消失再确认，见 tracker.mark_killed
-        self.tracker.mark_killed(killed, packet.timestamp, float(cfg.get('kill_hold_s', 1.5)))
-        return tuple(replace(m, action=DEATH_SUSPECT_ACTION) if m.track_id in killed else m for m in mobs)
+        out = []
+        for m in mobs:
+            if m.track_id in killed:
+                out.append(replace(m, action=DEATH_SUSPECT_ACTION, hp_ratio=0.0))
+            elif m.track_id in hp_ratios:
+                out.append(replace(m, hp_ratio=hp_ratios[m.track_id]))
+            else:
+                out.append(m)
+        return tuple(out)
 
     def _detect_mobs(self, packet):
         started = time.perf_counter()
@@ -399,36 +416,17 @@ class PerceptionEngine:
         error_screen, inset_reason = self.attack_inset.error(self_obs, pkt.timestamp)
         projected = projection is not None
         self._projected = projected
-        fade = getattr(self, 'spawn_fade', None)
-        if (detect_mobs and fade is not None and projection is not None
-                and observation.context.mode not in ('idle', 'paused')):
-            fade_started = time.perf_counter()
-            try:
-                extra = fade.detect(pkt.image, pkt.timestamp, projection, [d.bbox for d in detections], self._last_mobs)
-            except Exception:
-                # 淡入期识别只是提前量，出错不能影响主识别：记一次日志后本帧跳过
-                if not getattr(self, '_spawn_fade_failed', False):
-                    log.exception('淡入期识别出错，本帧跳过')
-                self._spawn_fade_failed = True
-                extra = []
-            if getattr(self, 'timings', None) is not None:
-                self.timings.add('spawn_fade', (time.perf_counter() - fade_started) * 1000)
-            if extra:
-                detections = list(detections) + extra
         if detect_mobs:
             mobs = self.tracker.update(detections, pkt.timestamp, projection)
-            if fade is not None:
-                fade.note_tracks(mobs, pkt.timestamp)
         else:
             mobs = self.tracker.predict(pkt.timestamp, projection)
         mobs = self._apply_hp_bars(observation, self_obs, mobs)
         self._last_mobs = mobs
         delays = self.cfg.get('spawn_wait_ms', {}).get(str(self.runtime_cfg.get('bot', {}).get('map_id', '')), {})
-        if self.cfg.get('spawn_wait_client'):   # 手写的 spawn_wait_ms 优先，其余取客户端 regen 动画时长
-            delays = {m.mob_id: delays.get(m.mob_id) or client_mobs.regen_ms(m.mob_id) for m in mobs}
-        mobs = tuple(replace(m, attack_ready=(m.first_seen is not None and
-                     pkt.timestamp >= m.first_seen + float(delays.get(m.mob_id, 0)) / 1000))
-                     if delays.get(m.mob_id, 0) else m for m in mobs)
+        if delays:
+            mobs = tuple(replace(m, attack_ready=(m.first_seen is not None and
+                         pkt.timestamp >= m.first_seen + float(delays.get(m.mob_id, 0)) / 1000))
+                         if delays.get(m.mob_id, 0) else m for m in mobs)
         attack = evaluate_attack(feet_world if projected else None, mobs,
                                  self.skill, observation.facing, projection,
                                  getattr(self.mobs, 'attack_overlap_area', 1500) *
@@ -531,9 +529,11 @@ class PerceptionLoop(threading.Thread):
         """记下框内每只活怪第一次进框、框内变空的帧时刻；返回 (带时刻的快照, 框内是否有变化)。"""
         if not isinstance(snapshot, PerceptionSnapshot):
             return snapshot, False
-        live = frozenset(m.track_id for m in snapshot.mobs if m.track_id in snapshot.attack.in_range
-                         and not str(m.action).lower().startswith('die'))
-        since = {tid: self._in_range_since.get(tid, ts) for tid in live}
+        present = frozenset(m.track_id for m in snapshot.mobs if m.track_id in snapshot.attack.in_range
+                            and not str(m.action).lower().startswith('die'))
+        # 头顶已清空血条的怪不算框里的活怪（技能该松了），但进框时刻照留：误报撤销后接着打不重新等反应
+        live = present - {m.track_id for m in snapshot.mobs if getattr(m, 'hp_empty', False)}
+        since = {tid: self._in_range_since.get(tid, ts) for tid in present}
         if live:
             self._empty_since = None
         elif self._live_in_range:
@@ -542,6 +542,16 @@ class PerceptionLoop(threading.Thread):
         self._in_range_since, self._live_in_range = since, live
         return replace(snapshot, in_range_since=tuple(since.items()),
                        in_range_empty_since=self._empty_since), changed
+
+    def _effective_detection_period(self) -> float:
+        """YOLO 后端按配置全速跑（30Hz）；自动退回模板匹配时按 template_max_fps（默认 12Hz）限频，防 CPU 打满。"""
+        detector = getattr(self.engine, 'mobs', None)
+        if detector is not None and mob_backend(detector) == 'template':
+            mobs_cfg = getattr(self.engine, 'cfg', {}).get('mobs', {})
+            cap_fps = float(mobs_cfg.get('template_max_fps', 12) or 12)
+            if cap_fps > 0:
+                return max(self.detection_period, 1.0 / cap_fps)
+        return self.detection_period
 
     def _process_latest(self, clock_now):
         observation = self.observations.latest
@@ -552,12 +562,13 @@ class PerceptionLoop(threading.Thread):
             return
         self._last_ts = packet_ts
         self._processed_at = clock_now
+        det_period = self._effective_detection_period()
         # 固定时间栅格避免帧量化把12Hz降成8Hz；只处理最新新帧，错过的栅格不补跑。
         detect_mobs = not self._mobs_suspended and (self._detection_due is None or clock_now >= self._detection_due)
         if detect_mobs:
             self._last_detection_ts, self._last_detection_clock = packet_ts, clock_now
             due = clock_now if self._detection_due is None else self._detection_due
-            self._detection_due = due + (math.floor(max(0., clock_now-due)/self.detection_period)+1)*self.detection_period
+            self._detection_due = due + (math.floor(max(0., clock_now-due)/det_period)+1)*det_period
         snapshot, changed = self._track_in_range(self.engine.process(observation, detect_mobs=detect_mobs),
                                                  packet_ts)
         with self._lock:
@@ -571,10 +582,6 @@ class PerceptionLoop(threading.Thread):
                 except Exception:
                     log.exception('感知变化通知失败')
         diagnostics = getattr(self, 'diagnostics', None)
-        fade = getattr(self.engine, 'spawn_fade', None)
-        if diagnostics is not None and fade is not None:
-            while fade.events:
-                diagnostics.offer('spawn_fade', fade.events.popleft())
         if diagnostics is not None and detect_mobs and self.mob_tracks and isinstance(snapshot, PerceptionSnapshot):
             # 不经 due() 限频：轨迹要每个识别帧都有，速度和进框时刻才算得准
             diagnostics.offer('mob_tracks', _mob_track_record(snapshot, observation))

@@ -2,26 +2,20 @@
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from src.common.profiles import deep_merge, profile_path
+
+log = logging.getLogger(__name__)
+
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config"
-
-
-def deep_merge(base: dict, override: dict) -> dict:
-    result = copy.deepcopy(base)
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key] = deep_merge(result[key], value)
-        else:
-            result[key] = copy.deepcopy(value)
-    return result
 
 
 DEFAULT_PHYSICS_SNAPSHOT = "data/physics/client-20261022.json"
@@ -54,14 +48,16 @@ def load_config(config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
     revisions={'local':hashlib.sha256(local_raw).hexdigest()}
     selected=cfg.get('character',{}).get('name')
     if selected:
-        from src.common.profiles import profile_path
         path=profile_path(config_dir.parent,selected)
-        profile_raw=path.read_bytes() if path.exists() else b''
-        profile=yaml.safe_load(profile_raw.decode('utf-8')) or {}
-        if not isinstance(profile,dict):raise ValueError('角色配置必须是对象')
-        revisions['profile']=hashlib.sha256(profile_raw).hexdigest()
-        cfg=deep_merge(cfg,profile)
-        cfg.setdefault('character',{})['name']=selected
+        if path.is_file():
+            profile_raw=path.read_bytes()
+            profile=yaml.safe_load(profile_raw.decode('utf-8')) or {}
+            if not isinstance(profile,dict):raise ValueError('角色配置必须是对象')
+            revisions['profile']=hashlib.sha256(profile_raw).hexdigest()
+            cfg=deep_merge(cfg,profile)
+            cfg.setdefault('character',{})['name']=selected
+        elif local.is_file():
+            log.warning('所选角色配置文件不存在，将使用基础配置：%s', path)
     # 性能档位（config/local.yaml 的 performance.tier）：2~5 档在这里覆盖各识别环节的频率，1 档不改
     from src.common.performance import apply_tier, yolo_device
     apply_tier(cfg)

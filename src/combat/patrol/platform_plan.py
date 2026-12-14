@@ -343,7 +343,7 @@ def working_range(platform, x_range, spawn_xs, cfg):
 
 
 def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor_on=True, anchor=None,
-                chase=True, flower=None, spawn_xs=(), step_spawns=None):
+                chase=True, flower=None, spawn_xs=(), step_spawns=None, steam_xs=()):
     """单平台：始终守一个站点（MOB_CHASE §4.11，不再两端往返）；吃花位与站点分开（用户 11-04）。
 
     站点：anchor.x（手动）→ 旧「中点 + 偏移」→ station_center（含合并小台阶的刷新点，step_spawns 为
@@ -367,6 +367,8 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
     steps = tuple(merged_steps(graph, platform_id, cfg, work))
     center = station_center(work, spawn_xs, steps, step_spawns)
     clear_px = float(opts.get('spawn_clear_px', 65.))
+    steam_clear_px = float(cfg.get('sweep', {}).get('steam_clear_px', 45.))
+    avoid_xs = list(spawn_xs) + list(steam_xs or ())
     contact_px = float(opts.get('spawn_contact_px', 48.))
     if anchor.get('x') is not None:
         x, source = anchor['x'], 'manual'
@@ -374,11 +376,16 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
         # 旧「中点 + 偏移」：0 点与编辑器、自动站点同一口径
         x, source = min(max(center+float(anchor['offset_px']), lo), hi), 'legacy_auto'
     else:
-        x, moved = clear_of_spawns(center, spawn_xs, lo, hi, clear_px) if clear_px > 0 else (center, False)
+        eff_clear = max(clear_px, steam_clear_px if steam_xs else 0.)
+        x, moved = clear_of_spawns(center, avoid_xs, lo, hi, eff_clear) if eff_clear > 0 else (center, False)
         source = 'spawn_avoid' if moved else 'spawn_center'
     clearance = spawn_clearance(x, spawn_xs)
+    steam_clearance = spawn_clearance(x, steam_xs) if steam_xs else None
     station_note = ''
-    if clearance is not None and clear_px > 0 and clearance < clear_px:
+    if steam_clearance is not None and steam_clear_px > 0 and steam_clearance < steam_clear_px:
+        nearest_st = min(steam_xs, key=lambda s: abs(float(s)-float(x)))
+        station_note = f'站点离蒸汽喷口 x={float(nearest_st):g} 只有 {steam_clearance:.0f}px，容易被喷飞打断施法'
+    elif clearance is not None and clear_px > 0 and clearance < clear_px:
         nearest = min(spawn_xs, key=lambda s: abs(float(s)-float(x)))
         station_note = (f'站点离刷新点 x={float(nearest):g} 只有 {clearance:.0f}px（建议至少 {clear_px:g}px）：'
                         '打不死的怪刷出来会把人撞飞')
@@ -389,8 +396,11 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
     if flower_on:
         fx = (flower or {}).get('x')
         fx = float(x) if fx is None else float(fx)       # 旧定点路线：吃花位就是定点
-        if not lo <= fx <= hi:
-            raise RouteError(f'P{platform_id} 吃花位 x={fx:g} 超出工作范围 {lo:g} → {hi:g}')
+        # 超宽平台（>1240px）工作范围裁剪后，牧师可能站在平台左右边缘旁的岩浆里：只要吃花位在整条平台可站边界内即合法
+        margin = float(cfg['motion']['edge_margin'])
+        plat_lo, plat_hi = float(platform.x_min) + margin, float(platform.x_max) - margin
+        if not plat_lo <= fx <= plat_hi:
+            raise RouteError(f'P{platform_id} 吃花位 x={fx:g} 超出平台安全范围 {plat_lo:g} → {plat_hi:g}')
         flower_point = SweepPoint(platform_id, fx)
     tolerance = opts.get('tolerance_px')
     walk_tol = float(cfg['motion']['walk_tolerance'])
@@ -415,7 +425,7 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
                         f'（建议至少 {contact_px:g}px）')
     endpoints = merge_endpoints(endpoints, platform, steps, cfg)
     flower_opts = flower_settings(cfg, flower) if flower_on else None
-    if flower_point is not None:
+    if flower_point is not None and lo <= flower_point.x <= hi:
         endpoints = flower_clamp(endpoints, flower_point.x, flower_opts['lead_s'], cfg['physics']['walk_speed'])
     loop_s = 2*(endpoints[-1].x-endpoints[0].x)/cfg['physics']['walk_speed']
     return SinglePlan(platform_id, (lo, hi), list(endpoints), point, True, tolerance, auto,

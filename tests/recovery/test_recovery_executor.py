@@ -96,3 +96,21 @@ def test_driver_is_released_even_when_the_action_is_interrupted():
     with pytest.raises(RuntimeError):
         run(c, RecoveryCommand('step_back', 2, 500., (('direction', 'right'),)), abort)
     assert not c.driver.active
+
+
+def test_hop_and_rope_side_jump_respect_humanize_lead_timers():
+    import random
+    from src.input.humanize import HoldSampler
+    c = core(pose())
+    c.driver.holds = HoldSampler({'pre_run': [20, 32, 55], 'recovery_hop': [60, 85, 145]}, rng=random.Random(1))
+    waits = []
+    res = run(c, RecoveryCommand('hop', 2, 500., (('direction', 'right'), ('ms', 80))), waits.append)
+    assert res['ok'] and len(waits) == 2
+    assert 0.020 <= waits[0] <= 0.055 and 0.060 <= waits[1] <= 0.145
+
+    c2 = core(pose(platform=None, rope=7, feet=200.))
+    c2.driver.holds = HoldSampler({'teleport_lead': [15, 25, 45], 'rope_side_jump': [65, 88, 145]}, rng=random.Random(2))
+    waits2 = []
+    res2 = run(c2, RecoveryCommand('rope_side_jump', 2, 500.), waits2.append)
+    assert res2['ok'] and len(waits2) == 2
+    assert 0.015 <= waits2[0] <= 0.045 and 0.065 <= waits2[1] <= 0.145

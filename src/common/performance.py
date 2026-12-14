@@ -100,7 +100,7 @@ def tier_table(base_cfg):
 
 
 # 1 档（不覆盖）时 default.yaml 的数值；只在界面拿不到未套用档位的配置时用来显示
-DEFAULT_RATES = {('perception', 'fps'): 12, ('perception', 'tracking_fps'): 30,
+DEFAULT_RATES = {('perception', 'fps'): 30, ('perception', 'tracking_fps'): 30,
                  ('vision', 'fps'): 30, ('preview', 'fps'): 15}
 
 

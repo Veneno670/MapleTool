@@ -17,6 +17,8 @@ log = logging.getLogger("src.motion.controller")
 class ClimbMixin:
     def _climb(self, edge: Edge):
         rope = next(r for r in self.graph.ropes if r.id == edge.rope_id)
+        if edge.action == "climb_jump":
+            return self._climb_jump(edge, rope)
         if edge.action == "climb_up":
             return self._climb_up(edge, rope)
         return self._climb_down(edge, rope)
@@ -44,7 +46,7 @@ class ClimbMixin:
                         return landed
                     self.rope_exit_stats['visual_fallback'] += 1
                     log.info('绳顶出绳：镜头坐标中途丢了，按原来的办法补按↑并试走确认')
-                    self.driver.key_down(key)          # 视觉中途丢了：按原来的办法补一次
+                    self._key_down(key)          # 视觉中途丢了：按原来的办法补一次
                     break
                 break
             now = self.clock()
@@ -60,8 +62,8 @@ class ClimbMixin:
                         raise MotionAborted(f"爬绳 {ROPE_STALL_S:.1f}s 没有进展（重按一次仍不动）")
                     repressed = True              # 先松开重按一次：按键可能没被游戏收到
                     self._release(key)
-                    self.sleep(.1)
-                    self.driver.key_down(key)
+                    self.sleep(hold_s(self.driver, "rope_repress", 0.1))
+                    self._key_down(key)
                     stall_since = self.clock()
                 seen_at = now
             self._tick()
@@ -69,12 +71,12 @@ class ClimbMixin:
             self.rope_exit_stats['minimap'] += 1
             # F27：挂在绳最上一格与站在平台上，小地图读数完全相同（量化 16）。
             # 读到平台后继续按住↑，确保真正爬出绳顶
-            self.sleep(self.p.rope_exit_ms / 1000)
+            self.sleep(hold_s(self.driver, "rope_exit", self.p.rope_exit_ms / 1000))
         self._release(key)
         landed = self.wait_landing(timeout=1.5)
         if key == "up" and landed is not None and not self._can_walk():
-            self.driver.key_down("up")                  # 仍挂在绳上：再爬一次
-            self.sleep(self.p.rope_exit_ms / 1000)
+            self._key_down("up")                  # 仍挂在绳上：再爬一次
+            self.sleep(hold_s(self.driver, "rope_exit", self.p.rope_exit_ms / 1000))
             self._release("up")
             if not self._can_walk():
                 return None
@@ -102,7 +104,7 @@ class ClimbMixin:
             predicted_x = pose.x + sign * lead
             if not lo < predicted_x < hi:
                 continue
-            self.driver.key_down(key)
+            self._key_down(key)
             t0 = self.clock()
             try:
                 while self.clock() - t0 < self.p.rope_walk_probe_ms / 1000:
@@ -116,7 +118,7 @@ class ClimbMixin:
                     self._tick()
             finally:
                 self._release(key)
-            self.sleep(self.p.settle_ms / 1000)
+            self.sleep(hold_s(self.driver, "settle", self.p.settle_ms / 1000))
             pose = self._pose()
             if pose.platform_id != initial.platform_id or pose.rope_id is not None:
                 return False
@@ -145,9 +147,88 @@ class ClimbMixin:
             self._tick()
         return False
 
+    def _try_direct_grab(self, edge: Edge, rope) -> bool:
+        """人已经站在绳/锁链正下方（|x - rope.x| ≤ 14px）时，直接按 ↑ + 跳 原地抓绳，避免先倒走 85px 再折返。"""
+        pose = self._pose()
+        if pose.platform_id != edge.source or pose.rope_id is not None or abs(pose.x - rope.x) > 14.0:
+            return False
+        if self._ground_preflight(edge.source, edge):
+            pose = self._pose()
+            if pose.platform_id != edge.source or pose.rope_id is not None or abs(pose.x - rope.x) > 14.0:
+                return False
+        self._key_down("up")
+        lead_up = hold_s(self.driver, "rope_up_lead", 0.0)
+        if lead_up > 0:
+            self.sleep(lead_up)
+        self._tap("jump", hold_s(self.driver, "jump", 0.08))
+        if self._on_rope_steady(rope, 0.25):
+            return True
+        self._release("up")
+        self.wait_landing(timeout=1.0)
+        return False
+
     def _climb_up(self, edge: Edge, rope):
-        """F24：斜跳抓绳——助跑后按住↑+跳，抛物线穿过绳 x 时抓住。不依赖精确对准。
+        """F24：斜跳抓绳——助跑后按住↑+跳，抛物线穿过绳 x 时抓住。已在绳正下方时优先尝试原地跳抓。
         极窄平台：依次缩短助跑间隔，次数耗尽后返回失败。"""
+        if self._try_direct_grab(edge, rope):
+            return self._hold_until_platform("up", rope, edge.target), ""
+        return self._climb_up_grab_and_finish(edge, rope, finish=lambda: (self._hold_until_platform("up", rope, edge.target), ""))
+
+    def _climb_jump(self, edge: Edge, rope):
+        """悬空锁链（uf=0，如 211042200）：抓绳 → 爬近锁链顶端 → 松开↑、按方向+跳 侧跳上相邻平台。"""
+        if self._pose().rope_id == rope.id or self._try_direct_grab(edge, rope):
+            return self._finish_climb_jump(edge, rope)
+        return self._climb_up_grab_and_finish(edge, rope, finish=lambda: self._finish_climb_jump(edge, rope))
+
+    def _finish_climb_jump(self, edge: Edge, rope):
+        length = abs(rope.y2 - rope.y1)
+        t0 = self.clock()
+        best = stall_since = seen_at = None
+        top_y = rope.y1 + 20.0
+        self._key_down("up")
+        try:
+            while self.clock() - t0 < length / self.climb_speed + self.p.climb_timeout:
+                pose = self._pose_if_fresh()
+                if pose is not None:
+                    if pose.rope_id is None and pose.platform_id == edge.target:
+                        return edge.target, ""
+                    y = getattr(pose, "visual_y", None) if getattr(pose, "visual", False) else pose.raw_y
+                    if y is not None and y <= top_y:
+                        break
+                    now = self.clock()
+                    if pose.raw_y is not None:
+                        if best is None or seen_at is None or now - seen_at > 0.5:
+                            best, stall_since = pose.raw_y, now
+                        elif best - pose.raw_y >= ROPE_PROGRESS_PX:
+                            best, stall_since = pose.raw_y, now
+                        elif now - stall_since >= 0.45 and pose.raw_y <= rope.y1 + 40.0:
+                            break   # uf=0 锁链到顶不会出绳，纵向读数停在顶端附近即可侧跳
+                        elif now - stall_since >= ROPE_STALL_S:
+                            raise MotionAborted("悬空锁链上爬卡住")
+                        seen_at = now
+                self._tick()
+        finally:
+            self._release("up")
+        dir_gap = hold_s(self.driver, "rope_dir_gap", 0.0)
+        if dir_gap > 0:
+            self.sleep(dir_gap)
+        # 侧跳离绳必须先松↑，按住目标侧方向键 + 跳跃键，飞过落点区间后确认着陆
+        side = edge.direction
+        if side not in ("left", "right"):
+            return None, f"非法侧跳方向 {side!r}"
+        self._key_down(side)
+        try:
+            lead = hold_s(self.driver, "teleport_lead", 0.02)
+            if lead > 0:
+                self.sleep(lead)
+            self._tap("jump", hold_s(self.driver, "rope_side_jump", 0.085))
+            self._hold_until_over(side, edge, timeout=edge.cost + 1.5, after=0.05)
+        finally:
+            self._release(side)
+        landed = self.wait_landing(timeout=1.5, expect=edge.target)
+        return landed, ""
+
+    def _climb_up_grab_and_finish(self, edge: Edge, rope, finish):
         lo, hi = self._src_bounds(edge)
         lo, hi = lo + self.p.edge_margin, hi - self.p.edge_margin
         x = self._pose().x
@@ -167,7 +248,7 @@ class ClimbMixin:
                 if actual_distance >= self.p.rope_min_approach:
                     starts[s] = clamped_start
         if starts:
-            return self._climb_up_diagonal(edge, rope, starts, self.p.rope_run_ms)
+            return self._climb_up_diagonal(edge, rope, starts, self.p.rope_run_ms, finish=finish)
         # 只有两侧都达不到常规最小距离时才启用短间隔策略。
         # 优先使用空间更大的一侧；失败时交替尝试另一侧。
         short_starts = dict(sorted(short_starts.items(),
@@ -194,7 +275,8 @@ class ClimbMixin:
                     continue
                 landed, reason = self._climb_up_diagonal(edge, rope, short_starts, run_ms,
                                                         cross_bounds=cross_bounds,
-                                                        attempt_start=offset, retry_base=base)
+                                                        attempt_start=offset, retry_base=base,
+                                                        finish=finish)
                 if landed != edge.source or reason != "多次斜跳仍未抓住绳梯":
                     return landed, reason
             return edge.source, "斜跳抓绳重试已耗尽"
@@ -202,8 +284,11 @@ class ClimbMixin:
 
     def _climb_up_diagonal(self, edge: Edge, rope, starts: dict, run_ms: float,
                            cross_bounds: tuple[float, float] | None = None,
-                           attempt_start: int = 0, retry_base: int | None = None):
+                           attempt_start: int = 0, retry_base: int | None = None,
+                           finish=None):
         """每档 climb_attempts 次；重试前重新站到安全起点并确认仍在源平台。"""
+        if finish is None:
+            finish = lambda: (self._hold_until_platform("up", rope, edge.target), "")
         sides = list(starts)
         if not sides:
             return edge.source, "没有可用的斜跳起点"
@@ -231,21 +316,28 @@ class ClimbMixin:
             if (x - rope.x) * side <= 0:
                 continue  # 走位误差越过绳子，不能继续向平台外起跳。
             key = "left" if side > 0 else "right"
-            self.driver.key_down(key)
-            self.sleep(run_ms / 1000)
+            self._key_down(key)
+            base_run_s = max(0.05, self.p.rope_run_ms / 1000)
+            sampled_run_s = hold_s(self.driver, "rope_run", base_run_s)
+            run_s = sampled_run_s if run_ms == self.p.rope_run_ms else (run_ms / 1000) * (sampled_run_s / base_run_s)
+            self.sleep(run_s)
             if self.cancel.is_set():
                 raise MotionAborted("急停")
-            self.driver.key_down("up")
+            self._key_down("up")
+            lead_up = hold_s(self.driver, "rope_up_lead", 0.0)
+            if lead_up > 0:
+                self.sleep(lead_up)
             self._tap("jump", hold_s(self.driver, "jump", 0.08))
+            cross_s = hold_s(self.driver, "rope_cross", self.p.rope_cross_ms / 1000)
             if cross_bounds is None:
-                self.sleep(self.p.rope_cross_ms / 1000)
+                self.sleep(cross_s)
             else:
                 # 极窄平台不能照搬 500ms 横移：抓绳失败时会越过另一端并掉下。
                 # 沿用定位滞后提前量，在安全区边缘前松方向，保持↑尝试抓绳。
                 t0 = self.clock()
                 sign = -side
                 lead = self._lead()
-                while self.clock() - t0 < self.p.rope_cross_ms / 1000:
+                while self.clock() - t0 < cross_s:
                     pose = self._pose()
                     predicted_x = pose.x + sign * lead
                     if (predicted_x <= cross_bounds[0] or predicted_x >= cross_bounds[1]
@@ -257,14 +349,14 @@ class ClimbMixin:
             # 短梯顶端可能先吸附到目标平台，导致连续抓绳检查失败。
             # 此时仍需保持↑补足出绳时间，并通过横移确认真正脱梯。
             if (self._on_rope_steady(rope, 0.3)
-                    or self._pose().platform_id == edge.target):
-                return self._hold_until_platform("up", rope, edge.target), ""
+                    or (edge.action != "climb_jump" and self._pose().platform_id == edge.target)):
+                return finish()
             self._release("up")
             landed = self.wait_landing()
-            if landed == edge.target:
+            if landed == edge.target and edge.action != "climb_jump":
                 # 平台读数也可能在松键等待期间才出现，不能直接报到位。
-                self.driver.key_down("up")
-                return self._hold_until_platform("up", rope, edge.target), ""
+                self._key_down("up")
+                return finish()
             if landed != edge.source:
                 return landed, "抓绳失败并落到其他平台"
         return edge.source, "多次斜跳仍未抓住绳梯"
@@ -282,16 +374,20 @@ class ClimbMixin:
                 pos = 0
             while pos != target:
                 step = 1 if target > pos else -1
-                self._tap("right" if step > 0 else "left", self.p.pulse_on_ms / 1000)
-                self.sleep(self.p.settle_ms / 1000)
+                self._tap("right" if step > 0 else "left", hold_s(self.driver, "pulse_on", self.p.pulse_on_ms / 1000))
+                self.sleep(hold_s(self.driver, "settle", self.p.settle_ms / 1000))
                 pos += step
             if self._pose().platform_id != edge.source:
                 return self._pose().platform_id, "试抓时离开了平台"
-            self.driver.key_down("down")
+            self._key_down("down")
+            probe_s = hold_s(self.driver, "climb_down_probe", 0.35)
             t0 = self.clock()
-            while self.clock() - t0 < 0.35:
+            while self.clock() - t0 < probe_s:
                 if self._pose().rope_id == rope.id:
                     return self._hold_until_platform("down", rope, edge.target), ""
                 self._tick()
             self._release("down")
+            dir_gap = hold_s(self.driver, "rope_dir_gap", 0.0)
+            if dir_gap > 0:
+                self.sleep(dir_gap)
         return edge.source, "多次对准仍未抓住绳梯"

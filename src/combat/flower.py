@@ -104,6 +104,16 @@ class FlowerSchedule:
         self._last_update = None
         self.got = self.missed = 0
         self.events = []
+        extra_cfg = self.opts.get('lead_extra_s')
+        self._lead_extra_sampler = None
+        if isinstance(extra_cfg, (list, tuple)) and len(extra_cfg) == 3:
+            from src.input.humanize import HoldSampler
+            self._lead_extra_sampler = HoldSampler({'lead_extra': tuple(float(v) * 1000.0 for v in extra_cfg)}, 0.5)
+        self._lead_extra = self._sample_lead_extra()
+
+    def _sample_lead_extra(self) -> float:
+        return (self._lead_extra_sampler.seconds('lead_extra', 0.0)
+                if self._lead_extra_sampler is not None else 0.0)
 
     def _event(self, now, kind, **extra):
         self.events.append({'timestamp': now, 'kind': kind, **extra})
@@ -132,7 +142,7 @@ class FlowerSchedule:
             self._event(now, 'flower_probe', count=self.probes, x=None if x is None else round(x, 1),
                         travel_s=round(travel_s, 2))
             return True
-        lead = float(self.opts['lead_s'])+max(0., travel_s)
+        lead = float(self.opts['lead_s'])+self._lead_extra+max(0., travel_s)
         if self.state == 'idle':
             waiting_retry = self.retry_at is not None and now < self.retry_at and remaining <= 0.
             if remaining > lead:
@@ -160,6 +170,7 @@ class FlowerSchedule:
                 self._event(now, 'flower_got', waited_s=round(now-self.since, 2),
                             before_s=None if before is None else round(before, 1), after_s=round(remaining, 1))
                 self.state, self.since, self.retry_at = 'idle', now, None
+                self._lead_extra = self._sample_lead_extra()
                 return False
             return True
         if reading is not None:

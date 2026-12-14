@@ -42,13 +42,15 @@ class RecoveryMixin:
         goal = ((self._action_platform, float(self._action_x))
                 if self.worker is not None and isinstance(self._action_platform, int)
                 and isinstance(self._action_x, (int, float)) else None)
+        can_atk = bool((perception.get('attack') or {}).get('can_attack', True)) if frame_fresh else True
         return RecoveryInputs(
             now=now, mode='stationary' if self._anchor is not None else 'patrol',
             frame_fresh=bool(frame_fresh), nav_pose=(navigation or {}).get('pose'),
             moving_action=moving, progress_ts=float(progress_ts),
             climbing_expected=climbing, anchor=anchor, on_route=on_route,
             self_brief=perception.get('self') if isinstance(perception.get('self'), dict) else None,
-            facing=getattr(self.core.driver, 'facing', None), goal=goal)
+            facing=getattr(self.core.driver, 'facing', None), goal=goal,
+            cannot_attack=not can_atk)
 
     def _recovery_plan_exists(self, pid, x, target) -> bool:
         """脱困核验用：从当前位置到目标是否有路径（拓扑由本循环持有）。"""
@@ -79,8 +81,8 @@ class RecoveryMixin:
         if not self._recovery_taken:
             self._recovery_taken = True
             self._cancel_action('recovery_takeover')
-            self.caster.release('recovery')
-            self.core.driver.release_all()
+            self._release_cast('recovery', now)
+            getattr(self.core.driver, 'release_soft', self.core.driver.release_all)()
         if self.worker is not None:
             if self._owner == 'unstuck' and self._action_elapsed(now) >= self._action_timeout \
                     and not self._defer_timeout_on_rope(now):

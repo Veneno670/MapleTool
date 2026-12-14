@@ -1,9 +1,6 @@
 """范围优先、最近且可达；死亡动画额外过滤，处理 F55。"""
-from src.common.skills import selected_skill, cast_interval_s
-from dataclasses import dataclass
+from src.common.skills import selected_skill
 import math
-
-from src.topology.planner import find_path
 
 
 def finite_position(value):
@@ -22,6 +19,17 @@ def live_mobs(perception):
     return [m for m in perception.get('mobs', [])
             if m.get('fresh') is True and m.get('attack_ready', True) and not str(m.get('action', '')).startswith('die')
             and finite_position(m.get('world')) and isinstance(m.get('track_id'), int)]
+
+
+def attack_targets(perception, cfg=None):
+    """值得出手 / 接着按住技能的活怪：live_mobs 去掉头顶已清空血条、等确认死亡的怪。
+    11-25 起清空血条只算死亡迹象，要等怪消失 death_vanish_s 才确认（比首次判死晚中位约 0.68s），
+    期间还当活怪的话技能键一直按着，冰咆哮一轮 780ms，怪死后常多放一次。
+    击杀统计、追怪等仍用 live_mobs；误报（多段血）时 kill_hold_s 后撤销，恢复成目标。"""
+    mobs = live_mobs(perception)
+    if cfg is not None and not (cfg.get('combat') or {}).get('release_on_empty_bar', True):
+        return mobs
+    return [m for m in mobs if not m.get('hp_empty')]
 
 
 def can_attack(perception):
@@ -43,12 +51,6 @@ def mob_platform(mob, graph, tolerance):
     return p.id if p else None
 
 
-def candidate_positions(target_x, platform, cfg):
-    offset, margin = cfg['combat']['approach_offset_px'], cfg['motion']['edge_margin']
-    lo, hi = platform.x_min+margin, platform.x_max-margin
-    return [max(lo, min(hi, target_x+d)) if lo <= hi else (lo+hi)/2 for d in (-offset, 0, offset)]
-
-
 def coverage_at(mobs, x, y, skill, inset, facing=None):
     from src.common.skills import attack_bounds, intersects
     if y is None:
@@ -59,77 +61,3 @@ def coverage_at(mobs, x, y, skill, inset, facing=None):
                              m.get('min_overlap_area', 0)) for m in mobs
                   if m.get('attack_ready', True)) for box in bounds]
     return min(max(counts, default=0), int(skill['mob_count']))
-
-
-@dataclass(frozen=True)
-class CombatTarget:
-    track_id: int
-    mob_id: str
-    world_pos: tuple[float, float]
-    in_range: bool
-    distance: float
-    platform_id: int | None
-    path_length: int
-
-
-class TargetSelector:
-    def __init__(self, graph, cfg):
-        self.graph, self.cfg = graph, cfg
-        self.last_attacked = {}
-        self.failures = {}
-        self.unreachable_until = {}
-
-    def mark_attacked(self, ids, now):
-        self.last_attacked.update({i: now for i in ids})
-
-    def mark_failed(self, track_id, now):
-        count = self.failures.get(track_id, 0) + 1
-        self.failures[track_id] = count
-        if count >= self.cfg['combat']['max_retries']:
-            self.unreachable_until[track_id] = now + self.cfg['combat']['unreachable_s']
-
-    def targets(self, perception, now):
-        combat = self.cfg['combat']
-        recent_s = min(combat['recent_attack_s'], cast_interval_s(self.cfg))
-        if combat.get('attack_mode') == 'hold':
-            recent_s = 0
-        self.last_attacked = {i: t for i, t in self.last_attacked.items()
-                              if now < t + recent_s}
-        for i, until in list(self.unreachable_until.items()):
-            if now >= until:
-                del self.unreachable_until[i]
-                self.failures.pop(i, None)
-        pose = perception.get('pose', {}) if perception else {}
-        result = []
-        if not can_attack(perception):
-            return result
-        mobs = live_mobs(perception)
-        for m in mobs:
-            tid = m['track_id']
-            if tid in self.last_attacked or tid in self.unreachable_until:
-                continue
-            pid = mob_platform(m, self.graph, combat['platform_tolerance_px'])
-            inside, hops = bool(m.get('in_range')), 0
-            if not inside:
-                start = pose.get('platform')
-                if start not in self.graph.platforms or pid is None:
-                    continue
-                path = find_path(self.graph, start, pose['x'], pid, self.cfg['physics']['walk_speed'])
-                if path is None:
-                    continue
-                hops = len(path.steps)
-            result.append(CombatTarget(tid, str(m.get('mob_id', '')), tuple(m['world']), inside,
-                                       math.dist((pose['x'], pose['feet_y']), m['world']), pid, hops))
-        def rank(target):
-            density = 0
-            if not target.in_range:
-                platform = self.graph.platforms[target.platform_id]
-                density = max(coverage_at(mobs, x, platform.surface_y_at(x),
-                                           selected_skill(self.cfg), combat['attack_range_margin_px'])
-                              for x in candidate_positions(target.world_pos[0], platform, self.cfg))
-            return (not target.in_range, -density, target.distance, target.path_length, target.track_id)
-        return sorted(result, key=rank)
-
-    def select(self, perception, now):
-        targets = self.targets(perception, now)
-        return targets[0] if targets else None

@@ -251,10 +251,12 @@ class SweepRoute:
         elif edge.action == 'walk_off':
             exit_x = edge.takeoff[1] if edge.direction == 'right' else edge.takeoff[0]
             target = exit_x-(15 if edge.direction == 'right' else -15)
-        elif edge.action == 'climb_up':
+        elif edge.action in ('climb_up', 'climb_jump'):
             rope = next((r for r in graph.ropes if r.id == edge.rope_id), None)
             if rope is None:
                 return 'legacy'
+            if abs(x - rope.x) <= 14:
+                return None
             side = -1 if x < rope.x else 1
             lo, hi = src.x_min+motion['edge_margin'], src.x_max-motion['edge_margin']
             target = min(max(rope.x+side*motion['rope_approach'], lo), hi)

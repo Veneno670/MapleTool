@@ -70,7 +70,7 @@ class JumpMixin:
             x = self._pose().x
             start = self.clock()
             limit = abs(end - x) / self.walk_speed * 1.6 + 1.
-            self.driver.key_down(edge.direction)
+            self._key_down(edge.direction)
             stopped = False
             while self.clock() - start < limit:
                 pose = self._pose()
@@ -111,7 +111,7 @@ class JumpMixin:
                     if attempt == JUMP_RETRIES:
                         return edge.source, "跳跃键没生效"
                     self._wait_still()               # 顶在墙边停稳，再从墙边重跳
-                    self.sleep(JUMP_RETRY_WAIT_S)
+                    self.sleep(hold_s(self.driver, "jump_retry_wait", JUMP_RETRY_WAIT_S))
             # 可能被怪打断；失败 2 次才改用区间起跳。上去了又被击退不算贴墙起跳失败
             if landed != edge.target and not reached_then_lost(self.samples, edge.target):
                 key = (id(self.graph), edge.id)
@@ -180,7 +180,7 @@ class JumpMixin:
                     x = self._wait_still()
                     if not a <= x <= b:
                         return edge.source, "跳跃键没生效，重跳时回不到起跳区间"
-                self.sleep(JUMP_RETRY_WAIT_S)
+                self.sleep(hold_s(self.driver, "jump_retry_wait", JUMP_RETRY_WAIT_S))
                 running = False
         return edge.source, "跳跃键没生效"
 
@@ -197,9 +197,9 @@ class JumpMixin:
     def _takeoff_and_land(self, edge: Edge, running: bool, release_x: float | None = None) -> int | None:
         key = edge.direction
         self.activity.swap('airborne')
-        self.driver.key_down(key)
+        self._key_down(key)
         if not running:
-            self.sleep(self.p.pre_run_ms / 1000)
+            self.sleep(hold_s(self.driver, "pre_run", self.p.pre_run_ms / 1000))
         base = self._pose()
         jumped = self.clock()
         self._tap("jump", hold_s(self.driver, "jump", 0.08))
@@ -262,7 +262,7 @@ class JumpMixin:
         walk = self.phys.walk_distance
         start = self.clock()
         limit = abs(goal - x0) / self.walk_speed * 1.6 + 1.
-        self.driver.key_down(edge.direction)
+        self._key_down(edge.direction)
         while self.clock() - start < limit:
             pose = self._pose()
             if pose.platform_id != edge.source or pose.rope_id is not None:
@@ -299,7 +299,7 @@ class JumpMixin:
         walk = self.phys.walk_distance
         start = self.clock()
         limit = abs(rest - x) / self.walk_speed * 1.6 + 1.
-        self.driver.key_down(key)
+        self._key_down(key)
         try:
             while self.clock() - start < limit:
                 pose = self._pose()
@@ -337,7 +337,7 @@ class JumpMixin:
         trigger = entry-sign*self.walk_speed*(1/self.p.loop_hz+self.p.input_latency_ms/1000)
         limit = abs(entry-pose.x)/self.walk_speed*1.6+2.
         start = self.clock()
-        self.driver.key_down(edge.direction)
+        self._key_down(edge.direction)
         while self.clock()-start < limit:
             pose = self._pose()
             if pose.platform_id != edge.source or pose.rope_id is not None:
@@ -405,7 +405,7 @@ class JumpMixin:
         if self._ground_preflight(edge.source, edge):
             if not self.walk_to_x(exit_x - (15 if key == 'right' else -15), tolerance=10):
                 return None, '清怪后走不到平台端点'
-        self.driver.key_down(key)
+        self._key_down(key)
         t0 = self.clock()
         while self._pose().platform_id == edge.source:          # 走出端点
             if self.clock() - t0 > 2.0:
@@ -452,9 +452,9 @@ class JumpMixin:
         if self._ground_preflight(edge.source, edge):
             if not self.walk_to_x(target, tolerance=8):
                 return None, '清怪后走不到下跳区间'
-        self.driver.key_down("down")
-        self.sleep(0.06)
+        self._key_down("down")
+        self.sleep(hold_s(self.driver, "down_jump_lead", 0.06))
         self._tap("jump", hold_s(self.driver, "down_jump", 0.1))
-        self.sleep(0.25)
+        self.sleep(hold_s(self.driver, "down_jump_hold", 0.25))
         self._release("down")
         return self.wait_landing(timeout=edge.cost + 1.5, exclude=edge.source), ""

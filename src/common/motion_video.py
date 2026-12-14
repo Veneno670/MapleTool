@@ -131,7 +131,7 @@ class MotionVideo:
                 self._finish(clip, now)
             self._reset_watch()
             return
-        packet = self.capture.get_frame() if self.capture is not None else None
+        packet = getattr(self.capture, 'latest', None) if self.capture is not None else None
         if packet is None or packet.frame_id == self._last_frame_id:
             self._watch(status, now)
             self._advance(now)
@@ -301,14 +301,21 @@ class MotionVideo:
         return video
 
     def _prune(self):
-        files = sorted(p for p in self.directory.iterdir() if p.is_file() and p.suffix in ('.avi', '.json'))
+        files = [p for p in self.directory.iterdir() if p.is_file() and p.suffix in ('.avi', '.json')]
         total = sum(p.stat().st_size for p in files)
+        groups = {}
         for path in files:
+            groups.setdefault(path.stem, []).append(path)
+        for _, paths in sorted(groups.items()):
             if total <= self.limit_bytes:
                 break
-            size = path.stat().st_size
-            path.unlink()
-            total -= size
+            for path in paths:
+                try:
+                    size = path.stat().st_size
+                    path.unlink()
+                    total -= size
+                except OSError:
+                    pass
 
     def summary(self):
         return {'saved': self.saved, 'suppressed': self.suppressed, 'directory': str(self.directory)}
@@ -316,7 +323,7 @@ class MotionVideo:
 
 def from_config(runtime, cfg, capture, status, emit=None, busy=None):
     section = (cfg.get('diagnostics') or {}).get('motion_video') or {}
-    if not section.get('enabled', True):
+    if not section.get('enabled', False):
         return None
     return MotionVideo(Path(runtime)/'recordings'/'motion', capture, status,
                        fps=section.get('fps', 10), pre_s=section.get('pre_s', 10), post_s=section.get('post_s', 8),

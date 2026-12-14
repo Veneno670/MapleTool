@@ -304,7 +304,7 @@ def test_presumed_kill_expires_and_a_survivor_is_attacked_again():
     s.clear._last_clear = None
     assert not s.clear(1)
     # 宽限期过后它仍被识别为活怪：重新当作目标
-    s.wait(1.)
+    s.wait(s.cfg['recovery']['clear_kill_grace_s'] + .2)
     assert s.clear(1)
     assert len([e for e in s.clear.events if e['kind'] == 'recovery_clear_cast']) == 2
 

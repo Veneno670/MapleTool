@@ -46,9 +46,12 @@ class StopSnapshot:
                 image = None
                 if packet is None:
                     data['error'] = '停止前尚未取得游戏画面'
+                    if followup:
+                        return data
                 else:
+                    age = round(max(0., now-packet.timestamp), 3)
                     data.update(frame_timestamp=packet.timestamp,
-                                frame_age_s=round(max(0., now-packet.timestamp), 3),
+                                frame_age_s=age, frame_stale=age > 2.0,
                                 frame_id=packet.frame_id, backend=packet.backend)
                     # 帧像素在捕获端每帧新建、不再修改，后台编码时直接引用即可。
                     image = packet.image

@@ -140,38 +140,6 @@ def test_multi_platform_route_refused_when_ring_cannot_close(tmp_path):
         loop.start_session(True, strategy='sweep', route=route_obj((1, 2), 'multi'))
 
 
-def test_custom_route_disables_auto_plan_rebuild_adaptive_and_hazard_adjust(tmp_path, monkeypatch):
-    from src.combat.sweep import cache as sweep_cache, hazards as sweep_hazards
-    monkeypatch.setattr(sweep_cache, 'load_or_build_route', lambda *a, **k: pytest.fail('不应调用自动规划'))
-    monkeypatch.setattr(sweep_hazards.HazardStore, 'adjust_plan', lambda *a, **k: pytest.fail('不应调整计划'))
-    loop, core = scene(tmp_path, cfg_update=dict(tower_trigger='adaptive', hazard_enabled=True))
-    try:
-        assert loop._sweep_adaptive is None
-        assert loop.sweep_hazards is not None          # 运行期风险点提示保留
-        loop._sweep_learning = SimpleNamespace(should_rebuild=lambda *a, **k: pytest.fail('不应重建'),
-                                               calibrating=lambda laps: False)
-        loop.costs = SimpleNamespace(snapshot=lambda: None, save=lambda: None)
-        loop._sweep_rebuild_boundary(time.perf_counter())
-        assert loop._sweep_rebuild is None
-    finally:
-        loop.stop_session()
-
-
-def test_without_route_sweep_uses_auto_plan(tmp_path, monkeypatch):
-    from src.combat.sweep import cache as sweep_cache
-    called = []
-    original = sweep_cache.load_or_build_route
-    monkeypatch.setattr(sweep_cache, 'load_or_build_route', lambda *a, **k: called.append(1) or original(*a, **k))
-    core = TestCore(tmp_path)
-    core.cfg['sweep'].update(online_costs=False, hazard_enabled=False)
-    core.map_doc = {'life': [dict(type='m', x=x, cy=100, fh=1, rx0=0, rx1=1000) for x in (100, 900)]}
-    loop = CombatLoop(core, core.map_doc)
-    loop.start_session(True, strategy='sweep')
-    try:
-        assert called and 'patrol_route' not in loop.status()['sweep']
-    finally:
-        loop.stop_session()
-
 
 # ---- 执行 ----
 

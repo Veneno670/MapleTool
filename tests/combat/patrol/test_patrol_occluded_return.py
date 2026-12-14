@@ -59,7 +59,7 @@ def test_fall_reports_clue_and_survives_long_occlusion(tmp_path, mode):
         for i in range(14, 302):
             tick(loop, core, t+i*.1, pid=1, x=50., found=False)
         assert loop.running and not loop.caster.holding
-        assert loop.fsm.stats.total_casts == 0
+        assert loop.stats.total_casts == 0
     finally:
         loop.stop_session()
 

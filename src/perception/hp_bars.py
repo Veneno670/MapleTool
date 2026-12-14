@@ -45,7 +45,7 @@ class HpBar:
 
     @property
     def empty(self) -> bool:
-        return self.fill <= .05 and self.dark >= EMPTY_DARK_MIN
+        return self.fill == 0.0 and self.dark >= EMPTY_DARK_MIN
 
 
 def find_hp_bars(frame: np.ndarray, roi: tuple[int, int, int, int] | None = None,

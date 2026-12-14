@@ -7,8 +7,28 @@ from src.combat.cast import CastController
 from src.combat.models import CombatAction
 from src.common.config import load_config
 from tests.combat.test_combat import Driver, mob, perception
-from tests.combat.test_combat_sweep import scene, frame
+from tests.combat.test_combat_sweep import scene, frame, finish
 from tests.combat.test_combat_integration import sweep_loop
+
+
+def test_chase_teleport_gap_is_sampled_once_per_attack_release():
+    import random
+    from src.input.humanize import HoldSampler
+
+    driver = Driver()
+    cfg = load_config()
+    driver.holds = HoldSampler({'cast_to_teleport': [80, 100, 160]}, rng=random.Random(7))
+    caster = CastController(driver, cfg, clock=lambda: 1.)
+    gaps = []
+    for _ in range(20):
+        assert caster.cast(perception([mob()]))['ok']
+        caster.release()
+        deadline = caster.chase_teleport_not_before
+        caster.release()  # 已经松开，派发追怪时再次清键应沿用先前的时刻。
+        assert caster.chase_teleport_not_before == deadline
+        gaps.append(round((deadline - 1.) * 1000, 3))
+    assert min(gaps) >= 80 and max(gaps) <= 160
+    assert min(gaps) < 100 < max(gaps)
 
 
 def test_one_keydown_across_ticks_and_target_id_changes():
@@ -68,6 +88,31 @@ def test_hit_suspect_mob_keeps_the_skill_held():
     caster = CastController(driver, load_config())
     assert caster.cast(perception([mob()]))['ok']
     caster.maintain(perception([mob(action='hit_suspect')]))
+    assert driver.active == {'attack'}
+
+
+def test_empty_hp_bar_releases_the_held_skill_before_death_is_confirmed():
+    """11-29：头顶已清空血条的怪不再按住技能（等它消失才确认会多放一次冰咆哮），也不为它重新出手。"""
+    driver = Driver()
+    caster = CastController(driver, load_config())
+    assert caster.cast(perception([mob()]))['ok']
+    empty = dict(mob(action='hit_suspect'), hp_empty=True)
+    caster.maintain(perception([empty]))
+    assert not driver.active and caster.last_release_reason == 'no_target'
+    assert not caster.cast(perception([empty]))['ok']
+    # 另一只活怪还在框里：照常按住
+    assert caster.cast(perception([mob(), dict(mob(i=2), hp_empty=True)]))['ok']
+    caster.maintain(perception([mob(), dict(mob(i=2), hp_empty=True)]))
+    assert driver.active == {'attack'}
+
+
+def test_empty_hp_bar_release_can_be_turned_off():
+    cfg = load_config()
+    cfg['combat']['release_on_empty_bar'] = False
+    driver = Driver()
+    caster = CastController(driver, cfg)
+    assert caster.cast(perception([mob()]))['ok']
+    caster.maintain(perception([dict(mob(action='hit_suspect'), hp_empty=True)]))
     assert driver.active == {'attack'}
 
 
@@ -194,3 +239,144 @@ def test_mobs_in_range_while_holding_are_marked_hurt(tmp_path):
     frame(core, t+.2, [mob()])
     loop.tick(t+.2)
     assert mob()['track_id'] in loop._hurt
+
+
+def test_attack_min_hold_and_repress_cooldown():
+    import random
+    from src.input.humanize import HoldSampler
+
+    now = [10.0]
+    driver = Driver()
+    driver.holds = HoldSampler({'attack_min': [60, 80, 130], 'attack_repress': [90, 115, 180]},
+                               rng=random.Random(11))
+    caster = CastController(driver, load_config(), clock=lambda: now[0])
+    assert caster.cast(perception([mob()]))['ok']
+    # 刚按下 20ms 就没目标：在 attack_min 内先保持按住，避免 0~20ms 超短点按
+    now[0] = 10.02
+    caster.maintain(perception([]))
+    assert driver.active == {'attack'} and caster.release_ready_at is not None
+    now[0] = caster.release_ready_at + 0.001
+    caster.maintain(perception([]))
+    assert not driver.active and caster.last_release_reason == 'no_target'
+    # 松开后立刻重按被 attack_repress 拦住，到点即放行
+    assert not caster.ready(now[0]) and caster.repress_ready_at is not None
+    assert not caster.cast(perception([mob(2)]))['ok']
+    now[0] = caster.repress_ready_at + 0.001
+    assert caster.cast(perception([mob(2)]))['ok']
+
+
+def test_tick_upkeep_uses_sweep_cast_view_preventing_zero_ms_release_recast(tmp_path):
+    """边缘怪在原始快照里 in_range=False、但 sweep_cast_view 判 True 时，同拍不得先松键再 0ms 重按。"""
+    loop, core = scene(tmp_path)
+    loop._submit = lambda *args: None
+    t = time.perf_counter()
+    frame(core, t, [mob()])
+    loop.tick(t)
+    assert core.driver.active == {'attack'}
+    # 模拟边缘怪：原始感知标 in_range=False，但 world_bbox 仍在技能框内
+    edge = mob(in_range=False)
+    frame(core, t + .2, [edge])
+    loop.tick(t + .2)
+    assert core.driver.active == {'attack'}
+    assert not [e for e in loop.events if e.get('kind') == 'cast_release']
+    loop.stop_session()
+
+
+def test_release_reaction_waits_lognormal_human_delay_from_empty_since():
+    import random
+
+    now = [10.0]
+    driver = Driver()
+    caster = CastController(driver, load_config(), clock=lambda: now[0])
+    assert caster.release_reaction is not None
+    caster.release_reaction.rng = random.Random(17)
+    assert caster.cast(perception([mob()]))['ok']
+    empty_p = perception([])
+    empty_p['attack'] = {'empty_since': 10.5}
+    now[0] = 10.52                                            # 刚空框 20ms：必须还在按住，不 29ms 超人松键
+    caster.maintain(empty_p)
+    assert driver.active == {'attack'}
+    assert caster.release_ready_at is not None
+    delay_ms = (caster.release_ready_at - 10.5) * 1000
+    assert 140.0 <= delay_ms <= 240.0
+    now[0] = caster.release_ready_at - 0.001
+    caster.maintain(empty_p)
+    assert driver.active == {'attack'}
+    now[0] = caster.release_ready_at
+    caster.maintain(empty_p)
+    assert not driver.active and caster.last_release_reason == 'no_target'
+
+
+def test_cast_release_writes_driver_teleport_ready_at_and_respects_cast_ready_at():
+    """12-04：松技能写 driver.teleport_ready_at（[300,350,440]ms）；瞬移写 driver.cast_ready_at 时 ready() 拦住并精确唤醒。"""
+    import random
+    from src.input.humanize import HoldSampler
+    now = [20.0]
+    cfg = load_config()
+    driver = Driver()
+    driver.holds = HoldSampler.from_cfg(cfg['input']['humanize'], rng=random.Random(23))
+    caster = CastController(driver, cfg, clock=lambda: now[0])
+    assert caster.cast(perception([mob()]))['ok']
+    now[0] = 20.6
+    caster.release('no_target')
+    assert 20.90 <= driver.teleport_ready_at <= 21.04
+    assert driver.last_cast_release_at == 20.6
+
+    # 模拟刚按过瞬移：cast_ready_at 还没到点时 ready() 返回 False、waiting_cast_cooldown() 返回 True、next_wakeup_at() 指向该时刻
+    driver.cast_ready_at = 21.21
+    now[0] = 21.10
+    assert not caster.ready(now[0])
+    assert caster.waiting_cast_cooldown(now[0])
+    assert caster.next_wakeup_at() == pytest.approx(21.21)
+    now[0] = 21.21
+    assert caster.ready(now[0])
+    assert not caster.waiting_cast_cooldown(now[0])
+
+
+def test_submit_and_stop_session_emit_cast_release_without_double_recording(tmp_path):
+    """_submit（如 hurt_step_in）与 stop_session 松开按住技能时应记录 cast_release 且不重复记录。"""
+    from src.combat.loop import CombatLoop
+
+    loop, core = scene(tmp_path)
+
+    t = time.perf_counter()
+    frame(core, t, [mob(1, x=100)])
+    loop.tick(t)
+    assert loop.caster.holding is True
+    assert len([e for e in loop.events if e.get('kind') == 'cast']) == 1
+
+    # 模拟按住期间累积的计数，然后由 hurt_step_in 走步提交打断按住
+    loop._hold_kills = 2
+    loop._hold_min_hp = {1: 0.5}
+    loop._hold_seen_ids = {1}
+    loop._hold_progress_at = t + 0.2
+    core.motion.walk = lambda *args, **kwargs: True
+    CombatLoop._submit(loop, CombatAction('walk', 1, 160.0, timeout_s=2.0), 'hurt_step_in', t + 0.5)
+
+    rels = [e for e in loop.events if e.get('kind') == 'cast_release']
+    assert len(rels) == 1
+    assert rels[0]['reason'] == 'action_hurt_step_in'
+    assert rels[0]['held_s'] >= 0.49
+    assert rels[0]['kills_in_hold'] == 2
+    assert loop._hold_kills == 0 and loop._hold_min_hp == {} and loop._hold_seen_ids == set()
+
+    # 下一拍 tick 不应再次重复写同一轮的 cast_release
+    if loop.worker is not None:
+        loop.worker.join(timeout=1.0)
+    frame(core, t + 0.6, [])
+    loop.tick(t + 0.6)
+    assert len([e for e in loop.events if e.get('kind') == 'cast_release']) == 1
+
+    # 结束上一拍派发的假移动 worker，再起手按住并直接 stop_session：应在 session_stop 前记录 cast_release
+    if loop.worker is not None:
+        finish(loop)
+    frame(core, t + 1.0, [mob(2, x=100)])
+    loop.tick(t + 1.0)
+    assert loop.caster.holding is True
+    loop.stop_session('user_stop')
+    rels = [e for e in loop.events if e.get('kind') == 'cast_release']
+    assert len(rels) == 2
+    assert rels[-1]['reason'] == 'session_stop'
+    stop_idx = next(i for i, e in enumerate(loop.events) if e.get('kind') == 'session_stop')
+    rel_idx = max(i for i, e in enumerate(loop.events) if e.get('kind') == 'cast_release')
+    assert rel_idx < stop_idx

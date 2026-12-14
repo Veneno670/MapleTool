@@ -53,6 +53,11 @@ class RecoverySupervisor:
         self._check_since = self._check_pose_t = None
         self._check_deadline = None
         self._fail_fast_at = None
+        self._first_fresh_on_route: bool | None = None
+        self._pose_before_action: tuple[float, float] | None = None
+        self._immobile_checked = False
+        self._immobile_attempts = 0
+        self.immobile_alert = False
         self._origin = None           # 本次脱困起点的世界坐标（观察期“原地复发”判定）
         self._probation_until = None
         self._steps: list[dict] = []
@@ -257,17 +262,46 @@ class RecoverySupervisor:
     def _begin_check(self, now, text, *, after_action=False):
         self._phase = 'check'
         self._check_since = self._check_pose_t = None
+        self._first_fresh_on_route = None
+        self._immobile_checked = not after_action
         self._check_deadline = now+self.p.verify_timeout_s
         # 刚结束的动作自己已报失败：新鲜观测迟迟不满足成功条件时，不必等满 verify_timeout_s
         failed = after_action and self._result is not None and not self._result.get('ok')
         self._fail_fast_at = now+self.p.verify_fail_fast_s if failed else None
         self.step_text = text
 
+    def _check_immobile(self, inputs, now) -> bool:
+        """墓碑/未知弹窗锁死快停：无法攻击且连续 2 次实际脱困尝试坐标纹丝不动（<3px），立即失败告警。"""
+        if self._immobile_checked:
+            return False
+        pose = inputs.nav_pose
+        if pose is None:
+            return False
+        self._immobile_checked = True
+        reason = (self._result or {}).get('reason', '')
+        if reason == 'no_room' or self._pose_before_action is None:
+            return False
+        cant_atk = bool(inputs.cannot_attack or (inputs.self_brief or {}).get('position') == 'unusable')
+        moved = math.dist((float(pose['x']), float(pose['feet_y'])), self._pose_before_action)
+        if cant_atk and moved < 3.0:
+            self._immobile_attempts += 1
+            if self._immobile_attempts >= 2:
+                self._fail(now, '疑似角色阵亡（飘墓碑）或未知弹窗锁死：无法攻击且连续 2 次脱困尝试无位移，已紧急停机',
+                           immobile=True)
+                return True
+        else:
+            self._immobile_attempts = 0
+        return False
+
     def _check(self, inputs):
         """成功条件需要在动作之后的新鲜数据上连续成立 verify_hold_s；旧帧重复出现不推进计时。"""
         now = inputs.now
         stamp = inputs.pose_t if self._primary != 'frame_stale' else now
         fresh = stamp is not None and (self._result_ts is None or stamp > self._result_ts)
+        if fresh and self._first_fresh_on_route is None:
+            self._first_fresh_on_route = bool(inputs.on_route is True and inputs.grounded)
+        if fresh and self._check_immobile(inputs, now):
+            return
         if fresh and self._success(inputs):
             if self._check_since is None:
                 self._check_since = stamp
@@ -295,13 +329,13 @@ class RecoverySupervisor:
         return self.p.verify_hold_s
 
     def _quick_return(self, inputs) -> bool:
-        """定点模式、导航已报成功、新鲜定位就在定点平台上：成功条件仍要新鲜画面确认，只是不再多等。
-
-        掉台回位（off_route）和导航失败（navigation_failed）都适用：11-01 长跑 4 次在 P18 上走不动
-        被判导航失败，人本来就在定点平台上，却要连续站稳 2s 才交还，被怪围着推、每轮核验 5s 不打怪。"""
+        """掉台回位或导航失败恢复：导航已报成功，且新鲜画面确认已回到定点平台或巡逻路线平台上，
+        立即以极短窗口（0.05s）交还战斗，避免站着发呆 2s 挨远程怪打。"""
         pose = inputs.nav_pose or {}
-        return bool(self._primary in ('off_route', 'navigation_failed') and inputs.anchor
-                    and pose.get('platform') == inputs.anchor[0]
+        on_anchor = bool(inputs.anchor and pose.get('platform') == inputs.anchor[0])
+        on_route = bool(inputs.on_route is True and inputs.grounded
+                        and (self._phase == 'settle' or self._first_fresh_on_route is True))
+        return bool(self._primary in ('off_route', 'navigation_failed') and (on_anchor or on_route)
                     and self._result is not None and self._result.get('ok'))
 
     def _escalate_if_needed(self):
@@ -358,14 +392,15 @@ class RecoverySupervisor:
     def _mode(self):
         return self._inputs.mode if self._inputs is not None else 'patrol'
 
-    def _fail(self, now, reason):
+    def _fail(self, now, reason, *, immobile: bool = False):
         self.state = 'failed'
         self._phase = None
         self._failure = reason
+        self.immobile_alert = bool(immobile)
         self.step_text = '脱困失败，已停止'
         first = min(self._clues.values(), key=lambda c: c.ts) if self._clues else None
         self._event('recovery_failed', now, failure=reason, first_clue=None if first is None else first.kind,
-                    steps=list(self._steps))
+                    immobile=bool(immobile), steps=list(self._steps))
 
     # ---- 指令 ----
 
@@ -395,6 +430,8 @@ class RecoverySupervisor:
         self._command = command
         self._actions += 1
         self._discard = False
+        pose = inputs.nav_pose
+        self._pose_before_action = (float(pose['x']), float(pose['feet_y'])) if pose is not None else None
         self._steps.append({'level': self._level, 'attempt': self._attempts+1, 'command': command.brief(),
                             'started': round(now, 3)})
         self.step_text = command.note

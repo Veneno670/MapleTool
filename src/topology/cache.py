@@ -11,7 +11,7 @@ from pathlib import Path
 from src.topology.builder import BuildParams, Physics, build_graph, load_map
 from src.topology.model import Edge, Foothold, LadderRope, Platform, TopologyGraph
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 
 def signature(map_json: Path, phys: Physics, params: BuildParams) -> str:

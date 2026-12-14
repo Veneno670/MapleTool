@@ -88,8 +88,14 @@ class Navigator:
         pose = m._pose()
         if pose.platform_id is not None:
             return pose.platform_id
-        if pose.rope_id is not None:        # 挂在绳上：先向上爬出
-            m.driver.key_down("up")
+        if pose.rope_id is not None:        # 挂在绳上：普通梯向上爬出；悬空锁链（uf=0）爬顶侧跳出绳
+            rope = next((r for r in m.graph.ropes if r.id == pose.rope_id), None)
+            jump_edge = (next((e for e in m.graph.edges if e.action == "climb_jump" and e.rope_id == rope.id), None)
+                         if rope is not None and not rope.upper_exit else None)
+            if jump_edge is not None and hasattr(m, "_finish_climb_jump"):
+                landed, _ = m._finish_climb_jump(jump_edge, rope)
+                return landed
+            m._key_down("up")
             try:
                 return m.wait_landing(timeout=m.p.climb_timeout)
             finally:
@@ -157,6 +163,6 @@ class Navigator:
         except MotionAborted as exc:
             return NavResult(False, str(exc), None, steps)
         finally:
-            m.driver.release_all()
+            getattr(m.driver, "release_soft", m.driver.release_all)()
             m.reset_narrow_retries()
             m.goal_platform = m.goal_x = None

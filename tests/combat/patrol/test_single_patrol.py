@@ -246,7 +246,7 @@ def test_anchor_on_holds_and_recenters_after_idle():
     step(m, 1., x=600., engaged=True)
     step(m, 1.5, x=600.)
     assert m.state == 'hold'
-    step(m, 2.6, x=600.)
+    step(m, 2.9, x=600.)
     assert m.state == 'recenter' and m.moves
 
 
@@ -281,7 +281,7 @@ def test_chase_from_hold_then_stop_when_mob_enters_range():
     step(m, 1.6, x=620., engaged=True)
     step(m, 2.0, x=620.)
     assert m.state == 'chase'                  # 刚打完未满 idle_s
-    step(m, 2.7, x=620.)
+    step(m, 3.5, x=620.)
     assert m.state == 'recenter'
 
 
@@ -291,7 +291,7 @@ def test_chase_done_inside_station_tolerance_holds_without_walking_back():
     step(m, 1., plan=chase_plan(620.))
     step(m, 1.3, x=540., engaged=True, busy=True, owner='anchor_chase')
     step(m, 1.5, x=540., engaged=True)
-    step(m, 2.7, x=540.)                              # 540 在站点 500 ± 60 内
+    step(m, 3.5, x=540.)                              # 540 在站点 500 ± 60 内
     assert m.state == 'hold' and not m.moves
 
 
@@ -303,7 +303,7 @@ def test_chase_done_waits_for_imminent_wave_instead_of_walking_back():
     step(m, 4., plan=chase_plan(700.))
     step(m, 4.3, x=700., engaged=True, busy=True, owner='anchor_chase')
     step(m, 4.5, x=700., engaged=True)
-    step(m, 6., x=700.)                                      # 追完：下一波 7.0，离现在 1s
+    step(m, 6.4, x=700.)                                     # 追完：下一波 7.0，离现在 <1s
     assert m.state == 'hold' and m.events[-2]['kind'] == 'recenter_wait'
     step(m, 7.5, x=700.)
     assert m.state == 'hold'                                 # 还在等这一波刷完
@@ -315,7 +315,7 @@ def test_chase_done_waits_for_imminent_wave_instead_of_walking_back():
     step(far, .5, plan=chase_plan(700.))
     step(far, .8, x=700., engaged=True, busy=True, owner='anchor_chase')
     step(far, 1., x=700., engaged=True)
-    step(far, 2.1, x=700.)                                   # 离下一波 4.9s，走回去来得及：照常回
+    step(far, 2.9, x=700.)                                   # 离下一波 4.1s，走回去来得及：照常回
     assert far.state == 'recenter'
 
 
@@ -372,8 +372,8 @@ def test_after_engaging_waits_before_next_chase():
     step(m, 1., plan=chase_plan(750.))
     step(m, 1.4, x=620., engaged=True, busy=True, owner='anchor_chase')
     step(m, 1.5, x=620., engaged=True)
-    assert step(m, 1.8, x=620., plan=chase_plan(800., 620.)) is None      # 刚停下打完：先站 1s
-    assert step(m, 2.6, x=620., plan=chase_plan(800., 620.))[0] == 'walk'
+    assert step(m, 1.8, x=620., plan=chase_plan(800., 620.)) is None      # 刚停下打完：先站
+    assert step(m, 3.3, x=620., plan=chase_plan(800., 620.))[0] == 'walk'
 
 
 def test_chase_gives_up_after_one_respawn_round_without_hitting():
@@ -397,7 +397,8 @@ def test_flower_overrides_chase_and_returns_to_point():
     step(m, .1)
     step(m, 1., plan=chase_plan(300.))
     assert step(m, 1.5, x=350., busy=True, owner='anchor_chase', flower=True) == 'cancel'
-    assert step(m, 1.6, x=340., flower=True) == ('walk', 500., 'flower')
+    cmd = step(m, 1.6, x=340., flower=True)
+    assert cmd[0] == 'walk' and cmd[2] == 'flower' and abs(cmd[1] - 500.) <= 20.
     assert m.state == 'flower' and not m.moves
     assert step(m, 3., x=505., flower=True, plan=chase_plan(800., 505.)) is None   # 在点上等，不追
     step(m, 4., x=505., flower=False)
@@ -408,9 +409,11 @@ def test_flower_point_apart_from_station_walks_there_then_back():
     m = machine()
     m.plan.flower_point = SweepPoint(1, 300.)
     step(m, .1)
-    assert step(m, 1., flower=True) == ('walk', 300., 'flower')        # 吃花到时去吃花位，不是站点
+    cmd = step(m, 1., flower=True)
+    assert cmd[0] == 'walk' and cmd[2] == 'flower' and abs(cmd[1] - 300.) <= 20.  # 吃花到时去吃花位，不是站点
     assert step(m, 3., x=305., flower=True) is None and m.at_flower(305.) and not m.at_point(305.)
-    step(m, 4., x=305., flower=False)                                    # 吃到：回站点
+    step(m, 4., x=305., flower=False)                                    # 吃到：先自然滞留一小会儿，再回站点
+    step(m, 6., x=305., flower=False)
     assert m.state == 'recenter' and m.moves
 
 
@@ -418,7 +421,8 @@ def arrived_at_flower(point=300.):
     m = machine()
     m.plan.flower_point = SweepPoint(1, point)
     step(m, .1)
-    assert step(m, 1., flower=True) == ('walk', point, 'flower')
+    cmd = step(m, 1., flower=True)
+    assert cmd[0] == 'walk' and cmd[2] == 'flower' and abs(cmd[1] - point) <= 20.
     assert step(m, 3., x=point+5., flower=True) is None and m.flower_arrived
     return m
 
@@ -435,14 +439,16 @@ def test_flower_knock_beyond_radius_fights_first_then_returns():
     m = arrived_at_flower()
     assert step(m, 4., x=150., engaged=True, flower=True) is None          # 撞开 150px、框里有怪：先打
     assert step(m, 4.5, x=150., flower=True) is None                        # 刚打完不到 idle_s
-    assert step(m, 5.1, x=150., flower=True) == ('walk', 300., 'flower')    # 打完 1s：回去
+    cmd = step(m, 5.9, x=150., flower=True)                                  # 打完过 idle 后回去
+    assert cmd[0] == 'walk' and cmd[2] == 'flower' and abs(cmd[1] - 300.) <= 20.
 
 
 def test_flower_urgent_returns_even_while_fighting():
     """快放花还在等待半径外：不管框里的怪，直接回吃花位（错过一次要等 2 分钟）。"""
     m = arrived_at_flower()
-    assert m.update(4., on_platform=True, x=150., engaged=True, busy=False, flower_due=True,
-                    flower_urgent=True) == ('walk', 300., 'flower')
+    cmd = m.update(4., on_platform=True, x=150., engaged=True, busy=False, flower_due=True,
+                   flower_urgent=True)
+    assert cmd[0] == 'walk' and cmd[2] == 'flower' and abs(cmd[1] - 300.) <= 20.
     # 等待半径内：快放花也不动
     assert m.update(4.2, on_platform=True, x=230., engaged=True, busy=False, flower_due=True,
                     flower_urgent=True) is None
@@ -450,9 +456,11 @@ def test_flower_urgent_returns_even_while_fighting():
 
 def test_flower_arrival_resets_for_next_round():
     m = arrived_at_flower()
-    step(m, 4., x=305., flower=False)                                     # 吃到：回站点
+    step(m, 4., x=305., flower=False)                                     # 吃到：自然滞留后回站点
+    step(m, 6., x=305., flower=False)
     assert m.state == 'recenter'
-    assert step(m, 200., x=150., engaged=True, flower=True) == ('walk', 300., 'flower')   # 下一轮：先去吃花位
+    cmd = step(m, 200., x=150., engaged=True, flower=True)                  # 下一轮：先去吃花位
+    assert cmd[0] == 'walk' and cmd[2] == 'flower' and abs(cmd[1] - 300.) <= 20.
     assert not m.flower_arrived
 
 
@@ -616,7 +624,7 @@ def test_loop_flower_waits_at_point_until_refresh(tmp_path):
         t = time.perf_counter()
         frame(core, t, x=300.); loop.tick(t)
         action, owner = loop.dispatched[-1]
-        assert owner == 'flower' and action.x == 500.
+        assert owner == 'flower' and abs(action.x - 500.) <= 20.
         assert 'flower_depart' in kinds(loop)
         finish(loop, True)
         for k in range(1, 8):
@@ -893,3 +901,62 @@ def test_flower_done_with_a_hurt_mob_nearby_holds_instead_of_walking_back():
     assert m.state == 'hold'
     m.update(6., on_platform=True, x=305., engaged=False, busy=False, hurt_near=False)
     assert m.state == 'recenter'                                         # 残怪没了照常回站点
+
+
+def test_idle_range_and_flower_jitter_and_multi_clear_idle_vary():
+    from types import SimpleNamespace
+    from src.combat.control.route import RouteMixin
+
+    idle_waits = []
+    flower_xs = []
+    engage_holds = []
+    for k in range(25):
+        m = machine()
+        m.plan.flower_point = SweepPoint(1, 300.)
+        step(m, .1)
+        cmd = step(m, 1., flower=True)
+        flower_xs.append(cmd[1])
+        m._idle_elapsed(10.0, 9.0, 'test')
+        idle_waits.append(m._idle_caches['test'][1])
+
+        mc = machine()
+        step(mc, .1)
+        step(mc, 1., plan=chase_plan(750.))
+        before = len(mc._engage_hold_sampler.samples.get('engage', ()))
+        step(mc, 1.4, x=620., engaged=True, busy=True, owner='anchor_chase')
+        step(mc, 1.5, x=620., engaged=True)
+        after = len(mc._engage_hold_sampler.samples.get('engage', ()))
+        assert after - before == 1
+        engage_holds.append(mc.hold_until - 1.5)
+    assert all(0.75 <= w <= 1.85 for w in idle_waits) and len({round(w, 3) for w in idle_waits}) > 8
+    assert all(280.0 <= x <= 320.0 for x in flower_xs) and len(set(flower_xs)) > 5
+    assert all(0.75 <= h_s <= 1.75 for h_s in engage_holds) and len({round(h_s, 3) for h_s in engage_holds}) > 8
+
+    # Dual-platform multi_clear_idle_s sampling
+    cfg = load_config()
+    h = SimpleNamespace(
+        cfg=cfg,
+        _custom_route={'patrol_mode': 'multi', 'platforms': [1]},
+        _multi_flower=None,
+        _flower=None,
+        _dead_tracks={},
+        _multi_clear_since=None,
+        _multi_clear_sampler=None,
+        _multi_clear_need_s=1.05,
+        _hurt_mobs=lambda p, n, pose: (frozenset(), False),
+        core=SimpleNamespace(motion=SimpleNamespace(graph=SimpleNamespace(platforms={1: Platform(1, [Foothold(1, 0, 0, 0, 200, 1000, 200, 0, 0)])}))),
+        worker=None,
+        _owner=None,
+        _action_kind=None,
+        _multi_chase_session=SimpleNamespace(
+            unreachable=lambda now: frozenset(),
+            near_allowed=lambda now: True,
+            note=lambda reason, now: None,
+        ),
+    )
+    needs = []
+    for k in range(25):
+        h._multi_clear_since = None
+        RouteMixin._multi_tick(h, {'pose': {'platform': 1, 'x': 500., 'feet_y': 200., 'rope': None}, 'mobs': []}, 10.0 + k, [])
+        needs.append(h._multi_clear_need_s)
+    assert all(0.8 <= v <= 1.45 for v in needs) and len({round(v, 3) for v in needs}) > 8

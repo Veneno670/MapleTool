@@ -72,15 +72,3 @@ def test_front_only_range_mirrors_when_moving_left_and_stationary():
     assert sweep_cast_view(p, cfg)['mobs'][0]['in_range']
     assert not sweep_cast_view(p, cfg, 'right')['mobs'][0]['in_range']
 
-
-def test_static_bidirectional_coverage_includes_mirrored_front_box():
-    from src.combat.sweep.route import SweepPoint
-    from src.combat.sweep.plan import effective_coverage
-    from src.combat.sites import SpawnPoint
-    from tests.combat.test_combat import graph
-    cfg = config()
-    cfg['skills']['front']['range'] = {'lt': [0, -70], 'rb': [200, 84]}
-    cfg['combat']['attack_range_margin_px'] = 0
-    spawns = [SpawnPoint(0, 1, 50., 100., (50., 50.))]
-    unit = [SweepPoint(1, 100.)]
-    assert effective_coverage(spawns, [unit], graph(), cfg)[0] == 1.

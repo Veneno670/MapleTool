@@ -350,22 +350,37 @@ class _Builder:
             if gap > self.phys.jump_height + reach:
                 continue
             grab = "walk" if gap <= reach else "jump"
+            kind = "梯子" if r.is_ladder else "绳"
             top, best = None, 30.0
             for pl in self.g.platforms.values():
                 sy = pl.surface_y_at(r.x)
                 if sy is not None and pl.id != bottom.id and abs(sy - r.y1) <= best:
                     top, best = pl, abs(sy - r.y1)
-            if top is None or not r.upper_exit:
+            if top is not None and r.upper_exit:
+                length = bottom.surface_y_at(r.x) - top.surface_y_at(r.x)
+                t = self.p.cost_climb + length / self.phys.climb_speed
+                self._add(source=bottom.id, target=top.id, action="climb_up", direction="up",
+                          takeoff=(r.x, r.x), landing=(r.x, r.x), cost=round(t, 3), rope_id=r.id,
+                          note=f"{kind}#{r.id} 抓取方式={grab} 底部间隙={gap:.0f}")
+                self._add(source=top.id, target=bottom.id, action="climb_down", direction="down",
+                          takeoff=(r.x, r.x), landing=(r.x, r.x), cost=round(t * 0.8, 3),
+                          rope_id=r.id, note=f"{kind}#{r.id}")
                 continue
-            length = bottom.surface_y_at(r.x) - top.surface_y_at(r.x)
-            t = self.p.cost_climb + length / self.phys.climb_speed
-            kind = "梯子" if r.is_ladder else "绳"
-            self._add(source=bottom.id, target=top.id, action="climb_up", direction="up",
-                      takeoff=(r.x, r.x), landing=(r.x, r.x), cost=round(t, 3), rope_id=r.id,
-                      note=f"{kind}#{r.id} 抓取方式={grab} 底部间隙={gap:.0f}")
-            self._add(source=top.id, target=bottom.id, action="climb_down", direction="down",
-                      takeoff=(r.x, r.x), landing=(r.x, r.x), cost=round(t * 0.8, 3),
-                      rope_id=r.id, note=f"{kind}#{r.id}")
+            # uf=0 悬空锁链/绳梯（如 211042200 底部岩浆坑与中层单链）：爬到顶端附近向左右侧跳落上邻近安全台子
+            climb_y = r.y1 + min(12.0, max(2.0, (r.y2 - r.y1) * 0.08))
+            climb_len = max(0.0, bottom.surface_y_at(r.x) - climb_y)
+            for direction, sign in (("left", -1), ("right", 1)):
+                hit = self.simulate(r.x, climb_y, sign * self.phys.walk_speed, self.phys.jump_vy0)
+                if hit is None or hit[0].id == bottom.id:
+                    continue
+                target_pl, lx, air_t = hit
+                if not (target_pl.x_min + self.p.land_margin <= lx <= target_pl.x_max - self.p.land_margin):
+                    continue
+                t = self.p.cost_climb + climb_len / self.phys.climb_speed + air_t + 0.25
+                self._add(source=bottom.id, target=target_pl.id, action="climb_jump", direction=direction,
+                          takeoff=(r.x, r.x), landing=(round(lx, 1), round(lx, 1)),
+                          cost=round(t, 3), rope_id=r.id,
+                          note=f"{kind}#{r.id} 顶端侧跳({direction}) 抓取方式={grab}")
 
     def _fall_time(self, drop: float) -> float:
         g, vt = self.phys.gravity, self.phys.terminal_fall

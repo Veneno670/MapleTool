@@ -67,16 +67,6 @@ def test_cast_guard_checks_latest_m3_pose_before_attack_key():
     assert d.downs == [] and c.last_cast_time is None
 
 
-def test_unconfirmed_ground_cannot_interrupt_combat_navigation():
-    from src.combat.fsm import CombatFSM
-    from tests.combat.test_combat import graph
-    f = CombatFSM(graph(), load_config())
-    f.update(perception([mob(x=500, in_range=False)]), 0.); f.get_action()
-    p = perception([mob()]); p['pose']['grounded'] = False
-    f.update(p, .2)
-    assert f.state.value == 'approach' and f.get_action() is None
-
-
 def test_loop_reads_m3_pose_and_input_listener_before_dispatch(tmp_path, monkeypatch):
     from src.combat.loop import CombatLoop
     from src.input.input_driver import InputDriver

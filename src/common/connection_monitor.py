@@ -98,9 +98,8 @@ class ConnectionMonitor(threading.Thread):
             return
         packet = self.capture.latest  # Never wait for the capture lock.
         info = self.windows.info()
-        if (packet is None or info is None or info.minimized
-                or not 0 <= now-packet.timestamp <= self.max_age_s
-                or (packet.backend != 'wgc' and not info.foreground)):
+        if (packet is None or info is None or not info.foreground
+                or not 0 <= now-packet.timestamp <= self.max_age_s):
             self._reset_hits()
             return
         if self._last_seen is not None and now-self._last_seen > max(3*self.period, self.max_age_s):

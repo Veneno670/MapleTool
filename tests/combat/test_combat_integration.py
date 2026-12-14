@@ -178,32 +178,6 @@ def test_loop_disallowed_control_still_stops_immediately(tmp_path):
     assert not l.status()['running'] and l.status()['stop_reason'] == 'external_stop_or_focus_lost'
 
 
-@pytest.mark.parametrize('outcome', ['success', 'failure', 'exception', 'disallowed'])
-def test_focus_auto_return_at_timeout(tmp_path, outcome):
-    l, c = sweep_loop(tmp_path)
-    c.cfg['combat']['focus_auto_return'] = True
-    calls = []
-    def activate():
-        calls.append(True)
-        if outcome == 'exception':
-            raise OSError('activation failed')
-        c.foreground = outcome == 'success'
-    c.focus_game_window = activate
-    start_sweep(l)
-    c.foreground = False
-    l.tick()
-    paused_at = l._paused_at
-    l.tick(paused_at + 29)
-    assert not calls and l.paused == 'focus_lost'
-    if outcome == 'disallowed':
-        c.allowed = False
-    l.tick(paused_at + 30)
-    assert len(calls) == (0 if outcome == 'disallowed' else 1)
-    assert l.running == (outcome == 'success')
-    assert l.paused is None
-    l.stop_session()
-
-
 def test_loop_watchdog_allows_intentional_empty_wait(tmp_path):
     l, c = sweep_loop(tmp_path); start_sweep(l)
     t = time.perf_counter()
@@ -241,7 +215,7 @@ def test_combat_thread_can_start_after_session_initialization(tmp_path):
 
 def test_stopped_session_keeps_its_final_kill_rate(tmp_path, monkeypatch):
     l, c = sweep_loop(tmp_path); start_sweep(l)
-    l.fsm.stats.total_kills = 15
+    l.stats.total_kills = 15
     start = l._session_started
     monkeypatch.setattr('src.combat.loop.time.perf_counter', lambda: start+60)
     l.stop_session()

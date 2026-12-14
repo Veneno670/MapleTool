@@ -51,14 +51,3 @@ def test_spawn_invalid_type_remains_unknown(kind):
     doc = {'life': [dict(type='m', id=kind, fh=1, x=50, cy=100)]}
     assert load(doc, graph(), load_config())[0].mob_id is None
 
-
-def test_real_map_species_candidates_do_not_resolve_same_species_shared_zones():
-    from src.combat.memory import MobMemory
-    _, load = api()
-    doc, g, cfg = real_map()
-    spawns = load(doc, g, cfg)
-    memory = MobMemory(spawns, [], g, cfg, 0)   # 全地图巡逻的自适应塔楼即以空工作点构造
-    assert memory.spawn_candidates(50, -1900, '1210102') == frozenset({6})
-    assert memory.spawn_candidates(12, -1500, '1110100') == frozenset({8})
-    assert memory.spawn_candidates(12, -1500, '1120100') == frozenset({24})
-    assert memory.spawn_candidates(39, -1900, '0130100') == frozenset({9, 10, 11, 26, 27, 28, 42, 43})

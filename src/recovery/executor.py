@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Callable
 
+from src.input.humanize import hold_s
 from src.recovery.contract import RecoveryCommand
 
 DESCENT = ('down_jump', 'walk_off')
@@ -28,7 +29,7 @@ def run(core, command: RecoveryCommand, wait: Callable[[float], None]) -> dict:
     try:
         return handler(core, command, wait)
     finally:
-        core.driver.release_all()
+        getattr(core.driver, 'release_soft', core.driver.release_all)()
 
 
 def _hold(core, key, seconds, wait):
@@ -49,7 +50,7 @@ def _step_back(core, command, wait):
     platform = motion.graph.platforms.get(pose.platform_id)
     if platform is None:
         return {'ok': False, 'reason': 'no_platform', 'landed': None}
-    seconds = float(command.param('ms', 400))/1000
+    seconds = hold_s(core.driver, 'recovery_step_back', float(command.param('ms', 400)) / 1000)
     margin = float(motion.p.edge_margin)
     room = (pose.x-platform.x_min if direction == 'left' else platform.x_max-pose.x)-margin
     speed = float(motion.walk_speed)
@@ -57,17 +58,22 @@ def _step_back(core, command, wait):
         return {'ok': False, 'reason': 'no_room', 'landed': pose.platform_id}
     seconds = min(seconds, room/speed)
     _hold(core, direction, seconds, wait)
-    wait(motion.p.settle_ms/1000)
+    settle_s = hold_s(core.driver, 'settle', motion.p.settle_ms / 1000) if motion.p.settle_ms > 0 else 0.0
+    wait(settle_s)
     return {'ok': True, 'reason': '', 'landed': pose.platform_id}
 
 
 def _hop(core, command, wait):
     direction = command.param('direction')
-    seconds = float(command.param('ms', 80))/1000
+    seconds = hold_s(core.driver, 'recovery_hop', float(command.param('ms', 80)) / 1000)
     held = direction if direction in ('left', 'right') else None
     if held:
         core.driver.key_down(held)
     try:
+        if held:
+            lead = hold_s(core.driver, 'pre_run', 0.0)
+            if lead > 0:
+                wait(lead)
         _hold(core, 'jump', seconds, wait)
         landed = core.motion.wait_landing()
     finally:
@@ -115,12 +121,18 @@ def _rope(core):
 
 
 def _rope_exit(core, command, wait):
-    """沿绳爬向有出口平台的一端：顶端可出绳且上方有平台优先向上，否则向下。"""
+    """沿绳爬向有出口平台的一端：悬空锁链（uf=0 带 climb_jump）爬顶侧跳出绳，避免滑入岩浆；否则按常规向上或向下。"""
     motion = core.motion
     pose, rope = _rope(core)
     if rope is None:
         landed = pose.platform_id
         return {'ok': landed is not None, 'reason': '' if landed is not None else 'not_on_rope', 'landed': landed}
+    if not rope.upper_exit and hasattr(motion, '_finish_climb_jump'):
+        jump_edge = next((e for e in motion.graph.edges if e.action == 'climb_jump' and e.rope_id == rope.id), None)
+        if jump_edge is not None:
+            landed, reason = motion._finish_climb_jump(jump_edge, rope)
+            return {'ok': landed is not None, 'reason': reason or ('' if landed is not None else 'not_landed'),
+                    'landed': landed}
     above = motion.graph.platform_below(rope.x, rope.y1-1, tolerance=4.)
     key = 'up' if rope.upper_exit and above is not None else 'down'
     core.driver.key_down(key)
@@ -149,7 +161,10 @@ def _rope_side_jump(core, command, wait):
     side = best[1]
     core.driver.key_down(side)
     try:
-        _hold(core, 'jump', .08, wait)
+        lead = hold_s(core.driver, 'teleport_lead', 0.0)
+        if lead > 0:
+            wait(lead)
+        _hold(core, 'jump', hold_s(core.driver, 'rope_side_jump', .08), wait)
         landed = motion.wait_landing()
     finally:
         core.driver.key_up(side)

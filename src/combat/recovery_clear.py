@@ -7,6 +7,7 @@ from src.combat.grounding import GroundMonitor
 from src.combat.targeting import can_attack, live_mobs, mob_platform
 from src.common.activity import doing, swap
 from src.common.skills import hit_bounds, intersects, perception_inset, selected_skill
+from src.input.humanize import hold_s
 from src.motion.base import MotionAborted
 
 
@@ -129,8 +130,22 @@ class RecoveryClear:
 
     def _skill_duration(self):
         skill = selected_skill(self.cfg)
-        duration = float(skill.get('action_duration_ms') or self.caster.interval_s*1000)/1000
+        duration = float(skill.get('action_duration_ms') or skill.get('cast_recovery_ms')
+                         or self.caster.recovery_s()*1000 or self.caster.interval_s*1000)/1000
         return duration + self.cfg['motion'].get('input_latency_ms', 0)/1000
+
+    def _in_lava(self, pose) -> bool:
+        combat = getattr(self.core, 'combat', None)
+        traps = ((getattr(combat, 'map_doc', None) or {}).get('traps') or ()) if combat is not None else ()
+        if not traps or pose is None or not getattr(pose, 'ok', False):
+            return False
+        px, py = float(pose.x), float(pose.feet_y)
+        for tr in traps:
+            if tr.get('kind') == 'area':
+                x1, y1, x2, y2 = (float(tr.get(k, 0)) for k in ('x1', 'y1', 'x2', 'y2'))
+                if min(x1, x2) <= px <= max(x1, x2) and min(y1, y2) - 12 <= py <= max(y1, y2) + 12:
+                    return True
+        return False
 
     def __call__(self, source, edge=None, goal_x=None):
         self.edge, self.goal_x = edge, goal_x
@@ -144,7 +159,7 @@ class RecoveryClear:
             return False
         self.source = source
         value = self._view()
-        if value is None or not self._targets(value[0]):
+        if value is None or self._in_lava(value[1]) or not self._targets(value[0]):
             return False
         # 相邻检查点可能是同一个停步位置；刚清过怪就直接进入走位，避免重复耗掉两轮预算。
         if (self._last_clear is not None and source == self._last_clear[0]
@@ -164,7 +179,7 @@ class RecoveryClear:
         started, casts, reason = self.clock(), 0, 'time_limit'
         swap(activity, 'clear_cast')
         self._busy_since = started
-        self.core.driver.release_all()
+        getattr(self.core.driver, 'release_soft', self.core.driver.release_all)()
         self.events.append(dict(timestamp=started, kind='recovery_clear_start', platform=source))
         try:
             while self.clock()-started < self.cfg['recovery']['clear_mobs_s']:
@@ -193,7 +208,8 @@ class RecoveryClear:
                                      + float(self.cfg['recovery'].get('clear_kill_grace_s', .8)))
                             self._presumed_dead.update({tid: until for tid in result.get('track_ids', ())})
                             # 按住模式也至少按满一次攻击键时长，保证这一发真的放出去
-                            self.wait(max(0., result['cast_time']+self.cfg['combat']['attack_ms']/1000-self.clock()))
+                            min_hold = hold_s(self.core.driver, 'attack_min', self.cfg['combat']['attack_ms'] / 1000)
+                            self.wait(max(0., result['cast_time'] + min_hold - self.clock()))
                             continue
                 self.wait(min(.05, max(0., started+self.cfg['recovery']['clear_mobs_s']-self.clock())))
             released = self.clock()

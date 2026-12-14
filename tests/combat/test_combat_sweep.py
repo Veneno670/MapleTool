@@ -9,23 +9,6 @@ from tests.combat.test_combat import mob, perception
 from tests.combat.test_combat_integration import TestCore, sweep_cfg
 
 
-def test_real_map_sweep_route_snakes_the_two_densest_long_platforms():
-    from src.combat.sites import load_spawns
-    from src.combat.sweep.plan import build_sweep_route
-    from tests.combat.test_combat_sites import real_map
-    doc, g, cfg = real_map()
-    route = build_sweep_route(load_spawns(doc, g, sweep_cfg(cfg)), g, cfg)
-    assert {p.platform_id for p in route.points} == {50, 39}
-    assert [p.platform_id for p in route.points].count(50) == 2
-    # 每条平台一次完整横扫，两端都在该平台出生坐标范围附近。
-    p50 = sorted(p.x for p in route.points if p.platform_id == 50)
-    p39 = sorted(p.x for p in route.points if p.platform_id == 39)
-    assert p50[0] < -2500 and p50[1] > -200 and p39[0] < -2500 and p39[1] > -1000
-    assert route.static_spawns == 24
-    # 端点现在由平台边界和技能范围决定，换台成本包含端点到导航位置的步行。
-    assert route.transition_s == pytest.approx(18.924)
-
-
 def scene(tmp_path, mobs=()):
     core = TestCore(tmp_path)
     sweep_cfg(core.cfg)
@@ -70,7 +53,6 @@ def test_sweep_strategy_is_explicit_and_status_reports_route(tmp_path):
     try:
         s = l.status()
         assert s['strategy'] == 'sweep' and s['sweep']['points'] and s['sweep']['laps'] == 0
-        assert l.memory is None
     finally:
         l.stop_session()
 
@@ -99,7 +81,7 @@ def test_in_range_mob_during_walk_is_cast_at_once_and_walk_stops(tmp_path):
             frame(c, now, [mob(10, x=120)])
             l.tick(now)
         assert len(l.dispatched) == dispatched, '技能按着、框里还有怪时不起步'
-        assert c.driver.downs.count('attack') == 1 and l.fsm.stats.total_casts == 1
+        assert c.driver.downs.count('attack') == 1
     finally:
         l.stop_session()
 
@@ -256,21 +238,6 @@ def ext_cfg(cfg):
                         edge_overhead_s={'jump': 3., 'climb_up': 3., 'climb_down': 3., 'down_jump': 1.,
                                          'walk_off': 1., 'default': 2.})
     return cfg
-
-
-def test_real_map_main_ring_takes_cheap_spur_and_tower_covers_the_rest():
-    from src.combat.sites import load_spawns
-    from src.combat.sweep.plan import build_sweep_route
-    from tests.combat.test_combat_sites import real_map
-    doc, g, cfg = real_map()
-    route = build_sweep_route(load_spawns(doc, g, ext_cfg(cfg)), g, cfg)
-    main = {p.platform_id for p in route.main}
-    assert {50, 39, 25} <= main
-    tower = {p.platform_id for p in route.tower}
-    assert tower and not tower & main
-    # P4只有1个出生点且需爬绳往返，单位出生点额外路程超过塔楼上限而剔除。
-    assert main | tower == {50, 39, 25, 12, 22, 16, 20, 15, 38, 13, 23}
-    assert route.static_spawns >= 27 and route.total_static_spawns == 44
 
 
 def route_of(cfg, main, tower):

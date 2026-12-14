@@ -71,7 +71,7 @@ def test_inset_is_capped_by_skill_reach_and_short_platform(cfg):
                           [], [], [Edge(1, 1, 2, 'walk_off', 'left', (0, 5), (-60, -60), .3),
                                    Edge(3, 2, 1, 'jump', 'right', (-60, -50), (10, 10), 8.)])
     cap = end_cap(short.platforms[1], cfg, opts)
-    assert cap == pytest.approx((300-2*cfg['motion']['edge_margin']-cfg['sweep']['point_span_px'])/2)
+    assert cap == pytest.approx((300-2*cfg['motion']['edge_margin']-cfg['sweep'].get('point_span_px', 160.))/2)
     assert platform_guard(short, 1, cfg, [1], GuardContext({1: [10]})).left.inset == pytest.approx(cap)
 
 

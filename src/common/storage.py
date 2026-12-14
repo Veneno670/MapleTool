@@ -9,8 +9,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-# 参与清理的子目录；bridge.json 等根目录文件不清理
-MANAGED_SUBDIRS = ("shots", "experiments", "logs")
+# 参与清理的子目录；logs 由 LogRetention 统一带保护管理，避免并发争抢删除
+MANAGED_SUBDIRS = ("shots", "experiments")
 
 
 class StorageManager:

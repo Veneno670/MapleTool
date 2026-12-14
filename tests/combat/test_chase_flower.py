@@ -51,7 +51,12 @@ def test_picks_stand_that_covers_most_mobs_not_nearest():
 
 def test_goal_stays_inside_clearing_endpoints():
     plan, _ = plan_chase(view([mob(1, 990.)], x=700.), platform(), BOUNDS, load_config(), now=10.)
-    assert plan.goal_x == BOUNDS[1]
+    assert BOUNDS[0] <= plan.goal_x <= BOUNDS[1]
+    cfg = load_config()
+    goals = [plan_chase(view([mob(1, 990.)], x=700.), platform(), BOUNDS, cfg, now=10.)[0].goal_x for _ in range(30)]
+    assert all(BOUNDS[0] <= g <= BOUNDS[1] for g in goals) and len(set(goals)) > 10
+    cfg['combat']['chase']['goal_jitter_px'] = 0
+    assert plan_chase(view([mob(1, 990.)], x=700.), platform(), BOUNDS, cfg, now=10.)[0].goal_x == BOUNDS[1]
 
 
 def test_far_and_out_of_reach_mobs_are_ignored():
@@ -68,7 +73,7 @@ def test_far_and_out_of_reach_mobs_are_ignored():
 def test_stand_is_close_to_mob_and_short_steps_are_skipped():
     cfg = load_config()
     plan, _ = plan_chase(view([mob(1, 800.)]), platform(), BOUNDS, cfg, now=10.)
-    assert plan.goal_x == pytest.approx(800.-80.)                  # 离怪 stand_px，一次走够
+    assert abs(plan.goal_x - (800. - 80.)) <= cfg['combat']['chase']['goal_jitter_px']
     near, reason = plan_chase(view([mob(1, 790.)], x=690.), platform(), BOUNDS, cfg, now=10.)
     assert near is None or abs(near.goal_x-690.) >= 60.             # 不走不到 60px 的小步
 
@@ -93,9 +98,9 @@ def test_mob_just_outside_range_waits_then_chases():
     assert plan_chase(view([far]), platform(), BOUNDS, cfg, now=10., near_ok=False)[1] == 'ok'
     s = ChaseSession(cfg)
     s.note('near', 0.)
-    assert not s.near_allowed(.5) and s.near_allowed(1.)
-    s.note('ok', 1.1)
-    assert not s.near_allowed(1.2)                                   # 追出去之后重新计
+    assert not s.near_allowed(.5) and s.near_allowed(1.8)
+    s.note('ok', 1.9)
+    assert not s.near_allowed(2.0)                                   # 追出去之后重新计
 
 
 def test_incoming_mob_is_waited_for():
@@ -134,7 +139,7 @@ def test_session_commitment_cooldown_and_failures():
     s.start(plan, 500., 0.)
     assert not s.allows(left, 500., 1.) and s.allows(left, 500., 1.6)     # 方向承诺 1.5s
     s.finish(2.)
-    assert not s.allows(plan, 500., 2.5) and s.allows(plan, 500., 3.1)    # 两次追击间隔 1s
+    assert not s.allows(plan, 500., 2.5) and s.allows(plan, 500., 3.8)    # 两次追击间隔 1s
     for k in range(3):
         s.start(plan, 500., 10.+k*5)
         s.arrived(11.+k*5)
@@ -299,3 +304,26 @@ def test_hurt_mob_beats_more_fresh_mobs():
     assert reason == 'ok' and plan.hurt == 1 and plan.goal_x < 500
     assert {t.track_id for t in plan.targets} == {1}
     assert plan.brief(500.)['hurt'] == 1
+
+
+def test_flower_lead_extra_varies_across_cycles():
+    f = schedule(lead_s=15)
+    extras = [f._sample_lead_extra() for _ in range(40)]
+    assert min(extras) >= 0.0 and max(extras) <= 3.0 and len({round(v, 3) for v in extras}) > 15
+
+
+
+def test_chase_session_cooldown_and_near_wait_vary_within_ranges():
+    cfg = load_config()
+    cds = []
+    nears = []
+    for k in range(30):
+        s = ChaseSession(cfg)
+        s.finish(100.0)
+        cds.append(s.cooldown_until - 100.0)
+        s.note('near', float(k))
+        assert s._sampler is not None
+        s.near_allowed(float(k) + 0.1)
+        nears.append(s._near_need[1])
+    assert all(0.75 <= c <= 1.75 for c in cds) and len({round(c, 3) for c in cds}) > 10
+    assert all(0.75 <= n <= 1.75 for n in nears) and len({round(n, 3) for n in nears}) > 10

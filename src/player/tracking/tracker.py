@@ -76,9 +76,12 @@ class SelfTracker:
             self._load_cache()
         except (ValueError, OSError) as exc:
             self.missing.append(str(exc))
-        # 画面朝向（11-28）：用外貌线索的左右两套样本判断，只记录、对比按键朝向
+        # 画面朝向：单向技能（needs_facing=true）或对称群攻起手控向（knockback_facing=true）时启用；否则关闭省耗时且避免无意义告警刷屏
+        facing_cfg = dict(self.cfg.get('facing') or {})
+        if not self.cfg.get('needs_facing', True):
+            facing_cfg['enabled'] = False
         self.facing = FacingEstimator(next((cue for cue in self.cues if cue.name == 'appearance'), None),
-                                      self.cfg.get('facing'))
+                                      facing_cfg)
         self.reset()
 
     # ---- 学到的勋章模板、外貌样本存盘：下次启动直接用，由各线索在读到名字时自行核对 ----
@@ -172,6 +175,9 @@ class SelfTracker:
         self._world = None           # 人物脚点的精确世界坐标
         self._error = None           # 对应的屏幕误差
         self._bias = None            # 精确世界坐标 − 小地图坐标（学到的固定偏差）
+        self._last_bias_world = None
+        self._acquiring_since = None
+        self._missing_warned = False
         self._prev_raw = None
         self._moved_at = None
         self._last_seen = self._last_strong = None
@@ -330,12 +336,23 @@ class SelfTracker:
             cue_error = (0., 0.) if evidence == 'strong' else (float(self.cfg['cue_error_px'].get(reason, 6.)),)*2
             if offset is not None and grounded:
                 self._world, self._error = camera.world_of(feet, offset), cue_error
-                if settled and evidence == 'strong':
-                    measured = (self._world[0]-mini[0], self._world[1]-mini[1])
-                    self._bias = measured if self._bias is None else tuple(
-                        .8*old+.2*new for old, new in zip(self._bias, measured))
-                elif self._bias is None and evidence == 'strong':
-                    self._bias = (self._world[0]-mini[0], self._world[1]-mini[1])
+                if evidence == 'strong':
+                    raw_bias = (self._world[0]-mini[0], self._world[1]-mini[1])
+                    cap_x = max(12.0, float(step[0]) * 1.5)
+                    cap_y = max(12.0, float(step[1]) * 1.5)
+                    measured = (min(max(raw_bias[0], -cap_x), cap_x),
+                                min(max(raw_bias[1], -cap_y), cap_y))
+                    if self._bias is None:
+                        self._bias = measured
+                        self._last_bias_world = self._world
+                    elif settled and (self._last_bias_world is None
+                                      or math.hypot(self._world[0]-self._last_bias_world[0],
+                                                    self._world[1]-self._last_bias_world[1]) >= 24.0):
+                        # 仅在不同驻点更新偏差，防止单点长挂两小时把偏差过拟合到单一小地图量化格
+                        self._bias = tuple(.8*old+.2*new for old, new in zip(self._bias, measured))
+                        self._last_bias_world = self._world
+            self._acquiring_since = None
+            self._missing_warned = False
             for cue in self.cues:
                 cue.learn(frame, gray, feet, evidence, reason, timestamp, keys, settled,
                           world=self._world if offset is not None and grounded else None)
@@ -350,6 +367,16 @@ class SelfTracker:
                                    diag={'backend': 'tracking', **diag}, world_camera=world_camera)
 
         if not self._locked:
+            if self._acquiring_since is None:
+                self._acquiring_since = timestamp
+            missing_s = round(max(0., timestamp - self._acquiring_since), 1)
+            diag['character_missing_s'] = missing_s
+            if missing_s >= 6.0 and not self._missing_warned:
+                self._missing_warned = True
+                import logging
+                logging.getLogger(__name__).warning(
+                    '连续 %.1f 秒在游戏画面中未找到所选角色名牌（%s），请核对配置角色与当前登录角色是否一致',
+                    missing_s, self.meta.get('character', ''))
             return unusable('not_found', 'acquiring', diag)
         if predicted is None or not (0 <= predicted[0] < shape[1] and 0 <= predicted[1] < shape[0]):
             # 镜头对不上、在空中/绳上，或估计出了画面：本帧没有位置

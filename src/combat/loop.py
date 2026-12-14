@@ -10,9 +10,10 @@ import time
 from src.combat.cast import CastController, release_latency
 from src.combat.approach import cast_reposition_x
 from src.combat.grounding import GroundMonitor
+from src.combat.models import CombatStats
 from src.combat.return_metrics import ReturnMeter
-from src.combat.sweep.adaptive import attributed_death
 from src.combat.targeting import live_mobs, finite_position
+from src.input.humanize import HoldSampler
 from src.recovery.supervisor import RecoverySupervisor
 
 from src.combat.control.actions import ActionMixin
@@ -23,6 +24,10 @@ from src.combat.control.sweep import SweepMixin
 
 log = logging.getLogger(__name__)
 RECOVERY_CHECK_TICK_S = .05   # 脱困核验期间的决策间隔（平时 combat.fps=5 → 0.2s）
+
+
+def attributed_death(now, last_cast):
+    return last_cast is not None and 0 <= now - last_cast <= 3.5
 
 
 class MotionCancellation:
@@ -62,26 +67,20 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         from src.input.phantom_key import PhantomKeyGuard
         self._phantom = (PhantomKeyGuard(core.driver)
                          if self.cfg['motion'].get('phantom_resync', 1) and hasattr(core.driver, 'tap') else None)
-        self.fsm = self.patrol = None
-        # 只保留全地图/单平台/多平台/定点四种巡逻，都由扫荡策略执行（2026-10 退役 dynamic、三锚点、静态巡逻）。
+        self.stats = CombatStats()
+        self._visited_platforms = set()
+        self._visited_points = set()
+        self._last_cast_time = None
         self.mode = self.strategy = 'sweep'
-        self.memory = self.costs = None
         self.sweep = None
         self._start_generation = 0
         self._latest_start_request = -1
         self._cancelled_through = -1
-        self._sweep_adaptive = self._sweep_learning = None
-        self._sweep_rebuild = self._sweep_rebuilt = None
         self._sweep_attributed_kills = 0
         self._sweep_start_pose = {}
-        self.sweep_hazards = None
-        self._sweep_occluded_since = None
-        self._sweep_occlusion_reported = False
-        self._sweep_holding_since = None
         self._edge_guard = None
         self._patrol_last_on = None
         self._edge_falls = {}
-        self._sweep_tower_returning = False
         self._sweep_kind = None
         self._sweep_hold_until = self._sweep_no_stop_until = None
         self._sweep_failures = 0
@@ -95,12 +94,35 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._single = None               # 单平台状态机（定点开 / 关，MOB_CHASE §4.0）；其他模式为None
         self._anchor = None               # 定点开时同 _single，供脱困回定点等原定点逻辑使用
         self._flower = None               # 吃花计时（MOB_CHASE §4.9）；未开时为None
+        self._multi_flower = None         # 双平台吃花配置：{'platform_id', 'x', 'tolerance_px', 'opts'}
+        self._multi_chase_session = None  # 双平台同层追怪会话
+        self._multi_clear_since = None
+        self._multi_clear_need_s = 1.05
         self._buff_reader = None
         self._buff_read_at = None
         self._chase_zone = None           # 总览标注的追怪范围（世界坐标），见 _chase_zone_view
         self._step_drop = None            # 掉到合并小台阶的 (平台, 时刻)，见 _merged_step_watch
         self._dead_tracks = {}            # 单平台：本拍确认死亡的怪轨迹 → 时刻，见 _anchor_tick
-        self._hurt = {}                   # 残怪：技能按着时在攻击框里的活怪 → 最近一次挨打时刻，见 _anchor_tick
+        self._hurt = {}                   # 残怪：技能按着时在攻击框里的活怪或非满血怪 → 最近一次确认时刻
+        self._hurt_out_since = {}         # 框外同层残怪离开攻击框的时间戳（供 hurt_step_in 判定）
+        self._hurt_step_at = -1e9         # 上次派发框内靠步补刀的时间戳
+        self._hurt_step_targets = frozenset()
+        self._hurt_skip_log_at = -1e9
+        self._hurt_skip_last_reason = ''
+        unhit_cfg = self.cfg['sweep'].get('max_unhittable_s', (5.5, 6.4, 7.5))
+        self._unhittable_sampler = (HoldSampler({'unhit': tuple(float(v) * 1000.0 for v in unhit_cfg)}, 0.5)
+                                    if isinstance(unhit_cfg, (list, tuple)) and len(unhit_cfg) == 3 else None)
+        mc_cfg = self.cfg['sweep'].get('multi_clear_idle_s', (0.8, 1.05, 1.45))
+        self._multi_clear_sampler = (HoldSampler({'multi_clear': tuple(float(v) * 1000.0 for v in mc_cfg)}, 0.5)
+                                     if isinstance(mc_cfg, (list, tuple)) and len(mc_cfg) == 3 else None)
+        self._hold_progress_at = None
+        self._hold_unhittable_limit_s = float(self.cfg['sweep'].get('max_stop_s', 6.5))
+        self._hold_kills = 0
+        self._hold_hp_drop_seen = False
+        self._hold_min_hp = {}
+        self._hold_seen_ids = set()
+        self._vanish_candidates = {}
+        self._recent_kill_spots = deque(maxlen=32)
         self.route_source = None
         self._patrol_leg = self._patrol_off_since = None
         self._patrol_off_count, self._patrol_last_off = 0, None
@@ -140,6 +162,8 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._stall_carry = None          # (goal, move_progress, failed_at)
         self._heartbeat_at = None
         self._return_meter = ReturnMeter()   # 定点掉台回位度量（只记录，不参与决策）
+        from src.combat.human_rhythm import HumanRhythm
+        self._rhythm = HumanRhythm(self.cfg['combat'].get('human_rhythm'), now=time.perf_counter())
 
     def _initial_coast_px(self):
         """flow_coast_px>0 为显式覆盖；0 时 = 走速×(定位滞后+输入延迟) + 客户端 walkDrag 滑行距离。"""
@@ -178,11 +202,6 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             values[2] += 1
 
     def _record(self, event):
-        if self.sweep_hazards and event.get('kind') in (
-                'sweep_unstick_jump', 'sweep_perception_failure'):
-            pose = self._get_pose() if self._get_pose else None
-            self.sweep_hazards.record(event.get('platform_id', getattr(pose, 'platform_id', None)),
-                event.get('x', getattr(pose, 'x', None)), event['kind'], event['timestamp'])
         self.events.append(event)
         with self._measure_tick('event_emit'):
             self.core.emit({'type': 'combat', **event})
@@ -214,6 +233,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         mobs = live_mobs(perception)
         me = perception.get('self') if isinstance(perception.get('self'), dict) else {}
         nav = (navigation or {}).get('pose') or {}
+        held_since = getattr(self.caster, '_held_since', None)
         self._record({'timestamp': now, 'kind': 'heartbeat',
             'anchor': self._single.state if self._single is not None else None,
             'platform': nav.get('platform'), 'x': nav.get('x'),
@@ -222,7 +242,13 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             'self': {k: me.get(k) for k in ('identity', 'position', 'reason')},
             'grounded': perception.get('pose', {}).get('grounded'),
             'mobs': len(mobs), 'in_range': sum(1 for m in mobs if m.get('in_range')),
-            'holding': self.caster.holding, 'keys': sorted(self.core.driver.active),
+            'hurt': len(self._hurt),
+            'hp_bars_visible': sum(1 for m in mobs if m.get('hp_ratio') is not None),
+            'holding': self.caster.holding,
+            'held_s': round(now - held_since, 2) if self.caster.holding and held_since is not None else None,
+            'flower': self._flower.state if self._flower is not None else None,
+            'rhythm_scale': round(self._rhythm.scale, 3) if getattr(self, '_rhythm', None) is not None else 1.0,
+            'keys': sorted(self.core.driver.active),
             'owner': self._owner if self.worker else None,
             'action': self._action_kind if self.worker else None,
             'move_stall_s': round(now-self._move_progress, 2) if self.worker else None,
@@ -285,7 +311,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             self._tick_gate(now)
             checkpoint('gate_and_worker')
             if not self.running or self.paused:
-                self.caster.release('stopped_or_paused')
+                self._release_cast('stopped_or_paused', now)
                 return
             profile = ({'thread_id': threading.get_ident(), 'phase': 'perception_and_health',
                         'sections': {}} if profile_enabled else None)
@@ -341,20 +367,6 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
     def _tick_observe(self, now):
         """读本拍感知；返回 (感知, 帧新鲜, 调度可用, 可信导航视图)。"""
         perception = self.core.perception_status()
-        if self.sweep_hazards:
-            # 人物识别不可用只在扫荡风险里记一笔，不再作为停止条件（06B §9.8）
-            occluded = perception.get('self', {}).get('position') == 'unusable'
-            pose = self._get_pose() if self._get_pose else None
-            if occluded and pose and pose.ok:
-                if self._sweep_occluded_since is None:
-                    self._sweep_occluded_since = now
-                if now-self._sweep_occluded_since > 1. and not self._sweep_occlusion_reported:
-                    self._sweep_occlusion_reported = True
-                    self._record({'timestamp': now, 'kind': 'sweep_perception_failure',
-                                  'platform_id': pose.platform_id, 'x': pose.x})
-            else:
-                self._sweep_occluded_since = None
-                self._sweep_occlusion_reported = False
         timestamp = perception.get('timestamp')
         # 脱困的 frame_stale 只看快照本身；定位是否可用另由 nav_pose 表达（06B §3.2、§4）
         frame_fresh = self._frame_fresh(perception, now)
@@ -406,7 +418,8 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
                 # 交回原任务时从现在重新计算进展，脱困耗时不能算作原任务的无进展
                 self._progress = now
         if self.recovery.state == 'failed':
-            self.stop_session('recovery_failed')
+            reason = 'character_immobile_alert' if getattr(self.recovery, 'immobile_alert', False) else 'recovery_failed'
+            self.stop_session(reason)
             return False
         if self.recovery.state == 'active':
             self._recovery_tick(now)
@@ -425,7 +438,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             if not self.running:
                 return False
         if not valid:
-            self.caster.release('perception_invalid')
+            self._release_cast('perception_invalid', now)
             # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
             if self.worker and now-self._action_started >= self._action_timeout:
                 self._cancel_action('action_timeout')
@@ -437,34 +450,181 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         if self._get_pose:
             grounded = self._tick_grounded if self._tick_grounded is not None else self._grounded()
             perception = dict(perception, pose=dict(perception['pose'], grounded=grounded))
+        # 12-04 与 _sweep_tick 共用同一份 sweep_cast_view：仅在按住攻击时重算，防止边缘怪在 maintain 判不在框松键、0.5ms 后又重按
+        if self.sweep is not None and self.caster.holding:
+            from src.combat.sweep.skills import sweep_cast_view
+            held = {'left', 'right'} & self.core.driver.active
+            moving = self._sweep_walking(perception)
+            direction = next(iter(held)) if moving and len(held) == 1 else None
+            perception = sweep_cast_view(perception, self.cfg, direction)
         held_since = self.caster.last_cast_time if self.caster.holding else None
-        self.caster.maintain(perception, allowed=(
-            not bool({'jump', 'up', 'down'} & self.core.driver.active)
-            and (self.worker is None or self._action_kind == 'walk')
-            and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)))
+        self.caster.maintain(
+            perception,
+            allowed=(
+                not bool({'jump', 'up', 'down'} & self.core.driver.active)
+                and (self.worker is None or self._action_kind == 'walk')
+                and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)
+            ),
+            platform_context=self._platform_facing_context(perception.get('pose') or {}),
+        )
         if self.caster.holding:
-            # 技能按着时框里的活怪算挨过打（打不死一击时据此优先补完残怪，见 chase.plan_chase）
+            if self._hold_progress_at is None:
+                self._hold_progress_at = now
+                self._hold_unhittable_limit_s = (
+                    self._unhittable_sampler.seconds('unhit', float(self.cfg['sweep'].get('max_stop_s', 6.5)))
+                    if self._unhittable_sampler is not None else float(self.cfg['sweep'].get('max_stop_s', 6.5)))
+                self._hold_kills = 0
+                self._hold_hp_drop_seen = False
+                self._hold_min_hp = {}
+                self._hold_seen_ids = set()
+            # 技能按着时框里的活怪算挨过打；同时跟踪新目标进框与未被伤害数字遮挡时的血条下降，重置卡怪计时
             for m in perception.get('mobs', []):
-                if (m.get('in_range') and m.get('fresh') and isinstance(m.get('track_id'), int)
+                tid = m.get('track_id')
+                if (m.get('in_range') and m.get('fresh') and isinstance(tid, int)
                         and not str(m.get('action', '')).startswith('die')):
-                    self._hurt[m['track_id']] = now
+                    self._hurt[tid] = now
+                    if tid not in self._hold_seen_ids:
+                        self._hold_seen_ids.add(tid)
+                        self._hold_progress_at = now
+                    hp = m.get('hp_ratio')
+                    if isinstance(hp, (int, float)) and 0.0 <= float(hp) <= 1.0:
+                        fhp = float(hp)
+                        prev_min = self._hold_min_hp.get(tid)
+                        if prev_min is None:
+                            self._hold_min_hp[tid] = fhp
+                        elif fhp <= prev_min - 0.03:
+                            self._hold_min_hp[tid] = fhp
+                            self._hold_hp_drop_seen = True
+                            self._hold_progress_at = now
+        pose_y = (perception.get('pose') or {}).get('feet_y')
+        if isinstance(pose_y, (int, float)) and math.isfinite(float(pose_y)):
+            for m in live_mobs(perception):
+                hp = m.get('hp_ratio')
+                if (isinstance(hp, (int, float)) and 0.0 < float(hp) < 0.98
+                        and abs(float(m['world'][1]) - float(pose_y)) <= 50.):
+                    self._hurt.setdefault(m['track_id'], now)
         if held_since is not None and not self.caster.holding:
-            # 出手提速度量：怪全没了到松键（继续走）用了多久
-            self._record({'timestamp': now, 'kind': 'cast_release', 'held_s': round(now-held_since, 3),
-                          'reason': getattr(self.caster, 'last_release_reason', None),
-                          'release_delay_s': release_latency(perception, now)})
+            self._record_cast_release(held_since, now, perception)
         # 此父区间包含事件输出子区间；诊断时不能把两层耗时直接相加。
         with self._measure_tick('kill_observation'):
-            for m in perception.get('mobs', []):
-                if str(m.get('action', '')).startswith('die') and m.get('track_id') not in self._kills:
-                    self._kills.add(m['track_id'])
-                    self.fsm.stats.total_kills += 1
+            self._observe_kills(perception, now)
+        return perception
+
+    def _record_cast_release(self, held_since, now, perception=None):
+        """统一记录 cast_release 事件并重置本轮按住统计，避免打断/停机路径漏记。"""
+        rem_live = (
+            sum(1 for m in live_mobs(perception) if m.get('in_range') and not m.get('hp_empty'))
+            if perception is not None else None
+        )
+        release_delay_s = release_latency(perception, now) if perception is not None else None
+        self._record({
+            'timestamp': now,
+            'kind': 'cast_release',
+            'held_s': round(max(0.0, now - held_since), 3),
+            'reason': getattr(self.caster, 'last_release_reason', None),
+            'release_delay_s': release_delay_s,
+            'kills_in_hold': self._hold_kills,
+            'hp_drop_seen': self._hold_hp_drop_seen,
+            'remaining_in_range': rem_live,
+        })
+        self._hold_progress_at = None
+        self._hold_kills = 0
+        self._hold_hp_drop_seen = False
+        self._hold_min_hp.clear()
+        self._hold_seen_ids.clear()
+
+    def _release_cast(self, reason: str, now: float | None = None, perception=None):
+        """松开按住的技能键并在确实发生松键时补记 cast_release。"""
+        held_since = self.caster.last_cast_time if self.caster.holding else None
+        self.caster.release(reason)
+        if held_since is not None and not self.caster.holding:
+            self._record_cast_release(
+                held_since,
+                time.perf_counter() if now is None else now,
+                perception,
+            )
+
+    def _observe_kills(self, perception, now):
+        """只读击杀统计（不影响任何按键/施法决策）：视觉死亡确认 + 框内挨打后视野内原地消失兜底归因。"""
+        mobs_all = perception.get('mobs', [])
+        attacking = self.caster.holding or attributed_death(now, self.caster.last_cast_time)
+        for m in mobs_all:
+            tid = m.get('track_id')
+            if not isinstance(tid, int):
+                continue
+            w = m.get('world')
+            has_w = (isinstance(w, (list, tuple)) and len(w) >= 2
+                     and all(isinstance(v, (int, float)) and math.isfinite(float(v)) for v in w[:2]))
+            if str(m.get('action', '')).startswith('die'):
+                self._vanish_candidates.pop(tid, None)
+                if tid not in self._kills:
+                    self._kills.add(tid)
+                    self.stats.total_kills += 1
+                    self._hurt.pop(tid, None)
+                    if has_w:
+                        self._recent_kill_spots.append((now, float(w[0]), float(w[1])))
+                    if self.caster.holding:
+                        self._hold_kills += 1
+                        self._hold_progress_at = now
                     if self._single:
                         self._single.note_kill()
-                    if self.caster.holding or attributed_death(now, self.caster.last_cast_time):
+                    if attacking:
                         self._sweep_attributed_kills += 1
-                    self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': m['track_id']})
-        return perception
+                    self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': tid,
+                                  'mob_id': m.get('mob_id'), 'killed_by_hp': bool(m.get('killed_by_hp'))})
+                continue
+            if tid in self._kills:
+                continue
+            cand = self._vanish_candidates.get(tid)
+            if attacking and m.get('in_range') and m.get('fresh') and has_w:
+                if cand is None:
+                    self._vanish_candidates[tid] = {
+                        'mob_id': m.get('mob_id'), 'first_hit': now, 'last_hit': now,
+                        'last_seen': now, 'x': float(w[0]), 'y': float(w[1]), 'in_range_last': True}
+                else:
+                    cand.update(last_hit=now, last_seen=now, x=float(w[0]), y=float(w[1]), in_range_last=True)
+            elif cand is not None and m.get('fresh'):
+                cand['last_seen'] = now
+                cand['in_range_last'] = bool(m.get('in_range'))
+                if has_w:
+                    cand['x'], cand['y'] = float(w[0]), float(w[1])
+        if not self._vanish_candidates:
+            return
+        pose = perception.get('pose') or {}
+        pose_ok = bool(pose.get('ok'))
+        px, py = pose.get('x'), pose.get('feet_y')
+        pose_finite = (pose_ok and isinstance(px, (int, float)) and isinstance(py, (int, float))
+                       and math.isfinite(float(px)) and math.isfinite(float(py)))
+        live = live_mobs(perception)
+        for tid, cand in list(self._vanish_candidates.items()):
+            if tid in self._kills:
+                del self._vanish_candidates[tid]
+                continue
+            if now - cand['last_seen'] < 1.0:
+                continue
+            del self._vanish_candidates[tid]
+            if not cand['in_range_last'] or cand['last_seen'] - cand['last_hit'] > 1.2:
+                continue
+            if not pose_finite or abs(float(px) - cand['x']) > 360. or abs(float(py) - cand['y']) > 160.:
+                continue
+            if any(abs(float(lm['world'][0]) - cand['x']) <= 55. and abs(float(lm['world'][1]) - cand['y']) <= 45.
+                   for lm in live):
+                continue
+            if any(now - kt <= 1.8 and abs(kx - cand['x']) <= 55. and abs(ky - cand['y']) <= 45.
+                   for kt, kx, ky in self._recent_kill_spots):
+                continue
+            self._kills.add(tid)
+            self.stats.total_kills += 1
+            self._hurt.pop(tid, None)
+            self._recent_kill_spots.append((now, cand['x'], cand['y']))
+            if self.caster.holding:
+                self._hold_kills += 1
+                self._hold_progress_at = now
+            if self._single:
+                self._single.note_kill()
+            self._sweep_attributed_kills += 1
+            self._record({'timestamp': now, 'kind': 'estimated_kill', 'track_id': tid,
+                          'mob_id': cand['mob_id'], 'killed_by_hp': False, 'killed_by_vanish': True})
 
     def _finish_tick_timing(self, now, started, cpu_started, profile, phases):
         """记录本拍耗时；超出决策周期时写 tick_overrun 证据。"""
@@ -511,16 +671,17 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
                     deadline = min(deadline, started+RECOVERY_CHECK_TICK_S)
                 if (self.running and not self.paused and not self.caster.hold_mode
                         and self.caster.last_cast_time is not None):
-                    ready_at = self.caster.last_cast_time+self.caster.interval_s
+                    ready_at = self.caster.last_cast_time+getattr(self.caster, '_tap_interval_s', self.caster.interval_s)
                     # Wake at the input deadline, then run all normal gates again.
                     # A deadline crossed inside tick needs one immediate recheck;
                     # an already-expired deadline must not cause a busy loop.
                     if ready_at > started:
                         deadline = min(deadline, ready_at)
-                react_at = (getattr(getattr(self, 'caster', None), 'reaction_ready_at', None)
-                            if self.running and not self.paused else None)
-                if react_at is not None and react_at > started:
-                    deadline = min(deadline, react_at)     # 新进框的怪反应时间到了就出手，不等 5 次/秒的下一拍（11-28）
+                caster = getattr(self, 'caster', None)
+                wake_at = (caster.next_wakeup_at() if caster is not None and hasattr(caster, 'next_wakeup_at')
+                           else getattr(caster, 'reaction_ready_at', None)) if self.running and not self.paused else None
+                if wake_at is not None and wake_at > started:
+                    deadline = min(deadline, wake_at)     # 出手反应 / 松键反应 / 重按冷却到期即唤醒，不等 5Hz 下一拍
             self._wake.wait(max(0., deadline-time.perf_counter()))
 
     def shutdown(self):
