@@ -39,7 +39,7 @@ def analyze(archive, session, cancel=None, progress=None):
     confirmed, kills = set(), set()
     cpu, rss, perception, localization, returns = (Samples() for _ in range(5))
     first_health = True
-    for row in archive.rows(session.start, session.end, cancel, progress):
+    for row in archive.rows(session.start, session.end, cancel, progress, session=session):
         t, kind, d = row['wall_time'], row['kind'], row['data']
         active = session.contains(t)
         if kind == 'event':
@@ -54,9 +54,10 @@ def analyze(archive, session, cancel=None, progress=None):
             if name == 'estimated_kill' and active and d.get('track_id') is not None:
                 kills.add(d['track_id'])
             if name == 'return_episode':
-                if d.get('returned'):
+                if d.get('returned') is True:
                     returns.add(d.get('duration_s'))
-                elif d.get('end_reason') != 'user_stop':
+                    counts['returned'] += 1
+                elif d.get('returned') is False and d.get('end_reason') != 'user_stop':
                     counts['return_failed'] += 1
             if name in ('session_start', 'session_stop', 'session_pause', 'session_resume',
                         'return_episode', 'action_failed', 'recovery_started', 'recovery_failed',
@@ -91,9 +92,11 @@ def analyze(archive, session, cancel=None, progress=None):
     duration = session.end - session.start
     cov = coverage(kills, confirmed)
     visual = counts['visual']/counts['assessed'] if counts['assessed'] else None
+    attempted = actions['done'] + actions['failed']
     metrics = dict(total_s=round(duration, 3), active_s=round(session.active, 3),
                    paused_s=round(duration-session.active, 3),
                    done=actions['done'], interrupted=actions['interrupted'], failed=actions['failed'],
+                   failed_pct=round(actions['failed']*100/attempted, 2) if attempted else None,
                    recoveries=counts['recovery_started'], recovery_failed=counts['recovery_failed'],
                    returns=counts['return_episode'], return_failed=counts['return_failed'],
                    return_mean_s=returns.mean(), cpu_mean_pct=cpu.mean(),
@@ -112,8 +115,8 @@ def analyze(archive, session, cancel=None, progress=None):
     check('视觉定位占比', None if visual is None else visual >= .85, '≥ 85%', '没有视觉定位样本')
     check('确认死亡覆盖率', None if cov is None else cov >= .95, '≥ 95%',
           '没有确认死亡样本' if counts['tracks'] else '未采集轨迹')
-    check('回台结果', not counts['return_failed'] if counts['return_episode'] else None,
-          '无非手动停止的失败', '没有回台记录')
+    check('回台结果', not counts['return_failed'] if counts['returned'] + counts['return_failed'] else None,
+          '无非手动停止的失败', '没有可判定的回台结果')
     check('脱困结果', not counts['recovery_failed'] if counts['recovery_succeeded'] + counts['recovery_failed']
           else None, '没有脱困失败', '没有脱困结果')
     return dict(run=archive.path.name, version=archive.version, start=session.start,
@@ -127,7 +130,7 @@ def analyze(archive, session, cancel=None, progress=None):
 
 def context(archive, session, t, cancel=None):
     """Return recorded samples only. Do not interpolate or expose full payloads."""
-    for row in archive.rows(max(session.start, t-10), min(session.end, t+10), cancel):
+    for row in archive.rows(max(session.start, t-10), min(session.end, t+10), cancel, session=session):
         d, kind = row['data'], row['kind']
         if kind not in ('localization', 'perception', 'event'):
             continue

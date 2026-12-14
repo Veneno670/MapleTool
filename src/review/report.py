@@ -1,11 +1,14 @@
 """Portable reports contain only selected metrics and timeline, never raw config."""
 from html import escape
+from datetime import datetime
 import json
 from pathlib import Path
+from src.common.profiles import BEIJING
 
 METRICS = {
     'total_s':'总时长（秒）', 'active_s':'有效时长（秒）', 'paused_s':'暂停（秒）',
     'done':'动作完成', 'interrupted':'主动中断', 'failed':'动作失败',
+    'failed_pct':'失败率（不含中断，%）',
     'recoveries':'脱困次数', 'recovery_failed':'脱困失败', 'returns':'回台次数',
     'return_failed':'回台失败', 'return_mean_s':'成功回台均值（秒）',
     'localization_p95_ms':'定位 P95（毫秒）', 'perception_p95_ms':'感知 P95（毫秒）',
@@ -56,7 +59,10 @@ th{background:#edf4fb}h2{margin-top:32px}strong{color:#954414}</style><h1>MapleT
             if item:
                 text += f'<h2>{title}</h2><p>'+ ' · '.join(safe(item.get(k)) for k in
                     ('run','map_id','route','version','stop'))+'</p>'
-                text += f"<p>开始时间（Unix 秒） {safe(item['start'])}</p>"
+                started = datetime.fromtimestamp(item['start'], BEIJING)
+                n = item['samples']
+                text += (f"<p>北京时间 {started:%Y-%m-%d %H:%M:%S} · 定位 {n['localization']} 条 · "
+                         f"感知 {n['perception']} 条 · 轨迹 {n['tracks']} 帧</p>")
                 text += '<strong>'+safe('、'.join(item['issues']))+'</strong>'
                 text += grid(['验收项','结果','依据'], [(c['label'], c['verdict'], c['detail']) for c in item['checks']])
         text += '<h2>指标</h2><strong>'+safe('、'.join(result['warnings']))+'</strong>'

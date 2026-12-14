@@ -57,6 +57,7 @@ def decode(line):
 class Block:
     path: Path
     offset: int
+    first_row: int
     size: int = 0
     low: float = math.inf
     high: float = -math.inf
@@ -79,7 +80,7 @@ class Archive:
         total = sum(p.stat().st_size for p in files)
         lifecycle = []
         end = last = None
-        corrupt = done = 0
+        corrupt = done = row_id = 0
         for path in files:
             check_cancel(cancel)
             with path.open('rb') as f:
@@ -89,8 +90,9 @@ class Archive:
                         check_cancel(cancel)
                         if progress:
                             progress(min(99, done * 100 // max(total, 1)))
-                        block = Block(path, offset)
+                        block = Block(path, offset, row_id)
                         self.blocks.append(block)
+                    row_id += 1
                     offset += len(line)
                     done += len(line)
                     block.size += len(line)
@@ -108,6 +110,7 @@ class Archive:
                         end = d
                     if kind == 'event' and d.get('kind') in ('session_start', 'session_stop',
                                                              'session_pause', 'session_resume'):
+                        row['_row_id'] = row_id-1
                         lifecycle.append(row)
         if last is not None and (not lifecycle or last is not lifecycle[-1]):
             lifecycle.append(last)
@@ -119,7 +122,7 @@ class Archive:
         if progress:
             progress(100)
 
-    def rows(self, start, end, cancel=None, progress=None):
+    def rows(self, start, end, cancel=None, progress=None, *, session=None):
         blocks = [b for b in self.blocks if b.high >= start and b.low <= end]
         current = stream = None
         try:
@@ -136,7 +139,13 @@ class Archive:
                 chunk = stream.read(block.size)
                 if len(chunk) != block.size:
                     raise ValueError('运行日志已变化，请重新读取')
-                for line in chunk.splitlines():
+                for row_id, line in enumerate(chunk.splitlines(), block.first_row):
+                    # Adjacent stops and starts can have the same wall clock on Windows.
+                    if session is not None and (
+                        (session.first_row is not None and row_id < session.first_row)
+                        or (session.last_row is not None and row_id > session.last_row)
+                    ):
+                        continue
                     row = decode(line)
                     if row and start <= row['wall_time'] <= end:
                         yield row

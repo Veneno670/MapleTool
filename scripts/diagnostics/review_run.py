@@ -83,7 +83,7 @@ def main():
     archive = Archive(run)
     segments = archive.sessions
     if not segments:
-        print('没有巡逻会话')
+        print('[]' if args.quality else '没有巡逻会话')
         return
     pick = args.session
     if pick is not None:
@@ -100,7 +100,7 @@ def main():
     console = list(console_lines(run))
     for segment in segments:
         print(f'第 {archive.sessions.index(segment)+1} 段')
-        review(run, archive.rows(segment.start, segment.end), console, segment)
+        review(run, archive.rows(segment.start, segment.end, session=segment), console, segment)
 
 
 def review(run, records, console, segment):
@@ -745,4 +745,5 @@ def lie_video_check(sessions):
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
     main()

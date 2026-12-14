@@ -31,6 +31,8 @@ class Session:
     detector: list = field(default_factory=list)
     complete: bool = False
     issues: list = field(default_factory=list)
+    first_row: int | None = None
+    last_row: int | None = None
 
     @property
     def active(self):
@@ -46,8 +48,9 @@ def sessions_from(records, detector=()):
     current = pause = lie = None
     last = None
 
-    def finish(t, stop=None):
+    def finish(t, stop=None, row_id=None):
         nonlocal current, pause, lie
+        current.last_row = row_id
         current.end = max(t, current.start)
         current.stop = stop or {}
         current.complete = stop is not None and t >= current.start
@@ -71,18 +74,19 @@ def sessions_from(records, detector=()):
         if row['kind'] != 'event':
             continue
         d = row['data']
+        row_id = row.get('_row_id')
         kind = d.get('kind')
         if kind == 'session_start':
             if current:
-                finish(t)
-            current = Session(t, t, d)
+                finish(t, row_id=None if row_id is None else row_id-1)
+            current = Session(t, t, d, first_row=row_id)
         elif current:
             if t < current.end:
                 if '事件时间倒退' not in current.issues:
                     current.issues.append('事件时间倒退')
             current.end = max(current.end, t)
             if kind == 'session_stop':
-                finish(t, d)
+                finish(t, d, row_id)
             elif kind == 'session_pause':
                 if pause is None:
                     pause = t
