@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from src.input.humanize import hold_s
 from src.input.input_driver import InputBlocked, InputDriver
 
 
@@ -99,7 +100,8 @@ class SequenceExecutor:
                 elif op == "tap":
                     self.driver.key_down(step["tap"])
                     try:
-                        self._sleep(step["ms"])
+                        dur_ms = int(round(hold_s(self.driver, step["tap"], step["ms"] / 1000.0) * 1000.0))
+                        self._sleep(max(1, min(dur_ms, self.limits.max_wait_ms)))
                     finally:
                         self.driver.key_up(step["tap"])
                 else:
@@ -107,7 +109,10 @@ class SequenceExecutor:
         except InputBlocked as exc:
             error = str(exc)
         finally:
-            self.driver.release_all()
+            if error is not None or self.cancel.is_set():
+                self.driver.release_all()
+            else:
+                getattr(self.driver, "release_soft", self.driver.release_all)()
             self._busy.release()
         return {
             "ok": error is None,

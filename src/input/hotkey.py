@@ -17,8 +17,8 @@ class HotkeyWatcher(threading.Thread):
         self.on_press = on_press
         self.poll_s = poll_s
         if is_down is None:
-            from src.input.mouse import Win32Mouse
-            is_down = Win32Mouse().key_down
+            from src.input.mouse import is_key_down
+            is_down = is_key_down
         self.is_down = is_down
         self._stop = threading.Event()
 

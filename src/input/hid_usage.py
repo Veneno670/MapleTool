@@ -1,8 +1,12 @@
-"""物理键名 → USB HID 键盘 Usage ID（Usage Page 0x07），键名与 scancodes 一致。"""
+"""物理键名 → USB HID 键盘 Usage ID（Usage Page 0x07）。"""
 
 from __future__ import annotations
 
-from src.input.scancodes import ALIASES
+ALIASES = {
+    "CONTROL": "CTRL", "LCTRL": "CTRL", "LALT": "ALT", "LSHIFT": "SHIFT",
+    "ESCAPE": "ESC", "RETURN": "ENTER", "PGUP": "PAGEUP", "PGDN": "PAGEDOWN",
+    "DEL": "DELETE", "INS": "INSERT",
+}
 
 _USAGE = {
     **{chr(ord("A") + i): 0x04 + i for i in range(26)},
@@ -17,6 +21,9 @@ _USAGE = {
     "PAGEDOWN": 0x4E, "RIGHT": 0x4F, "LEFT": 0x50, "DOWN": 0x51, "UP": 0x52,
     "CTRL": 0xE0, "SHIFT": 0xE1, "ALT": 0xE2, "RCTRL": 0xE4, "RSHIFT": 0xE5, "RALT": 0xE6,
 }
+
+
+USAGES = _USAGE
 
 
 def usage(name: str) -> int:

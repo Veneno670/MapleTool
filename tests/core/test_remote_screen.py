@@ -131,17 +131,20 @@ def test_esp32_mouse_maps_client_points_to_pc2_screen():
     sent = []
 
     class Device:
-        def move(self, x, y):
-            sent.append((x, y))
+        relative = True
+
+        def move_rel(self, dx, dy):
+            sent.append((dx, dy))
 
     origin = [(277, 156)]
     mouse = Esp32Mouse(Device(), screen_size=(W, H), client_origin=lambda: origin[0])
     assert mouse.client_to_screen(0, 10, 20) == (287, 176)
-    assert mouse.cursor() is None             # 本次启动还没发过坐标
+    assert mouse.cursor() is None             # 本次启动还没已知光标坐标
+    mouse.last_sent = (1000, 500)
     mouse.move(W - 1, H - 1)
-    assert mouse.cursor() == (W - 1, H - 1)   # PC2 光标读不到：用上一次发出的绝对坐标
+    assert mouse.cursor() == (W - 1, H - 1)   # PC2 光标读不到：用上一次发出的坐标
     mouse.move(0, 0)
-    assert sent == [(32767, 32767), (0, 0)]
+    assert sent == [(W - 1 - 1000, H - 1 - 500), (-(W - 1), -(H - 1))]
     origin[0] = None
     assert mouse.client_to_screen(0, 10, 20) is None
 
@@ -154,12 +157,14 @@ def test_lie_mouse_slides_in_from_last_sent_point_in_dual_pc_mode():
     from src.input.esp32_mouse import Esp32Mouse
 
     class Device:
-        def move(self, x, y):
+        relative = True
+
+        def move_rel(self, dx, dy):
             pass
 
     mouse = Esp32Mouse(Device(), screen_size=(W, H), client_origin=lambda: (277, 156))
     mouse.key_down = lambda key: False
-    mouse.move(1500, 900)                     # 上一局（或别处）留下的光标位置
+    mouse.last_sent = (1500, 900)             # 上一局（或别处）留下的光标位置
     follower = MouseFollower(lambda: 1, lambda: True, "F7", mouse, None, HumanPursuitFilter(random.Random(1)))
     follower.begin()
     follower.follow(400, 300)                 # 目标在屏幕 (677, 456)，离光标约 950px

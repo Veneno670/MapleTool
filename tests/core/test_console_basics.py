@@ -10,9 +10,8 @@ import pytest
 from src.bridge.actions import ActionError, ExecutorBusy, Limits, SequenceExecutor, validate
 from src.common.config import load_config
 from src.common.storage import StorageManager
+from src.input.hid_usage import usage
 from src.input.input_driver import InputBlocked, InputDriver
-from src.input.scancodes import lookup
-from src.window.window_manager import WindowInfo, crop_offset
 
 KEYS = {"left": "LEFT", "right": "RIGHT", "up": "UP", "down": "DOWN", "jump": "ALT",
         "attack": "A"}
@@ -32,13 +31,13 @@ def make_driver(gate=lambda: True):
     return InputDriver(KEYS, backend, gate), backend
 
 
-def test_scancodes():
-    assert lookup("A") == (0x1E, False)
-    assert lookup("alt") == (0x38, False)
-    assert lookup("LEFT") == (0x4B, True)
-    assert lookup("pgdn") == (0x51, True)
+def test_hid_usage_lookup():
+    assert usage("A") == 0x04
+    assert usage("alt") == 0xE2
+    assert usage("LEFT") == 0x50
+    assert usage("pgdn") == 0x4E
     with pytest.raises(KeyError):
-        lookup("NOPE")
+        usage("NOPE")
 
 
 def test_default_config_loads():
@@ -108,19 +107,6 @@ def test_executor_cancel_and_busy():
     ex.cancel.set()
     t.join(2)
     assert out["ok"] is False and driver.active == set()
-
-
-def _info(client, frame, window):
-    return WindowInfo(1, "t", "c", client, frame, window, 96, False, True)
-
-
-def test_crop_offset_matches_frame_or_window_rect():
-    # 典型 Win11：可见边界 1382x807 不含 7px 不可见边；客户区在其内 (8, 31)
-    info = _info(client=(108, 131, 1366, 768), frame=(100, 100, 1382, 807),
-                 window=(93, 100, 1396, 814))
-    assert crop_offset((1382, 807), info) == (8, 31)
-    assert crop_offset((1396, 814), info) == (15, 31)
-    assert crop_offset((800, 600), info) is None
 
 
 def test_storage_prune(tmp_path):

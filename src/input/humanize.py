@@ -1,12 +1,8 @@
-"""短按键的按住时长随机化（11-25）。
+"""短按键与动作间隔的偏右对数正态随机化。
 
-11-17 的 3.4 小时日志里，技能键（按住模式）按多久由怪什么时候死决定，本来就是散开的
-（中位 257ms，5%~95% 为 63ms~1.1s）；瞬移键却 21 次里 20 次正好按住 60ms（±1ms）、方向键
-领先瞬移键 10ms，跳跃键在代码里写死 80/100ms。这些点按的时长改成随机取。
-
-分布用偏右的对数正态：取值 = 下限 + (中位 − 下限) × e^(σ·z)，z ~ N(0,1)。
-- 中位数就是配置的中位；大部分落在中位附近，少数拖长，像人手。
-- 永远不低于下限（游戏或防卡键要求的最短时长），超过上限就重抽，所以上限处不会堆出一个尖峰。
+分布：取值 = 下限 + (中位 − 下限) × e^(σ·z)，z ~ N(0,1)。
+- 中位数等于配置中位（随 RhythmDrift 微幅慢漂）；
+- 永远不低于下限；极少数超出上限时平滑回落到 (中位, 上限] 尾段，彻底消除硬截断在上限处堆积的机械尖峰。
 """
 from __future__ import annotations
 
@@ -31,37 +27,48 @@ class HoldSampler:
         if not (math.isfinite(self.sigma) and self.sigma >= 0):
             raise ValueError("按键随机 sigma 须为非负数")
         self.rng = rng or random.Random()
-        self._lock = threading.Lock()    # random.Random.gauss 不是线程安全的（行走线程和战斗线程都会按键）
-        self.samples: dict[str, list[float]] = {}   # 实际取到的毫秒数（每种最多留 SAMPLE_KEEP 个），收工统计用
+        self.scale = 1.0            # 慢变节律漂移倍率（严格保持 [lo, hi] 安全边界）
+        self._lock = threading.Lock()
+        self.samples: dict[str, list[float]] = {}
 
     @classmethod
     def from_cfg(cls, c: dict | None, rng: random.Random | None = None) -> HoldSampler | None:
-        """input.humanize；没配或 enabled: false 时返回 None（全部用原来的固定值）。"""
         if not c or not c.get("enabled", False):
             return None
         return cls(c.get("holds_ms") or {}, c.get("sigma", 0.5), rng)
 
-    def seconds(self, name: str, default_s: float) -> float:
+    def _sample_raw(self, name: str, default_val: float) -> float:
         r = self.ranges.get(name)
         if r is None:
-            return default_s
+            return default_val
         lo, med, hi = r
-        if med <= lo or self.sigma == 0:
-            return med / 1000
+        if med <= lo or self.sigma == 0 or hi <= lo:
+            return med
         with self._lock:
-            v = hi
+            eff_med = min(lo + (hi - lo) * 0.92, lo + (med - lo) * max(0.5, float(self.scale)))
+            v = None
             for _ in range(_RESAMPLE):
-                draw = lo + (med - lo) * math.exp(self.sigma * self.rng.gauss(0.0, 1.0))
+                draw = lo + (eff_med - lo) * math.exp(self.sigma * self.rng.gauss(0.0, 1.0))
                 if draw <= hi:
                     v = draw
                     break
+            if v is None:
+                # 超界平滑落入上尾段，绝不硬钉死在 hi 造成边界尖峰
+                v = hi - (hi - eff_med) * self.rng.uniform(0.02, 0.35)
             kept = self.samples.setdefault(name, [])
             if len(kept) < SAMPLE_KEEP:
                 kept.append(v)
-        return v / 1000
+        return v
+
+    def ms(self, name: str, default_ms: float) -> float:
+        return self._sample_raw(name, default_ms)
+
+    def seconds(self, name: str, default_s: float) -> float:
+        if name not in self.ranges:
+            return default_s
+        return self._sample_raw(name, default_s * 1000.0) / 1000.0
 
     def summary(self) -> dict[str, dict]:
-        """每种点按实际取到的时长：次数、最小 / p10 / 中位 / p90 / 最大（毫秒），及配置的 [下限, 中位, 上限]。"""
         with self._lock:
             out = {}
             for name, values in self.samples.items():
@@ -73,6 +80,37 @@ class HoldSampler:
 
 
 def hold_s(driver, name: str, default_s: float) -> float:
-    """按 driver.holds 取一次按住时长（秒）；驱动没装随机（测试替身、未开启）时返回 default_s。"""
     sampler = getattr(driver, "holds", None)
     return default_s if sampler is None else sampler.seconds(name, default_s)
+
+
+def bounded_offset(rng: random.Random, span: float, sigma_ratio: float = 0.42) -> float:
+    """在 [-span, +span] 内生成居中钟形偏移；超界重抽，消除 min/max 硬截断导致的端点堆积。"""
+    span = float(span)
+    if span <= 0:
+        return 0.0
+    sd = span * sigma_ratio
+    for _ in range(8):
+        v = rng.gauss(0.0, sd)
+        if -span <= v <= span:
+            return v
+    return rng.triangular(-span * 0.95, span * 0.95, 0.0)
+
+
+def bounded_point(center: float, lo: float, hi: float,
+                  rng: random.Random | None = None, sigma_ratio: float = 0.42) -> float:
+    """在 [lo, hi] 内围绕 center 生成有界集中采样点；超界重抽，回退三角分布防边界堆积。"""
+    lo_f, hi_f = float(lo), float(hi)
+    if lo_f >= hi_f:
+        return lo_f
+    r = rng if rng is not None else random
+    c = min(max(float(center), lo_f), hi_f)
+    half = (hi_f - lo_f) * 0.5
+    if half <= 0:
+        return c
+    sd = half * sigma_ratio
+    for _ in range(8):
+        v = r.gauss(c, sd)
+        if lo_f <= v <= hi_f:
+            return v
+    return r.triangular(lo_f, hi_f, c)

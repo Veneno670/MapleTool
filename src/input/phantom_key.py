@@ -85,8 +85,11 @@ class PhantomKeyGuard:
 
     def resync(self, key, now, why='') -> None:
         """补按一下 key 再松开，让游戏重新认到这个键已松开。"""
+        from src.input.humanize import hold_s
         self.last_resync = now
         self.resyncs += 1
         self.samples.clear()
-        log.warning('疑似游戏卡住方向键 %s（%s）：补按一次重新同步（累计 %d 次）', key, why, self.resyncs)
-        self.driver.tap(key, self.tap_s)
+        dur = hold_s(self.driver, 'resync_tap', self.tap_s)
+        log.warning('疑似游戏卡住方向键 %s（%s）：补按 %.0fms 重新同步（累计 %d 次）',
+                    key, why, dur * 1000, self.resyncs)
+        self.driver.tap(key, dur)

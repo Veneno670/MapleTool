@@ -145,107 +145,57 @@ class Recorder:
         return True
 
 
-def client_cropper(windows, refresh_s=1.):
-    """按当前窗口几何把 WGC 整窗画面裁成 Client Area；对不上返回 None。"""
-    from src.window.window_manager import crop_offset
-    cache = {'at': -1e9, 'info': None}
-
-    def crop(image):
-        now = time.perf_counter()
-        if now-cache['at'] > refresh_s:
-            cache['at'], cache['info'] = now, windows.info()
-        info = cache['info']
-        if info is None or info.minimized:
-            return None
-        offset = crop_offset((image.shape[1], image.shape[0]), info)
-        if offset is None:
-            return None
-        (ox, oy), (cw, ch) = offset, info.client_size
-        return image[oy:oy+ch, ox:ox+cw]
-    return crop
-
-
-def start_wgc(hwnd: int, interval_s: float, offer):
-    from windows_capture import WindowsCapture
-    capture = WindowsCapture(cursor_capture=False, draw_border=False, window_hwnd=hwnd,
-                             minimum_update_interval=max(1, int(round(interval_s*1000))))
-    state = {'last': -1e9, 'closed': False}
-
-    @capture.event
-    def on_frame_arrived(frame, control):
-        now = time.perf_counter()
-        if now-state['last'] < interval_s*.9:      # 系统不按间隔推帧时兜底，不做多余拷贝
-            return
-        state['last'] = now
-        offer(frame.frame_buffer[:, :, :3].copy())
-
-    @capture.event
-    def on_closed():
-        state['closed'] = True
-
-    return capture.start_free_threaded(), state
-
-
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     args = parse_args(argv)
     sys.path.insert(0, str(ROOT))
-    # 2026-11-16 实测：这台机器上非管理员进程建不了采集会话（对任何窗口都报
-    # Failed to convert item to GraphicsCaptureItem），主程序能采集是因为它启动时就提权了。这里照做。
-    from src.ui.launcher import admin, elevate
-    if not admin():
-        if elevate([*argv, '--elevated'], module='tools.recorder.record'):
-            print('需要管理员权限才能采集游戏画面，已在新窗口里重新启动，请在弹出的确认框里点“是”。')
-            return 0
-        print('管理员授权被取消，录制没有开始。')
-        return 1
-    try:
-        return record(args)
-    finally:
-        if args.elevated:
-            input('按回车键关闭窗口…')
+    return record(args)
 
 
 def record(args) -> int:
+    from src.capture.capture import CaptureManager
+    from src.capture.card import RemoteScreen
     from src.common.config import load_config
-    from src.window.window_manager import WindowManager
-    from src.window import win32
-    win32.enable_dpi_awareness()       # 窗口坐标按物理像素取，和主程序一致
+
     cfg = load_config()
-    if args.title:
-        cfg['window'] = dict(cfg['window'], title=args.title, match='contains', class_name='')
-    windows = WindowManager(cfg)
-    info = windows.info()
-    if info is None:
-        print(f'没找到游戏窗口「{cfg["window"]["title"]}」，请先打开游戏。')
+    remote = RemoteScreen(cfg)
+    capture = CaptureManager(cfg, remote)
+    deadline = time.perf_counter() + 5.0
+    while remote.origin is None and time.perf_counter() < deadline:
+        time.sleep(0.1)
+    if remote.origin is None:
+        remote.stop()
+        print('未在采集卡画面中识别到 1366×768 冒险岛窗口，请先检查 PC2 游戏窗口与采集卡信号。')
         return 1
     ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
     directory = Path(args.out) if args.out else ROOT/'.runtime'/'recordings'/f'material_{datetime.now():%Y%m%d-%H%M%S}'
     keys = KeyState(cfg.get('input', {}).get('keys', {}))
-    recorder = Recorder(directory, args.quality, keys.down, crop=client_cropper(windows))
+    recorder = Recorder(directory, args.quality, keys.down)
     (directory/'meta.json').write_text(json.dumps({
         'started': datetime.now().isoformat(timespec='seconds'), 'fps': args.fps, 'quality': args.quality,
-        'window_title': info.title, 'client_size': list(info.client_size), 'keys': keys.keys,
+        'capture_backend': 'card', 'client_size': list(remote.size), 'keys': keys.keys,
         'clock': {'perf_counter': time.perf_counter(), 'wall': time.time()},
         'note': 'ts/t 是本进程的 time.perf_counter()；用 clock 这一对数和主程序日志的 monotonic/wall_time 对齐'},
         ensure_ascii=False, indent=1), encoding='utf-8')
     key_log = KeyLogger(keys, directory/'keys.jsonl')
     key_log.start()
-    try:
-        control, wgc = start_wgc(info.hwnd, 1/args.fps, recorder.offer)
-    except Exception as exc:
-        key_log.stop()
-        print(f'无法开始采集游戏窗口：{exc}')
-        return 1
-    print(f'开始录制：每秒 {args.fps:g} 帧，最长 {args.minutes:g} 分钟，Ctrl+C 结束。\n输出：{directory}')
+    interval_s = 1.0 / args.fps
+    print(f'开始录制（双机采集卡）：每秒 {args.fps:g} 帧，最长 {args.minutes:g} 分钟，Ctrl+C 结束。\n输出：{directory}')
     started = report = time.perf_counter()
+    next_capture = started
     reason = '到时间'
     try:
         while time.perf_counter()-started < args.minutes*60:
-            recorder.drain()
             now = time.perf_counter()
-            if wgc['closed']:
-                reason = '游戏窗口已关闭'
+            if now >= next_capture:
+                next_capture = max(next_capture + interval_s, now)
+                pkt = capture.get_frame()
+                if pkt is not None and pkt.image is not None:
+                    recorder.offer(pkt.image.copy())
+            recorder.drain(timeout=min(0.05, max(0.005, next_capture - time.perf_counter())))
+            now = time.perf_counter()
+            if not remote.located and remote.backend is None:
+                reason = '采集卡信号中断'
                 break
             if now-report >= 10:
                 report = now
@@ -258,10 +208,7 @@ def record(args) -> int:
     except KeyboardInterrupt:
         reason = '手动结束'
     finally:
-        try:
-            control.stop()
-        except Exception:
-            pass
+        remote.stop()
         while recorder.drain(timeout=0.):
             pass
         key_log.stop()
