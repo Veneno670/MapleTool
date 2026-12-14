@@ -45,6 +45,23 @@ def flatten_footholds(fh: dict) -> list[dict]:
     return sorted(out, key=lambda f: f["id"])
 
 
+def _flatten_traps(trap_node: dict) -> list[dict]:
+    """提取地图陷阱（如 211042200 底部岩浆 area 与平台蒸汽喷口 steam）。"""
+    if not isinstance(trap_node, dict):
+        return []
+    out = []
+    for kind, items in sorted(trap_node.items()):
+        if not isinstance(items, dict):
+            continue
+        for key, val in sorted(items.items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else str(kv[0])):
+            if isinstance(val, dict):
+                entry = {"kind": str(kind), "id": int(key) if str(key).isdigit() else str(key)}
+                for k, v in val.items():
+                    entry[k] = _num(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+                out.append(entry)
+    return out
+
+
 def import_map(map_id: str, source: Path, render: bool, maps_root: Path | None = None) -> Path:
     out = Path(maps_root or ROOT / "data" / "maps") / map_id
     assets = MapAssets(source)
@@ -71,6 +88,7 @@ def import_map(map_id: str, source: Path, render: bool, maps_root: Path | None =
                     sorted(data.get("portal", {}).items(), key=lambda i: int(i[0]))],
         "life": [{"id_in_map": int(k), **v} for k, v in
                  sorted(data.get("life", {}).items(), key=lambda i: int(i[0]))],
+        "traps": _flatten_traps(data.get("trap", {})),
     }
 
     # Validate/decode source data before creating any output directory.

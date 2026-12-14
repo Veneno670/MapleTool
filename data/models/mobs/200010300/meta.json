@@ -1,0 +1,13 @@
+{
+  "map_id": "200010300",
+  "weights": "model.pt",
+  "imgsz": 800,
+  "mob_classes": {
+    "0": "7130000"
+  },
+  "death_classes": {
+    "2": "7130000"
+  },
+  "death": "model",
+  "source": "WZ_YOLO_Suite_v1_7_0 runs/detect_20261207_175730（yolo11n，0=黑色飞狮，1=主角色负样本，2=黑色飞狮_死亡，mAP50=0.967）"
+}

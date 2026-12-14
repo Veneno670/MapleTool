@@ -1,0 +1,1033 @@
+{
+  "status": "ok",
+  "map_id": "101030111",
+  "source": "E:\\冒险岛online\\mxdclassic\\Maplestory_Classic_Data\\StreamingAssets\\aa\\w",
+  "map_asset": "Assets/WzAssets/Json/Map/Map/Map1/101030111.wzjson",
+  "renderer_version": 5,
+  "output": "101030111.png",
+  "output_sha256": "2c66515e7c536bdc7b0aaa56e9642ec3494201cdb82f6afd44754c1eaa2fee27",
+  "native_size": [
+    954,
+    2079
+  ],
+  "scale": 1,
+  "world_bounds": [
+    -432,
+    -1530,
+    522,
+    549
+  ],
+  "counts": {
+    "tiles": 172,
+    "objects": 73,
+    "backgrounds": 0
+  },
+  "missing": [],
+  "optional_missing": [],
+  "minimap": {
+    "output": "101030111.minimap.png",
+    "output_sha256": "ed890d824e7832d4b83f64c1f0f92ff584c232a730dce0164f4cf49ba25f541b",
+    "canvas_size": [
+      59,
+      129
+    ],
+    "frame": "Map/Map/Map1/101030111/miniMap/canvas",
+    "world_size": [
+      954,
+      2079
+    ],
+    "center": [
+      432,
+      1530
+    ],
+    "magnification": 4
+  },
+  "clean_scene": {
+    "output": "101030111.clean.png",
+    "output_sha256": "2c66515e7c536bdc7b0aaa56e9642ec3494201cdb82f6afd44754c1eaa2fee27",
+    "native_size": [
+      954,
+      2079
+    ]
+  },
+  "derived_outputs": [
+    {
+      "kind": "clean",
+      "output": "101030111.clean.png",
+      "output_sha256": "2c66515e7c536bdc7b0aaa56e9642ec3494201cdb82f6afd44754c1eaa2fee27",
+      "size": [
+        954,
+        2079
+      ]
+    }
+  ],
+  "layout": {
+    "output": "101030111.layout.json",
+    "output_sha256": "9a7968183ec43588d75dc2fbfc72bc242371a9db331e22e06e3e681b792ecfb9"
+  },
+  "maprender": false,
+  "presentation": null,
+  "entities": [],
+  "entity_collection": null,
+  "backgrounds": [],
+  "assets": {
+    "bundles": [
+      {
+        "file": "json_573635e18aaf09bb1af0a8f165b71c75.bundle",
+        "size": 57929092,
+        "sha256": "09317039ab136f8b811d9345542e3c644e85977f8afbe8a958bd1f0612b1c13d"
+      },
+      {
+        "file": "spritesheet_fa1998bbc1509b70c09550e4d5a164c7.bundle",
+        "size": 640452675,
+        "sha256": "1bcdafdb915ff61e0f091fda7583da14f67592c0f980fcf81bafb16492405990"
+      }
+    ],
+    "sheets": [
+      "Map/Map/Map1/101030111",
+      "Map/Obj/guild",
+      "Map/Tile/syarenInside",
+      "Map/Obj/connect"
+    ],
+    "decoded_texture_pages": 5,
+    "unique_sprites": 41,
+    "sprites": {
+      "Map/Map/Map1/101030111/miniMap/canvas": {
+        "key": "06a6e4166ee7b1a61f2f8c86a2e608d2",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 59,
+          "height": 129
+        },
+        "origin": [
+          29.0,
+          64.0
+        ],
+        "size": [
+          59,
+          129
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Map/Map1/101030111/miniMap/canvas.png",
+        "png_sha256": "ed890d824e7832d4b83f64c1f0f92ff584c232a730dce0164f4cf49ba25f541b"
+      },
+      "Map/Obj/guild/syarenian/gate/7/0": {
+        "key": "a7b88532c638b4fd08014e441590b04a",
+        "page": 2,
+        "rect": {
+          "x": 454,
+          "y": 755,
+          "width": 224,
+          "height": 164
+        },
+        "origin": [
+          112.0,
+          82.0
+        ],
+        "size": [
+          224,
+          164
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/gate/7/0.png",
+        "png_sha256": "5c6118d1d4742edb1962811254c705504aa38034fcc88d28495e9a500af482f6"
+      },
+      "Map/Obj/guild/syarenian/common/5/0": {
+        "key": "b8a5f391c66b9539564fb08f5160edb8",
+        "page": 3,
+        "rect": {
+          "x": 49,
+          "y": 628,
+          "width": 58,
+          "height": 60
+        },
+        "origin": [
+          29.0,
+          30.0
+        ],
+        "size": [
+          58,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/common/5/0.png",
+        "png_sha256": "9adec6f1b2c4268fee8a7674bc9dd2bfeb873c28fd2d44bfb187146d59792124"
+      },
+      "Map/Obj/guild/syarenian/common/6/0": {
+        "key": "cb3c5f02bc47047936b1054616ad0263",
+        "page": 2,
+        "rect": {
+          "x": 1450,
+          "y": 1574,
+          "width": 127,
+          "height": 127
+        },
+        "origin": [
+          63.0,
+          63.0
+        ],
+        "size": [
+          127,
+          127
+        ],
+        "shared_pixels_from": "54133a82185333ead7324c50764d01c0",
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/common/6/0.png",
+        "png_sha256": "4965608bdf3f3284dc6eb30ecd5ad152e5c499d27d37f68597a0ec7b2c816556"
+      },
+      "Map/Obj/guild/syarenian/acc3/4/0": {
+        "key": "c90a18fc802f4d10e63f819afe39ef75",
+        "page": 2,
+        "rect": {
+          "x": 180,
+          "y": 1455,
+          "width": 125,
+          "height": 161
+        },
+        "origin": [
+          62.0,
+          80.0
+        ],
+        "size": [
+          125,
+          161
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/acc3/4/0.png",
+        "png_sha256": "f7b5540890208bb477bf17073c71e99a8db798f628f7f7127990e2d72390495a"
+      },
+      "Map/Obj/guild/syarenian/acc3/3/0": {
+        "key": "1bc8ea27aaa163388285faa2a84559dd",
+        "page": 2,
+        "rect": {
+          "x": 1413,
+          "y": 1242,
+          "width": 94,
+          "height": 157
+        },
+        "origin": [
+          47.0,
+          78.0
+        ],
+        "size": [
+          94,
+          157
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/acc3/3/0.png",
+        "png_sha256": "2e1b808943018c58b9857df26cf88a24032274ddc1f3f7fa9f05a612c5f8a0f9"
+      },
+      "Map/Obj/guild/syarenian/acc3/6/0": {
+        "key": "49ee3ed30fafc1d3b095c37183ebd6eb",
+        "page": 2,
+        "rect": {
+          "x": 1370,
+          "y": 1400,
+          "width": 94,
+          "height": 153
+        },
+        "origin": [
+          47.0,
+          76.0
+        ],
+        "size": [
+          94,
+          153
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/acc3/6/0.png",
+        "png_sha256": "7eec6b4b522a816a29f9d560d6f5aded8a406868a26e5ae3d36e21b982027353"
+      },
+      "Map/Obj/guild/syarenian/common/21/0": {
+        "key": "b66fbce9408c04f24284b6f739e291e0",
+        "page": 2,
+        "rect": {
+          "x": 970,
+          "y": 1313,
+          "width": 81,
+          "height": 163
+        },
+        "origin": [
+          40.0,
+          81.0
+        ],
+        "size": [
+          81,
+          163
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/common/21/0.png",
+        "png_sha256": "0e132e294e774b2e6b15fcec988ca390a40923d292f785c12881cadf59193400"
+      },
+      "Map/Obj/guild/syarenian/acc3/16/0": {
+        "key": "6ceb7e8ad60275b196ca666f41bfac6e",
+        "page": 2,
+        "rect": {
+          "x": 305,
+          "y": 1989,
+          "width": 118,
+          "height": 57
+        },
+        "origin": [
+          59.0,
+          28.0
+        ],
+        "size": [
+          118,
+          57
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/acc3/16/0.png",
+        "png_sha256": "3b7ff61402801008ab635af89bf7dfa9c50897e7587f59b5124b47d8ffc82e3d"
+      },
+      "Map/Obj/guild/syarenian/acc3/17/0": {
+        "key": "d1cbe55e17cf075a66ad11f2756012fd",
+        "page": 2,
+        "rect": {
+          "x": 1106,
+          "y": 1972,
+          "width": 106,
+          "height": 51
+        },
+        "origin": [
+          42.0,
+          25.0
+        ],
+        "size": [
+          106,
+          51
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/acc3/17/0.png",
+        "png_sha256": "7b01c6a5ea639d0d3d8922b2d6d4e4990fce05a769091a36ac1654b3c6f70004"
+      },
+      "Map/Obj/guild/syarenian/acc3/24/0": {
+        "key": "6452fbc2b113f4185dad65b473467f1a",
+        "page": 2,
+        "rect": {
+          "x": 1607,
+          "y": 1728,
+          "width": 91,
+          "height": 103
+        },
+        "origin": [
+          45.0,
+          51.0
+        ],
+        "size": [
+          91,
+          103
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/acc3/24/0.png",
+        "png_sha256": "49ee49e8d1d34722914cc39051b13fe90270d771a5ed36969ae6153e254aa988"
+      },
+      "Map/Tile/syarenInside/enV0/1": {
+        "key": "306fd558ad519c6aafae47564916d8db",
+        "page": 0,
+        "rect": {
+          "x": 207,
+          "y": 148,
+          "width": 23,
+          "height": 60
+        },
+        "origin": [
+          23.0,
+          0.0
+        ],
+        "size": [
+          23,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/enV0/1.png",
+        "png_sha256": "cb0711d77e40a0aaff72f3bde1614de39750b6befbe36631b791ac85f3b1b687"
+      },
+      "Map/Tile/syarenInside/bsc/1": {
+        "key": "1777d4b184e005dbbf24622e6d9313ea",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 61,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/bsc/1.png",
+        "png_sha256": "9ddd947241775a6916262a6fb492de046d063c04bb7062f41414bdca9602f3e8"
+      },
+      "Map/Tile/syarenInside/enH0/0": {
+        "key": "bf6ae583667b6d2c678213249e339a48",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 178,
+          "width": 90,
+          "height": 28
+        },
+        "origin": [
+          0.0,
+          28.0
+        ],
+        "size": [
+          90,
+          28
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/enH0/0.png",
+        "png_sha256": "6b8de842cdd3481dc7b20ed9935f424757fceedc2b9cf467f36d0c1fa6a043f6"
+      },
+      "Map/Tile/syarenInside/bsc/2": {
+        "key": "95dbdf20e831a8b139fad1721ceec4b5",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/bsc/2.png",
+        "png_sha256": "352cbffbb4d7801cadb6cbf659dc094ff1ae70e123ead9d51248d2b527f20589"
+      },
+      "Map/Tile/syarenInside/enH0/1": {
+        "key": "6191043c393c97a655166f0253298b18",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 212,
+          "width": 90,
+          "height": 28
+        },
+        "origin": [
+          0.0,
+          28.0
+        ],
+        "size": [
+          90,
+          28
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/enH0/1.png",
+        "png_sha256": "ef26a53b02c71330efc4a54d8fba906e7652c3b3a84ef2545de9f7256021cadf"
+      },
+      "Map/Tile/syarenInside/bsc/0": {
+        "key": "38c4fd072871e2d64b5537677c5a730a",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 122,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/bsc/0.png",
+        "png_sha256": "425b9aa31260d4c4cb47ca281d217d3ab6308793529c85f46d8460f24858de0b"
+      },
+      "Map/Tile/syarenInside/enH0/2": {
+        "key": "2fa42bda7d911a688885e4893986aa29",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 183,
+          "width": 90,
+          "height": 28
+        },
+        "origin": [
+          0.0,
+          28.0
+        ],
+        "size": [
+          90,
+          28
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/enH0/2.png",
+        "png_sha256": "b8bad52cc663956b9a977b230b6d1ea4b2db54e1e83c5e81b1ef6c514045d25e"
+      },
+      "Map/Tile/syarenInside/edD/0": {
+        "key": "b96c4e927f245e1d62a928842ca12ecc",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 238,
+          "width": 36,
+          "height": 15
+        },
+        "origin": [
+          20.0,
+          0.0
+        ],
+        "size": [
+          36,
+          15
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/edD/0.png",
+        "png_sha256": "46c1d648d032f68cad8d4e02ff48fc91de63c8d68ca6ccd2b9149b0ca31ecfc1"
+      },
+      "Map/Tile/syarenInside/enH1/0": {
+        "key": "63a48a74067389b0ef1296bb8abd6610",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 207,
+          "width": 90,
+          "height": 21
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          21
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/enH1/0.png",
+        "png_sha256": "0b8b65b4d84d6de5d99ae4f0251aa66d6594585d58bafbb2a537c9d105456bed"
+      },
+      "Map/Tile/syarenInside/enH1/1": {
+        "key": "accce729acc9adbf168a570df27c4cc5",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 229,
+          "width": 90,
+          "height": 19
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          19
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/enH1/1.png",
+        "png_sha256": "ef74c9ec1c9ca2acd2b687793a1469002104dea8054574688e6f59aa8f9eb820"
+      },
+      "Map/Tile/syarenInside/enV1/1": {
+        "key": "4ff891ba04a22375ebf9106ef29e5f35",
+        "page": 0,
+        "rect": {
+          "x": 258,
+          "y": 177,
+          "width": 21,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          21,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/enV1/1.png",
+        "png_sha256": "5a116563d6f5371281f94e554c528cabf3089e86769336382735a4bb32c706ed"
+      },
+      "Map/Tile/syarenInside/enV1/0": {
+        "key": "c9f7b503e6167855946900ea1885d27a",
+        "page": 0,
+        "rect": {
+          "x": 233,
+          "y": 177,
+          "width": 24,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          24,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/enV1/0.png",
+        "png_sha256": "265bb0f78d18c7f6f55f0ed72982df2c38d51abfccf8521fbb22ee420a5c877a"
+      },
+      "Map/Tile/syarenInside/edD/1": {
+        "key": "6b7d4a59f3c4e67f03b054b68de7e70e",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 241,
+          "width": 34,
+          "height": 14
+        },
+        "origin": [
+          17.0,
+          0.0
+        ],
+        "size": [
+          34,
+          14
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/edD/1.png",
+        "png_sha256": "3a68cda7bc249ec010044d2e13042b4736c182d70e92df72bb1a6c352a44d3ef"
+      },
+      "Map/Tile/syarenInside/enV0/0": {
+        "key": "4e406a6ff5c497f18fc7ebb43d3ab483",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 148,
+          "width": 24,
+          "height": 60
+        },
+        "origin": [
+          24.0,
+          0.0
+        ],
+        "size": [
+          24,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/syarenInside/enV0/0.png",
+        "png_sha256": "44c856cddeffc0e993e10d3b82af35010e6324992a82ffd3ddec6632709f0db6"
+      },
+      "Map/Obj/guild/syarenian/foot2/34/0": {
+        "key": "ffd6c9dad00ef7d29e3f0fdcbd09461c",
+        "page": 2,
+        "rect": {
+          "x": 0,
+          "y": 1561,
+          "width": 160,
+          "height": 122
+        },
+        "origin": [
+          80.0,
+          61.0
+        ],
+        "size": [
+          160,
+          122
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/34/0.png",
+        "png_sha256": "5813199b74094a84bcad5b6744dc0f3e37b7ea29f35dba4a77fb74dddc63c893"
+      },
+      "Map/Obj/guild/syarenian/foot2/33/0": {
+        "key": "2126687ec632cab005fc3dd700ffcff5",
+        "page": 2,
+        "rect": {
+          "x": 1489,
+          "y": 1936,
+          "width": 101,
+          "height": 85
+        },
+        "origin": [
+          50.0,
+          42.0
+        ],
+        "size": [
+          101,
+          85
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/33/0.png",
+        "png_sha256": "388a3b97b5bf2cb09df4f9b11c18cc955c4a85268c7a6e3a56bcf1e6541f84d9"
+      },
+      "Map/Obj/connect/ladder/39/3/0": {
+        "key": "31c1c49044477ce13cac2de7e33be2b0",
+        "page": 0,
+        "rect": {
+          "x": 267,
+          "y": 103,
+          "width": 48,
+          "height": 102
+        },
+        "origin": [
+          24.0,
+          51.0
+        ],
+        "size": [
+          48,
+          102
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/39/3/0.png",
+        "png_sha256": "837eb0561ff21d3a7744b234b42ee07736bc8c4ca7ddb327f3ea1590b36232b9"
+      },
+      "Map/Obj/guild/syarenian/foot2/31/0": {
+        "key": "6a5eff7f41eacdfb87622ed4ac285839",
+        "page": 3,
+        "rect": {
+          "x": 0,
+          "y": 399,
+          "width": 70,
+          "height": 85
+        },
+        "origin": [
+          35.0,
+          42.0
+        ],
+        "size": [
+          70,
+          85
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/31/0.png",
+        "png_sha256": "bef634e7dad298c3d50c8519973b4b2a9b6f7a9ebdc87c36ce7fe25f1ec19770"
+      },
+      "Map/Obj/guild/syarenian/foot2/30/0": {
+        "key": "67e2947dec1801114a6946a10570b0ac",
+        "page": 2,
+        "rect": {
+          "x": 875,
+          "y": 1477,
+          "width": 140,
+          "height": 85
+        },
+        "origin": [
+          70.0,
+          42.0
+        ],
+        "size": [
+          140,
+          85
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/30/0.png",
+        "png_sha256": "7badcdfcbc4a85292f74f38c041cf848ef0a8a5a0590a8770aa64597e084c312"
+      },
+      "Map/Obj/guild/syarenian/foot2/29/0": {
+        "key": "693b2a4f8a0bfb05dd88b06504de504f",
+        "page": 2,
+        "rect": {
+          "x": 0,
+          "y": 1684,
+          "width": 133,
+          "height": 122
+        },
+        "origin": [
+          66.0,
+          61.0
+        ],
+        "size": [
+          133,
+          122
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/29/0.png",
+        "png_sha256": "d24ed04e4d9424cdee805a559a97630f8f0e3847d00f8651f3cd630f65499e0e"
+      },
+      "Map/Obj/guild/syarenian/foot2/32/0": {
+        "key": "cc6c64eb7300f0a555c95db57563930b",
+        "page": 3,
+        "rect": {
+          "x": 0,
+          "y": 313,
+          "width": 81,
+          "height": 85
+        },
+        "origin": [
+          40.0,
+          42.0
+        ],
+        "size": [
+          81,
+          85
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/32/0.png",
+        "png_sha256": "e37c8d29893f27dc52c04834936438eb5734f1d336dbf182ea5104ac8eba59e1"
+      },
+      "Map/Obj/guild/syarenian/foot2/10/0": {
+        "key": "76721ffe4fb6d2398b26c436b1542fe4",
+        "page": 2,
+        "rect": {
+          "x": 1067,
+          "y": 0,
+          "width": 260,
+          "height": 55
+        },
+        "origin": [
+          130.0,
+          27.0
+        ],
+        "size": [
+          260,
+          55
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/10/0.png",
+        "png_sha256": "74dba853c8cae67b83b673ade7ba0f7198db4ead48afcf406632cc0892085715"
+      },
+      "Map/Obj/connect/ladder/39/2/0": {
+        "key": "e6a745d63b372837dd39c5ce0eba6628",
+        "page": 0,
+        "rect": {
+          "x": 698,
+          "y": 340,
+          "width": 48,
+          "height": 26
+        },
+        "origin": [
+          24.0,
+          13.0
+        ],
+        "size": [
+          48,
+          26
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/39/2/0.png",
+        "png_sha256": "025628da66b3eb89e3508a7e295af670233087ca95fd12a4613d60932cb91d64"
+      },
+      "Map/Obj/connect/ladder/39/0/0": {
+        "key": "9c5978a743a2db169df53f67c0605480",
+        "page": 0,
+        "rect": {
+          "x": 537,
+          "y": 742,
+          "width": 56,
+          "height": 30
+        },
+        "origin": [
+          24.0,
+          15.0
+        ],
+        "size": [
+          56,
+          30
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/39/0/0.png",
+        "png_sha256": "f326f898caada7e3bf2bd5814aab7b40ed54e98650df964a8563bc8f8f221940"
+      },
+      "Map/Obj/guild/syarenian/foot2/37/0": {
+        "key": "57ef9e504badf3356f3413f662c881b9",
+        "page": 3,
+        "rect": {
+          "x": 90,
+          "y": 104,
+          "width": 72,
+          "height": 53
+        },
+        "origin": [
+          36.0,
+          26.0
+        ],
+        "size": [
+          72,
+          53
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/37/0.png",
+        "png_sha256": "e8faf9d8432608fd10207d3d646a0575713d592eefdc3907a1aac67b9800efe3"
+      },
+      "Map/Obj/guild/syarenian/foot2/36/0": {
+        "key": "703cad68126df2d2c3f04fd270e0847f",
+        "page": 3,
+        "rect": {
+          "x": 90,
+          "y": 51,
+          "width": 73,
+          "height": 52
+        },
+        "origin": [
+          36.0,
+          26.0
+        ],
+        "size": [
+          73,
+          52
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/36/0.png",
+        "png_sha256": "3195452a9942d4842af0e1aaf1948ac4c6c279f33c0774e3c2124eb066c3dc4b"
+      },
+      "Map/Obj/guild/syarenian/foot2/35/0": {
+        "key": "fb3de8f81baf0fa1d4ea92f1a62bcfc9",
+        "page": 3,
+        "rect": {
+          "x": 71,
+          "y": 399,
+          "width": 83,
+          "height": 49
+        },
+        "origin": [
+          41.0,
+          24.0
+        ],
+        "size": [
+          83,
+          49
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/35/0.png",
+        "png_sha256": "0af9cbaf2ea490f2344f1fa119903c34ddfdecdbfb64457c55857d048f3c4283"
+      },
+      "Map/Obj/guild/syarenian/foot2/26/0": {
+        "key": "10fa60c19dca92c80db63196b9c80584",
+        "page": 3,
+        "rect": {
+          "x": 0,
+          "y": 165,
+          "width": 89,
+          "height": 27
+        },
+        "origin": [
+          44.0,
+          13.0
+        ],
+        "size": [
+          89,
+          27
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/26/0.png",
+        "png_sha256": "7f016a94d09b3c8b1f48e800927f4e820e5883be914d24f9590a10a0adb92a14"
+      },
+      "Map/Obj/guild/syarenian/foot2/27/0": {
+        "key": "d8769bf2e61d08edb1a0d276381cd1fa",
+        "page": 2,
+        "rect": {
+          "x": 454,
+          "y": 708,
+          "width": 178,
+          "height": 27
+        },
+        "origin": [
+          89.0,
+          13.0
+        ],
+        "size": [
+          178,
+          27
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/guild/syarenian/foot2/27/0.png",
+        "png_sha256": "926447f32ab2872d131b4866212f3a1c73058679d6ba16634ecdeec30fee4d37"
+      },
+      "Map/Obj/connect/ladder/39/1/0": {
+        "key": "645d917572833a3fe648779006174d3b",
+        "page": 0,
+        "rect": {
+          "x": 651,
+          "y": 553,
+          "width": 48,
+          "height": 34
+        },
+        "origin": [
+          24.0,
+          17.0
+        ],
+        "size": [
+          48,
+          34
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/ladder/39/1/0.png",
+        "png_sha256": "d43bee94771cf03864b134c61a7770d24df89b1952f72bedc7f9858375df8d11"
+      }
+    },
+    "json_nodes": {
+      "Map/Map/Map1/101030111": {
+        "asset_path": "Assets/WzAssets/Json/Map/Map/Map1/101030111.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "ff2f8ff84e6fcf84d960994d24ce0ff5cad3e4366808109e1bc80dc3a3e68b24",
+        "normalization_notes": []
+      },
+      "Map/Obj/guild": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/guild.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "62b6e1860c8f46ebe2c09e1024df0ae3b32d56423dac0bf920ca3c33828703b0",
+        "normalization_notes": []
+      },
+      "Map/Tile/syarenInside": {
+        "asset_path": "Assets/WzAssets/Json/Map/Tile/syarenInside.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "86f42fdcf68afc2f4a3da55d46d04dfd6f18a8dc060ae9db1ca9717f4d1704f8",
+        "normalization_notes": []
+      },
+      "Map/Obj/connect": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/connect.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "35e1c6137fb90b46b8b0a61578a42e1a9d5d97f30ae7bb7c98290cf01808df44",
+        "normalization_notes": []
+      }
+    }
+  },
+  "assumptions": [
+    "Static scene: NPCs and monsters are not drawn",
+    "Reactor instances and animated portal effects are not drawn",
+    "Life is an offline preview pass over the static scene, not observed game positions",
+    "Backgrounds omitted; checkerboard mosaic behind the map",
+    "Painter order: layer, objects before tiles, z, zM, numeric instance ID; not verified against live client pixels"
+  ],
+  "elapsed_seconds": 24.28
+}

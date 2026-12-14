@@ -3,7 +3,7 @@
   "map_id": "200010111",
   "name": "P28",
   "patrol_mode": "single",
-  "topology_signature": "71de01ec9ea860f8a9ff6f0670537954748f46bf38a17b624a4cb14c49a4edf2",
+  "topology_signature": "2f4117dff6f17c89693a5df4ddbbe368913bf801a6fadc5557e0f351ad4e1291",
   "platforms": [
     {
       "platform_id": 28,
@@ -26,10 +26,10 @@
     "version": 1,
     "offline": true,
     "physics_source": "config/default.yaml",
-    "walk_speed": 141.25,
+    "walk_speed": 135.0,
     "endpoint_margin": 20,
     "closed": true,
-    "seconds": 8.778761061946902,
+    "seconds": 9.185185185185185,
     "actions": [
       {
         "leg": 1,
@@ -74,7 +74,7 @@
             83.0
           ]
         ],
-        "seconds": 4.389380530973451,
+        "seconds": 4.592592592592593,
         "edge_id": null,
         "closure": true
       },
@@ -121,16 +121,11 @@
             83.0
           ]
         ],
-        "seconds": 4.389380530973451,
+        "seconds": 4.592592592592593,
         "edge_id": null,
         "closure": true
       }
     ]
   },
-  "chase_on_platform": true,
-  "flower": {
-    "enabled": true,
-    "lead_s": 8,
-    "x": 16.5
-  }
+  "chase_on_platform": true
 }

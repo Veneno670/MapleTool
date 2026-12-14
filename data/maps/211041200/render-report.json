@@ -1,0 +1,1260 @@
+{
+  "status": "ok",
+  "map_id": "211041200",
+  "source": "E:\\冒险岛online\\mxdclassic\\Maplestory_Classic_Data\\StreamingAssets\\aa\\w",
+  "map_asset": "Assets/WzAssets/Json/Map/Map/Map2/211041200.wzjson",
+  "renderer_version": 5,
+  "output": "211041200.png",
+  "output_sha256": "8ab6bf674bc0e002fa38caf554f64fefa324b980d5979bd66e8d309d5bb4357e",
+  "native_size": [
+    2711,
+    1459
+  ],
+  "scale": 1,
+  "world_bounds": [
+    -188,
+    -899,
+    2523,
+    560
+  ],
+  "counts": {
+    "tiles": 305,
+    "objects": 71,
+    "backgrounds": 0
+  },
+  "missing": [],
+  "optional_missing": [],
+  "minimap": {
+    "output": "211041200.minimap.png",
+    "output_sha256": "15798e48850791fa5752cb507531c61d80394a8b21cdb58c33af385c5f496f70",
+    "canvas_size": [
+      169,
+      91
+    ],
+    "frame": "Map/Map/Map2/211041200/miniMap/canvas",
+    "world_size": [
+      2711,
+      1459
+    ],
+    "center": [
+      188,
+      899
+    ],
+    "magnification": 4
+  },
+  "clean_scene": {
+    "output": "211041200.clean.png",
+    "output_sha256": "8ab6bf674bc0e002fa38caf554f64fefa324b980d5979bd66e8d309d5bb4357e",
+    "native_size": [
+      2711,
+      1459
+    ]
+  },
+  "derived_outputs": [
+    {
+      "kind": "clean",
+      "output": "211041200.clean.png",
+      "output_sha256": "8ab6bf674bc0e002fa38caf554f64fefa324b980d5979bd66e8d309d5bb4357e",
+      "size": [
+        2711,
+        1459
+      ]
+    }
+  ],
+  "layout": {
+    "output": "211041200.layout.json",
+    "output_sha256": "1d62df83b5c1b31577f07b1b79c543c1b9077a34d026a8acab6e3a3141989431"
+  },
+  "maprender": false,
+  "presentation": null,
+  "entities": [],
+  "entity_collection": null,
+  "backgrounds": [],
+  "assets": {
+    "bundles": [
+      {
+        "file": "json_573635e18aaf09bb1af0a8f165b71c75.bundle",
+        "size": 57929092,
+        "sha256": "09317039ab136f8b811d9345542e3c644e85977f8afbe8a958bd1f0612b1c13d"
+      },
+      {
+        "file": "spritesheet_fa1998bbc1509b70c09550e4d5a164c7.bundle",
+        "size": 640452675,
+        "sha256": "1bcdafdb915ff61e0f091fda7583da14f67592c0f980fcf81bafb16492405990"
+      }
+    ],
+    "sheets": [
+      "Map/Map/Map2/211041200",
+      "Map/Tile/snowyDarkrock",
+      "Map/Obj/dungeon2",
+      "Map/Obj/connect",
+      "Map/Obj/trap"
+    ],
+    "decoded_texture_pages": 5,
+    "unique_sprites": 51,
+    "sprites": {
+      "Map/Map/Map2/211041200/miniMap/canvas": {
+        "key": "5e1085b11fa48e8fa206224869989176",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 169,
+          "height": 91
+        },
+        "origin": [
+          84.0,
+          45.0
+        ],
+        "size": [
+          169,
+          91
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Map/Map2/211041200/miniMap/canvas.png",
+        "png_sha256": "15798e48850791fa5752cb507531c61d80394a8b21cdb58c33af385c5f496f70"
+      },
+      "Map/Tile/snowyDarkrock/enV1/0": {
+        "key": "958649430bb8c4b5ab9d35714ad7847c",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 86,
+          "width": 34,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          34,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/enV1/0.png",
+        "png_sha256": "7f14670c0f64ffb828b63cf9dd9d4993e44852ad8c917f9503e4d260c9205a19"
+      },
+      "Map/Tile/snowyDarkrock/bsc/2": {
+        "key": "308717075f3e951148a588d6b0d65156",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 122,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/bsc/2.png",
+        "png_sha256": "548e9866e207a4788de538e5ece49a2ba3a9ed2443df03992639dc42e75d2791"
+      },
+      "Map/Tile/snowyDarkrock/bsc/3": {
+        "key": "9a540b69dd3cda7400f649c54fb8d7f6",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 61,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/bsc/3.png",
+        "png_sha256": "4ddd0fd8bd298ea87bf9e1c661914976a396a3bd4bed2d62c5a3e3dfe1d654b0"
+      },
+      "Map/Tile/snowyDarkrock/edD/0": {
+        "key": "8029f01a3d2af0cdd3d24d7603f4d619",
+        "page": 0,
+        "rect": {
+          "x": 369,
+          "y": 0,
+          "width": 64,
+          "height": 30
+        },
+        "origin": [
+          33.0,
+          0.0
+        ],
+        "size": [
+          64,
+          30
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/edD/0.png",
+        "png_sha256": "63c374c50cb6ac78ab85c37966a846301377a452d18ed0ec9da94915fec7bcd0"
+      },
+      "Map/Tile/snowyDarkrock/slRD/0": {
+        "key": "662134f59112df83301cd6ef0df361a1",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 90,
+          "width": 90,
+          "height": 86
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          86
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/slRD/0.png",
+        "png_sha256": "10db977f0f08017135818b36ca93a45b38b1781ac13d21ae1356bbf4d6b5cfaf"
+      },
+      "Map/Tile/snowyDarkrock/enV1/1": {
+        "key": "d3703fa097a8e11b5149ab2a1be55ce7",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 147,
+          "width": 33,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          33,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/enV1/1.png",
+        "png_sha256": "7ad931c883268873bbf2f668e9ef4105f5826d7c047dccc957c3d0cd976f3cbf"
+      },
+      "Map/Tile/snowyDarkrock/enH1/0": {
+        "key": "eff8d9b0510950e9f2e82df1cd14075a",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 210,
+          "width": 90,
+          "height": 29
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          29
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/enH1/0.png",
+        "png_sha256": "a7cc2cf56deeadeab6573fa74084ddfad37e961b76cb7ce4d7994503c9b9ffd9"
+      },
+      "Map/Tile/snowyDarkrock/enH1/1": {
+        "key": "2de56206241a9a3cea9ecdef8ef5ca98",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 177,
+          "width": 90,
+          "height": 32
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          32
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/enH1/1.png",
+        "png_sha256": "797cd3a651583e7638aae5fda962dce7c4b0e5a30a4b074c7488ae9e96d4af77"
+      },
+      "Map/Tile/snowyDarkrock/enV0/1": {
+        "key": "c3925b156bed7eab1477578316070d85",
+        "page": 0,
+        "rect": {
+          "x": 307,
+          "y": 147,
+          "width": 34,
+          "height": 60
+        },
+        "origin": [
+          34.0,
+          0.0
+        ],
+        "size": [
+          34,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/enV0/1.png",
+        "png_sha256": "35c41b8bdd58102a101adb14f8457d8525146fe9f8570b7658f0b64732c2a211"
+      },
+      "Map/Tile/snowyDarkrock/bsc/1": {
+        "key": "159103cd24d94f35667039e498ba6a9b",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 183,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/bsc/1.png",
+        "png_sha256": "4406b2be5ec1d8759a00a856fd0546940729c7ff3a02b8fb6bfa91a18a773355"
+      },
+      "Map/Tile/snowyDarkrock/enV0/0": {
+        "key": "8a180c80e09dc1c52d0917584b67c43e",
+        "page": 0,
+        "rect": {
+          "x": 308,
+          "y": 86,
+          "width": 33,
+          "height": 60
+        },
+        "origin": [
+          33.0,
+          0.0
+        ],
+        "size": [
+          33,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/enV0/0.png",
+        "png_sha256": "2b763a19f5ba3c97ef2fa512560d5259d85428b72cd08c80cc878f756dcdb548"
+      },
+      "Map/Tile/snowyDarkrock/enH0/2": {
+        "key": "03e1486650ac388a605935e4b9ade0b5",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 61,
+          "width": 90,
+          "height": 33
+        },
+        "origin": [
+          0.0,
+          33.0
+        ],
+        "size": [
+          90,
+          33
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/enH0/2.png",
+        "png_sha256": "24cc3ab8c34104ab1fae6330e2050679d702509bee4b31c0564f8ca0cfcae0ec"
+      },
+      "Map/Tile/snowyDarkrock/slLD/0": {
+        "key": "c1f12ec5af719bd42addc9b05b45bf67",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 0,
+          "width": 91,
+          "height": 85
+        },
+        "origin": [
+          90.0,
+          0.0
+        ],
+        "size": [
+          91,
+          85
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/slLD/0.png",
+        "png_sha256": "d384b96ac656a6f2b3f17de4a398f9c29a84d96fd75ac58e6697f72aacd819b6"
+      },
+      "Map/Tile/snowyDarkrock/bsc/0": {
+        "key": "ee4a42e6d76f784030af3cc886b8d592",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 0,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/bsc/0.png",
+        "png_sha256": "b539bcbb6adf17cdf1aac3b38eb01890c83e6e655251dd21c8c9046991ff9296"
+      },
+      "Map/Tile/snowyDarkrock/edU/0": {
+        "key": "3ac27296a86e985c03444a5213dc9787",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 208,
+          "width": 95,
+          "height": 34
+        },
+        "origin": [
+          50.0,
+          34.0
+        ],
+        "size": [
+          95,
+          34
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/edU/0.png",
+        "png_sha256": "d48f271587f75b4810e736bb6b1988f80ca9b0daf809bc9a8a45603ba8d162c2"
+      },
+      "Map/Tile/snowyDarkrock/enH0/0": {
+        "key": "f4c1e1d30bb8f0676ffccff1ffa3d882",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 129,
+          "width": 90,
+          "height": 33
+        },
+        "origin": [
+          0.0,
+          33.0
+        ],
+        "size": [
+          90,
+          33
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/enH0/0.png",
+        "png_sha256": "72353ed5664c355610dfd66a262bf13e40dce858ffb2df2a6df38f728fd04458"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/artificiality/13/0": {
+        "key": "60002335335e38ebf1b30aed76491aa8",
+        "page": 1,
+        "rect": {
+          "x": 222,
+          "y": 1066,
+          "width": 79,
+          "height": 99
+        },
+        "origin": [
+          39.0,
+          49.0
+        ],
+        "size": [
+          79,
+          99
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/artificiality/13/0.png",
+        "png_sha256": "71bedb9590c65f498d8b2a3af8fd81c394b56d088bc87c22d1d535c65ec5bd48"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/8/0": {
+        "key": "ab4f0ba15acfd95e66f0fe08c84f6074",
+        "page": 1,
+        "rect": {
+          "x": 1363,
+          "y": 323,
+          "width": 217,
+          "height": 217
+        },
+        "origin": [
+          108.0,
+          108.0
+        ],
+        "size": [
+          217,
+          217
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/8/0.png",
+        "png_sha256": "442f70be95799db5da082db2e74c124ee3c7d058abf581d24dfbbbcb16e31f7f"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/5/0": {
+        "key": "9d2ddbb75fd9b412a966dfd48b5264e0",
+        "page": 1,
+        "rect": {
+          "x": 365,
+          "y": 731,
+          "width": 136,
+          "height": 109
+        },
+        "origin": [
+          68.0,
+          54.0
+        ],
+        "size": [
+          136,
+          109
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/5/0.png",
+        "png_sha256": "002b7a51b8817d910907240e04b723f63fb338e7891041cb7554a8b91594984b"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/7/0": {
+        "key": "dcbb99922c9059b889ab1b48cbc92343",
+        "page": 1,
+        "rect": {
+          "x": 991,
+          "y": 672,
+          "width": 164,
+          "height": 154
+        },
+        "origin": [
+          82.0,
+          77.0
+        ],
+        "size": [
+          164,
+          154
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/7/0.png",
+        "png_sha256": "0c37a7e6b8005aedda3df1527c7bbf9de18618e585b97730ae5b62ce94491831"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/4/0": {
+        "key": "c8d50dd398734f9f2fb4a779f4b3604a",
+        "page": 1,
+        "rect": {
+          "x": 365,
+          "y": 875,
+          "width": 124,
+          "height": 92
+        },
+        "origin": [
+          62.0,
+          46.0
+        ],
+        "size": [
+          124,
+          92
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/4/0.png",
+        "png_sha256": "031eb11ebb61e711e14acde34c311843578343581e5a434333a3614c39d6016d"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/9/0": {
+        "key": "21344f6e87b72a34fb6ded0907f6cfb1",
+        "page": 1,
+        "rect": {
+          "x": 883,
+          "y": 285,
+          "width": 260,
+          "height": 123
+        },
+        "origin": [
+          130.0,
+          61.0
+        ],
+        "size": [
+          260,
+          123
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/9/0.png",
+        "png_sha256": "0799c679037fa21a8792d23b4cd2b91960a36a3fd18015a0e9b1efe26914e15f"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/10/0": {
+        "key": "0309b838a3f43da323f5e0ddfb30e20a",
+        "page": 1,
+        "rect": {
+          "x": 1206,
+          "y": 631,
+          "width": 102,
+          "height": 165
+        },
+        "origin": [
+          51.0,
+          82.0
+        ],
+        "size": [
+          102,
+          165
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/10/0.png",
+        "png_sha256": "e178a3245f9a4e31e1dc9e787d6ef29a02b44421fdaca72051b677ba582b40ad"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/11/0": {
+        "key": "fdc47979a5879d38158319ba540bd495",
+        "page": 1,
+        "rect": {
+          "x": 0,
+          "y": 967,
+          "width": 138,
+          "height": 103
+        },
+        "origin": [
+          69.0,
+          51.0
+        ],
+        "size": [
+          138,
+          103
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/11/0.png",
+        "png_sha256": "c468e4bd547d7e3449f8636471e1f330ab9776a1c254c3538ae730de48aa322c"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/3/0": {
+        "key": "ae3579a5d649fecd00565a84b0c497f2",
+        "page": 1,
+        "rect": {
+          "x": 1625,
+          "y": 581,
+          "width": 139,
+          "height": 87
+        },
+        "origin": [
+          69.0,
+          43.0
+        ],
+        "size": [
+          139,
+          87
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/3/0.png",
+        "png_sha256": "d9044a865e4a6b483f08157db7db764dd112e75e8b57753b88776a36ef71c3af"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/artificiality/14/0": {
+        "key": "1b8e181511f62ba3aaec4419303641c4",
+        "page": 1,
+        "rect": {
+          "x": 1483,
+          "y": 633,
+          "width": 141,
+          "height": 44
+        },
+        "origin": [
+          70.0,
+          22.0
+        ],
+        "size": [
+          141,
+          44
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/artificiality/14/0.png",
+        "png_sha256": "a74627e894469bb34a4f8516442582d64b2aad9a74b65f0e8c6a2d59688431c9"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/artificiality/15/0": {
+        "key": "729de21a886b32408b0e796d5e2d1d7d",
+        "page": 1,
+        "rect": {
+          "x": 1483,
+          "y": 581,
+          "width": 141,
+          "height": 51
+        },
+        "origin": [
+          70.0,
+          25.0
+        ],
+        "size": [
+          141,
+          51
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/artificiality/15/0.png",
+        "png_sha256": "bb88484dae77653268cb653fd888c2735b060c2d71059eb39e1b45149fcb6980"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/artificiality/16/0": {
+        "key": "b1b1e5f70fc1b5166ae2b9213f738e47",
+        "page": 1,
+        "rect": {
+          "x": 490,
+          "y": 886,
+          "width": 81,
+          "height": 121
+        },
+        "origin": [
+          40.0,
+          60.0
+        ],
+        "size": [
+          81,
+          121
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/artificiality/16/0.png",
+        "png_sha256": "ad939c356891177a0ad1cf817a39f3c774020bc3caa5dfdd7850e42362745038"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/1/0": {
+        "key": "fdf907f3fa2a52d5a269edfd849f6143",
+        "page": 1,
+        "rect": {
+          "x": 1588,
+          "y": 212,
+          "width": 246,
+          "height": 131
+        },
+        "origin": [
+          123.0,
+          65.0
+        ],
+        "size": [
+          246,
+          131
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/1/0.png",
+        "png_sha256": "c6abc1f48a8337ea8cfc38bf64f334047693ff69611d8cf70f6c776a121ec66a"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/6/0": {
+        "key": "b7077db69536a6400e385cc2f892f4e3",
+        "page": 1,
+        "rect": {
+          "x": 641,
+          "y": 257,
+          "width": 241,
+          "height": 285
+        },
+        "origin": [
+          120.0,
+          142.0
+        ],
+        "size": [
+          241,
+          285
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/6/0.png",
+        "png_sha256": "6ca32245df840ed8a36036dc1c7b062e9b29836cec9270f79b7b59ad884b662c"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/artificiality/18/0": {
+        "key": "1b169666e9b3e06c133bcdedb34ed4d8",
+        "page": 1,
+        "rect": {
+          "x": 1067,
+          "y": 635,
+          "width": 125,
+          "height": 34
+        },
+        "origin": [
+          62.0,
+          17.0
+        ],
+        "size": [
+          125,
+          34
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/artificiality/18/0.png",
+        "png_sha256": "c513db5dcb5ea00d6c7eb630d109b0218e4325cf2fd67f470bdb442483927665"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/artificiality/19/0": {
+        "key": "34104cf7db4f290eb4d3b0a4a8c26780",
+        "page": 1,
+        "rect": {
+          "x": 365,
+          "y": 841,
+          "width": 136,
+          "height": 33
+        },
+        "origin": [
+          68.0,
+          16.0
+        ],
+        "size": [
+          136,
+          33
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/artificiality/19/0.png",
+        "png_sha256": "450fc3a518762e449e8f0512f9d55288d562ca3fcad28d78eb3c7a360b1a7f00"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/artificiality/12/0": {
+        "key": "b961a10220d42fa30678aced1411444c",
+        "page": 1,
+        "rect": {
+          "x": 233,
+          "y": 731,
+          "width": 131,
+          "height": 146
+        },
+        "origin": [
+          65.0,
+          73.0
+        ],
+        "size": [
+          131,
+          146
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/artificiality/12/0.png",
+        "png_sha256": "273a2e73ff8786479972ce0c1f2881b918cb2b16dc02974d02d4aa646534efd2"
+      },
+      "Map/Tile/snowyDarkrock/enH0/1": {
+        "key": "c1c0c1118e1259ae0fee6e711686b24c",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 95,
+          "width": 90,
+          "height": 33
+        },
+        "origin": [
+          0.0,
+          33.0
+        ],
+        "size": [
+          90,
+          33
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/enH0/1.png",
+        "png_sha256": "2a26194fa7aee71863b7540c4dde9d29e90cb333d7064390acfc94d095742ac2"
+      },
+      "Map/Tile/snowyDarkrock/slRU/0": {
+        "key": "1baf647e0169865cd0bb253deb84d820",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 163,
+          "width": 90,
+          "height": 90
+        },
+        "origin": [
+          0.0,
+          90.0
+        ],
+        "size": [
+          90,
+          90
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/slRU/0.png",
+        "png_sha256": "123da0d240e1369c791de7367b517bdcca5890e8fe3dfcb02ff8994e184a6e90"
+      },
+      "Map/Tile/snowyDarkrock/slLU/0": {
+        "key": "2cf46b03c1bbebb07f653234a367ebb1",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 0,
+          "width": 90,
+          "height": 89
+        },
+        "origin": [
+          90.0,
+          89.0
+        ],
+        "size": [
+          90,
+          89
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/slLU/0.png",
+        "png_sha256": "94932c58576859bfeeb02dab0408cb3de217f0ef201c894b3a5e231d1d343736"
+      },
+      "Map/Tile/snowyDarkrock/bsc/4": {
+        "key": "dc1677b0ca518208b35a0cf2ce3b1148",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/snowyDarkrock/bsc/4.png",
+        "png_sha256": "e77a439a882f41c36010d14c7f3b51c41a3dc38dabffcce76e5c1f22564c8bf8"
+      },
+      "Map/Obj/connect/rope/8/6/0": {
+        "key": "8dab7c980e7d584f84565d2f48de1ece",
+        "page": 0,
+        "rect": {
+          "x": 574,
+          "y": 932,
+          "width": 10,
+          "height": 18
+        },
+        "origin": [
+          4.0,
+          9.0
+        ],
+        "size": [
+          10,
+          18
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/8/6/0.png",
+        "png_sha256": "6144bcdf595a61c53849b91fac94dad317dd7b943b365ce81d307614a7870757"
+      },
+      "Map/Obj/connect/rope/8/1/0": {
+        "key": "f22e0827c179d0d98081db11e1881b4e",
+        "page": 0,
+        "rect": {
+          "x": 480,
+          "y": 322,
+          "width": 4,
+          "height": 48
+        },
+        "origin": [
+          0.0,
+          24.0
+        ],
+        "size": [
+          4,
+          48
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/8/1/0.png",
+        "png_sha256": "69f2d0782095654d6d4ed795d94d04628681e953a04bed06311ec034d249bd22"
+      },
+      "Map/Obj/trap/trap/obj/1/0": {
+        "key": "7529e695be83889824995f2e3eff38d4",
+        "page": 0,
+        "rect": {
+          "x": 1667,
+          "y": 884,
+          "width": 180,
+          "height": 96
+        },
+        "origin": [
+          45.0,
+          75.0
+        ],
+        "size": [
+          180,
+          96
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/trap/trap/obj/1/0.png",
+        "png_sha256": "7a17155cb279fe989c872a2326f352e322a89e419892cca33d91a5793b85a469"
+      },
+      "Map/Obj/trap/trap/obj/2/0": {
+        "key": "befcde87ff4b4d98cb96d901986354d7",
+        "page": 0,
+        "rect": {
+          "x": 1787,
+          "y": 0,
+          "width": 52,
+          "height": 60
+        },
+        "origin": [
+          26.0,
+          29.0
+        ],
+        "size": [
+          52,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/trap/trap/obj/2/0.png",
+        "png_sha256": "9cc0e36eff658636e79c41710ea70410cbfd324f0c4a9443322a57dd3d17f035"
+      },
+      "Map/Obj/connect/rope/8/5/0": {
+        "key": "1fcfc14f6373b5d90641319c8db1e762",
+        "page": 0,
+        "rect": {
+          "x": 1033,
+          "y": 319,
+          "width": 23,
+          "height": 45
+        },
+        "origin": [
+          14.0,
+          22.0
+        ],
+        "size": [
+          23,
+          45
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/8/5/0.png",
+        "png_sha256": "bfadbacb5b86a62bc91766403492942355384a663cd8266fddf576e2ff865af3"
+      },
+      "Map/Obj/connect/rope/8/4/0": {
+        "key": "6772f6e0b34f130f730dada7b3edc3cb",
+        "page": 0,
+        "rect": {
+          "x": 844,
+          "y": 530,
+          "width": 4,
+          "height": 102
+        },
+        "origin": [
+          0.0,
+          51.0
+        ],
+        "size": [
+          4,
+          102
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/8/4/0.png",
+        "png_sha256": "c1f4eb9aad8c740ba2cbec31fee3622d6b66d7ae806b8d7150bf8c628e75eda4"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/12/0": {
+        "key": "0067d7d6cadf749f26029eb5c47d9c9b",
+        "page": 1,
+        "rect": {
+          "x": 1156,
+          "y": 670,
+          "width": 46,
+          "height": 90
+        },
+        "origin": [
+          23.0,
+          45.0
+        ],
+        "size": [
+          46,
+          90
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/12/0.png",
+        "png_sha256": "3432e053b729919dce41559a9f30dfe926cb80b60b15abbf98c82ba0801618a0"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/13/0": {
+        "key": "12ad2fbb76d73fc21a8eab38edc19481",
+        "page": 1,
+        "rect": {
+          "x": 305,
+          "y": 159,
+          "width": 28,
+          "height": 72
+        },
+        "origin": [
+          14.0,
+          36.0
+        ],
+        "size": [
+          28,
+          72
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/13/0.png",
+        "png_sha256": "55539208239861a74555c0f79bc4bd46c8cc18173b77e7f0ea85ad89fa58b3c1"
+      },
+      "Map/Obj/dungeon2/snowyLightrock/nature/14/0": {
+        "key": "daeed05e80c815fed0e2e97b95699c1d",
+        "page": 1,
+        "rect": {
+          "x": 2012,
+          "y": 0,
+          "width": 34,
+          "height": 56
+        },
+        "origin": [
+          17.0,
+          28.0
+        ],
+        "size": [
+          34,
+          56
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/snowyLightrock/nature/14/0.png",
+        "png_sha256": "a96b0cebe9d10433d8b327d2abff20f18525c0c39d2e37c5d44b65d00eaec2a2"
+      },
+      "Map/Obj/trap/steam/2/0/0": {
+        "key": "a4ba6520c3615f4b2a09e635e97afb52",
+        "page": 0,
+        "rect": {
+          "x": 1051,
+          "y": 999,
+          "width": 52,
+          "height": 22
+        },
+        "origin": [
+          26.0,
+          11.0
+        ],
+        "size": [
+          52,
+          22
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/trap/steam/2/0/0.png",
+        "png_sha256": "572a2d6f0edb899491a1f2d7fda4c45ca6a4ff897ff472aee2bcea8b9be0481d"
+      },
+      "Map/Obj/trap/steam/2/2/0": {
+        "key": "1f9f293bb551b62125755f877478e1c2",
+        "page": 0,
+        "rect": {
+          "x": 1181,
+          "y": 66,
+          "width": 34,
+          "height": 61
+        },
+        "origin": [
+          17.0,
+          30.0
+        ],
+        "size": [
+          34,
+          61
+        ],
+        "shared_pixels_from": "2e2a3947531223dc269b3ce98bcb1ad3",
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/trap/steam/2/2/0.png",
+        "png_sha256": "250738bcaa8eb1fd8d777b4d3a2c839a58f94b40c767cd82b79c2a005ae3fc06"
+      },
+      "Map/Obj/trap/steam/2/1/0": {
+        "key": "a4c2d119ab997847a6b5b4d939a435f6",
+        "page": 0,
+        "rect": {
+          "x": 635,
+          "y": 462,
+          "width": 54,
+          "height": 22
+        },
+        "origin": [
+          27.0,
+          11.0
+        ],
+        "size": [
+          54,
+          22
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/trap/steam/2/1/0.png",
+        "png_sha256": "f9720bae437d1ffa418d746e9ab4ef0ebc7a66b8976221b660e0d60ab74a2edd"
+      },
+      "Map/Obj/trap/steam/2/3/0": {
+        "key": "2e2a3947531223dc269b3ce98bcb1ad3",
+        "page": 0,
+        "rect": {
+          "x": 1181,
+          "y": 66,
+          "width": 34,
+          "height": 61
+        },
+        "origin": [
+          17.0,
+          30.0
+        ],
+        "size": [
+          34,
+          61
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/trap/steam/2/3/0.png",
+        "png_sha256": "250738bcaa8eb1fd8d777b4d3a2c839a58f94b40c767cd82b79c2a005ae3fc06"
+      }
+    },
+    "json_nodes": {
+      "Map/Map/Map2/211041200": {
+        "asset_path": "Assets/WzAssets/Json/Map/Map/Map2/211041200.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "93e323324386f3597c1151055a37a2a341acea3791b3feb5703a8d77b96ec640",
+        "normalization_notes": []
+      },
+      "Map/Tile/snowyDarkrock": {
+        "asset_path": "Assets/WzAssets/Json/Map/Tile/snowyDarkrock.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "93c35463181fbd689ee9c3fc9ea566d5aeef27e38062583201249bbe420c273a",
+        "normalization_notes": []
+      },
+      "Map/Obj/dungeon2": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/dungeon2.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "d574ec34f95ad0d524e62a732aaff6bf8932bf9f3ec38ca068c44384cbc6e153",
+        "normalization_notes": []
+      },
+      "Map/Obj/connect": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/connect.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "35e1c6137fb90b46b8b0a61578a42e1a9d5d97f30ae7bb7c98290cf01808df44",
+        "normalization_notes": []
+      },
+      "Map/Obj/trap": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/trap.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "519746b69e35e0bb252349b615cc63cc6d3ee3818ac689aafcc4d78d0253dfef",
+        "normalization_notes": []
+      }
+    }
+  },
+  "assumptions": [
+    "Static scene: NPCs and monsters are not drawn",
+    "Reactor instances and animated portal effects are not drawn",
+    "Life is an offline preview pass over the static scene, not observed game positions",
+    "Backgrounds omitted; checkerboard mosaic behind the map",
+    "Painter order: layer, objects before tiles, z, zM, numeric instance ID; not verified against live client pixels"
+  ],
+  "elapsed_seconds": 23.77
+}

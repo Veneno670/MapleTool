@@ -12,7 +12,7 @@ python -m src.bundle_parser.render_map --source '<Bundle目录>' --output '<独�
 python tools/render.py
 ```
 
-验证器位于 `verification/`。输出目录必须位于 Bundle 源目录之外；每次运行都会创建新的时间戳目录，不覆盖旧结果。当前工具直接使用 Bundle 提取数据，独立运行；旧小地图、导航与 A* 功能代码已移除。
+输出目录必须位于 Bundle 源目录之外；每次运行都会创建新的时间戳目录，不覆盖旧结果。当前工具直接使用 Bundle 提取数据，独立运行；旧小地图、导航与独立验证器（`verification/`）代码已移除。
 
 `extract` 默认解析 `json_*.bundle`，其中 Canvas 节点只保存为 `{"$type": "canvas"}` 元数据。实际像素位于 `spritesheet_*.bundle`。`render_map` 会联查 WZSS 图集和纹理页，并额外输出 `<map-id>.minimap.png`；来源、Canvas 尺寸和世界范围写入 `render-report.json` 的 `minimap` 字段。
 
@@ -39,13 +39,7 @@ python tools/render.py
 
 `--scale 2–4` 仅最近邻放大组合图；世界范围、纯场景和透明层保持原生尺寸。Canvas插图不隐含缩放，小输出如发生裁切会记录 `clipped` 和可见Canvas尺寸。静态背景使用地图中心的固定参考相机并按 rx/ry 视差换算，跟随镜头的宽天空图横向平铺；`--no-backgrounds` 不画背景、底下铺马赛克格（编辑器导入和 import_map 默认使用，因为视差背景在静态图里位置因图而异）；同图层先画物件再画地砖；本工具没有游戏截图、实时怪物位置、输入或路线执行。
 
-验证生成结果：
-
-```powershell
-python -m src.bundle_parser.verification.verify_render '<运行目录>' --source '<Bundle目录>' --check-source-pixels --report '<新验证报告.json>'
-```
-
-v5报告记录显式图层选择、未选择内容的可选缺失及派生层哈希；验证器核对原生尺寸、重画原始几何与标注、支撑脚点来源和最终主图叠层，并可从源Bundle重读地图、怪物名称／等级／资源身份及逐像素比对导出精灵。文字重画需要一致的现有系统字体；换字体会明确像素不符。旧v2/v3/v4报告保持可验证。上述核对不等于整张地图与运行客户端逐像素一致。
+v5 报告记录显式图层选择、未选择内容的可选缺失及派生层哈希；上述离线渲染不等于整张地图与运行客户端逐像素一致。
 
 
 ## 后续安装

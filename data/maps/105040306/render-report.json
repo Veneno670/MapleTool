@@ -1,0 +1,725 @@
+{
+  "status": "ok",
+  "map_id": "105040306",
+  "source": "E:\\冒险岛online\\mxdclassic\\Maplestory_Classic_Data\\StreamingAssets\\aa\\w",
+  "map_asset": "Assets/WzAssets/Json/Map/Map/Map1/105040306.wzjson",
+  "renderer_version": 5,
+  "output": "105040306.png",
+  "output_sha256": "7e16326c2d5c06fd9a545886587da10a8ae9759515045b2f1edb0c9a15149e3a",
+  "native_size": [
+    2041,
+    2253
+  ],
+  "scale": 1,
+  "world_bounds": [
+    -936,
+    856,
+    1105,
+    3109
+  ],
+  "counts": {
+    "tiles": 297,
+    "objects": 73,
+    "backgrounds": 0
+  },
+  "missing": [],
+  "optional_missing": [],
+  "minimap": {
+    "output": "105040306.minimap.png",
+    "output_sha256": "184eba48768153accf699675177a008fd7243ba309463f7ce022877bab4a45c1",
+    "canvas_size": [
+      127,
+      140
+    ],
+    "frame": "Map/Map/Map1/105040306/miniMap/canvas",
+    "world_size": [
+      2041,
+      2253
+    ],
+    "center": [
+      936,
+      -856
+    ],
+    "magnification": 4
+  },
+  "clean_scene": {
+    "output": "105040306.clean.png",
+    "output_sha256": "7e16326c2d5c06fd9a545886587da10a8ae9759515045b2f1edb0c9a15149e3a",
+    "native_size": [
+      2041,
+      2253
+    ]
+  },
+  "derived_outputs": [
+    {
+      "kind": "clean",
+      "output": "105040306.clean.png",
+      "output_sha256": "7e16326c2d5c06fd9a545886587da10a8ae9759515045b2f1edb0c9a15149e3a",
+      "size": [
+        2041,
+        2253
+      ]
+    }
+  ],
+  "layout": {
+    "output": "105040306.layout.json",
+    "output_sha256": "17979c24c34c8b6905537d188c16541279e1f746db2ce8abd786786720cbc318"
+  },
+  "maprender": false,
+  "presentation": null,
+  "entities": [],
+  "entity_collection": null,
+  "backgrounds": [],
+  "assets": {
+    "bundles": [
+      {
+        "file": "json_573635e18aaf09bb1af0a8f165b71c75.bundle",
+        "size": 57929092,
+        "sha256": "09317039ab136f8b811d9345542e3c644e85977f8afbe8a958bd1f0612b1c13d"
+      },
+      {
+        "file": "spritesheet_fa1998bbc1509b70c09550e4d5a164c7.bundle",
+        "size": 640452675,
+        "sha256": "1bcdafdb915ff61e0f091fda7583da14f67592c0f980fcf81bafb16492405990"
+      }
+    ],
+    "sheets": [
+      "Map/Map/Map1/105040306",
+      "Map/Obj/acc1",
+      "Map/Tile/darkWood",
+      "Map/Obj/connect"
+    ],
+    "decoded_texture_pages": 4,
+    "unique_sprites": 27,
+    "sprites": {
+      "Map/Map/Map1/105040306/miniMap/canvas": {
+        "key": "cb40e457ae2f531004a7d783517f2ed4",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 127,
+          "height": 140
+        },
+        "origin": [
+          63.0,
+          70.0
+        ],
+        "size": [
+          127,
+          140
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Map/Map1/105040306/miniMap/canvas.png",
+        "png_sha256": "184eba48768153accf699675177a008fd7243ba309463f7ce022877bab4a45c1"
+      },
+      "Map/Obj/acc1/darkWood/nature/26/0": {
+        "key": "2b532d5e2ddedb90dd08bbe1bac54d22",
+        "page": 9,
+        "rect": {
+          "x": 700,
+          "y": 1426,
+          "width": 100,
+          "height": 218
+        },
+        "origin": [
+          54.0,
+          56.0
+        ],
+        "size": [
+          100,
+          218
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/nature/26/0.png",
+        "png_sha256": "0a49238507ef0f63c0172573799be72797b4aaa8e18f729bc4bce2cb588a591b"
+      },
+      "Map/Obj/acc1/darkWood/nature/27/0": {
+        "key": "5fe0618225d7d84fa492af2c0c2b09fb",
+        "page": 9,
+        "rect": {
+          "x": 1030,
+          "y": 1293,
+          "width": 101,
+          "height": 117
+        },
+        "origin": [
+          50.0,
+          58.0
+        ],
+        "size": [
+          101,
+          117
+        ],
+        "shared_pixels_from": "4c0069bfa7707aa1e9e8c31d54e92ddd",
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/nature/27/0.png",
+        "png_sha256": "a2e3c3479993573bfc225f40d09f07bb740e5e48409dda3552b8930e6aaf8451"
+      },
+      "Map/Obj/acc1/darkWood/artificiality/0/0": {
+        "key": "e71b1506f6505987f10f6912a966d513",
+        "page": 9,
+        "rect": {
+          "x": 844,
+          "y": 924,
+          "width": 215,
+          "height": 146
+        },
+        "origin": [
+          107.0,
+          73.0
+        ],
+        "size": [
+          215,
+          146
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/artificiality/0/0.png",
+        "png_sha256": "dceace9b50f0dadaec2f92838078458538fe1e35f59e2dfae263445a9421a3d9"
+      },
+      "Map/Obj/acc1/darkWood/artificiality/1/0": {
+        "key": "2f88b8358b61f5eb5269c7e012e6165a",
+        "page": 9,
+        "rect": {
+          "x": 915,
+          "y": 1550,
+          "width": 166,
+          "height": 107
+        },
+        "origin": [
+          83.0,
+          53.0
+        ],
+        "size": [
+          166,
+          107
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/artificiality/1/0.png",
+        "png_sha256": "e851b190ab208c5324d19afe11a884fbd6bb6bb7db99e626875d88609d9a7d4a"
+      },
+      "Map/Obj/acc1/darkWood/artificiality/5/0": {
+        "key": "c9bd7e6f45a9f90d0628900a9306c9b1",
+        "page": 9,
+        "rect": {
+          "x": 0,
+          "y": 1758,
+          "width": 339,
+          "height": 272
+        },
+        "origin": [
+          169.0,
+          136.0
+        ],
+        "size": [
+          339,
+          272
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/artificiality/5/0.png",
+        "png_sha256": "b123038c51bb4b0b7073532a3ae257bb9d4c075f2df61a87af9125c611856031"
+      },
+      "Map/Obj/acc1/darkWood/nature/16/0": {
+        "key": "213f9c70bb03374c2eaee71afdf63680",
+        "page": 9,
+        "rect": {
+          "x": 457,
+          "y": 1700,
+          "width": 234,
+          "height": 47
+        },
+        "origin": [
+          117.0,
+          23.0
+        ],
+        "size": [
+          234,
+          47
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/nature/16/0.png",
+        "png_sha256": "91443e36edf81bcd71fff168f517c7491655886e9ab318186edae5ffea857d51"
+      },
+      "Map/Obj/acc1/darkWood/nature/17/0": {
+        "key": "b543aed20a788b07df288734a91b3f77",
+        "page": 9,
+        "rect": {
+          "x": 801,
+          "y": 1594,
+          "width": 97,
+          "height": 47
+        },
+        "origin": [
+          48.0,
+          23.0
+        ],
+        "size": [
+          97,
+          47
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/nature/17/0.png",
+        "png_sha256": "3ca59e13c32cb38efa58586b88fdba05536affb13c27bf3e2b7d76d3af8a6364"
+      },
+      "Map/Obj/acc1/darkWood/nature/8/0": {
+        "key": "bf8fc64889284d16f0c8005aa172198a",
+        "page": 9,
+        "rect": {
+          "x": 777,
+          "y": 1956,
+          "width": 102,
+          "height": 85
+        },
+        "origin": [
+          51.0,
+          42.0
+        ],
+        "size": [
+          102,
+          85
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/nature/8/0.png",
+        "png_sha256": "1123fca0b8a27deca8c377a356aecd126c99ff1d08d0444af53bae70868f9251"
+      },
+      "Map/Obj/acc1/darkWood/nature/10/0": {
+        "key": "039c5c549348f5f86aa710efd404d453",
+        "page": 9,
+        "rect": {
+          "x": 1065,
+          "y": 1972,
+          "width": 120,
+          "height": 75
+        },
+        "origin": [
+          60.0,
+          37.0
+        ],
+        "size": [
+          120,
+          75
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/nature/10/0.png",
+        "png_sha256": "68977f9f144a78b566efa7dfd8927006a210d22d261b54d4f293d3b3b97e6fbf"
+      },
+      "Map/Obj/acc1/darkWood/nature/18/0": {
+        "key": "218003b160b5cdb2adec9c2bf3704df4",
+        "page": 9,
+        "rect": {
+          "x": 801,
+          "y": 1550,
+          "width": 112,
+          "height": 43
+        },
+        "origin": [
+          56.0,
+          21.0
+        ],
+        "size": [
+          112,
+          43
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/nature/18/0.png",
+        "png_sha256": "afa4a6d8ec5a9576fdb4f894f10a2f4bff324e4bed6ed9b6f4dfc34d55a342fd"
+      },
+      "Map/Obj/acc1/darkWood/nature/19/0": {
+        "key": "da9994ef076db7097602ebbec1b16208",
+        "page": 9,
+        "rect": {
+          "x": 1167,
+          "y": 1365,
+          "width": 70,
+          "height": 43
+        },
+        "origin": [
+          35.0,
+          21.0
+        ],
+        "size": [
+          70,
+          43
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/nature/19/0.png",
+        "png_sha256": "487be60dba9533ef5a5507a897edfaf2822bfc21e4d67924b917d549c4db7d16"
+      },
+      "Map/Obj/acc1/darkWood/nature/7/0": {
+        "key": "7d01e9c7b8ddb1dfeb7467dd5a01d0b5",
+        "page": 9,
+        "rect": {
+          "x": 1001,
+          "y": 1169,
+          "width": 115,
+          "height": 123
+        },
+        "origin": [
+          57.0,
+          61.0
+        ],
+        "size": [
+          115,
+          123
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/nature/7/0.png",
+        "png_sha256": "fcd9babf184c678e7f7f157556df691ee07464bd00e7735af42b2c4fa6daf47d"
+      },
+      "Map/Tile/darkWood/bsc/2": {
+        "key": "1cab143b14191fb16498ef95ac07a3de",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/darkWood/bsc/2.png",
+        "png_sha256": "ddac9de73a41c0b48cbae1eda0d6de2ec4d2be499471a23b0ed063f06b381a72"
+      },
+      "Map/Tile/darkWood/enH0/0": {
+        "key": "5bf3fc8d087d4341782ac0e5ac150a46",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 215,
+          "width": 90,
+          "height": 24
+        },
+        "origin": [
+          0.0,
+          24.0
+        ],
+        "size": [
+          90,
+          24
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/darkWood/enH0/0.png",
+        "png_sha256": "7f13f5fea1c05923e5781cc24291c1fc93c53cc0bf9662bd6931ae4b5ed8c896"
+      },
+      "Map/Tile/darkWood/bsc/1": {
+        "key": "efa68019384deaf02f0f7d40b0b991b2",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 61,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/darkWood/bsc/1.png",
+        "png_sha256": "0b6f66be1804ca3ae5f00de8b6644ec6d44bf20546d0d44127439822164a3e51"
+      },
+      "Map/Tile/darkWood/bsc/0": {
+        "key": "cbf95649f14ea028a9660cd77d54ab3a",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 122,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/darkWood/bsc/0.png",
+        "png_sha256": "1ccf73a50e3f6f6e4d952712f6422afc3ab0db88df7c11a7806a29c51030e5c4"
+      },
+      "Map/Tile/darkWood/edU/0": {
+        "key": "c033ddefb3d0a47c93d202aad313fc25",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 205,
+          "width": 47,
+          "height": 25
+        },
+        "origin": [
+          25.0,
+          25.0
+        ],
+        "size": [
+          47,
+          25
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/darkWood/edU/0.png",
+        "png_sha256": "7f28cef2ed9d932bca118f4e950dc31e9d469888315648b1b267709d1e1d99b4"
+      },
+      "Map/Tile/darkWood/enV1/0": {
+        "key": "abbe9b79854f3a5335c948d1c9869f17",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 83,
+          "width": 20,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          20,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/darkWood/enV1/0.png",
+        "png_sha256": "c3e81d101389f6efeb6e899d694c88a66be5f16a3640dedbfe2250087804d8aa"
+      },
+      "Map/Tile/darkWood/enV0/0": {
+        "key": "aee5896cdb3d9e7c436d94e1f9c5415f",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 144,
+          "width": 20,
+          "height": 60
+        },
+        "origin": [
+          20.0,
+          0.0
+        ],
+        "size": [
+          20,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/darkWood/enV0/0.png",
+        "png_sha256": "0c87038d27513b08f58bf7e87e2d7af4dd838c99e139c0ee2f44d61043ea795a"
+      },
+      "Map/Tile/darkWood/enH1/0": {
+        "key": "dc11412ff2c42aa746998766ad6addca",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 183,
+          "width": 90,
+          "height": 31
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          31
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/darkWood/enH1/0.png",
+        "png_sha256": "448f025615251d520d11351d0c074f243ee92f5352cea7a4cb10c54307bfdc16"
+      },
+      "Map/Tile/darkWood/edD/0": {
+        "key": "6f7aaa008364a935f9a2d1b7f7c8ada4",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 231,
+          "width": 40,
+          "height": 21
+        },
+        "origin": [
+          21.0,
+          0.0
+        ],
+        "size": [
+          40,
+          21
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/darkWood/edD/0.png",
+        "png_sha256": "1cb68eb183d6293cbc0f290c88ada8cf320b2abdfdc1ddb02c4a836a90b6eef8"
+      },
+      "Map/Obj/connect/rope/14/0/0": {
+        "key": "8f241d0ae3b6f5b92f550552d699d8d7",
+        "page": 0,
+        "rect": {
+          "x": 306,
+          "y": 598,
+          "width": 19,
+          "height": 49
+        },
+        "origin": [
+          5.0,
+          24.0
+        ],
+        "size": [
+          19,
+          49
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/14/0/0.png",
+        "png_sha256": "2ec8ada7e876546b8ea15dcc9f4e41c1bec4184c08b7b63be84c196d8d2aa3c5"
+      },
+      "Map/Obj/connect/rope/14/3/0": {
+        "key": "0e5a9a6c0d553895d188c91a25efd3f0",
+        "page": 0,
+        "rect": {
+          "x": 927,
+          "y": 900,
+          "width": 5,
+          "height": 120
+        },
+        "origin": [
+          2.0,
+          60.0
+        ],
+        "size": [
+          5,
+          120
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/14/3/0.png",
+        "png_sha256": "6a6f29832bb1e58980e73c18b19a817ef905580afd50185016b231e86ca34bcb"
+      },
+      "Map/Obj/connect/rope/14/2/0": {
+        "key": "388603777d0f872850ec4ebaac7e3d43",
+        "page": 0,
+        "rect": {
+          "x": 957,
+          "y": 790,
+          "width": 11,
+          "height": 30
+        },
+        "origin": [
+          4.0,
+          15.0
+        ],
+        "size": [
+          11,
+          30
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/14/2/0.png",
+        "png_sha256": "41f6681dee519182e810aa45e41c90e1bd52789f14e2c845dc8677972f61328d"
+      },
+      "Map/Obj/acc1/darkWood/artificiality/11/0": {
+        "key": "8e7b79ef77610396591e05040fb568a9",
+        "page": 9,
+        "rect": {
+          "x": 457,
+          "y": 1464,
+          "width": 242,
+          "height": 235
+        },
+        "origin": [
+          121.0,
+          117.0
+        ],
+        "size": [
+          242,
+          235
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/acc1/darkWood/artificiality/11/0.png",
+        "png_sha256": "99e04e9fe60e05c2a3775c7def061e3285004a42f4dc8adf84767e893877d92d"
+      },
+      "Map/Obj/connect/rope/14/1/0": {
+        "key": "2c9b860f2edd948d7a5158170b0a615a",
+        "page": 0,
+        "rect": {
+          "x": 829,
+          "y": 921,
+          "width": 5,
+          "height": 30
+        },
+        "origin": [
+          2.0,
+          15.0
+        ],
+        "size": [
+          5,
+          30
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/14/1/0.png",
+        "png_sha256": "4e41c4179c45da0e0fc962c1fbcdeaac65269fcaa0b11338c3634fc5a250c59e"
+      }
+    },
+    "json_nodes": {
+      "Map/Map/Map1/105040306": {
+        "asset_path": "Assets/WzAssets/Json/Map/Map/Map1/105040306.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "d26ae88087681d7a1c6443f11c9b79b220526bc9a4eee61dd29f12bdce9f9711",
+        "normalization_notes": []
+      },
+      "Map/Obj/acc1": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/acc1.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "1a8f9a29c8931566721b4b1b267399dcae6c8fe723ac3194e49d45743248625d",
+        "normalization_notes": []
+      },
+      "Map/Tile/darkWood": {
+        "asset_path": "Assets/WzAssets/Json/Map/Tile/darkWood.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "40d5f184fb5f2f35d7ed8e9ea05ab9848bee126c58ff268e7e303f9f5e688a97",
+        "normalization_notes": []
+      },
+      "Map/Obj/connect": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/connect.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "35e1c6137fb90b46b8b0a61578a42e1a9d5d97f30ae7bb7c98290cf01808df44",
+        "normalization_notes": []
+      }
+    }
+  },
+  "assumptions": [
+    "Static scene: NPCs and monsters are not drawn",
+    "Reactor instances and animated portal effects are not drawn",
+    "Life is an offline preview pass over the static scene, not observed game positions",
+    "Backgrounds omitted; checkerboard mosaic behind the map",
+    "Painter order: layer, objects before tiles, z, zM, numeric instance ID; not verified against live client pixels"
+  ],
+  "elapsed_seconds": 23.09
+}

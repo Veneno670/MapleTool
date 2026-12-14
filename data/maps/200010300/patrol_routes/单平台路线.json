@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "map_id": "200010300",
+  "name": "单平台路线",
+  "patrol_mode": "single",
+  "topology_signature": "089e81bcf4cae992b8b55e995f9ea07afb0e456942ee7a38b98b69eebb0a1923",
+  "platforms": [
+    {
+      "platform_id": 15,
+      "pick": [
+        270.0,
+        83.0
+      ],
+      "x_range": null
+    }
+  ],
+  "editor_source": {
+    "version": 1,
+    "map_path": "C:\\Users\\49703\\Documents\\Claude\\MapleTool\\data\\maps\\200010300\\map.json",
+    "render_path": null
+  },
+  "preview": {
+    "version": 1,
+    "offline": true,
+    "physics_source": "config/default.yaml",
+    "walk_speed": 131.25,
+    "endpoint_margin": 20,
+    "closed": true,
+    "seconds": 13.104761904761904,
+    "actions": [
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 15,
+        "target": 15,
+        "points": [
+          [
+            -72.5,
+            83.0
+          ],
+          [
+            0,
+            83.0
+          ],
+          [
+            90,
+            83.0
+          ],
+          [
+            180,
+            83.0
+          ],
+          [
+            270,
+            83.0
+          ],
+          [
+            360,
+            83.0
+          ],
+          [
+            450,
+            83.0
+          ],
+          [
+            540,
+            83.0
+          ],
+          [
+            630,
+            83.0
+          ],
+          [
+            720,
+            83.0
+          ],
+          [
+            787.5,
+            83.0
+          ]
+        ],
+        "seconds": 6.552380952380952,
+        "edge_id": null,
+        "closure": true
+      },
+      {
+        "leg": 1,
+        "kind": "walk",
+        "source": 15,
+        "target": 15,
+        "points": [
+          [
+            787.5,
+            83.0
+          ],
+          [
+            720,
+            83.0
+          ],
+          [
+            630,
+            83.0
+          ],
+          [
+            540,
+            83.0
+          ],
+          [
+            450,
+            83.0
+          ],
+          [
+            360,
+            83.0
+          ],
+          [
+            270,
+            83.0
+          ],
+          [
+            180,
+            83.0
+          ],
+          [
+            90,
+            83.0
+          ],
+          [
+            0,
+            83.0
+          ],
+          [
+            -72.5,
+            83.0
+          ]
+        ],
+        "seconds": 6.552380952380952,
+        "edge_id": null,
+        "closure": true
+      }
+    ]
+  },
+  "anchor": {
+    "x": 303.5
+  },
+  "chase_on_platform": true
+}

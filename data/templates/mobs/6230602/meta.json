@@ -1,0 +1,829 @@
+{
+  "mob_id": "6230602",
+  "frames": [
+    {
+      "file": "move_0.png",
+      "action": "move",
+      "frame": "0",
+      "origin": [
+        61.0,
+        93.0
+      ],
+      "size": [
+        82,
+        93
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/move/0",
+      "png_sha256": "e9f99fcda41c62d21453f3c4cd73a5da7ae3dcc3b6483440b1cf87966b8e12d0"
+    },
+    {
+      "file": "move_1.png",
+      "action": "move",
+      "frame": "1",
+      "origin": [
+        61.0,
+        95.0
+      ],
+      "size": [
+        84,
+        95
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/move/1",
+      "png_sha256": "24c000591da474e742e591c5849f0d3a58ceca2b20dd4a314b23e3debe9c4d29"
+    },
+    {
+      "file": "move_2.png",
+      "action": "move",
+      "frame": "2",
+      "origin": [
+        61.0,
+        93.0
+      ],
+      "size": [
+        82,
+        93
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/move/2",
+      "png_sha256": "f99a8099fc03dff01d10f50649380d76edd12d5529c2f663e3dc8e72285d9ff3"
+    },
+    {
+      "file": "move_3.png",
+      "action": "move",
+      "frame": "3",
+      "origin": [
+        61.0,
+        95.0
+      ],
+      "size": [
+        84,
+        95
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/move/3",
+      "png_sha256": "222caeb8b6c3d8d74a3f130c0de19da6e90bbf60bbd9ecba5a000d2576a21b01"
+    },
+    {
+      "file": "stand_0.png",
+      "action": "stand",
+      "frame": "0",
+      "origin": [
+        61.0,
+        93.0
+      ],
+      "size": [
+        82,
+        93
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/stand/0",
+      "png_sha256": "34ba640fd976c0489de2e5e7c6cfa759ec06d0e721157bf98d887121f35cf6f1"
+    },
+    {
+      "file": "stand_1.png",
+      "action": "stand",
+      "frame": "1",
+      "origin": [
+        61.0,
+        92.0
+      ],
+      "size": [
+        82,
+        92
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/stand/1",
+      "png_sha256": "353a5097803d81a52e7c7359a531d99354ee514f83d162b48a5fdd86bc6799b3"
+    },
+    {
+      "file": "stand_2.png",
+      "action": "stand",
+      "frame": "2",
+      "origin": [
+        62.0,
+        91.0
+      ],
+      "size": [
+        83,
+        91
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/stand/2",
+      "png_sha256": "ebf1583a922b7adf68b1c0be881bbe07de91042e77e722222b2f1f94efeaeedb"
+    },
+    {
+      "file": "stand_3.png",
+      "action": "stand",
+      "frame": "3",
+      "origin": [
+        61.0,
+        92.0
+      ],
+      "size": [
+        82,
+        92
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/stand/3",
+      "png_sha256": "722ace9aed45e327bc92775dcca7e99b1b81db2689c16936a3d0680dfbf326c5"
+    },
+    {
+      "file": "attack1_0.png",
+      "action": "attack1",
+      "frame": "0",
+      "origin": [
+        52.0,
+        100.0
+      ],
+      "size": [
+        73,
+        100
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/attack1/0",
+      "png_sha256": "25ad17f40e0130fc31f7a367ea77c66b8c2dff48e55f8499dd9305ccef890655"
+    },
+    {
+      "file": "attack1_1.png",
+      "action": "attack1",
+      "frame": "1",
+      "origin": [
+        78.0,
+        91.0
+      ],
+      "size": [
+        99,
+        91
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/attack1/1",
+      "png_sha256": "b9691df7e612f0ccc23c20be76175f0ec6c26e05fbe7f6a4204c59f8ffbea4e4"
+    },
+    {
+      "file": "attack1_2.png",
+      "action": "attack1",
+      "frame": "2",
+      "origin": [
+        69.0,
+        92.0
+      ],
+      "size": [
+        90,
+        92
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/attack1/2",
+      "png_sha256": "637e50326d240c530b6cca52b3d1958c254fbb947865c42a3c3f5e7272d87718"
+    },
+    {
+      "file": "attack1_3.png",
+      "action": "attack1",
+      "frame": "3",
+      "origin": [
+        52.0,
+        93.0
+      ],
+      "size": [
+        73,
+        93
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/attack1/3",
+      "png_sha256": "5524594418837dc30f74b4be5af1327728289e88e047fb818b372930b5a70b69"
+    },
+    {
+      "file": "attack1_4.png",
+      "action": "attack1",
+      "frame": "4",
+      "origin": [
+        61.0,
+        93.0
+      ],
+      "size": [
+        82,
+        93
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/stand/0",
+      "png_sha256": "34ba640fd976c0489de2e5e7c6cfa759ec06d0e721157bf98d887121f35cf6f1"
+    },
+    {
+      "file": "attack1_5.png",
+      "action": "attack1",
+      "frame": "5",
+      "origin": [
+        61.0,
+        92.0
+      ],
+      "size": [
+        82,
+        92
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/stand/1",
+      "png_sha256": "353a5097803d81a52e7c7359a531d99354ee514f83d162b48a5fdd86bc6799b3"
+    },
+    {
+      "file": "attack1_6.png",
+      "action": "attack1",
+      "frame": "6",
+      "origin": [
+        62.0,
+        91.0
+      ],
+      "size": [
+        83,
+        91
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/stand/2",
+      "png_sha256": "ebf1583a922b7adf68b1c0be881bbe07de91042e77e722222b2f1f94efeaeedb"
+    },
+    {
+      "file": "attack1_7.png",
+      "action": "attack1",
+      "frame": "7",
+      "origin": [
+        61.0,
+        92.0
+      ],
+      "size": [
+        82,
+        92
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/stand/3",
+      "png_sha256": "722ace9aed45e327bc92775dcca7e99b1b81db2689c16936a3d0680dfbf326c5"
+    },
+    {
+      "file": "hit1_0.png",
+      "action": "hit1",
+      "frame": "0",
+      "origin": [
+        48.0,
+        96.0
+      ],
+      "size": [
+        89,
+        96
+      ],
+      "death": false,
+      "source_path": "Mob/6230602/hit1/0",
+      "png_sha256": "df8ba99b92ed80dfa06dec1ef6046bcc795660f44d82ad8e8f07c2dc8af0c02a"
+    },
+    {
+      "file": "die1_0.png",
+      "action": "die1",
+      "frame": "0",
+      "origin": [
+        61.0,
+        93.0
+      ],
+      "size": [
+        82,
+        93
+      ],
+      "death": true,
+      "source_path": "Mob/6230602/die1/0",
+      "png_sha256": "e9f99fcda41c62d21453f3c4cd73a5da7ae3dcc3b6483440b1cf87966b8e12d0"
+    },
+    {
+      "file": "die1_1.png",
+      "action": "die1",
+      "frame": "1",
+      "origin": [
+        66.0,
+        70.0
+      ],
+      "size": [
+        89,
+        75
+      ],
+      "death": true,
+      "source_path": "Mob/6230602/die1/1",
+      "png_sha256": "8cdd26af5e7de8975f57fa8f5557764e3227f49380be6a8760b59de40658ce2c"
+    },
+    {
+      "file": "die1_2.png",
+      "action": "die1",
+      "frame": "2",
+      "origin": [
+        66.0,
+        56.0
+      ],
+      "size": [
+        89,
+        64
+      ],
+      "death": true,
+      "source_path": "Mob/6230602/die1/2",
+      "png_sha256": "df19f21f53d613cd034375aedd73b25ca9b9a3c5b9c58f29256fc5ab8bc2c8f0"
+    },
+    {
+      "file": "die1_3.png",
+      "action": "die1",
+      "frame": "3",
+      "origin": [
+        66.0,
+        62.0
+      ],
+      "size": [
+        89,
+        79
+      ],
+      "death": true,
+      "source_path": "Mob/6230602/die1/3",
+      "png_sha256": "a52ab0dad4afb621ac2ec2083100d20fc0986b4169e51c87513552b2f0f541f1"
+    },
+    {
+      "file": "die1_4.png",
+      "action": "die1",
+      "frame": "4",
+      "origin": [
+        52.0,
+        59.0
+      ],
+      "size": [
+        68,
+        59
+      ],
+      "death": true,
+      "source_path": "Mob/6230602/die1/4",
+      "png_sha256": "643ad9d5c6ddb7f6e311ff3be0b56dc89a90121a73c5865bafcc6def9b085aa4"
+    },
+    {
+      "file": "die1_5.png",
+      "action": "die1",
+      "frame": "5",
+      "origin": [
+        52.0,
+        59.0
+      ],
+      "size": [
+        49,
+        59
+      ],
+      "death": true,
+      "source_path": "Mob/6230602/die1/5",
+      "png_sha256": "b493a30a1212abe1cfc7dfc7d2fd49dec27ee6695884d4dab87868a3d14c557a"
+    }
+  ],
+  "provenance": {
+    "source": "E:\\冒险岛online\\mxdclassic\\Maplestory_Classic_Data\\StreamingAssets\\aa\\w",
+    "map_id_context": "101030111",
+    "manifest_sha256": "48d416dc30a6707e82344144904d567f96cfb758a95bc8f8030b2dd44857a1e3",
+    "bundles": [
+      {
+        "file": "json_573635e18aaf09bb1af0a8f165b71c75.bundle",
+        "size": 57929092,
+        "sha256": "09317039ab136f8b811d9345542e3c644e85977f8afbe8a958bd1f0612b1c13d"
+      },
+      {
+        "file": "json_27ed12ab55c4464ed5ddbff4c4ee817b.bundle",
+        "size": 5251412,
+        "sha256": "7cbe971ebeec6067cd849ccff8c9df071bf18391294f2957fac0d155745a6652"
+      },
+      {
+        "file": "spritesheet_d104d5b9c3cb56ae6277dcf61e4ee0aa.bundle",
+        "size": 541093543,
+        "sha256": "8598bece82ba14d8e2b4564f8e7be0c5d59d4fb3f77ba74c638e0499c3704bd5"
+      }
+    ],
+    "json_nodes": {
+      "Map/Map/Map1/101030111": {
+        "asset_path": "Assets/WzAssets/Json/Map/Map/Map1/101030111.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "ff2f8ff84e6fcf84d960994d24ce0ff5cad3e4366808109e1bc80dc3a3e68b24",
+        "normalization_notes": []
+      },
+      "Mob/6230602": {
+        "asset_path": "Assets/WzAssets/Json/Mob/6230602.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "6165fd4128366b03eb3291615e17878f1673d762f8aadd7fb6163ea4e6d28a8f",
+        "normalization_notes": []
+      }
+    },
+    "sprites": {
+      "Mob/6230602/move/0": {
+        "key": "dd1085f3c097f2fb3f99987fb5e57650",
+        "page": 0,
+        "rect": {
+          "x": 148,
+          "y": 93,
+          "width": 82,
+          "height": 93
+        },
+        "origin": [
+          61.0,
+          93.0
+        ],
+        "size": [
+          82,
+          93
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/move/0.png",
+        "png_sha256": "e9f99fcda41c62d21453f3c4cd73a5da7ae3dcc3b6483440b1cf87966b8e12d0"
+      },
+      "Mob/6230602/move/1": {
+        "key": "b2f6e47c4c164270a5abd28fc9ec0120",
+        "page": 0,
+        "rect": {
+          "x": 85,
+          "y": 301,
+          "width": 84,
+          "height": 95
+        },
+        "origin": [
+          61.0,
+          95.0
+        ],
+        "size": [
+          84,
+          95
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/move/1.png",
+        "png_sha256": "24c000591da474e742e591c5849f0d3a58ceca2b20dd4a314b23e3debe9c4d29"
+      },
+      "Mob/6230602/move/2": {
+        "key": "a5b78dcc668074baf425d64f744e76c0",
+        "page": 0,
+        "rect": {
+          "x": 100,
+          "y": 202,
+          "width": 82,
+          "height": 93
+        },
+        "origin": [
+          61.0,
+          93.0
+        ],
+        "size": [
+          82,
+          93
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/move/2.png",
+        "png_sha256": "f99a8099fc03dff01d10f50649380d76edd12d5529c2f663e3dc8e72285d9ff3"
+      },
+      "Mob/6230602/move/3": {
+        "key": "719abf7e732ac51a6b4a18a299c8e988",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 379,
+          "width": 84,
+          "height": 95
+        },
+        "origin": [
+          61.0,
+          95.0
+        ],
+        "size": [
+          84,
+          95
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/move/3.png",
+        "png_sha256": "222caeb8b6c3d8d74a3f130c0de19da6e90bbf60bbd9ecba5a000d2576a21b01"
+      },
+      "Mob/6230602/stand/0": {
+        "key": "4a6aa555a22440bb0aeee216bd1305db",
+        "page": 0,
+        "rect": {
+          "x": 85,
+          "y": 397,
+          "width": 82,
+          "height": 93
+        },
+        "origin": [
+          61.0,
+          93.0
+        ],
+        "size": [
+          82,
+          93
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/stand/0.png",
+        "png_sha256": "34ba640fd976c0489de2e5e7c6cfa759ec06d0e721157bf98d887121f35cf6f1"
+      },
+      "Mob/6230602/stand/1": {
+        "key": "8b4fffee0d138479b23e5cfb756365b4",
+        "page": 0,
+        "rect": {
+          "x": 168,
+          "y": 397,
+          "width": 82,
+          "height": 92
+        },
+        "origin": [
+          61.0,
+          92.0
+        ],
+        "size": [
+          82,
+          92
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/stand/1.png",
+        "png_sha256": "353a5097803d81a52e7c7359a531d99354ee514f83d162b48a5fdd86bc6799b3"
+      },
+      "Mob/6230602/stand/2": {
+        "key": "81a0380f328b4e25601446f61085e5c7",
+        "page": 0,
+        "rect": {
+          "x": 170,
+          "y": 296,
+          "width": 83,
+          "height": 91
+        },
+        "origin": [
+          62.0,
+          91.0
+        ],
+        "size": [
+          83,
+          91
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/stand/2.png",
+        "png_sha256": "ebf1583a922b7adf68b1c0be881bbe07de91042e77e722222b2f1f94efeaeedb"
+      },
+      "Mob/6230602/stand/3": {
+        "key": "a918a260271867fc36999c0ffd82ab95",
+        "page": 0,
+        "rect": {
+          "x": 191,
+          "y": 0,
+          "width": 82,
+          "height": 92
+        },
+        "origin": [
+          61.0,
+          92.0
+        ],
+        "size": [
+          82,
+          92
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/stand/3.png",
+        "png_sha256": "722ace9aed45e327bc92775dcca7e99b1b81db2689c16936a3d0680dfbf326c5"
+      },
+      "Mob/6230602/attack1/0": {
+        "key": "388d36dfbc05411ea94845931b1d96d3",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 108,
+          "width": 73,
+          "height": 100
+        },
+        "origin": [
+          52.0,
+          100.0
+        ],
+        "size": [
+          73,
+          100
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/attack1/0.png",
+        "png_sha256": "25ad17f40e0130fc31f7a367ea77c66b8c2dff48e55f8499dd9305ccef890655"
+      },
+      "Mob/6230602/attack1/1": {
+        "key": "303c106039ecb713437a816215573b76",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 209,
+          "width": 99,
+          "height": 91
+        },
+        "origin": [
+          78.0,
+          91.0
+        ],
+        "size": [
+          99,
+          91
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/attack1/1.png",
+        "png_sha256": "b9691df7e612f0ccc23c20be76175f0ec6c26e05fbe7f6a4204c59f8ffbea4e4"
+      },
+      "Mob/6230602/attack1/2": {
+        "key": "69fb1f7daf4510935201af7b4d542a26",
+        "page": 0,
+        "rect": {
+          "x": 100,
+          "y": 0,
+          "width": 90,
+          "height": 92
+        },
+        "origin": [
+          69.0,
+          92.0
+        ],
+        "size": [
+          90,
+          92
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/attack1/2.png",
+        "png_sha256": "637e50326d240c530b6cca52b3d1958c254fbb947865c42a3c3f5e7272d87718"
+      },
+      "Mob/6230602/attack1/3": {
+        "key": "443909ed3e9d79e057a2c2c1586c71df",
+        "page": 0,
+        "rect": {
+          "x": 74,
+          "y": 108,
+          "width": 73,
+          "height": 93
+        },
+        "origin": [
+          52.0,
+          93.0
+        ],
+        "size": [
+          73,
+          93
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/attack1/3.png",
+        "png_sha256": "5524594418837dc30f74b4be5af1327728289e88e047fb818b372930b5a70b69"
+      },
+      "Mob/6230602/hit1/0": {
+        "key": "539a7448eebd4c2601bd6eaec27e993b",
+        "page": 0,
+        "rect": {
+          "x": 254,
+          "y": 267,
+          "width": 89,
+          "height": 96
+        },
+        "origin": [
+          48.0,
+          96.0
+        ],
+        "size": [
+          89,
+          96
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/hit1/0.png",
+        "png_sha256": "df8ba99b92ed80dfa06dec1ef6046bcc795660f44d82ad8e8f07c2dc8af0c02a"
+      },
+      "Mob/6230602/die1/0": {
+        "key": "814092a554d73e0a23a806d04a05ec5f",
+        "page": 0,
+        "rect": {
+          "x": 148,
+          "y": 93,
+          "width": 82,
+          "height": 93
+        },
+        "origin": [
+          61.0,
+          93.0
+        ],
+        "size": [
+          82,
+          93
+        ],
+        "shared_pixels_from": "dd1085f3c097f2fb3f99987fb5e57650",
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/die1/0.png",
+        "png_sha256": "e9f99fcda41c62d21453f3c4cd73a5da7ae3dcc3b6483440b1cf87966b8e12d0"
+      },
+      "Mob/6230602/die1/1": {
+        "key": "225e79c88a6f2139f433ddbac12ff56d",
+        "page": 0,
+        "rect": {
+          "x": 231,
+          "y": 93,
+          "width": 89,
+          "height": 75
+        },
+        "origin": [
+          66.0,
+          70.0
+        ],
+        "size": [
+          89,
+          75
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/die1/1.png",
+        "png_sha256": "8cdd26af5e7de8975f57fa8f5557764e3227f49380be6a8760b59de40658ce2c"
+      },
+      "Mob/6230602/die1/2": {
+        "key": "ffc76c92b6ec02b49ae104ee7d439332",
+        "page": 0,
+        "rect": {
+          "x": 274,
+          "y": 0,
+          "width": 89,
+          "height": 64
+        },
+        "origin": [
+          66.0,
+          56.0
+        ],
+        "size": [
+          89,
+          64
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/die1/2.png",
+        "png_sha256": "df19f21f53d613cd034375aedd73b25ca9b9a3c5b9c58f29256fc5ab8bc2c8f0"
+      },
+      "Mob/6230602/die1/3": {
+        "key": "9a58d38fb19cd3a843717ebdb8a958e0",
+        "page": 0,
+        "rect": {
+          "x": 183,
+          "y": 187,
+          "width": 89,
+          "height": 79
+        },
+        "origin": [
+          66.0,
+          62.0
+        ],
+        "size": [
+          89,
+          79
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/die1/3.png",
+        "png_sha256": "a52ab0dad4afb621ac2ec2083100d20fc0986b4169e51c87513552b2f0f541f1"
+      },
+      "Mob/6230602/die1/4": {
+        "key": "35a25686eee59b20ace0cf8a41009386",
+        "page": 0,
+        "rect": {
+          "x": 251,
+          "y": 388,
+          "width": 68,
+          "height": 59
+        },
+        "origin": [
+          52.0,
+          59.0
+        ],
+        "size": [
+          68,
+          59
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/die1/4.png",
+        "png_sha256": "643ad9d5c6ddb7f6e311ff3be0b56dc89a90121a73c5865bafcc6def9b085aa4"
+      },
+      "Mob/6230602/die1/5": {
+        "key": "5c7a9489e0d47c2b0e7ecdf21b72e2d1",
+        "page": 0,
+        "rect": {
+          "x": 251,
+          "y": 448,
+          "width": 49,
+          "height": 59
+        },
+        "origin": [
+          52.0,
+          59.0
+        ],
+        "size": [
+          49,
+          59
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Mob/6230602/die1/5.png",
+        "png_sha256": "b493a30a1212abe1cfc7dfc7d2fd49dec27ee6695884d4dab87868a3d14c557a"
+      }
+    }
+  }
+}
