@@ -14,14 +14,8 @@ from src.review.archive import Archive
 from src.review.quality import analyze, context
 from src.ui.workspace.widgets import button, heading, label, table
 
-METRICS = {
-    'total_s':'总时长（秒）', 'active_s':'有效时长（秒）', 'paused_s':'暂停（秒）',
-    'done':'动作完成', 'interrupted':'主动中断', 'failed':'动作失败',
-    'recoveries':'脱困次数', 'recovery_failed':'脱困失败', 'returns':'回台次数',
-    'return_failed':'回台失败', 'return_mean_s':'成功回台均值（秒）',
-    'localization_p95_ms':'定位 P95（毫秒）', 'perception_p95_ms':'感知 P95（毫秒）',
-    'cpu_mean_pct':'进程 CPU 均值（%）', 'rss_peak_mib':'内存采样峰值（MiB）',
-    'visual_pct':'视觉定位占比（%）', 'coverage_pct':'确认死亡覆盖率（%）'}
+from src.review.report import compare, export_report, METRICS
+
 EVENTS = {'session_start':'开始', 'session_pause':'暂停', 'session_resume':'继续',
           'session_stop':'停止', 'return_episode':'回台', 'action_failed':'动作失败',
           'recovery_started':'开始脱困', 'recovery_succeeded':'脱困成功',
@@ -53,6 +47,7 @@ class HistoryDialog(QDialog):
         self.setWindowTitle('历史复盘 · 只读')
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(1080, 690)
+        self.baseline = None
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='history')
         self.job = self.archive = self.report = self.selected = None
         self.poll = QTimer(self)
@@ -62,6 +57,12 @@ class HistoryDialog(QDialog):
         root.setContentsMargins(20, 16, 20, 16)
         root.setSpacing(10)
         top = heading('历史复盘', '离线只读  ·  北京时间  ·  仅展示已记录的样本')
+        self.pin = button('设为基准', self.pin_current)
+        self.unpin = button('清除基准', self.clear_baseline)
+        self.export = button('导出报告…', self.save_report)
+        for control in (self.pin, self.unpin, self.export):
+            top.addWidget(control)
+            control.setEnabled(False)
         self.cancel_btn = button('取消读取', self.cancel)
         self.cancel_btn.setEnabled(False)
         top.addWidget(self.cancel_btn)
@@ -90,7 +91,11 @@ class HistoryDialog(QDialog):
         root.addWidget(self.tabs, 1)
         summary = QWidget()
         layout = QHBoxLayout(summary)
-        self.metrics = table(['指标', '当前'])
+        self.metrics = table(['指标', '当前', '基准', '差值'])
+        self.metrics.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.comparison = label('', 'muted')
+        self.comparison.hide()
+        root.insertWidget(3, self.comparison)
         self.checks = table(['验收项', '结果', '判定依据'])
         self.checks.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.metrics, 5)
@@ -158,6 +163,8 @@ class HistoryDialog(QDialog):
     def clear_report(self):
         self.cancel()
         self.report = self.selected = None
+        self.pin.setEnabled(False)
+        self.export.setEnabled(False)
         self.info.setText('尚未选择巡逻')
         for widget in (self.metrics, self.checks, self.events, self.samples):
             widget.setRowCount(0)
@@ -196,8 +203,10 @@ class HistoryDialog(QDialog):
 
     def show_report(self, report):
         self.report = report
-        m, n = report['metrics'], report['samples']
-        fill(self.metrics, [(title, m[k]) for k, title in METRICS.items()])
+        n = report['samples']
+        self.pin.setEnabled(True)
+        self.export.setEnabled(True)
+        self.show_compare()
         fill(self.checks, [(v['label'], v['verdict'], v['detail']) for v in report['checks']])
         stop = report['stop']
         self.info.setText(f"地图 {report['map_id'] or '未知'}  ·  源码 {report['version'] or '未知'}\n"
@@ -224,3 +233,43 @@ class HistoryDialog(QDialog):
                 self.samples.scrollToItem(self.samples.item(min(range(len(rows)), key=lambda j: abs(rows[j][0])), 0),
                                           self.samples.ScrollHint.PositionAtCenter)
         self.submit('正在读取事件', lambda c, p: list(context(a, s, t, c)), show)
+
+    def pin_current(self):
+        self.baseline = self.report
+        self.show_compare()
+
+    def clear_baseline(self):
+        self.baseline = None
+        self.show_compare()
+
+    def show_compare(self):
+        base = self.baseline
+        self.unpin.setEnabled(bool(base))
+        self.comparison.setVisible(bool(base))
+        for col in (2, 3):
+            self.metrics.setColumnHidden(col, not base)
+        if self.report:
+            diff = compare(self.report, base)
+            fill(self.metrics, [list(row.values()) for row in diff['rows']])
+            if base:
+                self.comparison.setText(f"基准  {base['run']}  ·  {clock(base['start'])}  ·  "
+                    f"源码 {base['version'] or '未知'}   |   当前减基准   " + '、'.join(diff['warnings']))
+
+    def save_report(self):
+        path, selected = QFileDialog.getSaveFileName(self, '导出巡逻报告', '巡逻复盘',
+                                                    '网页报告 (*.html);;结构化报告 (*.json)')
+        if not path:
+            return
+        target = Path(path)
+        if not target.suffix:
+            target = target.with_suffix('.json' if '*.json' in selected else '.html')
+            if target.exists():
+                self.status.setText('文件已存在，请另选名称')
+                return
+        try:
+            if target.resolve().is_relative_to(self.archive.path.resolve()):
+                raise ValueError('请保存到运行目录之外')
+            export_report(target, self.report, self.baseline)
+            self.status.setText(f'已保存  {target}')
+        except (ValueError, OSError) as exc:
+            self.status.setText(f'导出失败  {exc}')

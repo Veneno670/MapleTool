@@ -22,6 +22,10 @@ def test_history_load_context_and_close(app, paths, tmp_path):
         assert d.report, d.status.text()
         assert d.report['metrics']['active_s'] == 389
         assert d.events.rowCount() == 6
+        d.pin.click()
+        assert d.baseline and not d.metrics.isColumnHidden(3)
+        d.unpin.click()
+        assert d.baseline is None
         d.events.selectRow(3)
         wait(app, d)
         assert d.samples.rowCount() == 3

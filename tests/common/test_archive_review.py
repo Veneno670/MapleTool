@@ -49,3 +49,18 @@ def test_corrupt_and_cancel(tmp_path):
         Archive(tmp_path, cancel)
     with pytest.raises(CancelledError):
         analyze(a, a.sessions[0], cancel)
+
+
+def test_compare_and_export_do_not_invent_missing_deltas(tmp_path):
+    from src.review.report import compare, export_report
+    a = make_archive(tmp_path)
+    report = analyze(a, a.sessions[0])
+    base = dict(report, route='<script>', metrics=dict(report['metrics'], failed=3))
+    diff = compare(report, base)
+    assert diff['warnings']
+    assert next(r for r in diff['rows'] if r['label']=='动作失败')['delta'] == -2
+    assert diff['rows'][-1]['delta'] is None
+    export_report(tmp_path/'report.html', report, base)
+    assert '&lt;script&gt;' in (tmp_path/'report.html').read_text(encoding='utf8')
+    export_report(tmp_path/'report.json', report, base)
+    assert json.loads((tmp_path/'report.json').read_text(encoding='utf8'))['comparison'] == diff
