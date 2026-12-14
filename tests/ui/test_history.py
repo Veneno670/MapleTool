@@ -69,3 +69,32 @@ def test_replay_panel_moves_between_local_frames(app, paths, tmp_path):
     finally:
         d.close()
         page.close()
+
+
+def test_standalone_opens_selected_run_without_live_core(tmp_path):
+    import os
+    import subprocess
+    import sys
+    make_archive(tmp_path/'one')
+    script = """
+import sys
+from PySide6.QtCore import QTimer
+from src.ui.workspace.history import HistoryDialog, main
+original = HistoryDialog.show
+passed = []
+def show(self):
+    original(self)
+    def check():
+        if self.job:
+            QTimer.singleShot(30, check)
+            return
+        passed.append(bool(self.report and self.report['metrics']['active_s'] == 389))
+        self.close()
+    QTimer.singleShot(30, check)
+HistoryDialog.show = show
+main([sys.argv[1]])
+assert passed == [True]
+assert 'src.core' not in sys.modules
+"""
+    subprocess.run([sys.executable, '-c', script, str(tmp_path/'one')], check=True, timeout=30,
+                   env={**os.environ, 'QT_QPA_PLATFORM':'offscreen'})

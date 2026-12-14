@@ -306,3 +306,35 @@ class HistoryDialog(QDialog):
             self.status.setText(f'已保存  {target}')
         except (ValueError, OSError) as exc:
             self.status.setText(f'导出失败  {exc}')
+
+
+def main(argv=None):
+    """Open the read-only viewer without constructing the live host or any devices."""
+    import argparse
+    from PySide6.QtWidgets import QApplication
+    from src.common.config import ROOT
+    from src.common.os_env import enable_dpi_awareness
+    from src.ui.icons import load_fonts, use_app_icon
+    from src.ui.paths import PreviewPaths
+    from src.ui.workspace.widgets import workspace_style
+
+    parser = argparse.ArgumentParser(description='MapleTool 离线复盘')
+    parser.add_argument('directory', nargs='?', type=Path, default=ROOT/'.runtime/run_logs',
+                        help='run_logs 根目录或包含 manifest.json 的单次运行目录')
+    args = parser.parse_args(argv)
+    enable_dpi_awareness()
+    app = QApplication([])
+    load_fonts()
+    use_app_icon(app)
+    directory = args.directory.resolve()
+    single = (directory/'manifest.json').is_file()
+    dialog = HistoryDialog(directory.parent if single else directory)
+    dialog.setStyleSheet(workspace_style(PreviewPaths(ROOT/'.runtime/m7')))
+    dialog.show()
+    if single:
+        dialog.runs.setCurrentIndex(dialog.runs.findText(directory.name))
+    return app.exec()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
