@@ -1,0 +1,226 @@
+"""Read-only session browser. Worker jobs never touch Qt or the live backend."""
+from concurrent.futures import ThreadPoolExecutor, CancelledError
+from datetime import datetime
+from pathlib import Path
+from threading import Event
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView,
+                               QTabWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+
+from src.common.profiles import BEIJING
+from src.review.archive import Archive
+from src.review.quality import analyze, context
+from src.ui.workspace.widgets import button, heading, label, table
+
+METRICS = {
+    'total_s':'总时长（秒）', 'active_s':'有效时长（秒）', 'paused_s':'暂停（秒）',
+    'done':'动作完成', 'interrupted':'主动中断', 'failed':'动作失败',
+    'recoveries':'脱困次数', 'recovery_failed':'脱困失败', 'returns':'回台次数',
+    'return_failed':'回台失败', 'return_mean_s':'成功回台均值（秒）',
+    'localization_p95_ms':'定位 P95（毫秒）', 'perception_p95_ms':'感知 P95（毫秒）',
+    'cpu_mean_pct':'进程 CPU 均值（%）', 'rss_peak_mib':'内存采样峰值（MiB）',
+    'visual_pct':'视觉定位占比（%）', 'coverage_pct':'确认死亡覆盖率（%）'}
+EVENTS = {'session_start':'开始', 'session_pause':'暂停', 'session_resume':'继续',
+          'session_stop':'停止', 'return_episode':'回台', 'action_failed':'动作失败',
+          'recovery_started':'开始脱困', 'recovery_succeeded':'脱困成功',
+          'recovery_failed':'脱困失败', 'map_changed':'换图', 'phantom_key_resync':'按键重置'}
+REASONS = {'user_stop':'手动停止', 'user_pause':'手动暂停', 'focus_lost':'失焦',
+           'lie_detector_pause':'测谎暂停', 'emergency_stop':'急停'}
+
+
+def clock(t):
+    return datetime.fromtimestamp(t, BEIJING).strftime('%H:%M:%S')
+
+
+def fill(widget, rows):
+    widget.setRowCount(0)
+    widget.setRowCount(len(rows))
+    for i, row in enumerate(rows):
+        for j, value in enumerate(row):
+            text = '—' if value is None else str(value)
+            item = QTableWidgetItem(text)
+            item.setToolTip(text)
+            if text in ('通过', '不通过', '跳过'):
+                item.setForeground(QColor({'通过':'#30D158', '不通过':'#FF6961', '跳过':'#FFB340'}[text]))
+            widget.setItem(i, j, item)
+
+
+class HistoryDialog(QDialog):
+    def __init__(self, directory, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('历史复盘 · 只读')
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.resize(1080, 690)
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='history')
+        self.job = self.archive = self.report = self.selected = None
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self._poll)
+        self.finished.connect(self._shutdown)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 16, 20, 16)
+        root.setSpacing(10)
+        top = heading('历史复盘', '离线只读  ·  北京时间  ·  仅展示已记录的样本')
+        self.cancel_btn = button('取消读取', self.cancel)
+        self.cancel_btn.setEnabled(False)
+        top.addWidget(self.cancel_btn)
+        top.addWidget(button('关闭', self.close))
+        root.addLayout(top)
+        row = QHBoxLayout()
+        self.runs, self.sessions = QComboBox(), QComboBox()
+        for box in (self.runs, self.sessions):
+            box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            box.setMinimumContentsLength(12)
+            row.addWidget(box, 1)
+        self.runs.addItem('选择运行目录…', None)
+        for p in sorted(Path(directory).glob('*/manifest.json'), reverse=True):
+            self.runs.addItem(p.parent.name, p.parent)
+        self.runs.currentIndexChanged.connect(self.load_archive)
+        self.sessions.currentIndexChanged.connect(self.load_session)
+        row.addWidget(button('浏览…', self.browse))
+        row.addWidget(button('重新读取', self.load_archive))
+        root.addLayout(row)
+        self.status = label('选择一次运行，或浏览包含 manifest.json 的目录。', 'muted')
+        root.addWidget(self.status)
+        self.tabs = QTabWidget()
+        self.tabs.setStyleSheet('QTabWidget::pane {border:0;} QTabBar::tab {padding:9px 20px;'
+                                'background:#262629;color:#C7C7CC;} QTabBar::tab:selected {'
+                                'background:#334861;color:white;}')
+        root.addWidget(self.tabs, 1)
+        summary = QWidget()
+        layout = QHBoxLayout(summary)
+        self.metrics = table(['指标', '当前'])
+        self.checks = table(['验收项', '结果', '判定依据'])
+        self.checks.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        layout.addWidget(self.metrics, 5)
+        aside = QVBoxLayout()
+        self.info = label('尚未选择巡逻')
+        aside.addWidget(self.info)
+        aside.addWidget(self.checks, 1)
+        aside.addWidget(label('— 表示没有可用样本。耗时按采样记录统计，P95 向上取整到毫秒。进程 CPU 跨核累计，可超过 100%。', 'muted'))
+        layout.addLayout(aside, 5)
+        self.tabs.addTab(summary, '会话概览')
+        timeline = QWidget()
+        layout = QHBoxLayout(timeline)
+        self.events = table(['时间', '事件', '原因'])
+        self.events.itemSelectionChanged.connect(self.load_context)
+        layout.addWidget(self.events, 4)
+        self.samples = table(['相对秒', '记录', '帧号', '平台', 'X', 'Y', '状态'])
+        self.samples.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        layout.addWidget(self.samples, 7)
+        self.tabs.addTab(timeline, '事件时间线  ·  前后 10 秒')
+
+    def browse(self):
+        path = QFileDialog.getExistingDirectory(self, '打开运行目录')
+        if path:
+            self.runs.addItem(Path(path).name, Path(path))
+            self.runs.setCurrentIndex(self.runs.count()-1)
+
+    def _shutdown(self):
+        self.cancel()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def cancel(self):
+        if self.job:
+            self.job[1].set()
+            self.job[0].cancel()
+            self.job = None
+            self.status.setText('已取消读取')
+        self.poll.stop()
+        self.cancel_btn.setEnabled(False)
+
+    def submit(self, title, task, receive):
+        self.cancel()
+        stop = Event()
+        percent = [0]
+        def progress(n):
+            percent[0] = n
+        self.job = (self.pool.submit(task, stop, progress), stop, receive, title, percent)
+        self.status.setText(title)
+        self.cancel_btn.setEnabled(True)
+        self.poll.start(60)
+
+    def _poll(self):
+        future, _, receive, title, progress = self.job
+        if not future.done():
+            self.status.setText(f'{title}  {progress[0]}%')
+            return
+        self.job = None
+        self.cancel()
+        try:
+            receive(future.result())
+        except CancelledError:
+            self.status.setText('已取消')
+        except Exception as exc:
+            self.status.setText(f'读取失败  ·  {exc}')
+
+    def clear_report(self):
+        self.cancel()
+        self.report = self.selected = None
+        self.info.setText('尚未选择巡逻')
+        for widget in (self.metrics, self.checks, self.events, self.samples):
+            widget.setRowCount(0)
+
+    def load_archive(self):
+        self.clear_report()
+        self.archive = None
+        self.sessions.clear()
+        directory = self.runs.currentData()
+        if directory:
+            self.submit('正在建立索引', lambda c, p: Archive(directory, c, p), self.show_archive)
+        else:
+            self.status.setText('请选择运行目录')
+
+    def show_archive(self, archive):
+        self.archive = archive
+        self.sessions.blockSignals(True)
+        for i, s in enumerate(archive.sessions):
+            self.sessions.addItem(f'第 {i+1} 段  ·  {clock(s.start)}  ·  {s.info.get("route") or "未命名"}'
+                                  f'  ·  {s.active/60:.1f} 分钟')
+        self.sessions.blockSignals(False)
+        if archive.sessions:
+            self.sessions.setCurrentIndex(len(archive.sessions)-1)
+            if len(archive.sessions) == 1:
+                self.load_session()
+        else:
+            self.status.setText('没有巡逻会话  ' + '、'.join(archive.issues))
+
+    def load_session(self):
+        self.clear_report()
+        i = self.sessions.currentIndex()
+        a = self.archive
+        if i >= 0 and a:
+            self.selected = s = a.sessions[i]
+            self.submit('正在统计会话', lambda c, p: analyze(a, s, c, p), self.show_report)
+
+    def show_report(self, report):
+        self.report = report
+        m, n = report['metrics'], report['samples']
+        fill(self.metrics, [(title, m[k]) for k, title in METRICS.items()])
+        fill(self.checks, [(v['label'], v['verdict'], v['detail']) for v in report['checks']])
+        stop = report['stop']
+        self.info.setText(f"地图 {report['map_id'] or '未知'}  ·  源码 {report['version'] or '未知'}\n"
+                          f"结束原因  {REASONS.get(stop, stop or '未结束')}\n"
+                          f"定位 {n['localization']} 条  ·  感知 {n['perception']} 条  ·  轨迹 {n['tracks']} 帧")
+        fill(self.events, [(clock(e['time']), EVENTS.get(e['event'], e['event']),
+                            REASONS.get(e['reason'], e['reason'])) for e in report['timeline']])
+        note = '、'.join(report['issues']) or '日志完整性检查通过'
+        if report['omitted']:
+            note += f"  ·  时间线另有 {report['omitted']} 条未显示"
+        self.status.setText(note)
+        self.tabs.setCurrentIndex(0)
+
+    def load_context(self):
+        i = self.events.currentRow()
+        if i < 0 or not self.report:
+            return
+        a, s, t = self.archive, self.selected, self.report['timeline'][i]['time']
+        self.samples.setRowCount(0)
+        def show(rows):
+            fill(self.samples, rows)
+            self.status.setText(f'{clock(t)} 前后 10 秒  ·  {len(rows)} 条记录')
+            if rows:
+                self.samples.scrollToItem(self.samples.item(min(range(len(rows)), key=lambda j: abs(rows[j][0])), 0),
+                                          self.samples.ScrollHint.PositionAtCenter)
+        self.submit('正在读取事件', lambda c, p: list(context(a, s, t, c)), show)

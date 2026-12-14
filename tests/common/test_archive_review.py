@@ -9,7 +9,7 @@ from src.review.quality import analyze, context
 
 
 def make_archive(root, corrupt=False):
-    root.mkdir(exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True)
     (root/'manifest.json').write_text(json.dumps({'source_sha256': {'a': 'xyz'}}))
     events = [(0, 'session_start'), (1, 'session_pause'), (12, 'session_resume'),
               (30, 'action_result'), (40, 'return_episode'), (400, 'session_stop')]
