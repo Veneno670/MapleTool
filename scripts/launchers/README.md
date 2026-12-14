@@ -6,6 +6,7 @@
 | --- | --- |
 | `启动主UI.vbs` | 根目录 `启动主UI.bat` 调用的主界面启动辅助，隐藏控制台窗口 |
 | `run_mapletool.cmd` | 主界面调试入口，保留控制台输出 |
+| `run_history.cmd` | 独立打开历史复盘和离线视觉回放，不创建真实控制核心 |
 | `run_lie_human_collector.cmd` | 测谎小游戏真人手玩轨迹采集与视频录制工具（`scripts/lie_human/`） |
 
 旧独立路线编辑器入口（`run_m7_patrol_editor.cmd`）已移除（路线编辑统一内置于主界面「地图路线」页）；更早的预览、回放与离线检查入口已归档至 `docs/archive/2026-10-m7-preview/launchers/`。同一时间只运行一个真实宿主。
