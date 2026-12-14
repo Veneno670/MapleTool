@@ -39,14 +39,8 @@ STD = {
     'idle_interval_median': (45, 150),  # 平时挪鼠标的间隔中位（配置 [20, 90, 360] 秒）
     'idle_seconds': (.15, 1.5),         # 每次挪鼠标的用时范围
 }
-LOG_TS = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),(\d{3}) ')
-
-
-def wall_of(line):
-    m = LOG_TS.match(line)
-    if not m:
-        return None
-    return time.mktime(time.strptime(m.group(1), '%Y-%m-%d %H:%M:%S')) + int(m.group(2)) / 1000
+from src.common.session_review import (console_lines, coverage, detector_windows, sessions_from,
+                                       wall_of)
 
 
 class Report:
@@ -56,7 +50,10 @@ class Report:
     def add(self, group, item, verdict, value, standard=''):
         self.rows.append((group, item, verdict, value, standard))
 
-    def check(self, group, item, ok, value, standard):
+    def check(self, group, item, ok, value, standard, *, evidence=True, missing='样本不足'):
+        if not evidence:
+            self.add(group, item, '跳过', missing)
+            return
         self.add(group, item, '通过' if ok else '不通过', value, standard)
 
     def show(self):
@@ -81,68 +78,51 @@ def load(run: Path):
                     records.append(json.loads(line))
                 except ValueError:
                     pass
-    console = (run / 'console.log').read_text(encoding='utf-8', errors='replace').splitlines()
-    return records, console
+    return records, list(console_lines(run))
 
 
 def windows(records, console):
-    """巡逻会话区间（墙钟）与扣除区间（测谎 + F9/失焦暂停）。"""
-    sessions, start, pauses, pause_at = [], None, [], None
-    for r in records:
-        if r['kind'] != 'event':
-            continue
-        k = r['data'].get('kind')
-        if k == 'session_start':
-            start = r['wall_time']
-        elif k == 'session_stop' and start is not None:
-            sessions.append((start, r['wall_time']))
-            start = None
-        elif k == 'session_pause' and r['data'].get('reason') != 'lie_detector_pause':
-            pause_at = r['wall_time']
-        elif k == 'session_resume' and pause_at is not None:
-            pauses.append((pause_at, r['wall_time']))
-            pause_at = None
-    if start is not None:
-        sessions.append((start, records[-1]['wall_time']))
-    if pause_at is not None:
-        pauses.append((pause_at, records[-1]['wall_time']))
-    lies, begin = [], None
-    for line in console:
-        if 'IDLE → COUNTDOWN' in line or ('→ ACTIVE' in line and begin is None and '测谎状态' in line):
-            begin = wall_of(line)
-        elif '→ IDLE' in line and '测谎状态' in line and begin is not None:
-            lies.append((begin, wall_of(line) + 1.))
-            begin = None
-    return sessions, lies, merge(lies + pauses)
-
-
-def merge(spans):
-    out = []
-    for a, b in sorted(spans):
-        if out and a <= out[-1][1]:
-            out[-1] = (out[-1][0], max(out[-1][1], b))
-        else:
-            out.append((a, b))
-    return out
+    segments = sessions_from(records, list(detector_windows(console)))
+    return ([(s.start, s.end) for s in segments], [w for s in segments for w in s.detector],
+            [w for s in segments for w in s.pauses])
 
 
 def main():
-    runs = sorted((ROOT / '.runtime/run_logs').glob('*/'), key=lambda p: p.name)
-    args = [a for a in sys.argv[1:] if not a.startswith('--session=')]
-    pick = next((int(a.split('=', 1)[1]) for a in sys.argv[1:] if a.startswith('--session=')), None)
-    run = Path(args[0]) if args else runs[-1]
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', nargs='?', type=Path)
+    parser.add_argument('--session', type=int)
+    args = parser.parse_args()
+    run = args.directory or max((ROOT / '.runtime/run_logs').glob('*/'), default=None)
+    if run is None or not run.is_dir():
+        parser.error('没有运行目录')
     records, console = load(run)
-    sessions, lies, skipped = windows(records, console)
-    if pick is not None:                # 只看第 N 段巡逻（从 1 数，负数从后数）
-        sessions = [sessions[pick - 1 if pick > 0 else pick]]
-        a, b = sessions[0]
-        lies = [w for w in lies if a <= w[0] <= b]
-    inside = lambda w: any(a <= w <= b for a, b in sessions) and not any(a <= w <= b for a, b in skipped)   # noqa: E731
-    paused = (sum(b - a for a, b in skipped) - sum(b - a for a, b in lies)) / 60
-    minutes = (sum(b - a for a, b in sessions) - sum(b - a for a, b in skipped)) / 60
+    segments = sessions_from(records, list(detector_windows(console)))
+    if not segments:
+        print('没有巡逻会话')
+        return
+    pick = args.session
+    if pick is not None:
+        if not pick or abs(pick) > len(segments):
+            parser.error(f'会话编号无效，共 {len(segments)} 段')
+        segments = [segments[pick-1 if pick > 0 else pick]]
+    # Track IDs and action state can reset at session boundaries.
+    for segment in segments:
+        review(run, records, console, segment)
+
+
+def review(run, records, console, segment):
+    sessions = [(segment.start, segment.end)]
+    lies = segment.detector
+    inside = segment.contains
+    paused = (sum(b-a for a, b in segment.pauses) - sum(b-a for a, b in lies)) / 60
+    minutes = segment.active / 60
     rep = Report()
     print(f'运行 {run.name}：巡逻 {len(sessions)} 段，有效 {minutes:.1f} 分钟，测谎 {len(lies)} 次，'
           f'另扣暂停 {paused:.1f} 分钟（F9/失焦）')
+    if segment.issues:
+        print('记录不完整，不出结论', '、'.join(segment.issues))
+        return
     if minutes < 5:
         print('有效时长不足 5 分钟，不出结论')
         return
@@ -179,7 +159,7 @@ def main():
     again = [e for e in casts if e.get('since_first_s') is not None]
     share = len(again) / max(1, len(casts))
     rep.check(G, '同一只怪松键后再出手占比', share <= STD['recast_share_max'], f'{share:.0%}（原 25%）',
-              f"≤{STD['recast_share_max']:.0%}")
+              f"≤{STD['recast_share_max']:.0%}", evidence=casts)
     fresh = [e['reaction_s'] for e in casts if e.get('since_first_s') is None]
     if fresh:
         rep.add(G, '新进框的怪出手反应', '记录', f'中位 {st.median(fresh)*1000:.0f}ms（上次 55ms）')
@@ -197,21 +177,26 @@ def main():
                     f'抽到 中位 {q(plan, .5):.0f}ms；比抽到的晚 中位 {q(late, .5):.0f} p90 {q(late, .9):.0f}ms')
 
     # 确认死亡
-    revived = confirmed = 0
-    for s in seq.values():
+    revived, confirmed = 0, set()
+    for track, s in seq.items():
         i = next((k for k, x in enumerate(s) if x[1].startswith('die')), None)
         if i is None:
             continue
-        confirmed += 1
+        confirmed.add(track)
         later = [x[0] for x in s[i:] if not x[1].startswith('die')]
         revived += bool(later) and later[-1] - s[i][0] > 1.2
-    r = revived / max(1, confirmed)
-    rep.check(G, '确认死亡后又活着出现', r <= STD['revived_max'], f'{revived}/{confirmed} = {r:.1%}（原 18%）',
-              f"≤{STD['revived_max']:.0%}")
-    kills = {e.get('track_id') for e in events if e.get('kind') == 'estimated_kill'}
-    cov = len(kills) / max(1, confirmed)
-    rep.check(G, '击杀记录覆盖确认死亡', cov >= STD['kill_coverage_min'], f'{len(kills)}/{confirmed} = {cov:.0%}',
-              f"≥{STD['kill_coverage_min']:.0%}")
+    kills = {e['track_id'] for e in events if e.get('kind') == 'estimated_kill'
+             and e.get('track_id') is not None}
+    cov = coverage(kills, confirmed)
+    if cov is None:
+        for title in ('确认死亡后又活着出现', '击杀记录覆盖确认死亡'):
+            rep.add(G, title, '跳过', '未采集轨迹' if not frames else '没有确认死亡样本')
+    else:
+        r = revived / len(confirmed)
+        rep.check(G, '确认死亡后又活着出现', r <= STD['revived_max'],
+                  f'{revived}/{len(confirmed)} = {r:.1%}', f"≤{STD['revived_max']:.0%}")
+        rep.check(G, '击杀记录覆盖确认死亡', cov >= STD['kill_coverage_min'],
+                  f'{len(kills & confirmed)}/{len(confirmed)} = {cov:.0%}', f"≥{STD['kill_coverage_min']:.0%}")
     kpm = len(kills) / minutes
     rep.check(G, '击杀/分钟', kpm >= STD['kills_per_min_min'], f'{kpm:.1f}（上次 24.3）', f"≥{STD['kills_per_min_min']}")
 
@@ -246,7 +231,7 @@ def main():
     if tele:
         r = left / len(tele)
         rep.check(G, '瞬移时丢下挨打仍活着的怪', r <= STD['tele_left_hurt_max'], f'{left}/{len(tele)} = {r:.0%}（原 11%）',
-                  f"≤{STD['tele_left_hurt_max']:.0%}")
+                  f"≤{STD['tele_left_hurt_max']:.0%}", evidence=frames)
     else:
         rep.add(G, '瞬移时丢下挨打仍活着的怪', '跳过', '没有瞬移记录（旧版本日志）')
 
@@ -286,7 +271,7 @@ def main():
                 flower_left += 1
                 break
     rep.check(G, '吃完花回站点时丢下残怪', flower_left <= STD['flower_left_hurt_max'], f'{flower_left} 次（原 7）',
-              f"≤{STD['flower_left_hurt_max']}")
+              f"≤{STD['flower_left_hurt_max']}", evidence=frames and ev['flower_got'])
     rep.add(G, '附近有残怪先不回站点（hurt_stay）', '记录', f"{ev['hurt_stay']} 次")
 
     # 走路空转
@@ -307,13 +292,13 @@ def main():
     # ---- 二、瞬移 ----
     G = '二、瞬移'
     from src.common.config import load_config
-    cfg = load_config(ROOT / 'config')
+    cfg = json.loads((run / 'manifest.json').read_text(encoding='utf8')).get('config') or load_config(ROOT / 'config')
     hz = (cfg['input'].get('humanize') or {}).get('holds_ms') or {}
     if tele:
         gaps = [t['since_prev_s'] for t in tele if t.get('since_prev_s') is not None]
         short = [g for g in gaps if g < 2.]
         rep.check(G, '连续瞬移最短间隔', min(gaps) >= STD['tele_min_gap_s'] if gaps else True,
-                  f'{min(gaps):.3f}s' if gaps else '—', f"≥{STD['tele_min_gap_s']}s")
+                  f'{min(gaps):.3f}s' if gaps else '—', f"≥{STD['tele_min_gap_s']}s", evidence=gaps)
         early = sum(1 for a, b in zip(tele, tele[1:]) if b.get('since_prev_s') is not None
                     and b['since_prev_s'] < a['gap_s'] - .02)
         rep.check(G, '比上一次抽到的随机间隔更早按下', early == 0, f'{early} 次', '=0')
@@ -338,7 +323,7 @@ def main():
         busy = [t for t in tele if t.get('in_recovery')]
         n, r = true_miss(calm)
         rep.check(G, '等满确认时间仍没跳变（不在后摇中按）', r <= STD['tele_true_miss_max'],
-                  f'{n}/{len(calm)} = {r:.1%}', f"≤{STD['tele_true_miss_max']:.0%}")
+                  f'{n}/{len(calm)} = {r:.1%}', f"≤{STD['tele_true_miss_max']:.0%}", evidence=calm)
         n, r = true_miss(busy)
         total, rt = true_miss(tele)
         rep.add(G, '等满确认时间仍没跳变（后摇中按，取消后摇）', '记录',
@@ -420,7 +405,7 @@ def main():
     G = '五、其他'
     vis = sum(1 for d in per if (d.get('published') or {}).get('visual'))
     rep.check(G, '视觉定位占比', vis / max(1, len(per)) >= STD['visual_min'], f'{vis/max(1, len(per)):.1%}',
-              f"≥{STD['visual_min']:.0%}")
+              f"≥{STD['visual_min']:.0%}", evidence=per)
     cam = [(d.get('self') or {}).get('world_camera')[0] - (d.get('pose') or {}).get('raw')[0] for d in per
            if (d.get('self') or {}).get('world_camera') and (d.get('pose') or {}).get('raw')]
     if len(cam) > 50:
@@ -428,10 +413,10 @@ def main():
                   f'中位 {st.median(cam):+.1f}px，标准差 {st.pstdev(cam):.1f}px', f"标准差 ≤{STD['camera_sd_max']}")
     rets = Counter((e.get('returned'), e.get('end_reason')) for e in events if e.get('kind') == 'return_episode')
     failed = sum(v for (ok, why), v in rets.items() if not ok and why != 'user_stop')
-    rep.check(G, '掉台回位', failed == 0, f'{dict(rets)}', '除用户停止外全部成功')
+    rep.check(G, '掉台回位', failed == 0, f'{dict(rets)}', '除用户停止外全部成功', evidence=rets)
     rep.add(G, '掉到合并小台阶', '记录', f"{ev['merged_step_drop']} 次")
     rep.check(G, '吃花错过', ev['flower_missed'] <= STD['flower_missed_max'], f"吃到 {ev['flower_got']}，错过 {ev['flower_missed']}",
-              f"≤{STD['flower_missed_max']}")
+              f"≤{STD['flower_missed_max']}", evidence=ev['flower_got'] or ev['flower_missed'])
     # 暂停事件本身落在扣除区间的起点，events 里已被滤掉：直接按巡逻段从原始记录数
     pauses = Counter(r['data'].get('reason') for r in records if r['kind'] == 'event'
                      and r['data'].get('kind') == 'session_pause'
