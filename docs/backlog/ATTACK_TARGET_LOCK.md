@@ -20,7 +20,7 @@
 
 ## 2. 参考文档怎么做
 
-来源：[怪物识别与时序追踪 §6–7](../design/03_多尺度怪物识别与时序追踪.md)、[战斗状态机 §5](../design/05_战斗状态机与多层巡逻决策.md)、[设计决策 D5](../design/DECISIONS.md)。
+来源：[怪物识别与时序追踪 §6–7](../archive/2026-10-early-design/03_多尺度怪物识别与时序追踪.md)、[战斗状态机 §5](../archive/2026-10-early-design/05_战斗状态机与多层巡逻决策.md)、[设计决策 D5](../design/DECISIONS.md)。
 
 1. 初次索敌筛选攻击范围内目标，优先当前朝向一侧，再按二维距离选择近怪。
 2. 保存 `_locked_target_id` 和 `_locked_target_until`。保持窗口内，旧目标仍存在且满足攻击新鲜度时继续使用；否则重选，参考窗口为 **150ms**。
@@ -36,11 +36,11 @@
 | 位置 | 当前逻辑 | 适配要点 |
 |---|---|---|
 | [targeting.py](../../src/combat/targeting.py) | `live_mobs` 过滤过期、死亡和无效坐标；`TargetSelector` 按范围、覆盖、距离、路径等排序，`select` 取首项 | 保留硬过滤，增加持久主目标与有条件切换；不能只改排序加一点权重 |
-| [fsm.py](../../src/combat/fsm.py) | 接近阶段保留 target，但可被范围内新怪抢占；ATTACK 又取首个范围内候选，冷却后重新选择 | 跨状态保留锁，并明确接近抢占与攻击换目标使用的规则 |
+| `src/combat/fsm.py`（已移除） | 原接近阶段保留 target，但可被范围内新怪抢占；ATTACK 又取首个范围内候选，冷却后重新选择 | 实施前需按现行 `src/combat/control/` 与 `chase.py` 重新核对接入点 |
 | [cast.py](../../src/combat/cast.py) | 独立重算左右覆盖，按数量、距离、ID 等比较；当前朝向仅在前面条件相同后参与择优 | 施法器需要接收并复核主目标/期望方向，不能暗中改成另一侧 |
 | [loop.py](../../src/combat/loop.py) | 普通施法调用未把动作中的目标 ID 传给 caster；行走/巡逻施法也直接调用 caster | 所有实际施法入口都要接入同一策略，避免只有普通 FSM 有锁 |
 | [tracker.py](../../src/perception/tracker.py) | 目标具有 track_id；同一 tracker 的 reset 清轨迹但不重用 ID | 可用 ID 保持；仍要考虑追踪实例重建、ID 漂移及会话/地图变化 |
-| [feedback.py](../../src/combat/feedback.py) | 根据后续 hit/die 观测辅助判断；观测不足不算漏击 | 沿用，不将发键成功或候选 ID 当作命中、击杀事实 |
+| `src/combat/feedback.py`（已移除） | 原实现根据后续 hit/die 观测辅助判断；观测不足不算漏击 | 现行通过血条空血与轨迹消失确认，实施前重新核对 |
 
 当前 `recent_attack_s` 默认 0.5 秒，会让刚施法的候选暂不重选；`target_lost_s` 默认 2 秒用于接近阶段目标消失处理，均不等于目标锁。当前施法间隔最低取 870ms，所以默认配置下不能直接断言 0.5 秒排除必然打断连续攻击；详细版必须分析实际时序及不同模式的影响。
 

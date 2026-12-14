@@ -1,6 +1,6 @@
-# 新旧定位器定点巡逻长测记录
+# 长测日志记录与复盘指南
 
-2026-10-27：日志记录与容量管理默认启用。重启主程序后生效；无需启动单独的采集脚本。
+日志记录与容量管理默认启用（`diagnostics.enabled: true`），无需启动单独采集脚本。每次进程启动自动创建 `.runtime/run_logs/<日期-时间-p进程号>/`。
 
 ## 检查结论与记录方案
 
@@ -29,31 +29,33 @@ StorageManager 清理影响。战斗 JSONL 虽然保留事件，但没有连续�
 健康记录保存巡逻策略、路线、当前目标、事件日志位置、恢复状态、统计、CPU、内存、线程/句柄数和磁盘剩余空间。
 CPU 首次读数为基线，之后为相邻健康采样之间的进程占用。
 
-## 开始测试
+## 实机测试与复盘
 
-1. 正常退出并重新启动 MapleTool。确认启动日志显示新版 `standalone` 和正确的角色模板状态。
-2. 用相同角色、地图、技能、巡逻路线和 OpenCV 2 线程运行新版，记下开始/结束时间与异常现象。
-3. 正常结束巡逻并退出主程序，让日志队列写完。
-4. 在界面切换到旧版，保存并重启，再运行同一组条件。每次重启生成新目录，manifest 标识实际版本。
-5. 保留两次完整目录，不只保留 console.log。不要在测试期间修改阈值或模板；必须修改时另开一轮。
+1. 正常退出并重新启动 MapleTool，确认启动日志中 ESP32 固件版本、采集卡、角色模板与怪物检测后端均正常。
+2. 跑完巡逻后**正常关闭主程序**，让后台日志队列写完并输出收工按键统计与点按时长统计。
+3. 保留完整 `.runtime/run_logs/<运行目录>` 与对应 `.runtime/combat/` 战斗事件文件。
 
-可查看 `/status` 的 `diagnostics`：目录、accepted/written、队列长度、dropped、write_errors、last_error。
-`dropped` 或 `write_errors` 非零时不能宣称记录完整。队列满不会阻塞识别线程，但会报错并计数。
-`/status` 的 `log_storage` 显示总占用、上限、可用空间、清理数量及空间压力。
+### 综合巡检（推荐）
 
-## 汇总
-
-在项目目录运行：
+对照[实测验证标准](../reports/2026-11-25_实测验证标准.md)自动检查击杀、瞬移、按键、平时挪鼠标、视觉定位及拟人化专项指标：
 
 ```powershell
-.venv/Scripts/python.exe scripts/diagnostics/summarize_run.py '.runtime/run_logs/新版目录' '.runtime/run_logs/旧版目录'
+.\.venv\Scripts\python.exe scripts/diagnostics/review_run.py
+# 指定某次运行目录：
+.\.venv\Scripts\python.exe scripts/diagnostics/review_run.py '.runtime/run_logs/<运行目录>'
 ```
 
-工具按 `识别阶段/上下文模式/会话号` 分组，输出有效定位比例、visual/estimated/unusable
-帧数、失败原因、处理耗时均值与 P95 毫秒桶上界、最大帧龄和停止原因。
-P95 以向上取整毫秒计算，超过 60 秒的样本归入 60000 桶，精确最大耗时单独保留。
-`clean_recording` 只表示 JSONL 记录链路有正常结束标记、无已知丢失/写入错误/坏行、数量吻合且无清理标记，
-不表示识别正确、巡逻成功或游戏未异常。
+### 定位与感知汇总
+
+对比单次或多次运行的定位比例、耗时 P95、最大帧龄与停止原因：
+
+```powershell
+.\.venv\Scripts\python.exe scripts/diagnostics/summarize_run.py '.runtime/run_logs/<运行目录A>' '.runtime/run_logs/<运行目录B>'
+```
+
+输出中 `clean_recording` 只表示 JSONL 记录链路完整、有正常结束标记且无写入丢帧/清理标记，不代表实机识别或巡逻零异常。
+
+> 注：通过 `/status`（桥接启用时）可查看 `diagnostics` 与 `log_storage` 运行状态。
 
 ## 边界与保留
 

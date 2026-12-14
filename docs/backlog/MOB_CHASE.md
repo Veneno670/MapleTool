@@ -2,7 +2,7 @@
 
 > 状态：**已实现（2026-11-03），离线测试通过，待实机验收**。日期：2026-11-03。实现记录见 §10 末尾。
 > 2026-11-03 用户修订范围：**单平台定点与单平台巡逻合并为一个「单平台」模式**，两者都追击，只用一个「定点」开关区分平台上没怪时的行为（开：回定点站着；关：沿巡逻路线继续往前走），见 §4.0；**去掉定点的定时巡逻**；多平台、全地图是否追击暂不决定（见 §8）。下文凡涉及多平台 / 全地图的设计，均为后续接入时的参考。
-> 依据：设计文档 [03 怪物识别与时序追踪](../design/03_多尺度怪物识别与时序追踪.md)、[05 战斗状态机](../design/05_战斗状态机与多层巡逻决策.md)、[DECISIONS](../design/DECISIONS.md)；规格 [定点巡逻](../specs/M8_ANCHOR_PATROL_SPEC.md)、[巡逻端点规则](../specs/PATROL_BOUNDARIES.md)、[客户端物理](../specs/CLIENT_PHYSICS.md)；调研 [2026-10-31 怪物识别、出手与追怪](../research/2026-10-31-mob-detection-attack-chase.md)、[2026-10-31 开源对比](../research/2026-10-31-opensource-comparison.md)；本文 §3.2 的 GitHub 调研（2026-11-03）。
+> 依据：早期设计 [03 怪物识别与时序追踪](../archive/2026-10-early-design/03_多尺度怪物识别与时序追踪.md)、[05 战斗状态机](../archive/2026-10-early-design/05_战斗状态机与多层巡逻决策.md)、[DECISIONS](../design/DECISIONS.md)；规格 [旧定点巡逻（已归档）](../archive/2026-10-milestones/M8_ANCHOR_PATROL_SPEC.md)、[巡逻端点规则](../specs/PATROL_BOUNDARIES.md)、[客户端物理](../specs/CLIENT_PHYSICS.md)；调研 [2026-10-31 怪物识别、出手与追怪](../archive/2026-10-research/2026-10-31-mob-detection-attack-chase.md)、[2026-10-31 开源对比](../archive/2026-10-research/2026-10-31-opensource-comparison.md)；本文 §3.2 的 GitHub 调研（2026-11-03）。
 > 文中阈值除注明“实测”外都是候选值，需实机标定。
 
 ## 1. 目标与范围

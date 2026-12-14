@@ -48,7 +48,7 @@
 
 ## 有意保留的
 
-- 等实测结论的开关：`mouse_smoothing.mode: one_euro`、ESP32 固件 2（绝对坐标）。（`anticheat.precise_pacing` 已于 11-29 实测后删掉原节奏分支和开关）
+- 等实测结论的开关：`mouse_smoothing.mode: human_pursuit`（11-29 默认改为 clean_follow，B 方案保留到验收通过）、ESP32 固件 2（绝对坐标）。（`anticheat.precise_pacing` 已于 11-29 实测后删掉原节奏分支和开关；`one_euro` 从未实机验证，11-29 删除）
 
 ## 11-28 补充（P18 一小时实测后）
 

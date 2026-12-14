@@ -1,11 +1,11 @@
 # MapleTool 全项目接口说明（供 M7 最终界面接入）
 
-> **2026-10-14 真实接入补充：** 用户已授权主界面真实开发。`scripts/launchers/run_mapletool.cmd → src.ui.host → WorkspaceWindow` 使用进程内 ConsoleCore。新增公开 `start_combat_request(request_id, *, strategy=None, route=None)`、`cancel_start(request_id)`、`cancel_auto_resume()`；停止/急停与请求准备共享会话代次，取消旧编号不覆盖新会话。`status.anticheat.resume` 提供 pending/in_s/strategy/route；status 还提供 character/character_ready 和独立 timings。事件增加 Unix 墙钟 `wall_time`，测谎事件带原始单调 `monotonic` 与 transient。核心仍只消费启动配置。旧的 `start_combat(approved=...)` 和桥接入口保留。接口可用不代表实机验收完成，详见 [M7_LIVE.md](../guides/M7_LIVE.md)。下文早期缺口描述作为基线历史保留。
+> **2026-10-14 真实接入补充：** 用户已授权主界面真实开发。`scripts/launchers/run_mapletool.cmd → src.ui.host → WorkspaceWindow` 使用进程内 ConsoleCore。新增公开 `start_combat_request(request_id, *, strategy=None, route=None)`、`cancel_start(request_id)`、`cancel_auto_resume()`；停止/急停与请求准备共享会话代次，取消旧编号不覆盖新会话。`status.anticheat.resume` 提供 pending/in_s/strategy/route；status 还提供 character/character_ready 和独立 timings。事件增加 Unix 墙钟 `wall_time`，测谎事件带原始单调 `monotonic` 与 transient。核心仍只消费启动配置。旧的 `start_combat(approved=...)` 和桥接入口保留。接口可用不代表实机验收完成，详见 [M7_LIVE.md](../archive/2026-10-milestones/M7_LIVE.md)（历史接入说明）与 [使用手册](../guides/USER_GUIDE.md)。下文早期缺口描述作为基线历史保留。
 
 日期：2026-10-12。依据代码：`m6` 分支 `e4d55fe`（含 M0–M5 全部已实现功能 + M6 测谎）；`m5-combat` 分支上的巡逻模式开发文档 `docs/specs/M5_FIXED_PATROL_SPEC.md`（6aec561）。
 读者：负责 M7 控制台的 Agent。目的：在最终 UI 中为每个功能预留按钮与页面，并知道每个按钮对应哪个接口、哪些接口尚未实现。
 
-**本文描述接口，具体修改范围以当前任务授权和专项规范为准。** [M7_SPEC](../archive/2026-10-m7-preview/M7_SPEC.md) §0 中的模拟后端、不连接真实游戏要求继续用于独立预览；真实宿主已按页首补充接入核心，不能把早期隔离任务的范围用于否定当前真实入口。下文状态表、缺口及分支信息保留 2026-10-12 的基线含义；当前使用入口见 [M7_LIVE](../guides/M7_LIVE.md)，规范关系见[文档索引](../README.md)。
+**本文描述接口，具体修改范围以当前任务授权和专项规范为准。** [M7_SPEC](../archive/2026-10-m7-preview/M7_SPEC.md) §0 中的模拟后端、不连接真实游戏要求继续用于独立预览；真实宿主已按页首补充接入核心，不能把早期隔离任务的范围用于否定当前真实入口。下文状态表、缺口及分支信息保留 2026-10-12 的基线含义；当前使用入口见 [使用手册](../guides/USER_GUIDE.md)（历史接入记录见 [M7_LIVE](../archive/2026-10-milestones/M7_LIVE.md)），规范关系见[文档索引](../README.md)。
 
 ## 0. 状态标记
 
@@ -320,7 +320,7 @@ UI 诊断页建议：显示 `.runtime` 占用、最近会话列表（可打开 J
 
 ## 14. 接入前的接口缺口（2026-10-12 历史基线）
 
-本表保留接入设计时的差距，不作为当前待办清单。可取消启动等后续已实现接口见页首补充及 [M7_CORE_ADAPTER](M7_CORE_ADAPTER.md)。
+本表保留接入设计时的差距，不作为当前待办清单。可取消启动等后续已实现接口见页首补充及 [M7_CORE_ADAPTER](../archive/2026-10-m7-design/M7_CORE_ADAPTER.md)。
 
 | 缺口 | 影响 | 建议 |
 |---|---|---|
@@ -336,7 +336,7 @@ UI 诊断页建议：显示 `.runtime` 占用、最近会话列表（可打开 J
 
 ## 15. 文档入口与历史分支
 
-当前入口：[项目 README](../../README.md)、[文档索引](../README.md)、[M7_LIVE](../guides/M7_LIVE.md)。下表分支名称仅用于追溯当时开发来源，不要求切换到旧分支。
+当前入口：[项目 README](../../README.md)、[文档索引](../README.md)、[使用手册](../guides/USER_GUIDE.md)。下表分支名称仅用于追溯当时开发来源，不要求切换到旧分支。
 
 | 内容 | 分支 | 文档 |
 |---|---|---|
