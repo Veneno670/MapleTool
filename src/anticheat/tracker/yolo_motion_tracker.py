@@ -42,6 +42,13 @@ class YoloMotionTracker(YoloStartupTracker):
             if j<len(self._frame_motion_support):candidate['motion_support']=self._frame_motion_support[j]
         return result
 
+    def uncertainty(self):
+        """只读：(候选分歧 px, 置信度)。候选分歧 = 加权输出离最优假设多远（几条候选各执一词时变大）。
+        供鼠标跟随「拿不准先不跟」用（11-29），不影响识别本身。还没开始解码时返回 None。"""
+        dec=self.decoder
+        if dec is None or not dec.beam:return None
+        return float(np.linalg.norm(dec.output()-dec.beam[0]['p'])),float(self.confidence)
+
     def _smooth(self,raw,frame_shape):
         # MotionDecoder already filters measurements and hypotheses. A second
         # follower filter introduces avoidable delay after identity recovery.
@@ -101,8 +108,17 @@ class YoloMotionTracker(YoloStartupTracker):
         self._selected=None;self._measurement=None
         bright=[j for j in range(len(dets)) if not self._white_finished and white[j]>.2 and wc[j] is not None]
         if bright:
-            candidates=np.array([wc[j] for j in bright]);d=np.linalg.norm(candidates-self.decoder.beam[0]['p'],axis=1)
-            if d.min()<self.target_radius*2.2:
+            # 12-03：原 target_radius*2.2（约 130~155px）会把刚出现、位于中心上方 ~120px 的白色「开始」字样
+            # 当成倒计时目标直接 seed 过去（12-01 03:04 f135 跳 116.7px、11-25 19:17 f92 跳 118.3px），
+            # 并以 spread=0/conf=0.95 绕过 clean_follow 门控。按单帧可达距离收紧：正常白色移动与中心微漂
+            # 全放过，且已变透明进入运动解码后再回切白色时只认近邻（<=0.65R）。
+            step_dt=min(max(float(motion_dt),0.),.25)
+            pred=self.decoder.beam[0]['p']+self.decoder.beam[0]['v']*step_dt
+            white_gate=min(self.target_radius*1.15,self.target_radius*.65+self.decoder.max_speed*step_dt)
+            if self._transparent_since is not None:
+                white_gate=min(white_gate,self.target_radius*.65)
+            candidates=np.array([wc[j] for j in bright]);d=np.linalg.norm(candidates-pred,axis=1)
+            if d.min()<white_gate:
                 k=int(np.argmin(d));point=candidates[k];self.decoder.seed(point)
                 self.position=point.astype(np.float32);self.velocity=np.zeros(2,np.float32)
                 self._measurement=self.position.copy();self._selected=bright[k];self._last_seen_t=t

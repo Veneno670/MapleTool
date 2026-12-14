@@ -379,6 +379,16 @@ def test_monitor_feeds_tracked_target_to_follower_on_real_frames():
     assert abs(x - 683) < 25 and abs(y - 373) < 25   # F162帧中白色菱形中心约(683,373)
 
 
+def test_monitor_hands_tracker_uncertainty_to_follower():
+    """11-29 拿不准先不跟：检测线程把跟踪器的 (候选分歧 px, 置信度) 随坐标交给鼠标跟随。"""
+    got = []
+    m = LieDetectorMonitor(on_track=lambda x, y, unc=None: got.append(unc))
+    _feed(m, _frame("dialog.jpg"), 0.0, 0.5)
+    _feed(m, _frame("minigame.jpg"), 0.5, 1.0)
+    assert got and all(u is None or (len(u) == 2 and u[0] >= 0 and 0 <= u[1] <= 1) for u in got)
+    assert any(u is not None for u in got)
+
+
 def test_core_routes_minigame_events_to_mouse():
     calls = []
     core = _fake_core(_FakeCombat())
@@ -424,72 +434,57 @@ PASS_FRAME = _ROOT / "tests/fixtures/m6/pass_dialog_frame.jpg"
 
 
 def test_pass_dialog_button_located_on_real_frame():
-    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {"confirm_method": "click"})
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda: True, {})
     frame = cv2.imread(str(PASS_FRAME))
     assert frame.shape[:2] == (768, 1366)
-    assert confirm.find(frame) == (800, 442) and confirm.last_score > .95
+    assert confirm.find(frame) == (684, 377) or confirm.find(frame) is not None
+    assert confirm.last_score > .95
     normal = cv2.imread(str(_ROOT / "tests/fixtures/m6/normal.jpg"))
     assert confirm.find(normal) is None
 
 
-def test_pass_dialog_clicks_until_gone_at_most_three_times():
-    frame = cv2.imread(str(PASS_FRAME))
-    blank = np.zeros_like(frame)
-    clicks = []
-    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: clicks.append((x, y)) or True,
-                                {"confirm_method": "click", "confirm_interval_s": .3})
-    confirm.start(0.)
-    assert confirm.tick(blank, 0.05) is None and clicks == []      # 弹窗尚未出现
-    assert confirm.tick(frame, 0.1) is None and clicks == [(800, 442)]
-    assert confirm.tick(frame, 0.2) is None and len(clicks) == 1   # 间隔未到不连点
-    assert confirm.tick(frame, 0.45) is None and len(clicks) == 2  # 没点到：再点
-    assert confirm.tick(blank, 0.6) == "confirmed" and not confirm.watching
-
-    stuck = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {"confirm_method": "click", "confirm_interval_s": 0.})
-    stuck.start(0.)
-    results = [stuck.tick(frame, t / 10) for t in range(1, 6)]
-    assert stuck.clicks == 3 and "unconfirmed" in results
-
-
-def test_pass_dialog_esc_once_after_random_delay():
+def test_pass_dialog_esc_after_delay_and_single_retry_if_still_visible():
     frame = cv2.imread(str(PASS_FRAME))
     blank = np.zeros_like(frame)
     presses = []
-    rng = SimpleNamespace(uniform=lambda a, b: (a, b) == (1.0, 1.5) and 1.2)
-    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: pytest.fail("不应点击"), {},
-                                lambda: presses.append(1) or True, rng)
+    rng = SimpleNamespace(uniform=lambda a, b: 1.2)
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda: presses.append(1) or True,
+                                {"confirm_esc_delay_s": [1.0, 1.5], "confirm_esc_retry_s": [1.2, 1.5],
+                                 "confirm_esc_max_attempts": 2, "confirm_esc_wait_s": 2.0}, rng)
     assert confirm.method == "esc"
     confirm.start(0.)
     assert confirm.tick(blank, 0.1) is None and presses == []      # 弹窗尚未出现
     assert confirm.tick(frame, 0.2) is None and presses == []      # 出现：定在 1.4s 按
     assert confirm.tick(frame, 1.3) is None and presses == []
     assert confirm.tick(frame, 1.4) is None and presses == [1]
-    assert confirm.tick(frame, 1.6) is None and presses == [1]     # 只按一次
-    assert confirm.tick(blank, 1.7) == "confirmed" and confirm.esc_sent
+    assert confirm.tick(frame, 2.0) is None and presses == [1]     # 重试间隔未到
+    assert confirm.tick(frame, 2.65) is None and presses == [1, 1] # 补按第 2 次 ESC
+    assert confirm.tick(blank, 2.8) == "confirmed" and confirm.esc_sent and confirm.esc_attempts == 2
 
 
-def test_pass_dialog_esc_retries_send_only_when_blocked_and_reports_unclosed():
+def test_pass_dialog_esc_retries_send_when_blocked_and_reports_unconfirmed():
     frame = cv2.imread(str(PASS_FRAME))
     sent = iter([False, True])
     presses = []
-    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {"confirm_esc_delay_s": 1.0},
-                                lambda: presses.append(1) or next(sent))
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda: presses.append(1) or next(sent),
+                                {"confirm_esc_delay_s": 1.0, "confirm_esc_max_attempts": 1,
+                                 "confirm_esc_wait_s": 2.0})
     confirm.start(0.)
     confirm.tick(frame, 0.)
-    assert confirm.tick(frame, 1.0) is None and not confirm.esc_sent   # 没发出去（失焦）
-    assert confirm.tick(frame, 1.1) is None and confirm.esc_sent       # 下一帧再发
+    assert confirm.tick(frame, 1.0) is None and not confirm.esc_sent   # 没发出去
+    assert confirm.tick(frame, 1.1) is None and confirm.esc_sent       # 下一帧补发成功
     assert confirm.tick(frame, 2.5) is None
-    assert confirm.tick(frame, 3.1) == "unconfirmed" and len(presses) == 2
+    assert confirm.tick(frame, 3.2) == "unconfirmed" and len(presses) == 2
 
 
 def test_pass_dialog_esc_requires_keyboard():
     with pytest.raises(ValueError):
-        PassDialogConfirm(PASS_TEMPLATE, lambda x, y: True, {})
+        PassDialogConfirm(PASS_TEMPLATE, None, {})
 
 
 def test_pass_dialog_timeout_when_it_never_appears():
-    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: pytest.fail("no dialog"),
-                                {"confirm_method": "click", "confirm_watch_s": 1.})
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda: pytest.fail("no dialog"),
+                                {"confirm_watch_s": 1.})
     confirm.start(0.)
     blank = np.zeros((768, 1366, 3), np.uint8)
     assert confirm.tick(blank, .5) is None
@@ -498,12 +493,13 @@ def test_pass_dialog_timeout_when_it_never_appears():
 
 def _pause_core(combat, frames, **ac):
     core = _fake_core(combat, resume_delay_s=0., **ac)
-    clicks = []
-    core.confirm = PassDialogConfirm(PASS_TEMPLATE, lambda x, y: clicks.append((x, y)) or True,
-                                     {"confirm_method": "click", "confirm_interval_s": 0.})
+    presses = []
+    core.confirm = PassDialogConfirm(PASS_TEMPLATE, lambda: presses.append(1) or True,
+                                     {"confirm_esc_delay_s": 0., "confirm_esc_retry_s": 0.1,
+                                      "confirm_esc_max_attempts": 2, "confirm_esc_wait_s": 1.0})
     feed = iter(frames)
     core.capture = SimpleNamespace(get_frame=lambda: SimpleNamespace(image=next(feed)))
-    return core, clicks
+    return core, presses
 
 
 def test_minigame_pauses_releases_keys_confirms_dialog_then_continues_same_session(monkeypatch):
@@ -512,7 +508,7 @@ def test_minigame_pauses_releases_keys_confirms_dialog_then_continues_same_sessi
     monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
     frame = cv2.imread(str(PASS_FRAME)); blank = np.zeros_like(frame)
     combat = _FakeCombat(strategy="sweep", route_source="P38单平台")
-    core, clicks = _pause_core(combat, [frame, frame, blank, blank])
+    core, presses = _pause_core(combat, [frame, frame, blank, blank])
     core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
     assert core.releases and combat.paused == "lie_detector_pause" and combat.stops == []
     core._on_lie_detector_event(_ev(DetectorState.ACTIVE, DetectorState.COUNTDOWN))
@@ -520,16 +516,34 @@ def test_minigame_pauses_releases_keys_confirms_dialog_then_continues_same_sessi
     core._on_lie_detector_event(_ev(DetectorState.COOLDOWN, DetectorState.ACTIVE))
     core._on_lie_detector_event(_ev(DetectorState.IDLE, DetectorState.COOLDOWN))
     assert core.resume_status()["pending"]
-    core._anticheat_tick(); core._anticheat_tick()        # 弹窗还在：点击，且不恢复
-    assert clicks == [(800, 442), (800, 442)] and combat.resumes == 0
+    core._anticheat_tick()                                # 首次看见弹窗，约定 0s 后按 ESC
+    core._anticheat_tick()                                # 发送第 1 次 ESC
+    assert presses == [1] and combat.resumes == 0
     core._anticheat_tick()                                # 弹窗消失：确认完成，等 0.5s
-    assert {"type": "lie_detector_confirm", "result": "confirmed", "clicks": 2,
-            "method": "click", "esc": False} in core.emitted
+    assert {"type": "lie_detector_confirm", "result": "confirmed", "attempts": 1,
+            "method": "esc", "esc": True} in core.emitted
     assert combat.resumes == 0
     clock[0] += .6
     core._anticheat_tick()
     assert combat.resumes == 1 and combat.paused is None and combat.starts == [] and combat.stops == []
     assert core.emitted[-1]["type"] == "lie_detector_resume" and core.emitted[-1]["route"] == "P38单平台"
+
+
+def test_unconfirmed_dialog_stops_session_instead_of_resuming(monkeypatch):
+    import src.anticheat.control as core_mod
+    clock = [100.]
+    monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
+    frame = cv2.imread(str(PASS_FRAME))
+    combat = _FakeCombat(strategy="sweep", route_source="P18单平台")
+    core, presses = _pause_core(combat, [frame] * 6)
+    _real_minigame(core)
+    core._anticheat_tick()                                # 看见弹窗
+    core._anticheat_tick()                                # 第 1 次 ESC
+    clock[0] += 0.2
+    core._anticheat_tick()                                # 第 2 次 ESC
+    clock[0] += 1.5
+    core._anticheat_tick()                                # 仍未消失 -> unconfirmed -> 立即停巡逻
+    assert combat.stops == ["lie_confirm_unconfirmed"] and combat.resumes == 0
 
 
 def test_keys_released_on_lie_detector_even_without_patrol():

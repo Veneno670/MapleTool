@@ -137,7 +137,11 @@ class DetectorMedia:
                 if output.exists() and output.stat().st_size >= 512*2**20:
                     reason = 'byte_limit'
                     break
-                pkt = self.capture.get_frame() if self.capture is not None else self._frame
+                pkt = (self._frame if self._frame is not None
+                       else getattr(self.capture, 'latest', None) if self.capture is not None
+                       else None)
+                if pkt is None and self.capture is not None:
+                    pkt = self.capture.get_frame()
                 if pkt is not None:
                     image = pkt.image
                     current_size = (image.shape[1], image.shape[0])
@@ -172,7 +176,18 @@ class DetectorMedia:
                                                           encoding='utf-8')
                 except OSError as exc:
                     data['error'] = str(exc)
+            self._prune()
             self._event(episode, 'recording_error' if data['error'] else 'recording_finished', **data)
+
+    def _prune(self):
+        keep = max(1, int(self.cfg.get('max_recordings', 30)))
+        try:
+            avis = sorted(self.directory.glob('*.avi'))
+            for old in avis[:-keep]:
+                old.unlink(missing_ok=True)
+                old.with_suffix('.json').unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def close(self):
         with self._lock:

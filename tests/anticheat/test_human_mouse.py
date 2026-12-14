@@ -134,9 +134,10 @@ def test_closed_gate_during_compute_blocks_dispatch(tmp_path, monkeypatch):
     assert not f.follow(500, 0) and not moves
 
 
-def test_default_config_selects_b_and_unknown_mode_is_rejected():
-    from src.common.config import load_config
+def test_b_still_selectable_and_unknown_mode_is_rejected():
+    # 11-29 默认改为 clean_follow；B（human_pursuit）保留可切回，验收前不删
     from src.core import ConsoleCore
-    assert isinstance(ConsoleCore._lie_mouse_smoother(load_config()["anticheat"]), HumanPursuitFilter)
+    assert isinstance(ConsoleCore._lie_mouse_smoother({"mouse_smoothing": {"mode": "human_pursuit"}}),
+                      HumanPursuitFilter)
     with pytest.raises(ValueError, match="滤波模式"):
         ConsoleCore._lie_mouse_smoother({"mouse_smoothing": {"mode": "typo"}})

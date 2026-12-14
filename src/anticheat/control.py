@@ -23,12 +23,9 @@ class LieDetectorControl:
         backend = self.driver.backend
         if not hasattr(backend, "mouse_backend"):
             return None
-        if self.remote:
-            # PC2 的光标读不到：记住上一次发出的坐标，跨启动保留（11-25）
-            return backend.mouse_backend(screen_size=self.windows.screen_size,
-                                         client_origin=self.windows.client_origin,
-                                         store=self.runtime / "mouse_position.json")
-        return backend.mouse_backend()
+        return backend.mouse_backend(screen_size=self.windows.screen_size,
+                                     client_origin=self.windows.client_origin,
+                                     store=self.runtime / "mouse_position.json")
 
     def _press_esc(self) -> bool:
         """测谎通过弹窗：通过当前键盘后端（ESP32）点按一次 ESC；未允许控制或游戏不在前台时不发。"""
@@ -53,7 +50,7 @@ class LieDetectorControl:
         cfg = ac.get("idle_mouse") or {}
         check = None
         backend = getattr(self.mouse, "backend", None)
-        if self.remote and backend is not None and hasattr(self.windows, "latest_raw"):
+        if backend is not None and hasattr(self.windows, "latest_raw"):
             # 双机：在采集到的 PC2 整屏画面里核对光标（相对坐标鼠标只靠记账，11-26）
             from src.anticheat.cursor_check import CursorCheck
             try:
@@ -63,9 +60,15 @@ class LieDetectorControl:
             if check is not None:
                 if hasattr(backend, "locate"):
                     backend.locate = check.locate
-                self.mouse.verify = lambda: check.check_async("测谎开局", min_fix_px=80)
-                # 整屏找要 0.1~0.2 秒，放单独线程；准星和光标的相对位置各局不同（±30px），只在偏 >80px 时纠正，
-                # 平时位置靠预告期间的手套核对保证（11-27）
+
+                def verify_on_open():
+                    im = getattr(self, "idle_mouse", None)
+                    verified_at = getattr(im, "stage_verified_at", -1e9) if im is not None else -1e9
+                    if time.perf_counter() - verified_at < 6.0 and check.misses == 0 and not check.suspect:
+                        return
+                    check.check_async("测谎开局", min_fix_px=80)
+
+                self.mouse.verify = verify_on_open
         if not cfg.get("enabled", True) or backend is None:
             return None
         from src.anticheat.idle_mouse import IdleMouse
@@ -78,36 +81,65 @@ class LieDetectorControl:
         def busy():
             confirm = getattr(self, "confirm", None)
             return (self.lie_detector.state.value != "IDLE" or self.mouse.active
+                    or self._resume_at is not None
                     or (confirm is not None and confirm.watching))
 
         def patrolling():
             combat = getattr(self, "combat", None)
-            return bool(combat is not None and combat.running)
+            return bool(combat is not None and combat.running and not getattr(combat, "paused", False)
+                        and self._resume_at is None)
 
-        # 平时挪动只在双机开：单机时光标就是用户自己的鼠标，Windows 能直接读到位置
-        return IdleMouse(self.mouse.backend, lambda: self.windows.find() or 0,
+        # 防三只手：任一键盘按键（攻击/瞬移/方向/ESC）按下或刚松开静默窗口内禁止平时挪鼠标；挪动中途按任何键立即停手
+        quiet_cfg = cfg.get("hand_quiet_s", (0.8, 1.3, 2.5))
+        quiet_sampler = HoldSampler({"quiet": tuple(float(v) * 1000.0 for v in quiet_cfg)}, 0.5) if isinstance(quiet_cfg, (list, tuple)) and len(quiet_cfg) == 3 else None
+        quiet_state = {"last_act": float("-inf"), "need": 1.3}
+
+        def keyboard_active():
+            return bool(self.driver.active)
+
+        def keyboard_busy():
+            if self.driver.active:
+                return True
+            last_act = getattr(self.driver, "last_activity_at",
+                               getattr(self.driver, "last_movement_at", float("-inf")))
+            if last_act != quiet_state["last_act"]:
+                quiet_state["last_act"] = last_act
+                quiet_state["need"] = (quiet_sampler.seconds("quiet", 1.3)
+                                       if quiet_sampler is not None else float(quiet_cfg or 0.0))
+            return (time.perf_counter() - last_act) < quiet_state["need"]
+
+        return IdleMouse(self.mouse.backend, lambda: 0,
                          lambda: self.allowed and not self.user_paused and self._game_foreground(), busy,
-                         lambda: self.mouse.active, player_screen, cfg, wander=bool(self.remote), check=check,
-                         patrolling=patrolling)
+                         lambda: self.mouse.active, player_screen, cfg, wander=True, check=check,
+                         patrolling=patrolling, keyboard_busy=keyboard_busy, keyboard_active=keyboard_active)
 
     @staticmethod
     def _lie_mouse_smoother(ac: dict):
         sm = ac.get("mouse_smoothing") or {}
         if not sm.get("enabled", True):
             return None
-        mode = str(sm.get("mode", "human_pursuit")).lower()
+        mode = str(sm.get("mode", "clean_follow")).lower()
+        if mode == "clean_follow":
+            from src.anticheat.clean_follow import CleanFollowFilter
+            return CleanFollowFilter(q=float(sm.get("clean_q", 150.0)), r=float(sm.get("clean_r", 6.0)),
+                                     follow_w=float(sm.get("follow_w", 60.0)),
+                                     jump_px=float(sm.get("jump_px", 60.0)),
+                                     jump_confirm=int(sm.get("jump_confirm", 3)),
+                                     jump_hold_s=float(sm.get("jump_hold_s", 0.15)),
+                                     unsure_gate=bool(sm.get("unsure_gate", True)),
+                                     unsure_spread_px=float(sm.get("unsure_spread_px", 20.0)),
+                                     unsure_conf=float(sm.get("unsure_conf", 0.5)),
+                                     unsure_hold_s=float(sm.get("unsure_hold_s", 0.5)),
+                                     still_px=float(sm.get("still_px", 3.0)),
+                                     still_window_s=float(sm.get("still_window_s", 4.0)),
+                                     human_habit=bool(sm.get("human_habit", True)),
+                                     pause_scale=float(sm.get("pause_scale", 1.0)),
+                                     stroke_tempo=float(sm.get("stroke_tempo", 1.0)),
+                                     bow_scale=float(sm.get("bow_scale", 1.0)))
         if mode == "human_pursuit":
             from src.anticheat.human_mouse import HumanPursuitFilter
             return HumanPursuitFilter()
-        if mode != "one_euro":
-            raise ValueError(f"未知的测谎鼠标滤波模式：{mode}")
-        from src.anticheat.smoothing import OneEuroFilter2D, PursuitFilter
-        return PursuitFilter(OneEuroFilter2D(float(sm.get("min_cutoff_hz", 4.0)), float(sm.get("beta", 0.02))),
-                             deadzone_px=float(sm.get("deadzone_px", 1.5)),
-                             still_speed=float(sm.get("still_speed", 60.0)),
-                             lateral_speed=float(sm.get("lateral_speed", 0.0)),
-                             moving_speed=float(sm.get("moving_speed", 120.0)),
-                             entry_s=float(sm.get("entry_s", 0.0)))
+        raise ValueError(f"未知的测谎鼠标滤波模式：{mode}")
 
     def _lie_detector_busy(self):
         """测谎预告、小游戏、确认弹窗期间为真：留证录像在此期间不写盘。"""
@@ -146,8 +178,8 @@ class LieDetectorControl:
         elif event.old_state.value == "ACTIVE":
             self.mouse.end()
         if event.should_pause_combat():
-            # 测谎开始：无论是否在巡逻都先松开全部按键
-            self.driver.release_all()
+            # 测谎开始：常规场景按错峰顺序逐键松开，避免多键在同一 1ms USB 帧内齐清（H9）
+            getattr(self.driver, "release_soft", self.driver.release_all)()
         confirm = getattr(self, "confirm", None)
         if (confirm is not None and event.old_state.value == "ACTIVE"
                 and event.state.value == "COOLDOWN" and not event.transient):
@@ -193,7 +225,36 @@ class LieDetectorControl:
                 self._paused_by_detector = False
                 self.combat.stop_session("lie_detector_active")
                 return
-            self._resume_at = time.perf_counter() + float(ac.get("resume_delay_s", 2.0))
+            self._resume_at = time.perf_counter() + LieDetectorControl._sample_resume_delay(self, ac)
+
+    @staticmethod
+    def _sample_resume_delay(owner, ac: dict) -> float:
+        from src.input.humanize import HoldSampler
+        raw = ac.get("resume_delay_s", 2.0)
+        if isinstance(raw, (list, tuple)) and len(raw) == 3:
+            lo, med, hi = (float(v) for v in raw)
+            if hi <= lo:
+                return max(0.0, med)
+            key = (lo, med, hi)
+            sampler = getattr(owner, "_idle_resume_sampler", None)
+            if sampler is None or getattr(sampler, "_cfg_key", None) != key:
+                sampler = HoldSampler({"resume": (lo * 1000.0, med * 1000.0, hi * 1000.0)}, 0.5)
+                sampler._cfg_key = key
+                owner._idle_resume_sampler = sampler
+            return sampler.seconds("resume", med)
+        base = max(0.0, float(raw))
+        if base <= 0.0:
+            return 0.0
+        extra_cfg = ac.get("resume_delay_extra_s")
+        if isinstance(extra_cfg, (list, tuple)) and len(extra_cfg) == 3 and float(extra_cfg[2]) > float(extra_cfg[0]):
+            key = tuple(float(v) for v in extra_cfg)
+            sampler = getattr(owner, "_idle_resume_extra_sampler", None)
+            if sampler is None or getattr(sampler, "_cfg_key", None) != key:
+                sampler = HoldSampler({"resume_extra": tuple(v * 1000.0 for v in key)}, 0.5)
+                sampler._cfg_key = key
+                owner._idle_resume_extra_sampler = sampler
+            return base + sampler.seconds("resume_extra", key[1])
+        return base
 
     def _anticheat_tick(self) -> None:
         """AntiCheatLoop 每轮调用：先处理测谎通过弹窗，再到时继续被测谎暂停的会话。"""
@@ -224,7 +285,7 @@ class LieDetectorControl:
                    **({} if ok else {"error": "会话已停止"})})
 
     def _confirm_tick(self) -> bool:
-        """测谎通过弹窗：观察中点击确认（最多 confirm_clicks 次）。返回是否已无待处理弹窗。"""
+        """测谎通过弹窗：观察中按 ESC 确认（含 1 次重试）。若弹窗始终关不掉，立即停巡逻并推送告警！"""
         confirm = getattr(self, "confirm", None)
         if confirm is None or not confirm.watching:
             return True
@@ -232,13 +293,29 @@ class LieDetectorControl:
         result = confirm.tick(packet.image if packet is not None else None, time.perf_counter())
         if result is None:
             return False
+        attempts = getattr(confirm, "esc_attempts", int(bool(confirm.esc_sent)))
         if result != "timeout":
-            log.warning("[M6] 测谎通过弹窗：%s（%s）", result,
-                        ("已按 ESC" if confirm.esc_sent else "未按 ESC") if confirm.method == "esc"
-                        else f"点击 {confirm.clicks} 次")
-        self.emit({"type": "lie_detector_confirm", "result": result, "clicks": confirm.clicks,
-                   "method": confirm.method, "esc": confirm.esc_sent})
-        delay = float(self.cfg.get("anticheat", {}).get("confirm_resume_delay_s", 0.5))
+            log.warning("[M6] 测谎通过弹窗：%s（ESC 发送 %d 次）", result, attempts)
+        if result == "unconfirmed":
+            log.error("[M6] 测谎通过弹窗连续按 ESC 仍未关闭，停止巡逻并告警，绝不隔着模态框盲跑！")
+            self._cancel_lie_detector_resume()
+            if self.combat.running:
+                self.combat.stop_session("lie_confirm_unconfirmed")
+            self.emit({"type": "lie_detector_confirm", "result": result,
+                       "method": "esc", "esc": confirm.esc_sent, "attempts": attempts, "stopped": True})
+            return False
+        self.emit({"type": "lie_detector_confirm", "result": result,
+                   "method": "esc", "esc": confirm.esc_sent, "attempts": attempts})
+        raw_delay = self.cfg.get("anticheat", {}).get("confirm_resume_delay_s", [0.75, 1.05, 2.2])
+        if isinstance(raw_delay, (list, tuple)) and len(raw_delay) == 3:
+            sampler = getattr(self, "_confirm_resume_sampler", None)
+            if sampler is None:
+                from src.input.humanize import HoldSampler
+                sampler = HoldSampler({"resume": tuple(float(v) * 1000.0 for v in raw_delay)}, 0.5)
+                self._confirm_resume_sampler = sampler
+            delay = sampler.seconds("resume", float(raw_delay[1]))
+        else:
+            delay = float(raw_delay)
         with self._resume_lock:
             if self._resume_at is not None:
                 # 弹窗关闭后稍等界面恢复再继续

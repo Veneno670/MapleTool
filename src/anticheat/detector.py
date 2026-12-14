@@ -45,7 +45,9 @@ class LieDetectorMonitor:
     def __init__(self, on_event: Callable[[DetectionEvent], None] | None = None,
                  idle_fps: float = 5.0, active_fps: float = 30.0,
                  enable_dialog_sentinel: bool = True,
-                 on_track: Callable[[float, float], None] | None = None):
+                 on_track: Callable[..., None] | None = None):
+        """on_track(x, y, uncertainty)：小游戏中每帧的目标客户区坐标，uncertainty 为跟踪器的
+        (候选分歧 px, 置信度)，跟踪器不提供时为 None（鼠标跟随据此「拿不准先不跟」，11-29）。"""
         self.on_event, self.on_track = on_event, on_track
         self.idle_period = 1.0 / idle_fps
         self.active_period = 1.0 / active_fps
@@ -97,6 +99,10 @@ class LieDetectorMonitor:
             tr = result.track_result
             target = ((tr.x, tr.y) if result.state == DetectorState.ACTIVE and tr is not None
                       and tr.initialized else None)
+            unc = None
+            if target is not None:
+                probe = getattr(self.sm.tracker, "uncertainty", None)
+                unc = probe() if callable(probe) else None
         t_events = time.perf_counter()
         for event in events:
             log.warning("[M6] 测谎状态 %s → %s：%s", event.old_state.value, event.state.value, event.message)
@@ -110,7 +116,7 @@ class LieDetectorMonitor:
         events_s = t_track - t_events
         if target is not None and self.on_track is not None:
             try:
-                self.on_track(*target)
+                self.on_track(*target, unc)
             except Exception:
                 log.exception("测谎目标回调失败")
         self.last_timing = (update_s, events_s, time.perf_counter() - t_track)
@@ -286,9 +292,6 @@ class AntiCheatLoop(threading.Thread):
                                     a["frames"], a["seconds"], a["fps"], a["grab"], a["media"], a["update"],
                                     a["events"], a["track"], a["check_other"], a["tick"], a["total"], a["wait"],
                                     a["capture_gap"], a["skipped_pct"], a["stale_polls"], a["throttled"])
-                set_fast = getattr(self.capture, 'set_fast', None)
-                if set_fast is not None:
-                    set_fast(active)
                 if self.on_tick is not None:
                     self.on_tick()
                 t_end = time.perf_counter()

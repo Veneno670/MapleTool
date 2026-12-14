@@ -163,6 +163,47 @@ def test_esp32_mouse_remembers_last_position_across_restarts(tmp_path):
     assert other.cursor() is None                                    # 屏幕变了不用旧坐标
 
 
+def test_esp32_mouse_move_never_flushes_disk_in_hot_path(tmp_path):
+    """12-03：60Hz 测谎跟随里 move() 绝不触发同步写盘（曾因 os.replace 阻塞 1.32s）；由 flush()/click() 落盘。"""
+    import threading
+    from src.input.esp32_mouse import Esp32Mouse
+
+    class Dev:
+        def move(self, x, y):
+            pass
+
+        def button(self, btn, down):
+            pass
+
+    store = tmp_path / "mouse_position.json"
+    m = Esp32Mouse(Dev(), screen_size=(1920, 1080), client_origin=lambda: (0, 0), store=store)
+    for i in range(60):
+        m.move(600 + i, 350 + i)
+    assert not store.exists()                                        # 热路径 move() 零写盘
+    m.flush()
+    assert store.exists()
+    m.click(700, 420)
+    again = Esp32Mouse(Dev(), screen_size=(1920, 1080), client_origin=lambda: (0, 0), store=store)
+    assert again.cursor() == (700, 420)                              # click() 自动落盘
+    # 多线程并发 flush 不抛竞争异常
+    errors = []
+
+    def worker(offset):
+        try:
+            for k in range(20):
+                m.move(700 + offset + k, 420)
+                m.flush()
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i * 10,)) for i in range(4)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(timeout=5)
+    assert not errors
+
+
 class _Finder:
     def __init__(self, point):
         self.point, self.calls = point, []
@@ -475,3 +516,96 @@ def test_esp32_mouse_ignores_moves_while_homing():
     assert dev.rel[-1] == (100, 50)
     single = Esp32Mouse(Dev(), screen_size=(1920, 1080))
     assert not single.begin_home()                                            # 单机读得到光标，不归位
+
+
+def test_wander_blocked_or_cancelled_when_right_hand_uses_movement_keys():
+    b = _Mouse(cursor=(700, 400))
+    kb_busy = {"v": True}
+    kb_active = {"v": False}
+    idle = IdleMouse(b, lambda: 7, lambda: True, lambda: False, lambda: False, lambda: None,
+                     rng=random.Random(5), keyboard_busy=lambda: kb_busy["v"],
+                     keyboard_active=lambda: kb_active["v"])
+    idle.mover.sleep = lambda s: None
+    assert not idle.wander_once() and b.moves == []                           # 方向键刚松开静默期内不启动
+    kb_busy["v"] = False
+    # 中途按下方向键：立刻中断挪动，绝不同时「右手按方向 + 挪鼠标」
+    orig_move = b.move
+
+    def move_then_press(sx, sy):
+        orig_move(sx, sy)
+        if len(b.moves) >= 3:
+            kb_active["v"] = True
+
+    b.move = move_then_press
+    assert not idle.wander_once()
+    assert 3 <= len(b.moves) <= 4
+
+
+def test_pick_includes_natural_micro_adjustments_within_region():
+    idle, _ = _idle(cursor=(700, 400), seed=9)
+    dists = [math.hypot(p[0] - 600, p[1] - 350) for _ in range(80) for p in [idle.pick((600.0, 350.0))]]
+    assert any(d < 120 for d in dists) and any(d > 200 for d in dists)
+
+
+def test_pick_never_clusters_on_region_boundaries():
+    idle, _ = _idle(cursor=(700, 400), seed=21)
+    x1, y1, x2, y2 = idle.region
+    pts = [idle.pick((700.0, 400.0)) for _ in range(500)]
+    assert all(x1 < x < x2 and y1 < y < y2 for x, y in pts)
+
+
+def test_wander_aborts_home_when_keyboard_becomes_active():
+    from src.anticheat.cursor_check import CursorCheck
+    b = _RelMouse(cursor=(1544, 688), real=[654, 396])
+    check = CursorCheck(b, _Frames(), _SeqFinder([None], [None]), sleep=lambda s: None)
+    check.misses = 2
+    kb_active = {"v": False}
+    clock = {"t": 1000.0}
+    idle = IdleMouse(b, lambda: 7, lambda: True, lambda: False, lambda: False, lambda: None,
+                     {}, rng=random.Random(5), clock=lambda: clock["t"], check=check,
+                     keyboard_busy=lambda: False, keyboard_active=lambda: kb_active["v"])
+    idle.mover.sleep = lambda s: clock.__setitem__("t", clock["t"] + s)
+    idle.mover.clock = lambda: clock["t"]
+    orig_nudge = b.nudge
+
+    def nudge_then_press(dx, dy):
+        orig_nudge(dx, dy)
+        if len(b.nudges) >= 5:
+            kb_active["v"] = True
+
+    b.nudge = nudge_then_press
+    assert not idle.wander_once()
+    assert 5 <= len(b.nudges) <= 6 and b.cursor() is None and not b.homing
+
+
+def test_human_mover_overshoot_dwell_curve_and_streaming_flag():
+    class Dev:
+        streaming_idle_mouse = False
+
+    class StreamMouse(_Mouse):
+        def __init__(self):
+            super().__init__(cursor=(100, 100))
+            self.device = Dev()
+            self.flags = []
+
+        def move(self, sx, sy):
+            self.flags.append(self.device.streaming_idle_mouse)
+            super().move(sx, sy)
+
+    b = StreamMouse()
+    m, _ = _mover(b, seed=2)
+    # Find an overshoot path
+    found_over = False
+    for s in range(40):
+        m.rng = random.Random(s)
+        path = m.path((100, 100), (700, 100), overshoot=True)
+        xs = [p[1] for p in path]
+        if max(xs) > 705.0:
+            found_over = True
+            peak_idx = max(range(len(path)), key=lambda i: path[i][1])
+            pull_ys = [abs(p[2] - 100.0) for p in path[peak_idx:]]
+            assert max(pull_ys) > 0.1
+            break
+    assert found_over
+    assert m.move((100, 100), (700, 100), lambda: False)
+    assert b.flags and all(b.flags) and not b.device.streaming_idle_mouse

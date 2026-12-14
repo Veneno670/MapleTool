@@ -13,6 +13,8 @@ import random
 import time
 from collections.abc import Callable
 
+from src.input.humanize import HoldSampler, bounded_offset, bounded_point
+
 Point = tuple[float, float]
 
 
@@ -43,6 +45,8 @@ class HumanMover:
         self.rng = rng or random.Random()
         self.hz = float(hz)
         self.sleep, self.clock = sleep, clock
+        self._overshoot_sampler = HoldSampler({"dwell": (18.0, 30.0, 62.0), "back": (85.0, 118.0, 185.0)},
+                                              0.5, self.rng)
 
     def duration(self, dist: float) -> float:
         return fitts_seconds(dist, self.rng)
@@ -64,8 +68,10 @@ class HumanMover:
         if over:
             k = self.rng.uniform(0.02, 0.06) * dist
             tx, ty = ex + ux * k + nx * self.rng.gauss(0, 2), ey + uy * k + ny * self.rng.gauss(0, 2)
-        p1 = (sx + 0.3 * dx + bend1 * nx, sy + 0.3 * dy + bend1 * ny)
-        p2 = (sx + 0.75 * dx + bend2 * nx, sy + 0.75 * dy + bend2 * ny)
+        t1 = bounded_point(0.30, 0.22, 0.38, self.rng)
+        t2 = bounded_point(0.75, 0.66, 0.84, self.rng)
+        p1 = (sx + t1 * dx + bend1 * nx, sy + t1 * dy + bend1 * ny)
+        p2 = (sx + t2 * dx + bend2 * nx, sy + t2 * dy + bend2 * ny)
         total = self.duration(dist)
         n = max(2, int(total * self.hz))
         out = []
@@ -73,26 +79,45 @@ class HumanMover:
             x, y = bezier((sx, sy), p1, p2, (tx, ty), min_jerk(i / n))
             out.append((total * i / n, x, y))
         if over:
-            back = self.rng.uniform(0.08, 0.16)
+            dwell = self._overshoot_sampler.seconds("dwell", 0.030)
+            back = self._overshoot_sampler.seconds("back", 0.118)
+            pdx, pdy = ex - tx, ey - ty
+            pdist = math.hypot(pdx, pdy)
+            if pdist >= 1.0:
+                pnx, pny = -pdy / pdist, pdx / pdist
+                arc = bounded_offset(self.rng, 0.20) * pdist
+            else:
+                pnx, pny, arc = 0.0, 0.0, 0.0
+            q1 = (tx + 0.32 * pdx + arc * pnx, ty + 0.32 * pdy + arc * pny)
+            q2 = (tx + 0.72 * pdx + arc * 0.5 * pnx, ty + 0.72 * pdy + arc * 0.5 * pny)
             m = max(2, int(back * self.hz))
             for i in range(1, m + 1):
                 u = min_jerk(i / m)
-                out.append((total + back * i / m, tx + (ex - tx) * u, ty + (ey - ty) * u))
+                qx, qy = bezier((tx, ty), q1, q2, (ex, ey), u)
+                out.append((total + dwell + back * i / m, qx, qy))
         out[-1] = (out[-1][0], ex, ey)
         return out
 
     def move(self, start: Point, end: Point, cancelled: Callable[[], bool]) -> bool:
         """沿 path 发送绝对坐标；cancelled() 为真立即停下（光标停在已发出的最后一点）。"""
-        t0 = self.clock()
-        last = None
-        for t, x, y in self.path(start, end):
-            wait = t0 + t - self.clock()
-            if wait > 0:
-                self.sleep(wait)
-            if cancelled():
-                return False
-            pt = (int(round(x)), int(round(y)))
-            if pt != last:
-                self.backend.move(*pt)
-                last = pt
-        return True
+        dev = getattr(self.backend, "device", None)
+        has_stream = dev is not None and hasattr(dev, "streaming_idle_mouse")
+        if has_stream:
+            dev.streaming_idle_mouse = True
+        try:
+            t0 = self.clock()
+            last = None
+            for t, x, y in self.path(start, end):
+                wait = t0 + t - self.clock()
+                if wait > 0:
+                    self.sleep(wait)
+                if cancelled():
+                    return False
+                pt = (int(round(x)), int(round(y)))
+                if pt != last:
+                    self.backend.move(*pt)
+                    last = pt
+            return True
+        finally:
+            if has_stream:
+                dev.streaming_idle_mouse = False
