@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "map_id": "211042200",
+  "name": "P12",
+  "patrol_mode": "single",
+  "topology_signature": "fdd75a6d1191275e93e47cef158ba2e9e8a37a6ea3be26ac575e0d6091d7656f",
+  "platforms": [
+    {
+      "platform_id": 12,
+      "pick": [
+        1170.0,
+        -270.0
+      ],
+      "x_range": null
+    }
+  ],
+  "editor_source": {
+    "version": 1,
+    "map_path": "C:\\Users\\49703\\Documents\\Claude\\MapleTool\\data\\maps\\211042200\\map.json",
+    "render_path": null
+  },
+  "preview": {
+    "version": 1,
+    "offline": true,
+    "physics_source": "config/default.yaml",
+    "walk_speed": 138.75,
+    "endpoint_margin": 20,
+    "closed": true,
+    "seconds": 0.8648648648648649,
+    "actions": [
+      {
+        "leg": 1,
+        "kind": "sweep",
+        "source": 12,
+        "target": 12,
+        "points": [
+          [
+            1140.0,
+            -274.0
+          ],
+          [
+            1149,
+            -271.0
+          ],
+          [
+            1164,
+            -273.0
+          ],
+          [
+            1170,
+            -270.0
+          ],
+          [
+            1178,
+            -273.0
+          ],
+          [
+            1188,
+            -272.0
+          ],
+          [
+            1193,
+            -270.0
+          ],
+          [
+            1200.0,
+            -272.625
+          ]
+        ],
+        "seconds": 0.43243243243243246,
+        "edge_id": null,
+        "closure": true
+      },
+      {
+        "leg": 1,
+        "kind": "walk",
+        "source": 12,
+        "target": 12,
+        "points": [
+          [
+            1200.0,
+            -272.625
+          ],
+          [
+            1193,
+            -270.0
+          ],
+          [
+            1188,
+            -272.0
+          ],
+          [
+            1178,
+            -273.0
+          ],
+          [
+            1170,
+            -270.0
+          ],
+          [
+            1164,
+            -273.0
+          ],
+          [
+            1149,
+            -271.0
+          ],
+          [
+            1140.0,
+            -274.0
+          ]
+        ],
+        "seconds": 0.43243243243243246,
+        "edge_id": null,
+        "closure": true
+      }
+    ]
+  },
+  "anchor": {
+    "x": 1111.5
+  },
+  "chase_on_platform": true,
+  "flower": {
+    "enabled": true,
+    "lead_s": 15,
+    "x": 1071.5
+  }
+}

@@ -1,0 +1,1150 @@
+{
+  "status": "ok",
+  "map_id": "211042200",
+  "source": "E:\\冒险岛online\\mxdclassic\\Maplestory_Classic_Data\\StreamingAssets\\aa\\w",
+  "map_asset": "Assets/WzAssets/Json/Map/Map/Map2/211042200.wzjson",
+  "renderer_version": 5,
+  "output": "211042200.png",
+  "output_sha256": "964538bdd43f40e73bc943bee3ca972876aaca23f6bd47ce3bf77633c26cedaf",
+  "native_size": [
+    5271,
+    899
+  ],
+  "scale": 1,
+  "world_bounds": [
+    -1331,
+    -870,
+    3940,
+    29
+  ],
+  "counts": {
+    "tiles": 351,
+    "objects": 145,
+    "backgrounds": 0
+  },
+  "missing": [],
+  "optional_missing": [],
+  "minimap": {
+    "output": "211042200.minimap.png",
+    "output_sha256": "773513234a014d036975d40ae558ab4ad3bce26670740f18a1256cc5f453cbcb",
+    "canvas_size": [
+      329,
+      56
+    ],
+    "frame": "Map/Map/Map2/211042200/miniMap/canvas",
+    "world_size": [
+      5271,
+      899
+    ],
+    "center": [
+      1331,
+      870
+    ],
+    "magnification": 4
+  },
+  "clean_scene": {
+    "output": "211042200.clean.png",
+    "output_sha256": "964538bdd43f40e73bc943bee3ca972876aaca23f6bd47ce3bf77633c26cedaf",
+    "native_size": [
+      5271,
+      899
+    ]
+  },
+  "derived_outputs": [
+    {
+      "kind": "clean",
+      "output": "211042200.clean.png",
+      "output_sha256": "964538bdd43f40e73bc943bee3ca972876aaca23f6bd47ce3bf77633c26cedaf",
+      "size": [
+        5271,
+        899
+      ]
+    }
+  ],
+  "layout": {
+    "output": "211042200.layout.json",
+    "output_sha256": "8a86b2cfe6a909b1aea418d3552444ec3df69bfc024fd0e92f042f795e810e10"
+  },
+  "maprender": false,
+  "presentation": null,
+  "entities": [],
+  "entity_collection": null,
+  "backgrounds": [],
+  "assets": {
+    "bundles": [
+      {
+        "file": "json_573635e18aaf09bb1af0a8f165b71c75.bundle",
+        "size": 128874077,
+        "sha256": "6f275fa22488c864392f2b42f3d5adb870e541d88e02da479fa8f3a9e6ce5e8f"
+      },
+      {
+        "file": "spritesheet_fa1998bbc1509b70c09550e4d5a164c7.bundle",
+        "size": 750825556,
+        "sha256": "305de287fc7e891798d6fef847ec95490f3f5a5c6be5c0ee123e60c9048f2273"
+      }
+    ],
+    "sheets": [
+      "Map/Map/Map2/211042200",
+      "Map/Obj/trap",
+      "Map/Obj/dungeon2",
+      "Map/Tile/moltenRock",
+      "Map/Obj/connect"
+    ],
+    "decoded_texture_pages": 5,
+    "unique_sprites": 46,
+    "sprites": {
+      "Map/Map/Map2/211042200/miniMap/canvas": {
+        "key": "118b469f94c2f1390c21e4f1b7e7e393",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 329,
+          "height": 56
+        },
+        "origin": [
+          164.0,
+          28.0
+        ],
+        "size": [
+          329,
+          56
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Map/Map2/211042200/miniMap/canvas.png",
+        "png_sha256": "773513234a014d036975d40ae558ab4ad3bce26670740f18a1256cc5f453cbcb"
+      },
+      "Map/Obj/trap/area/0/0/0": {
+        "key": "89f7d728fdf3a6f2b793e4a12c5d4e49",
+        "page": 0,
+        "rect": {
+          "x": 1848,
+          "y": 106,
+          "width": 180,
+          "height": 110
+        },
+        "origin": [
+          90.0,
+          55.0
+        ],
+        "size": [
+          180,
+          110
+        ],
+        "shared_pixels_from": "9733bb3285b72825cbce7d83b6bb86fa",
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/trap/area/0/0/0.png",
+        "png_sha256": "ac7e4ba94727f13f6880b8c3294ae61e8c06c3668fd4ce3ed77b1688b9df4759"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/9/0": {
+        "key": "b621568613a13cd1456e8f43e22c35ef",
+        "page": 5,
+        "rect": {
+          "x": 1219,
+          "y": 425,
+          "width": 158,
+          "height": 91
+        },
+        "origin": [
+          79.0,
+          45.0
+        ],
+        "size": [
+          158,
+          91
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/9/0.png",
+        "png_sha256": "935e8bf27b9f7b359208ffb9da1704002fbc02068c871b140f231013ad781a15"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/8/0": {
+        "key": "b17edb5ca7884f2d25ac8734a600dcc2",
+        "page": 5,
+        "rect": {
+          "x": 1302,
+          "y": 0,
+          "width": 178,
+          "height": 43
+        },
+        "origin": [
+          89.0,
+          21.0
+        ],
+        "size": [
+          178,
+          43
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/8/0.png",
+        "png_sha256": "adfdf27b344877095255fc948b2b2106b34c392cab8a71e3c9683b9250e1d7ad"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/10/0": {
+        "key": "ceb8386d32ad761d33bf6e9da2ed2a12",
+        "page": 5,
+        "rect": {
+          "x": 1341,
+          "y": 564,
+          "width": 116,
+          "height": 51
+        },
+        "origin": [
+          58.0,
+          25.0
+        ],
+        "size": [
+          116,
+          51
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/10/0.png",
+        "png_sha256": "63025db881c4147190d58adbf19ea88eaa5f2443af54660c5143e6f0a6f284e3"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/14/0": {
+        "key": "8b84eb3bff264a237f8083449399d878",
+        "page": 5,
+        "rect": {
+          "x": 1439,
+          "y": 485,
+          "width": 65,
+          "height": 51
+        },
+        "origin": [
+          32.0,
+          25.0
+        ],
+        "size": [
+          65,
+          51
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/14/0.png",
+        "png_sha256": "5c04d2b723ad57565a0001861bd2316356692bedb96cea2fafe70c0b07347ea6"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/7/0": {
+        "key": "0a21d2becbdf3351fd6a2be5876c2440",
+        "page": 5,
+        "rect": {
+          "x": 1318,
+          "y": 950,
+          "width": 153,
+          "height": 62
+        },
+        "origin": [
+          76.0,
+          31.0
+        ],
+        "size": [
+          153,
+          62
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/7/0.png",
+        "png_sha256": "4c79ed5d9e20e267fdabf0ce80adade8f69b27f3a841aaad84e347e93e0a919d"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/3/0": {
+        "key": "b097969d13a22ebf3b7e4daf1c02b95b",
+        "page": 5,
+        "rect": {
+          "x": 904,
+          "y": 859,
+          "width": 67,
+          "height": 32
+        },
+        "origin": [
+          30.0,
+          15.0
+        ],
+        "size": [
+          67,
+          32
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/3/0.png",
+        "png_sha256": "2f2d1fd8977bda9adc4db11b0c99bddb6cc172b9ec75baf9ffec0de58fe93f9d"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/11/0": {
+        "key": "f712f0217208283157cdac852bb2a38c",
+        "page": 5,
+        "rect": {
+          "x": 127,
+          "y": 988,
+          "width": 126,
+          "height": 33
+        },
+        "origin": [
+          63.0,
+          16.0
+        ],
+        "size": [
+          126,
+          33
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/11/0.png",
+        "png_sha256": "4f401efa9754b068ac009995ce45a3a6518f624d9250950e879d8c889146ae5c"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/6/0": {
+        "key": "0d5314a1d85ffb13a65e3d3db25543f0",
+        "page": 5,
+        "rect": {
+          "x": 574,
+          "y": 980,
+          "width": 141,
+          "height": 43
+        },
+        "origin": [
+          70.0,
+          21.0
+        ],
+        "size": [
+          141,
+          43
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/6/0.png",
+        "png_sha256": "1cd7a3dfc4e0b39da12f365bdf35eab5060ddd630d7e1cd76b7d04f1325c4183"
+      },
+      "Map/Tile/moltenRock/edU/2": {
+        "key": "bc139c7a626ed4a7c9a4846d6b62a877",
+        "page": 0,
+        "rect": {
+          "x": 455,
+          "y": 0,
+          "width": 39,
+          "height": 36
+        },
+        "origin": [
+          21.0,
+          36.0
+        ],
+        "size": [
+          39,
+          36
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/edU/2.png",
+        "png_sha256": "fa67773adb63741f2dcbee3426c71df4d72649fc7b5926d9f3378aad11afb2bd"
+      },
+      "Map/Tile/moltenRock/edD/0": {
+        "key": "d7e31c00bf24b86f24b39aecf1484415",
+        "page": 0,
+        "rect": {
+          "x": 455,
+          "y": 111,
+          "width": 41,
+          "height": 37
+        },
+        "origin": [
+          23.0,
+          0.0
+        ],
+        "size": [
+          41,
+          37
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/edD/0.png",
+        "png_sha256": "1fbdf3b222cd64855756d080c01b6ec71f0615334a0f81a0c3a18ab82592b5bd"
+      },
+      "Map/Tile/moltenRock/edD/2": {
+        "key": "eadcfa4748b50af07e6900b065f5a648",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 171,
+          "width": 36,
+          "height": 37
+        },
+        "origin": [
+          20.0,
+          0.0
+        ],
+        "size": [
+          36,
+          37
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/edD/2.png",
+        "png_sha256": "1bde39ca1c3671b2790895a39c8f81eef48dc0aa9a51ed05ad173501c318e6de"
+      },
+      "Map/Tile/moltenRock/enH0/1": {
+        "key": "750946a9f04de2741bf25c1e5ae1ff80",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 104,
+          "width": 90,
+          "height": 41
+        },
+        "origin": [
+          0.0,
+          41.0
+        ],
+        "size": [
+          90,
+          41
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enH0/1.png",
+        "png_sha256": "8017e6cdbfc331d438c9a2cc6fea3b7324e9dc194c0d494d914806651ce12222"
+      },
+      "Map/Tile/moltenRock/enH1/1": {
+        "key": "7be1a2d426c52ef262e3cbddb8ba1708",
+        "page": 0,
+        "rect": {
+          "x": 364,
+          "y": 0,
+          "width": 90,
+          "height": 34
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          34
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enH1/1.png",
+        "png_sha256": "c54a9b6103f72d6202a5584cc511eb130ce4e648cf8c745c3f30e125d0914e55"
+      },
+      "Map/Tile/moltenRock/enH1/0": {
+        "key": "3b234d0477f90daa970d24c81a5705d2",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 37,
+          "width": 90,
+          "height": 41
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          41
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enH1/0.png",
+        "png_sha256": "09e38ff0e4431a212ea0ef94e6372c9f2ced1fe679eabf9725054704d683e729"
+      },
+      "Map/Tile/moltenRock/enH0/3": {
+        "key": "c736dd9f7cfec4befccfbb84f6adb3d6",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 146,
+          "width": 90,
+          "height": 40
+        },
+        "origin": [
+          0.0,
+          40.0
+        ],
+        "size": [
+          90,
+          40
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enH0/3.png",
+        "png_sha256": "1f8361cf8ff3dcbed4a24ea08edfdceffb7c460f824ba31a177aaba64cc87919"
+      },
+      "Map/Tile/moltenRock/edD/1": {
+        "key": "dffe81856de30366b997503e7f0918e0",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 209,
+          "width": 29,
+          "height": 36
+        },
+        "origin": [
+          14.0,
+          0.0
+        ],
+        "size": [
+          29,
+          36
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/edD/1.png",
+        "png_sha256": "97c173196de87dc67e92ee30ba2188271dbc51e35e54784d981dc3f2b29287f4"
+      },
+      "Map/Tile/moltenRock/enH1/2": {
+        "key": "8c320ed6ebbf446c76fa330b72f9d757",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 0,
+          "width": 90,
+          "height": 41
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          41
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enH1/2.png",
+        "png_sha256": "848a5fe66c076982807f3894f288ba827522a6b0da24cdb2d460d6dad26a22c4"
+      },
+      "Map/Tile/moltenRock/edU/1": {
+        "key": "77d752ccf1cfeea34562d45324e6571e",
+        "page": 0,
+        "rect": {
+          "x": 455,
+          "y": 74,
+          "width": 38,
+          "height": 36
+        },
+        "origin": [
+          18.0,
+          36.0
+        ],
+        "size": [
+          38,
+          36
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/edU/1.png",
+        "png_sha256": "5bd916bc024e5611e5654c88c937fe6b87df944c67585cbab7b3ed19ed289810"
+      },
+      "Map/Tile/moltenRock/enH0/4": {
+        "key": "99d9c33ddc8e90a8f1da080e990bcf24",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 61,
+          "width": 90,
+          "height": 42
+        },
+        "origin": [
+          0.0,
+          42.0
+        ],
+        "size": [
+          90,
+          42
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enH0/4.png",
+        "png_sha256": "13c8665b52e46e416f5af5e6f547fcc5a5ee3638ae843cc0262b5cd1382b73ed"
+      },
+      "Map/Tile/moltenRock/bsc/1": {
+        "key": "5cb9cde474bb68c0c1c7c692e17e17d1",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 183,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/bsc/1.png",
+        "png_sha256": "7d5562c92228c4721a609e0297c3aa0fdd38ad75a36eac0e65573f9cdaa05a18"
+      },
+      "Map/Tile/moltenRock/enH0/2": {
+        "key": "1e82f59e75395cbd6bcff090333d0314",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 0,
+          "width": 90,
+          "height": 36
+        },
+        "origin": [
+          0.0,
+          36.0
+        ],
+        "size": [
+          90,
+          36
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enH0/2.png",
+        "png_sha256": "76d21d8fd71f01fbc958c2e9bc79d2529e5e04f25d00f47db05adca99d217d60"
+      },
+      "Map/Tile/moltenRock/bsc/2": {
+        "key": "10db6f73e809fdcfa60cdfcaa12cde32",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 122,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/bsc/2.png",
+        "png_sha256": "fe5c11b5f98d5ba4fc135d189d84abd5269ffed1b82c905c44cfb495f0477d27"
+      },
+      "Map/Tile/moltenRock/bsc/4": {
+        "key": "78bb645049a52f4512b87414acc41610",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/bsc/4.png",
+        "png_sha256": "a1ed5bf33055cf76f459c1c16dc5066b33cc5899f7af4482dc897ff405ab0eaa"
+      },
+      "Map/Tile/moltenRock/bsc/3": {
+        "key": "596eac3b95064eeb3e86ab1d42049ab6",
+        "page": 0,
+        "rect": {
+          "x": 0,
+          "y": 61,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/bsc/3.png",
+        "png_sha256": "d93d3e797c079ecb48d3a26bf32cce730945f1c044aed31259f0896eceaa0d49"
+      },
+      "Map/Tile/moltenRock/edU/0": {
+        "key": "a68fa6cf5765e9d8bd614c6448ff13d0",
+        "page": 0,
+        "rect": {
+          "x": 455,
+          "y": 37,
+          "width": 39,
+          "height": 36
+        },
+        "origin": [
+          21.0,
+          36.0
+        ],
+        "size": [
+          39,
+          36
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/edU/0.png",
+        "png_sha256": "c65895071d9019c0dd33c1e16fbd548d07a19c9731c56de6e075dcfb0f03cc91"
+      },
+      "Map/Tile/moltenRock/enV1/1": {
+        "key": "3ec8d25d818206cec244e5cc6a2e36aa",
+        "page": 0,
+        "rect": {
+          "x": 219,
+          "y": 171,
+          "width": 22,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          22,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enV1/1.png",
+        "png_sha256": "6977103c28b85fb8a7244d7ae59d6503f6a1d73895510c8044647257732dfa68"
+      },
+      "Map/Tile/moltenRock/bsc/0": {
+        "key": "1bbd4d62670a286cb6978bc5dd3cedb8",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 0,
+          "width": 90,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/bsc/0.png",
+        "png_sha256": "65cdf25e31eac3eec4a4f343d56c86c64d44d1e630ff5681dc81a8efa9855d88"
+      },
+      "Map/Tile/moltenRock/slLU/0": {
+        "key": "a1bcce3929804a5cf74001097a0b11c4",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 137,
+          "width": 90,
+          "height": 91
+        },
+        "origin": [
+          90.0,
+          91.0
+        ],
+        "size": [
+          90,
+          91
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/slLU/0.png",
+        "png_sha256": "34b935a70c4704b49c85311bcf71dc5618c57affd01b2ecf9aa9643b04fea2c9"
+      },
+      "Map/Tile/moltenRock/slLD/0": {
+        "key": "14997ea8d43e6fe054110d946c2a2f5c",
+        "page": 0,
+        "rect": {
+          "x": 364,
+          "y": 35,
+          "width": 90,
+          "height": 95
+        },
+        "origin": [
+          90.0,
+          0.0
+        ],
+        "size": [
+          90,
+          95
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/slLD/0.png",
+        "png_sha256": "50bf01c4b1d1451726cc425c49003601cd24416aed9f80103acc4bff10bb0ffb"
+      },
+      "Map/Tile/moltenRock/slRD/0": {
+        "key": "ab95960a301eee6a63ade9caadcaf9aa",
+        "page": 0,
+        "rect": {
+          "x": 273,
+          "y": 42,
+          "width": 90,
+          "height": 94
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          90,
+          94
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/slRD/0.png",
+        "png_sha256": "63fd4c8d5ea2ed976c5843f68896308dd510a798e1edf887b76cb85f214db633"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/22/0": {
+        "key": "ae962319bb90664fda31e95c4e31817d",
+        "page": 5,
+        "rect": {
+          "x": 1230,
+          "y": 862,
+          "width": 175,
+          "height": 87
+        },
+        "origin": [
+          86.0,
+          3.0
+        ],
+        "size": [
+          175,
+          87
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/22/0.png",
+        "png_sha256": "e94b9169917495f452f4ff095cf8506245940d69b88eab7cf1547e2e1447b4ab"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/23/0": {
+        "key": "a15180af0188ca189c9005bdcde2e32a",
+        "page": 5,
+        "rect": {
+          "x": 1406,
+          "y": 765,
+          "width": 54,
+          "height": 47
+        },
+        "origin": [
+          27.0,
+          23.0
+        ],
+        "size": [
+          54,
+          47
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/23/0.png",
+        "png_sha256": "4a7b735205f1d170a0671456df5a4e34cb268e2903603c8c7065efb03f44cd48"
+      },
+      "Map/Obj/connect/rope/13/0/0": {
+        "key": "1a29e5909ba5e6b082fdd94def80dd29",
+        "page": 0,
+        "rect": {
+          "x": 897,
+          "y": 367,
+          "width": 13,
+          "height": 77
+        },
+        "origin": [
+          6.0,
+          38.0
+        ],
+        "size": [
+          13,
+          77
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/13/0/0.png",
+        "png_sha256": "0df4801d09b988b112139a815106c696fa8cee85df29cd8e897beece9da5bffd"
+      },
+      "Map/Obj/connect/rope/13/2/0": {
+        "key": "51f3433d2f1f76a37856595fd56c6ec4",
+        "page": 0,
+        "rect": {
+          "x": 884,
+          "y": 220,
+          "width": 9,
+          "height": 108
+        },
+        "origin": [
+          4.0,
+          54.0
+        ],
+        "size": [
+          9,
+          108
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/13/2/0.png",
+        "png_sha256": "a958793153e351220bfaae28134f7e1163bf9fb172365a2963b8d9dcd1563c22"
+      },
+      "Map/Obj/connect/rope/13/1/0": {
+        "key": "6a122e0c412cbc27164a02acee951360",
+        "page": 0,
+        "rect": {
+          "x": 887,
+          "y": 954,
+          "width": 9,
+          "height": 48
+        },
+        "origin": [
+          4.0,
+          24.0
+        ],
+        "size": [
+          9,
+          48
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/13/1/0.png",
+        "png_sha256": "7d7ff4db9cc5d3332a4cfdf9e43b111bbcc0611b2049dc8d02c696689ecb1d6d"
+      },
+      "Map/Obj/connect/rope/13/3/0": {
+        "key": "ce8a312615d515a3665387b940283a68",
+        "page": 0,
+        "rect": {
+          "x": 836,
+          "y": 877,
+          "width": 13,
+          "height": 61
+        },
+        "origin": [
+          6.0,
+          30.0
+        ],
+        "size": [
+          13,
+          61
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/connect/rope/13/3/0.png",
+        "png_sha256": "dce84eb5220b3bb4f72bbc6d332f73606e6376e4f4197f8e2321ba2ead749a5f"
+      },
+      "Map/Tile/moltenRock/enV0/0": {
+        "key": "5ebfb6a790f8102e532f7ead72600c37",
+        "page": 0,
+        "rect": {
+          "x": 386,
+          "y": 149,
+          "width": 20,
+          "height": 60
+        },
+        "origin": [
+          20.0,
+          0.0
+        ],
+        "size": [
+          20,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enV0/0.png",
+        "png_sha256": "4c996d4675fa04e7128c603e8d868ed1c73347ce49a811177cd2f10dc014764e"
+      },
+      "Map/Tile/moltenRock/enV0/1": {
+        "key": "8d43838e744aebed321fb3bb12c2cdda",
+        "page": 0,
+        "rect": {
+          "x": 364,
+          "y": 149,
+          "width": 21,
+          "height": 60
+        },
+        "origin": [
+          21.0,
+          0.0
+        ],
+        "size": [
+          21,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enV0/1.png",
+        "png_sha256": "bc6d5231f1b253e21614fe5505f9c70e3afa17126f751e858e2a9ec45d6d95e4"
+      },
+      "Map/Tile/moltenRock/enV1/0": {
+        "key": "13d53e7f13b2e20b74f6159b6dac4d94",
+        "page": 0,
+        "rect": {
+          "x": 242,
+          "y": 171,
+          "width": 20,
+          "height": 60
+        },
+        "origin": [
+          0.0,
+          0.0
+        ],
+        "size": [
+          20,
+          60
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enV1/0.png",
+        "png_sha256": "079d6136d08ffa04e7b034a347d4dc9f39c71227c19960fdd65d0ecfd535617b"
+      },
+      "Map/Tile/moltenRock/enH0/0": {
+        "key": "3e3c03cc795c4b360ee16f436cea6e9e",
+        "page": 0,
+        "rect": {
+          "x": 91,
+          "y": 187,
+          "width": 90,
+          "height": 38
+        },
+        "origin": [
+          0.0,
+          38.0
+        ],
+        "size": [
+          90,
+          38
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/enH0/0.png",
+        "png_sha256": "90c3e8089f9b3e03063b4755395b49676a97f251effb63aad519f6c1e2825502"
+      },
+      "Map/Tile/moltenRock/slRU/0": {
+        "key": "fdff010028684d8db708f3db2a50405c",
+        "page": 0,
+        "rect": {
+          "x": 182,
+          "y": 79,
+          "width": 90,
+          "height": 91
+        },
+        "origin": [
+          0.0,
+          91.0
+        ],
+        "size": [
+          90,
+          91
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Tile/moltenRock/slRU/0.png",
+        "png_sha256": "9dee79828bd1b31f88b4873d8428d47b695789e5f73ccd543f61f2c09f987a66"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/4/0": {
+        "key": "ac3e6dd08f1793cb144be0762611eceb",
+        "page": 5,
+        "rect": {
+          "x": 455,
+          "y": 171,
+          "width": 52,
+          "height": 27
+        },
+        "origin": [
+          24.0,
+          13.0
+        ],
+        "size": [
+          52,
+          27
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/4/0.png",
+        "png_sha256": "9a8137a2faf03d918403c84ef2da81b02de5cb1b15b00a84c0dcecb4affe79b2"
+      },
+      "Map/Obj/dungeon2/moltenRock/artificiality/5/0": {
+        "key": "330207adb4330efdcb18aec92ab0f33a",
+        "page": 5,
+        "rect": {
+          "x": 389,
+          "y": 171,
+          "width": 65,
+          "height": 29
+        },
+        "origin": [
+          29.0,
+          14.0
+        ],
+        "size": [
+          65,
+          29
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/dungeon2/moltenRock/artificiality/5/0.png",
+        "png_sha256": "9c34b0be5489ec7e331ab96d5d61d9333c2ccb764fb42fcd9ea80d731a9491e9"
+      },
+      "Map/Obj/trap/steam/3/0/0": {
+        "key": "c41821c239dc286ca41bba3f4c0655c6",
+        "page": 0,
+        "rect": {
+          "x": 1067,
+          "y": 61,
+          "width": 12,
+          "height": 25
+        },
+        "origin": [
+          6.0,
+          12.0
+        ],
+        "size": [
+          12,
+          25
+        ],
+        "shared_pixels_from": null,
+        "content_hash": null,
+        "exported_png": "sprites/Map/Obj/trap/steam/3/0/0.png",
+        "png_sha256": "6f599eea92b451697601b29f16ecdc21c4b6f36614a1f6ab617a78ce285ea687"
+      }
+    },
+    "json_nodes": {
+      "Map/Map/Map2/211042200": {
+        "asset_path": "Assets/WzAssets/Json/Map/Map/Map2/211042200.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "04f4e9a5e230762898b09d97ecfb2909d3bd017179ee703182309b477795d2c2",
+        "normalization_notes": []
+      },
+      "Map/Obj/trap": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/trap.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "b2d5fabc7979d925c333046d943c0e9b95310a38a8d8dd7aa93c981c6afebfa8",
+        "normalization_notes": []
+      },
+      "Map/Obj/dungeon2": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/dungeon2.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "1a215777cf7f0e339b5c0748b41ed3273770abb4dc623a27b327f1d42ba32117",
+        "normalization_notes": []
+      },
+      "Map/Tile/moltenRock": {
+        "asset_path": "Assets/WzAssets/Json/Map/Tile/moltenRock.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "d70bd4135fbc3a96211b9f2c469933951459191e6cc74edc352fe775d0240f4d",
+        "normalization_notes": []
+      },
+      "Map/Obj/connect": {
+        "asset_path": "Assets/WzAssets/Json/Map/Obj/connect.wzjson",
+        "format": "WZJS",
+        "raw_sha256": "e4eec67b4b5418b255a63dea17c91defaad3796e4baac17bf99f183d24e77754",
+        "normalization_notes": []
+      }
+    }
+  },
+  "assumptions": [
+    "Static scene: NPCs and monsters are not drawn",
+    "Reactor instances and animated portal effects are not drawn",
+    "Life is an offline preview pass over the static scene, not observed game positions",
+    "Backgrounds omitted; checkerboard mosaic behind the map",
+    "Painter order: layer, objects before tiles, z, zM, numeric instance ID; not verified against live client pixels"
+  ],
+  "elapsed_seconds": 39.28
+}
