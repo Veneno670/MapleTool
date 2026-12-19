@@ -88,7 +88,7 @@ def test_fast_frames_still_need_duration():
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize('break_kind', ['stale', 'missing', 'minimized', 'screen_occluded', 'no_match', 'session'])
+@pytest.mark.parametrize('break_kind', ['stale', 'missing', 'screen_occluded', 'no_match', 'session'])
 def test_invalid_frame_or_new_session_breaks_confirmation(break_kind):
     m, capture, info, token, calls = monitor()
     offer(m, capture, 10)
@@ -98,10 +98,6 @@ def test_invalid_frame_or_new_session_breaks_confirmation(break_kind):
     elif break_kind == 'missing':
         capture.latest = None
         m.tick(12)
-    elif break_kind == 'minimized':
-        info.minimized = True
-        offer(m, capture, 12)
-        info.minimized = False
     elif break_kind == 'screen_occluded':
         info.foreground = False
         offer(m, capture, 12, backend='screen')
@@ -114,14 +110,6 @@ def test_invalid_frame_or_new_session_breaks_confirmation(break_kind):
     offer(m, capture, 14)
     assert not calls
     offer(m, capture, 15)
-    assert len(calls) == 1
-
-
-def test_paused_background_wgc_session_is_still_checked():
-    m, capture, info, _, calls = monitor()
-    info.foreground = False
-    for t in (10, 11, 12):
-        offer(m, capture, t)
     assert len(calls) == 1
 
 

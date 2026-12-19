@@ -26,6 +26,10 @@ class Capture:
         image = np.full((120, 200, 3), self.frame_id % 255, np.uint8)
         return SimpleNamespace(image=image, frame_id=self.frame_id, timestamp=0.)
 
+    @property
+    def latest(self):
+        return self.get_frame()
+
 
 def recorder(tmp_path, state, **kwargs):
     clock = Clock()

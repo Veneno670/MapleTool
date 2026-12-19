@@ -37,6 +37,24 @@ def test_identifies_map_from_minimap(map_id):
     assert match.score > 0.9 and match.score - match.runner_up > 0.2
 
 
+def test_identifies_narrow_minimap_with_light_gray_side_padding():
+    """第 2 军营（101030111）等窄条小地图在 108px 游戏框内两侧带浅灰补边，也能高分自动识别。"""
+    raw = cv2.imdecode(np.fromfile(str(MAPS / "101030111" / "minimap.png"), np.uint8), cv2.IMREAD_UNCHANGED)
+    a = raw[..., 3:4].astype(np.float32) / 255.0
+    canvas = (raw[..., :3] * a + np.array([60, 60, 60], np.float32) * (1 - a)).astype(np.uint8)
+    ch, cw = canvas.shape[:2]
+    box_w, box_h = 108, ch
+    frame = np.full((768, 1366, 3), 30, np.uint8)
+    x, y = 6, 72
+    cv2.rectangle(frame, (x - 1, y - 1), (x + box_w, y + box_h), (255, 255, 255), 1)
+    frame[y:y + box_h, x:x + box_w] = (119, 119, 119)
+    pad_l = (box_w - cw) // 2
+    frame[y:y + ch, x + pad_l:x + pad_l + cw] = canvas
+    match = MapIdentifier(MAPS, params()).identify(frame)
+    assert match.map_id == "101030111"
+    assert match.score > 0.9 and match.score - match.runner_up > 0.5
+
+
 def test_no_minimap_is_unknown():
     assert MapIdentifier(MAPS, params()).identify(np.full((768, 1366, 3), 30, np.uint8)).map_id is None
 

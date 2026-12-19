@@ -182,22 +182,38 @@ def _stop_writer():
         _writer = None
 
 
-def setup_logging(runtime: Path, level: int = logging.INFO, *, config=None) -> None:
-    global _run_directory, _stdio, _faults, _retention, _writer
+def shutdown_logging():
+    global _run_directory, _stdio, _faults, _retention
     if _retention is not None:
         _retention.close()
+        _retention = None
     for name in ('stdout', 'stderr'):
         value = getattr(sys, name)
         if isinstance(value, _Tee):
             setattr(sys, name, value.original)
     root = logging.getLogger()
     for handler in root.handlers[:]:
-        root.removeHandler(handler)
-        handler.close()
+        if isinstance(handler, _EnqueueHandler):
+            root.removeHandler(handler)
+            logging.Handler.close(handler)
     _stop_writer()
     if _faults is not None:
         faulthandler.disable()
         _faults.close()
+        _faults = None
+        sys.excepthook = sys.__excepthook__
+        threading.excepthook = threading.__excepthook__
+        logging.captureWarnings(False)
+    _run_directory = _stdio = None
+
+
+def setup_logging(runtime: Path, level: int = logging.INFO, *, config=None) -> None:
+    global _run_directory, _stdio, _faults, _retention, _writer
+    shutdown_logging()
+    root = logging.getLogger()
+    for handler in root.handlers[:]:
+        root.removeHandler(handler)
+        handler.close()
     _run_directory = new_run_directory(runtime)
     log_dir = runtime / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)

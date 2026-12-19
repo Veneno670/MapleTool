@@ -34,6 +34,29 @@ REASONS = {
 }
 
 
+def describe_reason(reason: str) -> str:
+    return REASONS.get(reason, '运行报错' if reason.startswith('combat_error:') else reason)
+
+
+def format_duration(seconds: float | None) -> str:
+    if seconds is None or seconds < 0:
+        return '未知'
+    total = int(round(seconds))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f'{hours}小时{minutes}分' if secs == 0 else f'{hours}小时{minutes}分{secs}秒'
+    if minutes:
+        return f'{minutes}分{secs}秒' if secs else f'{minutes}分'
+    return f'{secs}秒'
+
+
+def format_stop_summary(duration_s: float | None, reason: str,
+                        lie_detectors: int = 0, recoveries: int = 0) -> str:
+    return (f'挂机 {format_duration(duration_s)}，原因：{describe_reason(reason)}，'
+            f'测谎 {int(lie_detectors)} 次，脱困 {int(recoveries)} 次')
+
+
 def parse_url(value: str) -> tuple[str, str]:
     """Accept Bark's copied example URL; discard its sample body/query."""
     try:
@@ -147,7 +170,8 @@ class BarkNotifier:
                 'recovery_clue_merged', 'recovery_resumed', 'recovery_succeeded'):
             return
         # Copy only notification fields; never retain mutable combat state.
-        payload = {k: event.get(k) for k in ('kind', 'reason', 'episode', 'primary')}
+        payload = {k: event.get(k) for k in ('kind', 'reason', 'episode', 'primary',
+                                             'duration_s', 'lie_detectors', 'recoveries', 'summary')}
         for key in ('clues', 'added'):
             payload[key] = tuple(event.get(key) or ())
         item = (payload, str(character), str(map_id), time.time())
@@ -193,11 +217,18 @@ class BarkNotifier:
             self._recovery_episode = self._fall_episode = None
         elif kind == 'session_stop':
             reason = str(event.get('reason') or 'unknown')
+            summary_line = ''
+            if event.get('duration_s') is not None:
+                summary_line = (f"挂机 {format_duration(event.get('duration_s'))} · "
+                                f"测谎 {int(event.get('lie_detectors') or 0)} 次 · "
+                                f"脱困 {int(event.get('recoveries') or 0)} 次")
+            elif event.get('summary'):
+                summary_line = str(event['summary'])
             try:
                 # Move this episode's alert to its beginning. Other stops still notify.
                 if not (reason == 'recovery_failed' and self._fall_episode is not None
                         and self._fall_episode == self._recovery_episode):
-                    self._send_stop((reason, character, map_id, occurred_at))
+                    self._send_stop((reason, character, map_id, occurred_at, summary_line))
             finally:
                 self._recovery_episode = self._fall_episode = None
         elif kind == 'recovery_succeeded':
@@ -217,19 +248,21 @@ class BarkNotifier:
 
     def _send_stop(self, item):
         cfg = load_settings(self.path)
-        reason, character, map_id, stopped_at = item
+        reason, character, map_id, stopped_at, *extra = item
+        summary_line = str(extra[0]) if extra and extra[0] else ''
         if not cfg['enabled'] or reason == 'start_cancelled' or (not cfg['manual_stop'] and is_manual(reason)):
             return
-        text = REASONS.get(reason, '运行报错' if reason.startswith('combat_error:') else reason)
+        text = describe_reason(reason)
+        headline = f'原因：{text}\n小结：{summary_line}' if summary_line else f'原因：{text}'
         if reason == 'game_disconnected':
-            body = self._body(f'原因：{text}', character, map_id, stopped_at)
+            body = self._body(headline, character, map_id, stopped_at)
             try:
                 self.outbox.enqueue('MapleTool 已停止巡逻', body, stopped_at)
             except OSError:
                 log.warning('Bark 掉线通知持久保存失败，请检查磁盘；尝试直接发送')
-                self._send_message(cfg, 'MapleTool 已停止巡逻', f'原因：{text}', character, map_id, stopped_at)
+                self._send_message(cfg, 'MapleTool 已停止巡逻', headline, character, map_id, stopped_at)
             return
-        self._send_message(cfg, 'MapleTool 已停止巡逻', f'原因：{text}', character, map_id, stopped_at)
+        self._send_message(cfg, 'MapleTool 已停止巡逻', headline, character, map_id, stopped_at)
 
     @staticmethod
     def _body(text, character, map_id, occurred_at):

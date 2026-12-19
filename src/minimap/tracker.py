@@ -129,8 +129,11 @@ class MinimapTracker:
             a = raw[..., 3:4].astype(np.float32) / 255.0
             bg = np.array(params.background_bgr, np.float32)
             self.canvas = (raw[..., :3] * a + bg * (1 - a)).astype(np.uint8)
+            self.opaque = (a[..., 0] >= 0.98).astype(np.uint8) * 255
         else:
             self.canvas = raw
+            self.opaque = np.full(raw.shape[:2], 255, np.uint8)
+        self.gray = cv2.cvtColor(self.canvas, cv2.COLOR_BGR2GRAY)
         self.p = params
         self.canvas_size = (self.canvas.shape[1], self.canvas.shape[0])
         self.box: Box | None = None
@@ -153,6 +156,17 @@ class MinimapTracker:
         img, px, py = self._padded(w, h)
         res = cv2.matchTemplate(img, crop, cv2.TM_CCOEFF_NORMED)
         _, score, _, (lx, ly) = cv2.minMaxLoc(res)
+        if px > 0 or py > 0:
+            # 窄条/扁平小地图（如第 2 军营 59×129 在 108×129 框内）两侧是游戏浅灰补边，
+            # 直接整框匹配会被补边拉低到 ~0.40；改按真实不透明画布掩膜对齐。
+            from src.minimap.vendor.minimap_canvas import match_opaque_viewport
+            bg = self.p.background_bgr
+            bg_gray = int(round(0.114 * bg[0] + 0.587 * bg[1] + 0.299 * bg[2]))
+            p_gray = cv2.copyMakeBorder(self.gray, py, py, px, px, cv2.BORDER_CONSTANT, value=bg_gray)
+            p_opaque = cv2.copyMakeBorder(self.opaque, py, py, px, px, cv2.BORDER_CONSTANT, value=0)
+            matched = match_opaque_viewport(crop, p_gray, p_opaque)
+            if matched is not None and matched[0] > score:
+                score, (lx, ly) = matched
         return (lx - px, ly - py), float(score), img[ly:ly + h, lx:lx + w]
 
     def _window(self, offset: tuple[int, int], w: int, h: int) -> np.ndarray:

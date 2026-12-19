@@ -90,33 +90,39 @@ class CardBackend:
         failures = 0
         fps_count = 0
         fps_t0 = time.perf_counter()
-        while not self._stop.is_set():
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                failures += 1
-                if failures >= 60:
-                    self.error = "采集卡连续读帧失败（线缆/信号/设备被占用）"
-                    log.error(self.error)
-                    self.closed = True
-                    break
-                time.sleep(0.01)
-                continue
-            failures = 0
-            now = time.perf_counter()
-            if frame.ndim == 2 or frame.shape[2] != 3:
-                frame = frame[:, :, :3] if frame.ndim == 3 else np.dstack([frame] * 3)
-            fps_count += 1
-            if now - fps_t0 >= 1.0:
-                self.fps = fps_count / (now - fps_t0)
-                fps_count, fps_t0 = 0, now
-            frame.setflags(write=False)
-            with self._lock:
-                self._raw, self._ts = frame, now
-                self._id += 1
         try:
-            cap.release()
-        except Exception:
-            pass
+            while not self._stop.is_set():
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    failures += 1
+                    if failures >= 60:
+                        self.error = "采集卡连续读帧失败（线缆/信号/设备被占用）"
+                        log.error(self.error)
+                        self.closed = True
+                        break
+                    time.sleep(0.01)
+                    continue
+                failures = 0
+                now = time.perf_counter()
+                if frame.ndim == 2 or frame.shape[2] != 3:
+                    frame = frame[:, :, :3] if frame.ndim == 3 else np.dstack([frame] * 3)
+                fps_count += 1
+                if now - fps_t0 >= 1.0:
+                    self.fps = fps_count / (now - fps_t0)
+                    fps_count, fps_t0 = 0, now
+                frame.setflags(write=False)
+                with self._lock:
+                    self._raw, self._ts = frame, now
+                    self._id += 1
+        except Exception as exc:
+            self.error = f"采集卡读帧异常：{exc}"
+            log.exception("采集卡读帧异常")
+        finally:
+            self.closed = True
+            try:
+                cap.release()
+            except Exception:
+                pass
 
     def latest(self) -> tuple[np.ndarray, float, int] | None:
         with self._lock:
@@ -172,12 +178,21 @@ def locate_client(frame: np.ndarray, size=(1366, 768)) -> tuple[int, int, float]
     right_ok = (xs + w <= W - 1) & np.ones_like(ys, bool)
     top_ok = (ys >= 1) & np.ones_like(xs, bool)
     bot_ok = (ys + h <= H - 1) & np.ones_like(xs, bool)
-    xl = np.clip(xs - 1, 0, W - 2)
-    xr = np.clip(xs + w - 1, 0, W - 2)
-    yt = np.clip(ys - 1, 0, H - 2)
-    yb = np.clip(ys + h - 1, 0, H - 2)
-    for ok, val in ((left_ok, vs[ys, xl]), (right_ok, vs[ys, xr]),
-                    (top_ok, hs[yt, xs]), (bot_ok, hs[yb, xs])):
+    # Windows 游戏窗口客户区左、右、下外侧常带 1px 细边框，强跳变可能落在外扩 1px 处；
+    # 顶边紧贴标题栏不外扩，保证四边组合仍唯一锁定客户区原点。
+    xl0 = np.clip(xs - 1, 0, W - 2)
+    xl1 = np.clip(xs - 2, 0, W - 2)
+    v_left = np.where(xs >= 2, np.maximum(vs[ys, xl0], vs[ys, xl1]), vs[ys, xl0])
+    xr0 = np.clip(xs + w - 1, 0, W - 2)
+    xr1 = np.clip(xs + w, 0, W - 2)
+    v_right = np.where(xs + w <= W - 2, np.maximum(vs[ys, xr0], vs[ys, xr1]), vs[ys, xr0])
+    yt0 = np.clip(ys - 1, 0, H - 2)
+    v_top = hs[yt0, xs]
+    yb0 = np.clip(ys + h - 1, 0, H - 2)
+    yb1 = np.clip(ys + h, 0, H - 2)
+    v_bot = np.where(ys + h <= H - 2, np.maximum(hs[yb0, xs], hs[yb1, xs]), hs[yb0, xs])
+    for ok, val in ((left_ok, v_left), (right_ok, v_right),
+                    (top_ok, v_top), (bot_ok, v_bot)):
         count += ok
         weakest = np.where(ok, np.minimum(weakest, val), weakest)
     score = np.where(count >= 3, weakest, -1.)
@@ -204,15 +219,23 @@ def client_score(frame: np.ndarray, origin: tuple[int, int], size=(1366, 768)) -
             return None
         return frac(get, k) - max(frac(get, k - o), frac(get, k + o))
 
-    vals = [v for v in (side(col, x - 1, W) if x >= 1 else None,
-                        side(col, x + w - 1, W) if x + w <= W - 1 else None,
+    def best_side(get, ks, limit):
+        cands = [v for k in ks if (v := side(get, k, limit)) is not None]
+        return max(cands) if cands else None
+
+    left_ks = [x - 1] + ([x - 2] if x >= 2 else [])
+    right_ks = [x + w - 1] + ([x + w] if x + w <= W - 2 else [])
+    bot_ks = [y + h - 1] + ([y + h] if y + h <= H - 2 else [])
+    vals = [v for v in (best_side(col, left_ks, W) if x >= 1 else None,
+                        best_side(col, right_ks, W) if x + w <= W - 1 else None,
                         side(row, y - 1, H) if y >= 1 else None,
-                        side(row, y + h - 1, H) if y + h <= H - 1 else None) if v is not None]
+                        best_side(row, bot_ks, H) if y + h <= H - 1 else None) if v is not None]
     return float(min(vals)) if len(vals) >= 3 else -1.
 
 
 STATUS_BAR_DIR = Path(__file__).resolve().parents[2] / "data/templates/capture"
 STATUS_BAR_TOP = 700
+STATUS_BAR_SEARCH_SCALE = 4
 
 
 def load_status_bar(directory: Path = STATUS_BAR_DIR):
@@ -225,14 +248,43 @@ def load_status_bar(directory: Path = STATUS_BAR_DIR):
     return ys + STATUS_BAR_TOP, xs, image[ys, xs].astype(np.int16)
 
 
+def load_status_bar_coarse(directory: Path = STATUS_BAR_DIR, scale: int = STATUS_BAR_SEARCH_SCALE):
+    import cv2
+    image = cv2.imread(str(directory / "status_bar.png"))
+    mask = cv2.imread(str(directory / "status_bar_mask.png"), cv2.IMREAD_GRAYSCALE)
+    if image is None or mask is None:
+        return None
+    bh, bw = image.shape[:2]
+    sw, sh = bw // scale, bh // scale
+    if sw < 4 or sh < 4:
+        return None
+    s_tpl = cv2.resize(image, (sw, sh), interpolation=cv2.INTER_AREA)
+    s_msk_f = cv2.resize((mask > 127).astype(np.uint8) * 255, (sw, sh), interpolation=cv2.INTER_AREA)
+    s_msk = (s_msk_f >= 200).astype(np.uint8)
+    if int(s_msk.sum()) < 32:
+        return None
+    return s_tpl, s_msk, bh, scale
+
+
+def status_bar_score(frame: np.ndarray, origin: tuple[int, int], ref, tol: int = 8) -> float:
+    ys, xs, values = ref
+    H, W = frame.shape[:2]
+    x, y = origin
+    if x < 0 or y < 0 or x + int(xs.max()) >= W or y + int(ys.max()) >= H:
+        return -1.0
+    got = frame[ys + y, xs + x].astype(np.int16)
+    return float((np.abs(got - values).max(1) <= tol).mean())
+
+
 def refine_origin(frame: np.ndarray, origin: tuple[int, int], ref, search: int = 3, tol: int = 8):
     ys, xs, values = ref
     H, W = frame.shape[:2]
+    max_x, max_y = int(xs.max()), int(ys.max())
     scores = []
     for dy in range(-search, search + 1):
         for dx in range(-search, search + 1):
             x, y = origin[0] + dx, origin[1] + dy
-            if x < 0 or y < 0 or x + int(xs.max()) >= W or y + int(ys.max()) >= H:
+            if x < 0 or y < 0 or x + max_x >= W or y + max_y >= H:
                 continue
             got = frame[ys + y, xs + x].astype(np.int16)
             scores.append((float((np.abs(got - values).max(1) <= tol).mean()), x, y))
@@ -241,6 +293,45 @@ def refine_origin(frame: np.ndarray, origin: tuple[int, int], ref, search: int =
     scores.sort(reverse=True)
     (best, x, y), second = scores[0], scores[1][0]
     return x, y, best, best - second
+
+
+def locate_by_status_bar(frame: np.ndarray, ref, coarse, size=(1366, 768), tol: int = 8):
+    """在整屏画面中直接搜索游戏底部状态栏并精修客户区左上角坐标。"""
+    import cv2
+    H, W = frame.shape[:2]
+    w, h = size
+    s_tpl, s_msk, bh, scale = coarse
+    if W < w or H < h or H - STATUS_BAR_TOP < bh:
+        return None
+    roi = frame[STATUS_BAR_TOP:H, :]
+    rh, rw = roi.shape[:2]
+    s_w, s_h = rw // scale, rh // scale
+    if s_w < s_tpl.shape[1] or s_h < s_tpl.shape[0]:
+        return None
+    s_roi = cv2.resize(roi, (s_w, s_h), interpolation=cv2.INTER_AREA)
+    res = cv2.matchTemplate(s_roi, s_tpl, cv2.TM_SQDIFF, mask=s_msk)
+    _, _, min_loc, _ = cv2.minMaxLoc(res)
+    cx, cy = int(min_loc[0]) * scale, int(min_loc[1]) * scale
+    ys, xs, values = ref
+    ys_s, xs_s, vals_s = ys[::8], xs[::8], values[::8]
+    max_x, max_y = int(xs.max()), int(ys.max())
+    best_s, bx, by = -1.0, cx, cy
+    radius = scale + 1
+    for dy in range(-radius, radius + 1):
+        y = cy + dy
+        if y < 0 or y + max_y >= H:
+            continue
+        for dx in range(-radius, radius + 1):
+            x = cx + dx
+            if x < 0 or x + max_x >= W:
+                continue
+            got = frame[ys_s + y, xs_s + x].astype(np.int16)
+            sc = float((np.abs(got - vals_s).max(1) <= tol).mean())
+            if sc > best_s:
+                best_s, bx, by = sc, x, y
+    if best_s < 0:
+        return None
+    return refine_origin(frame, (bx, by), ref, search=2, tol=tol)
 
 
 class RemoteScreen:
@@ -268,6 +359,8 @@ class RemoteScreen:
         self.max_frame_age_s = float(ccfg.get("max_frame_age_ms", 500)) / 1000.0
         self.poll_s = float(ccfg.get("poll_ms", 250)) / 1000.0
         self.retry_open_s = float(ccfg.get("retry_open_s", 5.0))
+        reopen_raw = float(ccfg.get("reopen_after_s", 6.0))
+        self.reopen_after_s = max(reopen_raw, self.max_frame_age_s) if reopen_raw > 0 else 0.0
         self._factory = backend_factory or (lambda: CardBackend(
             ccfg.get("device", 0), self.screen_size, int(ccfg.get("fps", 60)), str(ccfg.get("fourcc", ""))))
         self.clock = clock
@@ -276,13 +369,16 @@ class RemoteScreen:
         self.score: float | None = None
         self.located = False
         self._bad_since: float | None = None
+        self._no_frame_since: float | None = None
         self._open_after = 0.
         self.last_error = ""
         self._last_warn_key = ""
         self._last_warn_at = float("-inf")
-        self.status_bar = (load_status_bar(Path(status_bar)) if status_bar is not None
-                           and self.fixed_origin is None else None)
+        self.status_bar = load_status_bar(Path(status_bar)) if status_bar is not None else None
+        self._status_bar_coarse = (load_status_bar_coarse(Path(status_bar)) if status_bar is not None
+                                   and self.fixed_origin is None else None)
         self.refined = False
+        self._seen_status_bar = False
         self._refine_after = 0.
         self.dump_dir = Path(dump_dir) if dump_dir is not None else None
         self._dump_after = 0.
@@ -296,28 +392,64 @@ class RemoteScreen:
 
     def _ensure_backend(self) -> CardBackend | None:
         now = self.clock()
-        if self.backend is not None and self.backend.closed:
-            self.last_error = self.backend.error or "采集卡已断开"
-            self.backend.stop()
-            self.backend = None
+        with self._lock:
+            backend = self.backend
+        if backend is not None and backend.closed:
+            self.last_error = backend.error or "采集卡已断开"
+            backend.stop()
+            with self._lock:
+                if self.backend is backend:
+                    self.backend = None
+            self._no_frame_since = None
             self._open_after = now + self.retry_open_s
-        if self.backend is None and now >= self._open_after:
+            backend = None
+        if backend is None and not self._stop.is_set() and now >= self._open_after:
             try:
-                self.backend = self._factory()
-                self.last_error = ""
+                opened = self._factory()
             except Exception as exc:
                 self.last_error = str(exc)
                 log.error("采集卡：%s", exc)
                 self._open_after = now + self.retry_open_s
-        return self.backend
+                return None
+            with self._lock:
+                adopt = not self._stop.is_set()
+                if adopt:
+                    self.backend = opened
+                    self.last_error = ""
+            if not adopt:
+                opened.stop()
+                return None
+            self._no_frame_since = None
+            return opened
+        return backend
 
     def tick(self) -> None:
         backend = self._ensure_backend()
         latest = backend.latest() if backend else None
         now = self.clock()
         if latest is None or now - latest[1] > self.max_frame_age_s:
+            if backend is not None and self.reopen_after_s > 0:
+                if self._no_frame_since is None:
+                    self._no_frame_since = now
+                elif now - self._no_frame_since >= self.reopen_after_s:
+                    stalled = now - self._no_frame_since
+                    log.warning("采集卡连续 %.1f 秒无新画面，自动断开并尝试重连", stalled)
+                    with self._lock:
+                        if self.backend is backend:
+                            self.backend = None
+                    try:
+                        backend.stop()
+                    except Exception:
+                        log.exception("关闭卡住的采集卡失败")
+                    self._no_frame_since = None
+                    self._open_after = now + self.retry_open_s
+                    self._set_lost("采集卡画面中断，正在自动重连：" + self.NO_SIGNAL, now)
+                    return
+            else:
+                self._no_frame_since = None
             self._set_lost("采集卡没有新画面：" + self.NO_SIGNAL if backend else self.last_error, now)
             return
+        self._no_frame_since = None
         raw = latest[0]
         if int(raw[::8, ::8].max()) <= 8:
             self._set_lost("采集卡收到的是整屏黑画面：" + self.NO_SIGNAL, now)
@@ -328,12 +460,23 @@ class RemoteScreen:
             return
         with self._lock:
             origin = self.origin
+        if origin is not None and self.status_bar is not None:
+            sb = status_bar_score(raw, origin, self.status_bar)
+            if sb >= self.REFINE_MIN:
+                with self._lock:
+                    self.score, self.located, self._bad_since = sb, True, None
+                    self.last_error = ""
+                    self._seen_status_bar = True
+                if self.fixed_origin is None:
+                    self._maybe_refine(raw, now)
+                return
         score = self._verify(raw, origin) if origin is not None else -1.
         if score >= self.min_score:
             with self._lock:
                 self.score, self.located, self._bad_since = score, True, None
                 self.last_error = ""
-            self._maybe_refine(raw, now)
+            if self.fixed_origin is None:
+                self._maybe_refine(raw, now)
             return
         with self._lock:
             if self._bad_since is None:
@@ -342,18 +485,40 @@ class RemoteScreen:
         if still_in_grace:
             return
         if self.fixed_origin is None:
-            found = locate_client(raw, self.size)
-            self.best_candidate = None if found is None else (found[0], found[1], round(found[2], 3))
-            if found is not None and found[2] >= self.min_score:
-                with self._lock:
-                    moved = self.origin != found[:2]
-                    self.origin, self.score, self.located, self._bad_since = found[:2], found[2], True, None
-                    self.last_error = ""
-                    self.refined, self._refine_after = False, 0.
-                if moved:
-                    log.warning("采集画面中找到游戏客户区：(%d, %d) 分数 %.3f", found[0], found[1], found[2])
-                self._maybe_refine(raw, now)
-                return
+            if self.status_bar is not None and self._status_bar_coarse is not None:
+                sb_found = locate_by_status_bar(raw, self.status_bar, self._status_bar_coarse, self.size)
+                if (sb_found is not None and sb_found[2] >= self.REFINE_MIN
+                        and sb_found[3] >= self.REFINE_MARGIN):
+                    x, y, best, margin = sb_found
+                    self.best_candidate = (x, y, round(best, 3))
+                    with self._lock:
+                        moved = self.origin != (x, y)
+                        was_located = self.located
+                        self.origin, self.score, self.located, self._bad_since = (x, y), best, True, None
+                        self.last_error = ""
+                        self.refined, self._seen_status_bar = True, True
+                        self._refine_after = now + self.REVERIFY_STATUS_S
+                    if moved or not was_located:
+                        log.warning("状态栏定位游戏客户区：(%d, %d)，对上 %.3f，领先次好 %.3f",
+                                    x, y, best, margin)
+                    return
+            with self._lock:
+                seen_bar = self._seen_status_bar
+            if not seen_bar:
+                found = locate_client(raw, self.size)
+                self.best_candidate = None if found is None else (found[0], found[1], round(found[2], 3))
+                if found is not None and found[2] >= self.min_score:
+                    with self._lock:
+                        moved = self.origin != found[:2]
+                        self.origin, self.score, self.located, self._bad_since = found[:2], found[2], True, None
+                        self.last_error = ""
+                        self.refined, self._refine_after = False, 0.
+                    if moved:
+                        log.warning("采集画面中找到游戏客户区：(%d, %d) 分数 %.3f", found[0], found[1], found[2])
+                    self._maybe_refine(raw, now)
+                    return
+            else:
+                self.best_candidate = None
         self._set_lost("采集画面中找不到游戏窗口（被遮挡、移出屏幕或未启动）"
                        + (f"；最好的候选 {self.best_candidate}" if self.best_candidate else ""), now)
         self._dump(raw, now)
@@ -387,7 +552,7 @@ class RemoteScreen:
             return
         x, y, best, margin = found
         with self._lock:
-            before, self.origin, self.refined = self.origin, (x, y), True
+            before, self.origin, self.refined, self._seen_status_bar = self.origin, (x, y), True, True
             self._refine_after = now + self.REVERIFY_STATUS_S
         if before != (x, y) or not refined:
             log.warning("状态栏精修客户区：(%d, %d) → (%d, %d)，对上 %.3f，领先次好 %.3f",
@@ -420,8 +585,10 @@ class RemoteScreen:
         self._stop.set()
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=2)
-        if self.backend:
-            self.backend.stop()
+        with self._lock:
+            backend, self.backend = self.backend, None
+        if backend:
+            backend.stop()
 
     def foreground(self) -> bool:
         with self._lock:

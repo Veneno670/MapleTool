@@ -209,3 +209,88 @@ def test_prune_leaves_headroom_and_does_not_trigger_early(tmp_path):
     assert files[2].exists() and files[3].exists() and extra.exists()
     assert cleaner.status()['usage_bytes'] <= 300 + 256  # retention.json 少量元数据
     assert not cleaner.status()['pressure']
+
+
+def test_denied_record_deletion_does_not_inflate_marker(tmp_path, monkeypatch):
+    run = tmp_path/'run_logs'/'old'
+    run.mkdir(parents=True)
+    record = run/'records-000001.jsonl'
+    record.write_bytes(b'x'*4096)
+    (run/'records-000002.jsonl').write_bytes(b'y')
+    os.utime(record, (1, 1))
+    cleaner = LogRetention(tmp_path, limit_bytes=1024, min_free_bytes=0,
+                           active_directory=run)
+    unlink = Path.unlink
+
+    def locked(path, *args, **kwargs):
+        if path == record:
+            raise PermissionError('locked')
+        return unlink(path, *args, **kwargs)
+
+    marker = run/'retention.json'
+    with monkeypatch.context() as m:
+        m.setattr(Path, 'unlink', locked)
+        assert cleaner.prune() == cleaner.prune() == 0
+        assert record.exists() and not marker.exists()
+    assert cleaner.prune() == 1
+    assert json.loads(marker.read_text())['removed_files'] == 1
+
+
+def test_interrupted_retention_marker_is_reconciled_before_next_pass(tmp_path, monkeypatch):
+    run = tmp_path/'run_logs'/'active'
+    run.mkdir(parents=True)
+    segment = run/'records-000001.jsonl'
+    segment.write_bytes(b'x'*4096)
+    (run/'records-000002.jsonl').write_bytes(b'y')
+    cleaner = LogRetention(tmp_path, limit_bytes=1024, min_free_bytes=0, active_directory=run)
+    replace = Path.replace
+
+    def fail_once(path, target):
+        if target.name == 'retention.json':
+            raise PermissionError('busy')
+        return replace(path, target)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, 'replace', fail_once)
+        cleaner.prune()
+        assert not segment.exists() and (run/'retention.tmp').exists()
+    assert cleaner.prune() == 0
+    assert json.loads((run/'retention.json').read_text())['removed_files'] == 1
+    assert not (run/'retention.tmp').exists()
+
+
+def test_corrupt_retention_tmp_and_json_do_not_poison_prune(tmp_path):
+    run = tmp_path/'run_logs'/'old'
+    run.mkdir(parents=True)
+    (run/'retention.tmp').write_text('{broken', encoding='utf-8')
+    (run/'retention.json').write_text('{broken', encoding='utf-8')
+    segment = run/'records-000001.jsonl'
+    segment.write_bytes(b'x'*4096)
+    cleaner = LogRetention(tmp_path, limit_bytes=512, min_free_bytes=0)
+    assert cleaner.prune() == 1
+    assert not segment.exists()
+    assert not (run/'retention.tmp').exists()
+    assert not cleaner.status()['pressure']
+
+
+def test_locked_retention_replace_does_not_abort_remaining_prune(tmp_path, monkeypatch):
+    run = tmp_path/'run_logs'/'old'
+    run.mkdir(parents=True)
+    seg1 = run/'records-000001.jsonl'
+    seg2 = run/'records-000002.jsonl'
+    seg1.write_bytes(b'x'*2048)
+    seg2.write_bytes(b'y'*2048)
+    os.utime(seg1, (1, 1))
+    os.utime(seg2, (2, 2))
+    cleaner = LogRetention(tmp_path, limit_bytes=512, min_free_bytes=0)
+    replace = Path.replace
+
+    def fail_replace(path, target):
+        if target.name == 'retention.json':
+            raise PermissionError('locked')
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, 'replace', fail_replace)
+    assert cleaner.prune() == 2
+    assert not seg1.exists() and not seg2.exists()
+    assert not cleaner.status()['pressure']

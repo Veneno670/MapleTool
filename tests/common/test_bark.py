@@ -279,3 +279,35 @@ def test_failed_fall_push_does_not_suppress_stop_notification(tmp_path, monkeypa
     notifier.submit(dict(kind='session_stop', reason='recovery_failed'))
     notifier.close()
     assert len(sent) == 1 and '自动脱困失败' in sent[0][2]
+
+
+def test_session_stop_logs_and_pushes_plain_chinese_summary(tmp_path, monkeypatch, caplog):
+    import logging
+    from src.core import ConsoleCore
+    from tests.combat.test_combat_integration import sweep_loop
+
+    combat, core = sweep_loop(tmp_path)
+    sent = []
+    monkeypatch.setattr(bark, 'send_push', lambda *args: sent.append(args))
+    path = tmp_path/'bark.local.json'
+    configure(path)
+    core.bark_notifier = bark.BarkNotifier(path)
+    core._sinks = [core.events.append]
+    core.emit = lambda event: ConsoleCore.emit(core, event)
+    try:
+        with caplog.at_level(logging.INFO, logger='src.combat.loop'):
+            combat.start_session(True, strategy='sweep')
+            combat._session_started -= 125.0
+            combat.pause('lie_detector_pause')
+            combat.resume()
+            combat._record({'timestamp': time.perf_counter(), 'kind': 'recovery_started', 'episode': 1})
+            combat._record({'timestamp': time.perf_counter(), 'kind': 'recovery_started', 'episode': 2})
+            combat.stop_session('user_stop')
+    finally:
+        core.bark_notifier.close()
+    stop_event = next(e for e in core.events if e.get('kind') == 'session_stop')
+    assert stop_event['lie_detectors'] == 1 and stop_event['recoveries'] == 2
+    assert '测谎 1 次' in stop_event['summary'] and '脱困 2 次' in stop_event['summary']
+    assert any('本次巡逻小结：' in rec.message and '手动停止' in rec.message for rec in caplog.records)
+    assert len(sent) == 1
+    assert '小结：挂机' in sent[0][2] and '测谎 1 次' in sent[0][2] and '脱困 2 次' in sent[0][2]

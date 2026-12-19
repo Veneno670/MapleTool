@@ -68,13 +68,32 @@ class LogRetention:
                     result.append((stat.st_mtime, stat.st_size, path))
         return result
 
-    def _mark_retention(self, directory, size, filename):
+    def _reconcile(self, pending):
+        """A stopped worker may have unlinked the payload but not published its counter."""
+        data = json.loads(pending.read_text(encoding='utf-8'))
+        name = data['last_removed']
+        if not name or Path(name).name != name or pending.is_symlink():
+            raise ValueError('无效的待确认日志清理记录')
+        try:
+            (pending.parent / name).lstat()
+        except FileNotFoundError:
+            pending.replace(pending.with_name('retention.json'))
+        else:
+            pending.unlink()
+
+    def _remove_record(self, path, size):
+        directory, filename = path.parent, path.name
         marker = directory / 'retention.json'
         if marker.is_symlink():
             raise OSError('retention.json 不允许为链接')
         try:
             data = json.loads(marker.read_text(encoding='utf-8'))
+            if not isinstance(data, dict):
+                raise ValueError('retention.json 格式非字典')
         except FileNotFoundError:
+            data = {}
+        except (ValueError, TypeError) as exc:
+            log.warning('检测到损坏的 %s，重置计数继续清理：%s', marker, exc)
             data = {}
         data.update(removed_files=data.get('removed_files', 0) + 1,
                     removed_bytes=data.get('removed_bytes', 0) + size,
@@ -83,7 +102,12 @@ class LogRetention:
         if temporary.is_symlink():
             raise OSError('retention.tmp 不允许为链接')
         temporary.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
-        temporary.replace(marker)
+        try:
+            path.unlink()
+        except OSError:
+            temporary.unlink(missing_ok=True)
+            raise
+        return temporary
 
     def prune(self):
         with self._lock:
@@ -91,6 +115,22 @@ class LogRetention:
             removed = 0
             try:
                 files = self._files()
+                pending = [p for _, _, p in files if p.name == 'retention.tmp'
+                           and p.is_relative_to(self.runtime / 'run_logs')]
+                if pending:
+                    for marker in pending:
+                        try:
+                            self._reconcile(marker)
+                        except (ValueError, KeyError, TypeError) as exc:
+                            state['last_error'] = f'清理损坏的临时记录 {marker.name}：{exc}'
+                            log.warning('检测到损坏的日志清理临时文件 %s，自动移除：%s', marker, exc)
+                            try:
+                                marker.unlink(missing_ok=True)
+                            except OSError as unlink_exc:
+                                state['last_error'] = str(unlink_exc)
+                        except OSError as exc:
+                            state['last_error'] = str(exc)
+                    files = self._files()
                 total = sum(size for _, size, _ in files)
                 free = shutil.disk_usage(self.runtime).free
                 protected = {self.runtime / 'logs' / 'console.log'}
@@ -122,6 +162,8 @@ class LogRetention:
                 target_limit = max(0, self.limit_bytes - headroom) if total > self.limit_bytes else self.limit_bytes
                 target_free = int(self.min_free_bytes * 1.05) if free < self.min_free_bytes else self.min_free_bytes
                 for _, size, path in (files if need_prune else ()):
+                    if self._halt.is_set():
+                        return removed
                     if total <= target_limit and free >= target_free:
                         break
                     if path in protected:
@@ -130,9 +172,11 @@ class LogRetention:
                         # Recheck containment immediately before deletion; never follow a link.
                         if path.is_symlink() or path.resolve() != path or not path.is_relative_to(self.runtime):
                             continue
+                        temporary = None
                         if path.is_relative_to(self.runtime / 'run_logs'):
-                            self._mark_retention(path.parent, size, path.name)
-                        path.unlink()
+                            temporary = self._remove_record(path, size)
+                        else:
+                            path.unlink()
                     except OSError as exc:
                         state['last_error'] = str(exc)
                         continue
@@ -141,19 +185,29 @@ class LogRetention:
                     free += size
                     state['removed_files'] += 1
                     state['removed_bytes'] += size
+                    if temporary is not None:
+                        try:
+                            temporary.replace(path.parent / 'retention.json')
+                        except OSError as exc:
+                            state['last_error'] = str(exc)
                 # Remove the small metadata of runs whose payload was fully reclaimed.
                 run_root = self.runtime / 'run_logs'
                 if run_root.is_dir() and not run_root.is_symlink() and run_root.resolve() == run_root:
                     for directory in run_root.iterdir():
+                        if self._halt.is_set():
+                            return removed
                         if (not directory.is_dir() or directory.is_symlink() or directory.resolve() != directory
                                 or directory == self.active):
                             continue
-                        children = list(directory.iterdir())
-                        if children and all(p.name in ('manifest.json', 'retention.json', 'retention.tmp')
-                                            and p.is_file() and not p.is_symlink() for p in children):
-                            for path in children:
-                                path.unlink()
-                            directory.rmdir()
+                        try:
+                            children = list(directory.iterdir())
+                            if children and all(p.name in ('manifest.json', 'retention.json', 'retention.tmp')
+                                                and p.is_file() and not p.is_symlink() for p in children):
+                                for path in children:
+                                    path.unlink()
+                                directory.rmdir()
+                        except OSError as exc:
+                            state['last_error'] = str(exc)
                 # Recalculate actual usage: metadata updates and concurrent writers also count.
                 state['usage_bytes'] = sum(size for _, size, _ in self._files())
                 state['free_bytes'] = shutil.disk_usage(self.runtime).free

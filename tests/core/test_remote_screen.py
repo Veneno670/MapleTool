@@ -86,7 +86,7 @@ def test_remote_screen_finds_follows_and_loses_the_window():
     assert rs.find() is None and not rs.foreground()
     rs.tick()
     info = rs.info()
-    assert rs.foreground() and rs.find() == RemoteScreen.HWND
+    assert rs.foreground() and rs.find() == info
     assert info.client == (277, 156, CW, CH) and info.frame == (0, 0, W, H)
     # 窗口被拖走：1 秒内仍算在（不松键），超过后重新寻找
     card.show(screen(400, 200), 0.5)
@@ -116,9 +116,13 @@ def test_fixed_origin_is_verified_not_searched():
 
 
 def test_capture_manager_crops_card_frame():
+    import time
     from src.capture.capture import CaptureManager
     full = screen(277, 156)
+    now = time.perf_counter()
     rs, card, clock = remote(full)
+    clock[0] = now
+    card.show(full, now)
     rs.tick()
     packet = CaptureManager(cfg(), rs).get_frame()
     assert packet.backend == "card" and packet.image.shape == (CH, CW, 3)
@@ -175,8 +179,8 @@ def test_lie_mouse_slides_in_from_last_sent_point_in_dual_pc_mode():
 
 def test_remote_mode_requires_esp32():
     from src.core import make_input_backend
-    with pytest.raises(ValueError, match="ESP32"):
-        make_input_backend({"backend": "sendinput"}, remote=True)
+    with pytest.raises(ValueError, match="esp32"):
+        make_input_backend({"backend": "sendinput"})
 
 
 def in_game_screen(x, y):
@@ -224,3 +228,153 @@ def test_black_or_stalled_card_reports_no_signal_from_pc2():
     clock[0] = 2.
     rs.tick()                            # 画面停了：同样报没信号
     assert not rs.foreground() and "没有新画面" in rs.last_error
+
+
+def test_stalled_capture_card_auto_reconnects_after_timeout():
+    clock = [0.]
+    stopped = []
+    cards = []
+
+    class TrackedCard(FakeCard):
+        def stop(self):
+            stopped.append(self)
+
+    def factory():
+        c = TrackedCard(screen(277, 156))
+        c.ts = clock[0]
+        cards.append(c)
+        return c
+
+    c = cfg("auto")
+    c["capture"]["card"]["reopen_after_s"] = 3.0
+    c["capture"]["card"]["retry_open_s"] = 2.0
+    rs = RemoteScreen(c, backend_factory=factory, clock=lambda: clock[0], start=False)
+    rs.tick()
+    assert rs.foreground() and len(cards) == 1
+    # 画面卡死（ts 不再更新）
+    clock[0] = 1.0
+    rs.tick()
+    assert not rs.foreground() and len(stopped) == 0
+    clock[0] = 4.5
+    rs.tick()
+    assert len(stopped) == 1 and rs.backend is None and "自动重连" in rs.last_error
+    # 重连冷却后自动打开新采集卡并恢复定位
+    clock[0] = 7.0
+    rs.tick()
+    assert len(cards) == 2 and rs.foreground() and rs.client_origin() == (277, 156)
+
+
+def test_card_backend_exception_marks_closed_and_releases_capture():
+    import threading
+    from src.capture.card import CardBackend
+
+    released = []
+
+    class BrokenCap:
+        def read(self):
+            raise RuntimeError("dshow exploded")
+
+        def release(self):
+            released.append(True)
+
+    backend = CardBackend.__new__(CardBackend)
+    backend._cap = BrokenCap()
+    backend._stop = threading.Event()
+    backend._lock = threading.Lock()
+    backend._raw = None
+    backend._ts = 0.0
+    backend._id = 0
+    backend.fps = 0.0
+    backend.closed = False
+    backend.error = ""
+    backend._run()
+    assert backend.closed and "dshow exploded" in backend.error and released == [True]
+
+
+def test_remote_screen_stop_does_not_leak_backend_opened_concurrently():
+    stopped = []
+
+    class TrackedCard(FakeCard):
+        def stop(self):
+            stopped.append(self)
+
+    rs = RemoteScreen(cfg("auto"), start=False)
+
+    def factory():
+        rs.stop()
+        return TrackedCard(screen(277, 156))
+
+    rs._factory = factory
+    assert rs._ensure_backend() is None
+    assert rs.backend is None and len(stopped) == 1
+
+
+def test_edge_locator_handles_windows_one_pixel_outer_border():
+    """Windows 窗口客户区左、右、下外侧常带 1px 浅灰边框，不应让真实客户区底边打成负分。"""
+    f = in_game_screen(277, 167)
+    # 模拟 Windows 1px 灰色外边框（与状态栏最底行灰边色差很小，强跳变在外侧 1px）
+    f[167 + CH, 276:277 + CW + 1] = 144
+    f[167:167 + CH, 276] = 144
+    f[167:167 + CH, 277 + CW] = 144
+    found = locate_client(f)
+    assert found is not None and found[:2] == (277, 167) and found[2] > 0.3
+    assert client_score(f, (277, 167)) > 0.3
+
+
+def test_status_bar_holds_origin_and_relocates_even_with_background_browser_frame():
+    """游戏背后露出浏览器白框且四边反差失效时，状态栏仍稳稳锁住真窗口，不会跳偏到假框。"""
+    def frame_with_browser(x, y):
+        f = in_game_screen(x, y)
+        # 在游戏窗口背后画一个顶部露在上方 83px 处的白色浏览器窗口
+        top = max(0, y - 83)
+        f[top:y - 31, max(0, x - 20):min(W, x + CW + 20)] = 245
+        return f
+
+    f1 = frame_with_browser(277, 167)
+    rs, card, clock = remote(f1)
+    rs.tick()
+    assert rs.foreground() and rs.client_origin() == (277, 167) and rs.refined
+
+    # 故意破坏客户区四条边（用同色覆盖外框），仅保留状态栏：日常检查仍稳稳在线
+    f_bad_edges = f1.copy()
+    f_bad_edges[167 - 4:167 + 4, 277:277 + CW] = 100
+    f_bad_edges[167 + CH - 1:167 + CH + 4, 277:277 + CW] = 100
+    card.show(f_bad_edges, 2.0)
+    clock[0] = 2.0
+    rs.tick()
+    assert rs.foreground() and rs.client_origin() == (277, 167)
+
+    # 窗口拖到新位置（含非 4 倍数相位），超过宽限期后由状态栏一步精准跟上
+    f2 = frame_with_browser(341, 213)
+    card.show(f2, 3.0)
+    clock[0] = 3.0
+    rs.tick()
+    card.show(f2, 4.2)
+    clock[0] = 4.2
+    rs.tick()
+    assert rs.foreground() and rs.client_origin() == (341, 213) and rs.refined
+
+
+def test_after_in_game_relocate_rejects_false_edge_frame_without_status_bar():
+    """进入局内后若游戏被遮挡或关闭，只剩同尺寸假边框（无状态栏），应安全报丢失而非框偏。"""
+    rs, card, clock = remote(in_game_screen(277, 167))
+    rs.tick()
+    assert rs.foreground() and rs.client_origin() == (277, 167) and rs.refined
+
+    # 换成一个完全不含状态栏、但四边清晰的“假窗口”出现在偏移位置
+    false_window = screen(277, 84)
+    card.show(false_window, 1.0)
+    clock[0] = 1.0
+    rs.tick()
+    card.show(false_window, 2.2)
+    clock[0] = 2.2
+    rs.tick()
+    assert not rs.foreground() and rs.client_origin() is None
+
+
+@pytest.mark.parametrize("origin", [(0, 0), (1, 1), (277, 167), (554, 312)])
+def test_locate_by_status_bar_exact_across_phases_and_edges(origin):
+    from src.capture.card import load_status_bar, load_status_bar_coarse, locate_by_status_bar
+    f = in_game_screen(*origin)
+    found = locate_by_status_bar(f, load_status_bar(), load_status_bar_coarse())
+    assert found is not None and found[:2] == origin and found[2] > 0.95 and found[3] > 0.05
