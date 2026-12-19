@@ -33,7 +33,6 @@ STD = {
     'tele_true_miss_max': .06,          # 等满确认时间仍没跳变（只算不在后摇中按的）；后摇中按的被游戏吞得多、波动大（11-26：4%~27%），只记录
     'compensate_per_min_max': 2.0,      # 方向键过短补足
     'stuck_max': 0,                     # 「按住不动」告警
-    'visual_min': .85,
     'camera_sd_max': 6.0,
     'flower_missed_max': 1,
     'idle_interval_median': (45, 150),  # 平时挪鼠标的间隔中位（配置 [20, 90, 360] 秒）
@@ -41,7 +40,7 @@ STD = {
 }
 from src.common.session_review import (console_lines, coverage, wall_of)
 from src.review.archive import Archive
-from src.review.quality import analyze
+from src.review.quality import analyze, VisualEvidence
 
 
 class Report:
@@ -100,10 +99,11 @@ def main():
     console = list(console_lines(run))
     for segment in segments:
         print(f'第 {archive.sessions.index(segment)+1} 段')
-        review(run, archive.rows(segment.start, segment.end, session=segment), console, segment)
+        review(run, archive.rows(segment.start, segment.end, session=segment), console, segment,
+               archive.sample_hz)
 
 
-def review(run, records, console, segment):
+def review(run, records, console, segment, sample_hz=None):
     sessions = [(segment.start, segment.end)]
     lies = segment.detector
     inside = segment.contains
@@ -121,7 +121,7 @@ def review(run, records, console, segment):
 
     # ---- 逐条整理 ----
     frames, events, cam = [], [], []
-    vis = assessed = 0
+    visual_evidence = VisualEvidence(segment, sample_hz)
     pauses = Counter()
     seq = defaultdict(list)            # track -> [(t, 对外标签, 原始标签, seen_age, x, y, fresh, in_range)]
     off = None
@@ -141,10 +141,7 @@ def review(run, records, console, segment):
         elif r['kind'] == 'event':
             events.append(d)
         elif r['kind'] == 'perception':
-            visual = (d.get('published') or {}).get('visual')
-            if isinstance(visual, bool):
-                assessed += 1
-                vis += visual
+            visual_evidence.add(w, d)
             camera = (d.get('self') or {}).get('world_camera')
             raw = (d.get('pose') or {}).get('raw')
             if camera and raw:
@@ -309,14 +306,33 @@ def review(run, records, console, segment):
             q = sorted(short)
             rep.add(G, '连续瞬移间隔分布（2 秒内的）', '记录',
                     f'n={len(q)} p10 {q[len(q)//10]:.2f}s 中位 {st.median(q):.2f}s p90 {q[int(len(q)*.9)]:.2f}s')
-        for name, key in (('方向键领先瞬移', 'lead_ms'), ('瞬移键按住', 'tap_ms')):
-            vals = [t[key] for t in tele if t.get(key) is not None]
-            rng = hz.get('teleport_lead' if key == 'lead_ms' else 'teleport')
+        rev_tele = [t for t in tele if t.get('reverse') is True]
+        same_tele = [t for t in tele if t.get('reverse') is not True]
+        if rev_tele and hz.get('teleport_reverse_lead'):
+            for label, grp, cfg_key in (('方向键领先瞬移（同向）', same_tele, 'teleport_lead'),
+                                        ('方向键领先瞬移（反向）', rev_tele, 'teleport_reverse_lead')):
+                vals = [t['lead_ms'] for t in grp if t.get('lead_ms') is not None]
+                rng = hz.get(cfg_key)
+                if vals and rng:
+                    bad = sum(1 for v in vals if not rng[0] - .5 <= v <= rng[2] + .5)
+                    rep.check(G, f'{label}时长在配置范围', bad == 0,
+                              f'n={len(vals)} 中位 {st.median(vals):.1f}ms 范围 {min(vals):.1f}~{max(vals):.1f}ms，越界 {bad}',
+                              f'{rng[0]}~{rng[2]}ms')
+        else:
+            vals = [t['lead_ms'] for t in tele if t.get('lead_ms') is not None]
+            rng = hz.get('teleport_lead')
             if vals and rng:
                 bad = sum(1 for v in vals if not rng[0] - .5 <= v <= rng[2] + .5)
-                rep.check(G, f'{name}时长在配置范围', bad == 0,
+                rep.check(G, '方向键领先瞬移时长在配置范围', bad == 0,
                           f'n={len(vals)} 中位 {st.median(vals):.1f}ms 范围 {min(vals):.1f}~{max(vals):.1f}ms，越界 {bad}',
                           f'{rng[0]}~{rng[2]}ms')
+        vals = [t['tap_ms'] for t in tele if t.get('tap_ms') is not None]
+        rng = hz.get('teleport')
+        if vals and rng:
+            bad = sum(1 for v in vals if not rng[0] - .5 <= v <= rng[2] + .5)
+            rep.check(G, '瞬移键按住时长在配置范围', bad == 0,
+                      f'n={len(vals)} 中位 {st.median(vals):.1f}ms 范围 {min(vals):.1f}~{max(vals):.1f}ms，越界 {bad}',
+                      f'{rng[0]}~{rng[2]}ms')
         tap_late = sum(1 for t in tele if t['tap_ms'] >= 120)
         rep.check(G, '瞬移键先于方向键松开（按住 <120ms）', tap_late == 0, f'{tap_late} 次越界', '=0')
         def true_miss(group):
@@ -406,9 +422,9 @@ def review(run, records, console, segment):
 
     # ---- 五、其他清单项 ----
     G = '五、其他'
-    rate = vis / assessed if assessed else 0.
-    rep.check(G, '视觉定位占比', rate >= STD['visual_min'], f'{rate:.1%}',
-              f"≥{STD['visual_min']:.0%}", evidence=assessed)
+    rate, passed, detail = visual_evidence.result()
+    rep.check(G, '视觉定位占比', passed, f'{rate:.1%}' if rate is not None else '—',
+              detail, evidence=passed is not None, missing=detail)
     if len(cam) > 50:
         rep.check(G, '镜头坐标偏差稳定', st.pstdev(cam) <= STD['camera_sd_max'],
                   f'中位 {st.median(cam):+.1f}px，标准差 {st.pstdev(cam):.1f}px', f"标准差 ≤{STD['camera_sd_max']}")
@@ -472,17 +488,31 @@ def review_12_04(rep, events, console, sessions, idle, off):
         r = spike / len(wc)
         rep.check(G, '停步出手 30~35ms 单桶集中度', r <= 0.25,
                   f'{spike}/{len(wc)} = {r:.1%}（原 54.9%），中位 {st.median(wc):.1f}ms', '≤25%')
-    # 平时挪鼠标与方向键行走重叠（防三只手）
-    if idle and off is not None:
+    # 平时挪鼠标与方向键行走重叠（防三只手）：优先用鼠标记录自带的单调时钟 t，旧日志用最近瞬移记录对齐，防系统校时跳表误报
+    if idle and (off is not None or any(m.get('t') is not None for _, m in idle)):
         walks = []
         for e in events:
             if e.get('kind') == 'action_timing':
                 s = e.get('stages') or {}
                 if 'walk_start' in s and 'walk_end' in s:
                     walks.append((s['walk_start'], s['walk_end']))
+        anchors = []
+        for line in console:
+            if '瞬移记录 ' in line:
+                tw = wall_of(line)
+                if tw is not None and any(a - 60 <= tw <= b + 60 for a, b in sessions):
+                    tt = json.loads(line.split('瞬移记录 ', 1)[1]).get('t')
+                    if isinstance(tt, (int, float)):
+                        anchors.append((tw, tw - float(tt)))
         ov = 0
         for w, m in idle:
-            mt = w - off
+            if isinstance(m.get('t'), (int, float)):
+                mt = float(m['t'])
+            elif anchors:
+                _, local_off = min(anchors, key=lambda item: abs(item[0] - w))
+                mt = w - local_off
+            else:
+                mt = w - off
             a, b = mt - m.get('seconds', 0.0), mt
             if any(wa <= b and wb >= a for wa, wb in walks):
                 ov += 1
@@ -514,12 +544,14 @@ def review_11_26(rep, run, console, sessions, lies, cfg, comp):
     G = '六、本轮新增'
     in_run = lambda w: w is not None and any(a - 60 <= w <= b + 60 for a, b in sessions)   # noqa: E731
 
-    # 固件与鼠标模式
+    # 固件与鼠标模式（兼容固件 3/4+ 相对鼠标）
     conn = [line for line in console if 'ESP32 硬件输入已连接' in line]
     if conn:
         last = conn[-1]
-        rep.check(G, 'ESP32 固件 3、相对坐标鼠标', '固件 3' in last and '相对坐标' in last,
-                  last.split('已连接：', 1)[1].strip(), '固件 3，相对坐标鼠标')
+        m_fw = re.search(r'固件\s*(\d+)', last)
+        fw_ok = bool(m_fw and int(m_fw.group(1)) >= 3 and '相对' in last and '鼠标' in last)
+        rep.check(G, 'ESP32 固件 ≥3、相对鼠标', fw_ok,
+                  last.split('已连接：', 1)[1].strip(), '固件 ≥3，相对鼠标')
     else:
         rep.add(G, 'ESP32 固件版本', '跳过', '日志里没有连接记录')
     fails = [line for line in console if 'USB 报告发送失败' in line]
@@ -588,11 +620,17 @@ def review_11_26(rep, run, console, sessions, lies, cfg, comp):
                       '≥45（双机原 33~36，11-29 精确节奏 51~53）')
         else:
             rep.add(G, '测谎帧率', '跳过', '没有「测谎线程分段」记录（旧版本或测谎没进入小游戏）')
+        sm_cfg = ((cfg.get('anticheat') or {}).get('mouse_smoothing') or {})
+        human_habit = (sm_cfg.get('enabled', True)
+                       and str(sm_cfg.get('mode', 'clean_follow')).lower() == 'clean_follow'
+                       and bool(sm_cfg.get('human_habit', True)))
         traces = lie_traces(run, sessions)
         if traces:
+            in_label = '45px 内' if human_habit else '15px 内'
             rep.add(G, '开局贴上目标 / 1 秒后跟随', '记录', '；'.join(
-                f'{name}：起点离目标 {d0:.0f}px，{reach}，1 秒后偏差 p90 {p90:.1f}px、15px 内 {inside:.0%}'
-                for name, d0, reach, p90, inside in traces))
+                f'{name}：起点离目标 {d0:.0f}px，{reach}，1 秒后偏差 p50 {p50:.1f}px p90 {p90:.1f}px、'
+                f'{in_label} {(in45 if human_habit else in15):.0%}'
+                for name, d0, reach, p50, p90, in15, in45 in traces))
         else:
             rep.add(G, '开局贴上目标 / 1 秒后跟随', '跳过', '没找到这次运行的测谎鼠标记录')
         # 录像里实际的准星（11-27）：相对鼠标是否 1:1、光标是否真的跟上图形
@@ -608,11 +646,22 @@ def review_11_26(rep, run, console, sessions, lies, cfg, comp):
                       '去掉固定偏移后 p90 ≤6px（11-26 绝对坐标三局 p90 3.3~5.9）')
             rep.add(G, '录像核对：准星相对光标的固定偏移', '记录',
                     '；'.join(f"{v['name']}：{v['offset']}" for v in vids) + '（11-26：两局约 (-30,-30)、一局约 (0,0)）')
-            rep.check(G, '录像核对：光标离图形（跟不跟得上）', all(v['adj_p90'] <= 12 and v['adj_in15'] >= .95 for v in vids),
-                      '；'.join(f"{v['name']}：p50 {v['adj_p50']:.1f}px p90 {v['adj_p90']:.1f}px 最大 {v['adj_max']:.0f}px，"
-                               f"15px 内 {v['adj_in15']:.0%}（准星直接离图形 p50 {v['raw_p50']:.0f} p90 {v['raw_p90']:.0f}）"
-                               for v in vids),
-                      '去掉准星固定偏移后 p90 ≤12px，15px 内 ≥95%')
+            if human_habit:
+                # 12-03 起启用真人手玩习惯层（短微停 + 速度脉冲），偏差刻意放宽贴近真人（真人 p50 ~24px、p90 ~51px）
+                ok = all(v['adj_p50'] <= 25 and v['adj_p90'] <= 45 and v['adj_in45'] >= .90 for v in vids)
+                detail = '；'.join(
+                    f"{v['name']}：p50 {v['adj_p50']:.1f}px p90 {v['adj_p90']:.1f}px 最大 {v['adj_max']:.0f}px，"
+                    f"45px 内 {v['adj_in45']:.0%}（准星直接离图形 p50 {v['raw_p50']:.0f} p90 {v['raw_p90']:.0f}）"
+                    for v in vids)
+                std = '真人手感模式：去掉准星固定偏移后 p50 ≤25px、p90 ≤45px、45px 内 ≥90%'
+            else:
+                ok = all(v['adj_p90'] <= 12 and v['adj_in15'] >= .95 for v in vids)
+                detail = '；'.join(
+                    f"{v['name']}：p50 {v['adj_p50']:.1f}px p90 {v['adj_p90']:.1f}px 最大 {v['adj_max']:.0f}px，"
+                    f"15px 内 {v['adj_in15']:.0%}（准星直接离图形 p50 {v['raw_p50']:.0f} p90 {v['raw_p90']:.0f}）"
+                    for v in vids)
+                std = '去掉准星固定偏移后 p90 ≤12px，15px 内 ≥95%'
+            rep.check(G, '录像核对：光标离图形（跟不跟得上）', ok, detail, std)
 
     # 方向键补足：补到的时长应是随机的（原来全是 30ms）
     to = [float(m.group(1)) for line in comp for m in [re.search(r'补足到 ([\d.]+)ms', line)] if m]
@@ -651,7 +700,9 @@ def lie_traces(run, sessions):
         if not later:
             continue
         out.append((path.stem[9:15], d0, '没贴上' if reach is None else f'{reach * 1000:.0f}ms 贴上',
-                    later[int(len(later) * .9)], sum(d < 15 for d in later) / len(later)))
+                    st.median(later), later[int(len(later) * .9)],
+                    sum(d < 15 for d in later) / len(later),
+                    sum(d <= 45 for d in later) / len(later)))
     return out
 
 
@@ -740,7 +791,7 @@ def lie_video_check(sessions):
                     'resid_p50': float(np.median(resid)), 'resid_p90': float(np.percentile(resid, 90)),
                     'raw_p50': float(np.median(raw)), 'raw_p90': float(np.percentile(raw, 90)),
                     'adj_p50': float(np.median(adj)), 'adj_p90': float(np.percentile(adj, 90)), 'adj_max': float(adj.max()),
-                    'adj_in15': float(np.mean(adj <= 15))})
+                    'adj_in15': float(np.mean(adj <= 15)), 'adj_in45': float(np.mean(adj <= 45))})
     return out
 
 

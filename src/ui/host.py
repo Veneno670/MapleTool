@@ -72,7 +72,7 @@ def main(argv=None):
     from PySide6.QtWidgets import QApplication, QMessageBox
     from PySide6.QtCore import QLockFile
     from src.common.config import ROOT, load_config, runtime_dir
-    from src.common.logging_setup import setup_logging
+    from src.common.logging_setup import setup_logging, shutdown_logging
     from src.core import ConsoleCore
     from src.bridge.server import BridgeServer
     from src.ui.core_adapter import CoreBackend
@@ -82,13 +82,22 @@ def main(argv=None):
     from src.common.gc_tuning import freeze_long_lived
     app=QApplication.instance() or QApplication(sys.argv[:1]); load_fonts(); use_app_icon(app)
     lock=None
+    logging_started=False
     try:
         from src.ui.character_profiles import CharacterProfiles
-        CharacterProfiles(ROOT).migrate_legacy()
-        cfg=load_config(); runtime=runtime_dir(cfg); setup_logging(runtime, config=cfg)
+        runtime=runtime_dir(load_config())
         lock=QLockFile(str(runtime/'mapletool-host.lock'))
+        lock.setStaleLockTime(0)  # Long-running hosts must never expire by age.
         if not lock.tryLock(0) or existing_console(runtime/'bridge.json'):
             raise RuntimeError('MapleTool 主界面已在运行，请先关闭已有实例')
+        CharacterProfiles(ROOT).migrate_legacy()
+        cfg=load_config()
+        if runtime_dir(cfg).resolve() != runtime.resolve():
+            raise RuntimeError('启动期间运行目录已更改，请重新启动')
+        logging_started=True
+        setup_logging(runtime, config=cfg)
+        from src.mapimport.worker import recover_pending_imports
+        recover_pending_imports(ROOT/'data'/'maps')
         return serve(cfg,runtime,app,ROOT,core_factory=ConsoleCore,bridge_factory=BridgeServer,
                      window_factory=WorkspaceWindow,backend_factory=CoreBackend,paths_factory=PreviewPaths,
                      # 库和模板都已加载：把常驻对象移出垃圾回收范围，避免巡逻中整代回收的约 130ms 全线程停顿
@@ -98,7 +107,12 @@ def main(argv=None):
         QMessageBox.critical(None,'MAPLETOOL 启动失败',str(exc))
         return 1
     finally:
-        if lock is not None: lock.unlock()
+        try:
+            if logging_started:
+                shutdown_logging()
+        finally:
+            if lock is not None and lock.isLocked():
+                lock.unlock()
 
 
 if __name__=='__main__': raise SystemExit(main(sys.argv[1:]))

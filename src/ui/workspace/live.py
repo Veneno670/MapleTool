@@ -11,6 +11,8 @@ from src.ui.polling import SnapshotPoller, FramePoller
 
 class WorkspaceLive(QObject):
     REMOTE_WINDOW_GRACE_S = 30.   # 与 combat.focus_resume_s 一致：超过它会话本身也会停止
+    SNAPSHOT_INTERVAL_MS = 300    # 常规状态文字刷新间隔（预览画面走独立 FramePoller，不受影响）
+    SNAPSHOT_LIE_INTERVAL_MS = 500  # 测谎期间放慢状态快照，减少与测谎线程/鼠标发送争抢 GIL
 
     def __init__(self, window, backend):
         super().__init__(window)
@@ -30,10 +32,8 @@ class WorkspaceLive(QObject):
         self.pool = DaemonExecutor(max_workers=1, thread_name_prefix='M7Routes')
         self.controller = SessionController(backend, live=True)
         self.poller = SnapshotPoller(backend, daemon=True)
-        self.poller.timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self.poller.timer.setInterval(100)
-        self.poller.collect_timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self.poller.collect_timer.setInterval(5)
+        # 复用 SnapshotPoller 的事件驱动回传与 250ms 超时检查，不再覆盖回 100ms + 5ms 高频轮询
+        self.poller.timer.setInterval(self.SNAPSHOT_INTERVAL_MS)
         self.poller.updated.connect(self.observe)
         self.poller.events.connect(window.accept_events)
         self.poller.failed.connect(self.failed)
@@ -160,6 +160,10 @@ class WorkspaceLive(QObject):
             self.refresh_routes(m)
             self.follow_map(m)
         ac = snapshot.system.get('anticheat') or {}
+        lie_busy = str(ac.get('state') or 'IDLE').upper() != 'IDLE'
+        target_ms = self.SNAPSHOT_LIE_INTERVAL_MS if lie_busy else self.SNAPSHOT_INTERVAL_MS
+        if self.poller.timer.interval() != target_ms:
+            self.poller.timer.setInterval(target_ms)
         resume = ac.get('resume') or {}
         w.resume_banner.setVisible(bool(resume.get('pending')))
         w.cancel_resume_btn.setVisible(bool(resume.get('pending')))

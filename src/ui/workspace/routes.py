@@ -1,6 +1,6 @@
 """Selected map-route Apple macOS HIG design, reusing the existing planner and persistence."""
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QMenu, QScrollArea, QFrame
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea, QFrame
 from src.ui.render.editor import RenderEditor
 from src.ui.workspace.widgets import label, button, surface, divider, DisclosureButton
 from src.ui.icons import icon
@@ -36,14 +36,6 @@ class WorkspaceRouteEditor(RenderEditor):
         open_button = button('打开地图…', self.open_map, 'folder-open')
         open_button.setFixedWidth(135)
         top.addWidget(open_button)
-        more = button('更多')
-        more.setFixedWidth(110)
-        menu = QMenu(more)
-        menu.addAction('打开 Render…', self.open_render)
-        menu.addAction('重置离线演示', self.demo.reset)
-        menu.addAction('下一步动作', self.demo.step)
-        more.setMenu(menu)
-        top.addWidget(more)
         outer.addLayout(top)
 
         body = QHBoxLayout()

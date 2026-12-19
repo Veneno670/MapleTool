@@ -1,4 +1,4 @@
-"""Shared time accounting for historical runs. All boundaries use record wall_time."""
+"""Shared time accounting on the archive's normalized wall-time axis."""
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path

@@ -1,11 +1,22 @@
 from types import SimpleNamespace as NS
 from pathlib import Path
+import time
 import pytest
+from PySide6.QtCore import QCoreApplication
 from PySide6.QtTest import QTest
 from src.ui.host import serve, existing_console
 from src.ui.core_adapter import CoreBackend
 from src.ui.workspace.window import WorkspaceWindow
 from tests.ui.test_core_adapter import CoreDouble
+
+
+def _wait_until(predicate, timeout_s=1.0):
+    """轮询 Qt 事件循环直到条件成立，避免 PySide6 QTest.qWait 短时间占住 GIL 导致后台采样偶发超窗。"""
+    deadline = time.monotonic() + timeout_s
+    while not predicate() and time.monotonic() < deadline:
+        QCoreApplication.processEvents()
+        time.sleep(0.01)
+    QCoreApplication.processEvents()
 
 
 class LiveCore(CoreDouble):
@@ -30,7 +41,9 @@ def test_live_explicit_connection_controls_routes_and_close(app,paths,tmp_path):
     live=w.live_binding
     assert not w.connected and w.preview.frame is None and not w.start_btn.isEnabled()
     assert len([c for c in core.calls if c[0]=='start'])==0
-    w.connect_btn.click(); QTest.qWait(200)
+    w.connect_btn.click()
+    _wait_until(lambda: w.connected and w.preview.frame is not None and w.preview.frame.frame_id == 7
+                and w.routes.findData('有效路线') >= 0, timeout_s=3.0)
     assert w.connected and w.preview.frame.frame_id==7
     w.routes.setCurrentIndex(w.routes.findData('坏路线')); live.controls()
     assert not w.start_btn.isEnabled()
@@ -41,7 +54,8 @@ def test_live_explicit_connection_controls_routes_and_close(app,paths,tmp_path):
     assert not any(c[0]=='start' for c in core.calls)
     QTest.qWait(150)
     w.start_btn.click(); live.controller.deadline=0
-    live.tick(); QTest.qWait(150)
+    live.tick()
+    _wait_until(lambda: any(c[0]=='start' and c[2]['route']=='有效路线' for c in core.calls))
     assert any(c[0]=='start' and c[2]['route']=='有效路线' for c in core.calls)
     w.close(); backend.close()
     assert live.closed and any(c[0]=='emergency' for c in core.calls)
@@ -209,14 +223,16 @@ def test_disconnect_stops_patrol_revokes_control_and_allows_reconnect(app,paths,
     w=WorkspaceWindow(paths,root=tmp_path,backend=backend,startup={})
     w.show(); QTest.qWait(150)
     assert not w.disconnect_btn.isEnabled()
-    w.connect_btn.click(); QTest.qWait(200)
+    w.connect_btn.click()
+    _wait_until(lambda: w.connected and w.disconnect_btn.isEnabled())
     assert w.connected and w.disconnect_btn.isEnabled()
     core.state['allowed']=True
     w.disconnect_btn.click()
     assert not w.connected and w.preview.frame is None
     assert core.state['allowed'] is False
     assert w.connect_btn.isEnabled() and not w.disconnect_btn.isEnabled() and not w.start_btn.isEnabled()
-    w.connect_btn.click(); QTest.qWait(200)
+    w.connect_btn.click()
+    _wait_until(lambda: w.connected)
     assert w.connected
     w.close(); backend.close()
 
@@ -248,3 +264,26 @@ def test_window_loss_disconnects_single_pc_but_waits_in_dual_pc_mode(app,paths,t
         binding.observe(lost);clock[0]+=31;binding.observe(lost)
         assert not w.connected
     w.close();backend.close()
+
+
+def test_duplicate_host_never_migrates_or_starts_logging(app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QLockFile
+    from src.ui import host
+    calls = []
+    monkeypatch.setattr('src.ui.launcher.admin', lambda: True)
+    monkeypatch.setattr('src.common.os_env.enable_dpi_awareness', lambda: None)
+    monkeypatch.setattr('src.common.config.load_config', lambda: {'runtime': {'dir': str(tmp_path)}})
+    monkeypatch.setattr('src.ui.character_profiles.CharacterProfiles.migrate_legacy',
+                        lambda self: calls.append('migration'))
+    monkeypatch.setattr('src.common.logging_setup.setup_logging',
+                        lambda *a, **k: calls.append('logging'))
+    monkeypatch.setattr('PySide6.QtWidgets.QMessageBox.critical', lambda *args: calls.append('error'))
+    monkeypatch.setattr(host, 'serve', lambda *a, **kw: pytest.fail('duplicate started'))
+    lock = QLockFile(str(tmp_path / 'mapletool-host.lock'))
+    assert lock.tryLock(0)
+    try:
+        assert host.main([]) == 1
+        assert calls == ['error']
+        assert lock.isLocked()
+    finally:
+        lock.unlock()

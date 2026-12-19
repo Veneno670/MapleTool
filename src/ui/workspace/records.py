@@ -52,30 +52,11 @@ LEVEL_COLORS = {'WARN': '#FF9F0A', 'ERROR': '#FF453A'}
 
 
 class WorkspaceDiagnostics(QWidget):
-    def open_history(self):
-        from src.ui.workspace.history import HistoryDialog
-        if self.review_dialog is not None:
-            self.review_dialog.raise_()
-            self.review_dialog.activateWindow()
-            return self.review_dialog
-        self.review_dialog = dialog = HistoryDialog(self.log_directory.parent / 'run_logs', self)
-        dialog.finished.connect(self._history_closed)
-        dialog.show()
-        return dialog
-
-    def _history_closed(self):
-        self.review_dialog = None
-
-    def close_history(self):
-        if self.review_dialog is not None:
-            self.review_dialog.close()
-
     # 日志表整表重画的最短间隔：后台不画，前台按 0.5s 节流避免抢占 GIL
     RENDER_INTERVAL_S = .5
 
     def __init__(self, paths, *, log_directory=None):
         super().__init__()
-        self.review_dialog = None
         self._dirty = False
         self._rendered_at = 0.
         self._level_icons = {}
@@ -90,8 +71,7 @@ class WorkspaceDiagnostics(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(14)
-        title = heading('运行诊断', '查看运行日志、模块耗时与历史巡逻结果')
-        title.addWidget(button('历史复盘', self.open_history, 'activity', primary=True))
+        title = heading('运行诊断', '查看运行日志与模块耗时')
         outer.addLayout(title)
         body = QHBoxLayout()
         body.setSpacing(12)

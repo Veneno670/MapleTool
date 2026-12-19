@@ -61,18 +61,24 @@ class Block:
     size: int = 0
     low: float = math.inf
     high: float = -math.inf
+    digest: bytes = b''
 
 
 class Archive:
     """A snapshot of one process. Never retain raw observations or private config."""
     def __init__(self, directory, cancel=None, progress=None):
         self.path = Path(directory)
+        self._snapshot = self._signature()
         meta = read_json(self.path / 'manifest.json')
         if meta.get('schema_version', 1) != 1:
             raise ValueError('运行日志版本不支持')
         hashes = meta.get('source_sha256')
         self.version = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()[:12] if hashes else ''
         self.started = meta.get('started_at')
+        config = meta.get('config') or {}
+        self.sample_hz = (config.get('diagnostics') or {}).get('frame_sample_hz')
+        self._origin = None
+        self._legacy_clock = False
         self.blocks = []
         self.counts = Counter()
         self.issues = []
@@ -87,11 +93,15 @@ class Archive:
                 offset = 0
                 for i, line in enumerate(f):
                     if i % 512 == 0:
+                        if i:
+                            block.digest = digest.digest()
+                        digest = hashlib.sha256()
                         check_cancel(cancel)
                         if progress:
                             progress(min(99, done * 100 // max(total, 1)))
                         block = Block(path, offset, row_id)
                         self.blocks.append(block)
+                    digest.update(line)
                     row_id += 1
                     offset += len(line)
                     done += len(line)
@@ -102,6 +112,7 @@ class Archive:
                         continue
                     if end is not None and '结束标记后仍有记录' not in self.issues:
                         self.issues.append('结束标记后仍有记录')
+                    self._normalize_time(row, indexing=True)
                     t, kind, d = row['wall_time'], row['kind'], row['data']
                     block.low, block.high = min(block.low, t), max(block.high, t)
                     last = row
@@ -112,17 +123,65 @@ class Archive:
                                                              'session_pause', 'session_resume'):
                         row['_row_id'] = row_id-1
                         lifecycle.append(row)
+                if offset:
+                    block.digest = digest.digest()
         if last is not None and (not lifecycle or last is not lifecycle[-1]):
             lifecycle.append(last)
         marker = self.path / 'retention.json'
         count = sum(v for k, v in self.counts.items() if k not in ('run_end', 'health'))
         self.issues.extend(recording_issues(end, corrupt, count, read_json(marker) if marker.exists() else {}))
+        if (self.path / 'retention.tmp').exists():
+            self.issues.append('日志清理尚未完成')
+        if self._legacy_clock and self._origin is not None:
+            self.issues.append('部分记录缺少单调时钟')
         check_cancel(cancel)
         self.sessions = sessions_from(lifecycle, list(detector_windows(console_lines(self.path))))
+        self._validate()
         if progress:
             progress(100)
 
+    def _signature(self):
+        paths = [p for p in self.path.iterdir() if p.name in
+                 ('manifest.json', 'retention.json', 'retention.tmp', 'console.log')
+                 or p.match('records-*.jsonl') or p.match('console.log.*')]
+        result = {}
+        for path in paths:
+            stat = path.stat()
+            result[path] = stat.st_ino, stat.st_size, stat.st_mtime_ns
+        return result
+
+    def _validate(self):
+        try:
+            if self._signature() == self._snapshot:
+                return
+        except FileNotFoundError:
+            pass
+        raise ValueError('运行日志已变化，请重新读取')
+
+    @property
+    def clock_source(self):
+        return 'monotonic' if self._origin is not None else 'wall_time'
+
+    def _normalize_time(self, row, *, indexing=False):
+        # Keep a wall-time anchor for display. Durations and pause boundaries
+        # then advance with the same process clock, even during system clock changes.
+        mono = row.get('monotonic')
+        if not number(mono):
+            if indexing and row['kind'] not in ('health', 'run_end'):
+                self._legacy_clock = True
+            return
+        wall = row['wall_time']
+        if self._origin is None:
+            self._origin = wall, mono
+        start, first = self._origin
+        t = start + (mono - first)
+        if indexing and abs(wall-t) > 2 and '系统时钟异常跳变' not in self.issues:
+            self.issues.append('系统时钟异常跳变')
+        row['wall_time'] = t
+
     def rows(self, start, end, cancel=None, progress=None, *, session=None):
+        check_cancel(cancel)
+        self._validate()
         blocks = [b for b in self.blocks if b.high >= start and b.low <= end]
         current = stream = None
         try:
@@ -137,7 +196,7 @@ class Archive:
                     stream = current.open('rb')
                 stream.seek(block.offset)
                 chunk = stream.read(block.size)
-                if len(chunk) != block.size:
+                if len(chunk) != block.size or hashlib.sha256(chunk).digest() != block.digest:
                     raise ValueError('运行日志已变化，请重新读取')
                 for row_id, line in enumerate(chunk.splitlines(), block.first_row):
                     # Adjacent stops and starts can have the same wall clock on Windows.
@@ -147,8 +206,11 @@ class Archive:
                     ):
                         continue
                     row = decode(line)
+                    if row:
+                        self._normalize_time(row)
                     if row and start <= row['wall_time'] <= end:
                         yield row
+            self._validate()
             if progress:
                 progress(100)
         finally:

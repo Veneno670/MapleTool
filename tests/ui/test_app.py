@@ -32,12 +32,10 @@ def test_inflight_snapshot_cannot_revert_control_after_stop(app):
         b.emergency_stop("test")
         p.invalidate()
         release.set()
-        settle(app, lambda: p._future.done())
-        p.collect()
+        settle(app, lambda: p._future is None)
         assert seen == []
         p.request()
-        settle(app, lambda: p._future.done())
-        p.collect()
+        settle(app, lambda: p._future is None and len(seen) == 1)
         assert len(seen) == 1
         assert not seen[0].system["allowed"]
         assert not seen[0].combat["running"]

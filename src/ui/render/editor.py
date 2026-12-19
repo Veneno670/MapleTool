@@ -559,12 +559,17 @@ class RenderEditor(QMainWindow):
         return tuple(self.anchor_panel.x_range or self.auto_range(pid))
 
     def spawn_center(self, pid):
-        from src.combat.patrol.platform_plan import merged_steps, station_center
+        from src.combat.patrol.platform_plan import anchor_settings, merged_steps, station_center
         work = self.work_range(pid)
         cfg = self.bundle.cfg or __import__("src.common.config", fromlist=["load_config"]).load_config()
         guard = getattr(self.bundle, "guard", None)
-        steps = merged_steps(self.bundle.graph, pid, cfg, work)
-        return station_center(work, self._spawns(pid), steps, guard.spawn_xs if guard else None)
+        steps = (merged_steps(self.bundle.graph, pid, cfg, work)
+                 if self.anchor_panel.merge_steps_enabled else ())
+        opts = anchor_settings(cfg)
+        highest_only = bool(opts.get("station_highest_level_only", True))
+        levels = guard.spawn_levels if guard and hasattr(guard, "spawn_levels") else None
+        return station_center(work, self._spawns(pid), steps, guard.spawn_xs if guard else None,
+                              platform_id=pid, spawn_levels=levels, highest_level_only=highest_only)
 
     def mode_changed(self):
         if self.single_like():
@@ -705,10 +710,11 @@ class RenderEditor(QMainWindow):
             chase = True if m_chase is None else m_chase
             flower = m_flower
         x_range = self.anchor_panel.x_range if self.single_like() else None
+        merge_steps = self.anchor_panel.merge_steps_enabled if self.single_like() else True
         self.future = self.pool.submit(
             generate, self.bundle.graph, ids, self.bundle.walk_speed, mode,
             cfg=self.bundle.cfg, guard=self.bundle.guard, anchor=anchor,
-            flower=flower, chase=chase, x_range=x_range)
+            flower=flower, chase=chase, x_range=x_range, merge_steps=merge_steps)
         self.generate_btn.setEnabled(False)
         self.status.setText("正在预览平台内巡逻…" if self.single_like() else "正在生成路线…")
 
@@ -845,6 +851,8 @@ class RenderEditor(QMainWindow):
                 if anchor is not None:
                     route["anchor"] = anchor
                 route["chase_on_platform"] = chase
+                if not self.anchor_panel.merge_steps_enabled:
+                    route["merge_steps"] = False
                 if flower is not None:
                     route["flower"] = flower
             elif len(self.ids()) == 2:
@@ -935,7 +943,8 @@ class RenderEditor(QMainWindow):
         self._just_picked_pid = None
         if route["patrol_mode"] != "multi":
             self.anchor_panel.set_route(route["patrol_mode"], route.get("anchor"), route.get("chase_on_platform"),
-                                        route.get("flower"), route["platforms"][0].get("x_range"))
+                                        route.get("flower"), route["platforms"][0].get("x_range"),
+                                        route.get("merge_steps"))
         else:
             fl = route.get("flower") or {}
             self.multi_chase.blockSignals(True)

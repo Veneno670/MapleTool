@@ -217,3 +217,25 @@ def test_hiding_live_frames_pauses_frame_pulls(app, paths, tmp_path):
         assert poller.active and w.preview.frame.frame_id == 90
     finally:
         w.close(); backend.close()
+
+
+def test_live_snapshot_poller_avoids_high_freq_polling_and_slows_during_lie_detector(app, paths, tmp_path):
+    from src.ui.workspace.live import WorkspaceLive
+    from src.ui.workspace.window import WorkspaceWindow
+    from tests.ui.test_live_host import LiveCore
+    core = LiveCore()
+    backend = CoreBackend(core, commands_enabled=True, clock=lambda: 100.1)
+    w = WorkspaceWindow(paths, root=tmp_path, backend=backend, startup={})
+    try:
+        live = w.live_binding
+        assert live.poller.timer.interval() == WorkspaceLive.SNAPSHOT_INTERVAL_MS
+        assert live.poller.collect_timer.interval() >= 200
+        snap = backend.snapshot()
+        snap.system['anticheat'] = {'enabled': True, 'state': 'ACTIVE', 'resume': {'pending': False}}
+        live.observe(snap)
+        assert live.poller.timer.interval() == WorkspaceLive.SNAPSHOT_LIE_INTERVAL_MS
+        snap.system['anticheat'] = {'enabled': True, 'state': 'IDLE', 'resume': {'pending': False}}
+        live.observe(snap)
+        assert live.poller.timer.interval() == WorkspaceLive.SNAPSHOT_INTERVAL_MS
+    finally:
+        w.close(); backend.close()

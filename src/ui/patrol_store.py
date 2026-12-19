@@ -65,10 +65,16 @@ def check(route):
         if span is not None and (not isinstance(span, list) or len(span) != 2 or not all(finite(n) for n in span) or span[0] >= span[1]):
             raise ValueError("平台范围错误")
     chase, flower = route.get("chase_on_platform"), route.get("flower")
+    merge_steps = route.get("merge_steps")
     if (chase is not None or flower is not None) and mode == "multi" and len(ps) > 2:
         raise ValueError("多平台追怪与跨台吃花仅支持双平台（2 个平台）闭环路线")
     if chase is not None and type(chase) is not bool:
         raise ValueError("追怪开关必须是 true/false")
+    if merge_steps is not None:
+        if mode == "multi":
+            raise ValueError("合并相邻台阶开关只用于单平台模式")
+        if type(merge_steps) is not bool:
+            raise ValueError("合并相邻台阶开关必须是 true/false")
     if flower is not None:
         if not isinstance(flower, dict) or set(flower) - {"enabled", "lead_s", "max_wait_s", "retry_s", "tolerance_px", "x", "platform_id"}:
             raise ValueError("flower 格式错误")

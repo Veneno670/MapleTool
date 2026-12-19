@@ -35,12 +35,16 @@ class SingleSettings(QFrame):
         self.chase.setToolTip("开：看到工作范围里打不到的怪就走过去打，没怪回站点；关：站在站点只打技能框里的怪")
         self.flower = QCheckBox("吃花")
         self.flower.setToolTip("队友神圣祈祷快到期时先去吃花位等着，吃到加成后回站点继续")
+        self.merge_steps = QCheckBox("合并相邻台阶")
+        self.merge_steps.setToolTip("开：把左右相连、高差在一跳以内且能跳回来的相邻台阶并入追怪范围；"
+                                    "关：只守当前平台（如岩浆池旁建议关闭，防止贴边追怪）")
         switches = QHBoxLayout()
         switches.setSpacing(12)
         for box in (self.chase, self.flower):
             switches.addWidget(box)
         switches.addStretch()
         layout.addLayout(switches)
+        layout.addWidget(self.merge_steps)
         self.rows = {}
 
         def row(title, widget, *extra):
@@ -153,7 +157,7 @@ class SingleSettings(QFrame):
         self.range_left.valueChanged.connect(self._range_changed)
         self.range_right.valueChanged.connect(self._range_changed)
         self.flower.toggled.connect(self._flower_toggled)
-        for signal in (self.chase.toggled, self.tolerance.valueChanged, self.lead.valueChanged):
+        for signal in (self.chase.toggled, self.merge_steps.toggled, self.tolerance.valueChanged, self.lead.valueChanged):
             signal.connect(self._changed)
 
     def _changed(self, *_):
@@ -268,6 +272,10 @@ class SingleSettings(QFrame):
         self._show_offset()
         self._changed()
 
+    @property
+    def merge_steps_enabled(self):
+        return self.merge_steps.isChecked()
+
     def mode(self):
         return "single"
 
@@ -285,12 +293,13 @@ class SingleSettings(QFrame):
                 flower["x"] = self.flower_x
         return "single", anchor or None, self.chase.isChecked(), flower
 
-    def set_route(self, mode, anchor, chase, flower, x_range=None):
-        widgets = (self.chase, self.flower, self.station, self.point, self.tolerance, self.lead)
+    def set_route(self, mode, anchor, chase, flower, x_range=None, merge_steps=None):
+        widgets = (self.chase, self.flower, self.merge_steps, self.station, self.point, self.tolerance, self.lead)
         for widget in widgets:
             widget.blockSignals(True)
         anchor, flower = anchor or {}, flower or {}
         self.chase.setChecked(chase is not False)       # 旧路线没有这个字段：按开
+        self.merge_steps.setChecked(merge_steps is not False)  # 旧路线没有这个字段：按开
         self.flower.setChecked(bool(flower.get("enabled")))
         (self.pick_flower if self.flower.isChecked() else self.pick_station).setChecked(True)
         self._station = None if anchor.get("x") is None else float(anchor["x"])

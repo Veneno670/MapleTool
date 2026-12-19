@@ -157,7 +157,7 @@ def endpoint_reachable(graph, a, b, speed):
 
 
 def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=None, anchor=None,
-             flower=None, chase=True, x_range=None):
+             flower=None, chase=True, x_range=None, merge_steps=True):
     """用生产规划器（P2）决定进入方向与可达性，再展开为可播放的动作段。
 
     方向选择、每圈秒数与"哪一段不通"都来自 src.combat.patrol.route.plan_multi_platform，
@@ -249,7 +249,10 @@ def generate(graph, selected, speed, mode="multi", margin=20, cfg=None, guard=No
             summary = single_plan(graph, ids[0], planning, x_range, anchor_on=True,
                                   anchor=anchor, chase=chase, flower=flower,
                                   spawn_xs=guard.spawn_xs.get(ids[0], []) if guard else [],
-                                  step_spawns=guard.spawn_xs if guard else None).summary()
+                                  step_spawns=guard.spawn_xs if guard else None,
+                                  steam_xs=guard.steam_xs.get(ids[0], []) if guard and hasattr(guard, "steam_xs") else (),
+                                  spawn_levels=guard.spawn_levels if guard and hasattr(guard, "spawn_levels") else None,
+                                  merge_steps=merge_steps).summary()
         except RouteError as exc:
             return PatrolPlan(ids, tuple(actions), False, str(exc), loop_seconds=plan.loop_seconds)
     elif mode == "multi" and flower is not None:

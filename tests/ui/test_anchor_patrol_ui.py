@@ -178,3 +178,42 @@ def test_runtime_single_line():
 def test_editor_summary_lists_merged_step():
     plan = generate(load_bundle(ROOT/"data/maps/200010111/map.json").graph, [18], 131.25, "anchor", anchor={"x": -115})
     assert [s["platform_id"] for s in plan.anchor["merged_steps"]] == [19]
+    plan_off = generate(load_bundle(ROOT/"data/maps/200010111/map.json").graph, [18], 131.25, "anchor",
+                        anchor={"x": -115}, merge_steps=False)
+    assert plan_off.anchor["merged_steps"] == []
+
+
+def test_workspace_editor_merge_steps_checkbox_round_trip(app, paths):
+    from src.ui.workspace.routes import WorkspaceRouteEditor
+    w = WorkspaceRouteEditor(paths, ROOT/"data/maps/211042200/map.json")
+    try:
+        w.show()
+        w.group.button(0).setChecked(True); w.mode_changed()
+        w.pick(15)
+        wait(app, w, 8)
+        assert w.anchor_panel.merge_steps.isChecked()
+        assert 19 in [s["platform_id"] for s in w.plan.anchor["merged_steps"]]
+        merged_right = w.plan.anchor["endpoints"][-1]
+        assert "P19" in w.direction.text()
+
+        # 取消勾选「合并相邻台阶」：端点实时收缩且可保存读取
+        w.anchor_panel.merge_steps.setChecked(False)
+        wait(app, w, 8)
+        assert w.plan.anchor["merged_steps"] == []
+        unmerged_endpoints = list(w.plan.anchor["endpoints"])
+        assert unmerged_endpoints[-1] < merged_right - 100.
+        assert w.direction.text() == "单平台 · P15"
+
+        w.name.setText("P15不合并岩浆")
+        wait(app, w, 8)
+        w.save()
+        saved = w.store.load("211042200", "P15不合并岩浆")
+        assert saved["merge_steps"] is False
+
+        w.anchor_panel.merge_steps.setChecked(True)
+        w.load_saved()
+        wait(app, w, 8)
+        assert not w.anchor_panel.merge_steps.isChecked()
+        assert w.plan.anchor["endpoints"] == unmerged_endpoints
+    finally:
+        w.close()

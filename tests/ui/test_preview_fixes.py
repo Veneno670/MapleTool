@@ -31,6 +31,5 @@ def test_live_preview_polling_defaults_to_15fps(app, paths, tmp_path):
     w=WorkspaceWindow(paths,root=tmp_path,backend=backend,startup={})
     try:
         assert w.live_binding.frame_poller.timer.interval() == 67
-        assert w.live_binding.frame_poller.collect_timer.interval() <= 8
     finally:
         w.close(); backend.close()

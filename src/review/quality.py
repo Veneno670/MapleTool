@@ -1,10 +1,51 @@
 """Session quality computed from archived evidence, never from a running core."""
 from collections import Counter
+from bisect import bisect_right
 import math
 
 from src.combat.action_result import action_outcome
 from src.common.session_review import coverage
 from src.review.archive import number
+
+
+class VisualEvidence:
+    """Count valid observations and their distribution across active time only."""
+    def __init__(self, session, hz):
+        self.start = session.start
+        self.window = max(5., min(30., 2 / hz)) if number(hz) and hz > 0 else 5.
+        self.expected = max(1, math.ceil(session.active / self.window))
+        self.ends, self.paused = [], [0.]
+        for a, b in session.pauses:
+            self.ends.append(b)
+            self.paused.append(self.paused[-1] + b-a)
+        self.windows = set()
+        self.total = self.assessed = self.visual = 0
+
+    def add(self, t, data):
+        self.total += 1
+        published = data.get('published')
+        value = published.get('visual') if isinstance(published, dict) else None
+        if isinstance(value, bool):
+            self.assessed += 1
+            self.visual += value
+            elapsed = t - self.start - self.paused[bisect_right(self.ends, t)]
+            self.windows.add(min(self.expected-1, max(0, int(elapsed/self.window))))
+
+    def result(self):
+        rate = self.visual/self.assessed if self.assessed else None
+        previous = -1
+        gap = 0
+        for i in sorted(self.windows) + [self.expected]:
+            gap = max(gap, i-previous-1)
+            previous = i
+        detail = (f'可判定 {self.assessed}/{self.total}，覆盖 {len(self.windows)}/{self.expected} 窗'
+                  f'（每窗 {self.window:g} 秒），最长连续缺 {gap} 窗')
+        if rate is None:
+            return None, None, '没有视觉定位样本'
+        if (self.assessed < self.total * .8 or len(self.windows) < self.expected * .9
+                or gap > 2 or self.assessed < 30):
+            return rate, None, '视觉证据不足，' + detail
+        return rate, rate >= .85, '≥ 85%，' + detail
 
 
 class Samples:
@@ -34,6 +75,7 @@ class Samples:
 
 
 def analyze(archive, session, cancel=None, progress=None):
+    evidence = VisualEvidence(session, archive.sample_hz)
     counts, actions = Counter(), Counter()
     timeline, issues = [], archive.issues + session.issues
     confirmed, kills = set(), set()
@@ -67,10 +109,7 @@ def analyze(archive, session, cancel=None, progress=None):
                     timeline.append(dict(time=t, event=name, reason=str(reason)[:200]))
         elif active and kind == 'perception':
             perception.add(d.get('processing_ms'), True)
-            visual = (d.get('published') or {}).get('visual')
-            if isinstance(visual, bool):
-                counts['visual'] += int(visual)
-                counts['assessed'] += 1
+            evidence.add(t, d)
         elif active and kind == 'localization':
             localization.add(d.get('processing_ms'), True)
         elif active and kind == 'health':
@@ -91,7 +130,7 @@ def analyze(archive, session, cancel=None, progress=None):
         issues.append('动作明细与停止汇总不一致')
     duration = session.end - session.start
     cov = coverage(kills, confirmed)
-    visual = counts['visual']/counts['assessed'] if counts['assessed'] else None
+    visual, visual_ok, visual_detail = evidence.result()
     attempted = actions['done'] + actions['failed']
     metrics = dict(total_s=round(duration, 3), active_s=round(session.active, 3),
                    paused_s=round(duration-session.active, 3),
@@ -112,7 +151,7 @@ def analyze(archive, session, cancel=None, progress=None):
         checks.append(dict(label=label, verdict='跳过' if why else '通过' if value else '不通过',
                            detail=why or standard))
 
-    check('视觉定位占比', None if visual is None else visual >= .85, '≥ 85%', '没有视觉定位样本')
+    check('视觉定位占比', visual_ok, visual_detail, visual_detail)
     check('确认死亡覆盖率', None if cov is None else cov >= .95, '≥ 95%',
           '没有确认死亡样本' if counts['tracks'] else '未采集轨迹')
     check('回台结果', not counts['return_failed'] if counts['returned'] + counts['return_failed'] else None,
@@ -120,9 +159,12 @@ def analyze(archive, session, cancel=None, progress=None):
     check('脱困结果', not counts['recovery_failed'] if counts['recovery_succeeded'] + counts['recovery_failed']
           else None, '没有脱困失败', '没有脱困结果')
     return dict(run=archive.path.name, version=archive.version, start=session.start,
+                clock_source=archive.clock_source,
                 map_id=session.info.get('map_id'), route=session.info.get('route'),
                 stop=session.stop.get('reason'), issues=issues, metrics=metrics, checks=checks,
-                samples=dict(visual=counts['assessed'], tracks=counts['tracks'], confirmed=len(confirmed),
+                samples=dict(visual=evidence.assessed, visual_total=evidence.total,
+                             visual_windows=len(evidence.windows), expected_windows=evidence.expected,
+                             tracks=counts['tracks'], confirmed=len(confirmed),
                              matched=len(confirmed & kills), cpu=cpu.n, perception=perception.n,
                              localization=localization.n), timeline=timeline,
                 omitted=counts['markers']-len(timeline))

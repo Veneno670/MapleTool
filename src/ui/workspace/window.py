@@ -537,7 +537,6 @@ class WorkspaceWindow(QMainWindow):
         super().closeEvent(event)
 
     def close_live(self):
-        self.diagnostics.close_history()
         self.settings.stop_sound_preview()
         if self.live_binding:
             self.live_binding.close()

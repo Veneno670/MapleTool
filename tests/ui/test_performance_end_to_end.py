@@ -53,7 +53,13 @@ def test_choice_saved_in_the_panel_reaches_the_running_modules(app, tmp_path, mo
     cfg['runtime']['dir'] = str(tmp_path/'runtime')
     cfg['window']['title'] = '__no_such_window__'
     monkeypatch.setenv('LIE_YOLO_DEVICE', 'placeholder')        # 结束后恢复，不影响别的测试
-    core = ConsoleCore(cfg, input_backend=SimpleNamespace(send=lambda key, down: None))
+    from src.capture.card import RemoteScreen
+    monkeypatch.setattr('src.core.RemoteScreen',
+                        lambda c, **kw: RemoteScreen(c, backend_factory=lambda: None, start=False, **kw))
+    fake_mouse = SimpleNamespace(client_to_screen=lambda *a: None, move=lambda *a: None,
+                                 key_down=lambda *a: False, cursor=lambda: None, flush=lambda: None)
+    fake_input = SimpleNamespace(send=lambda key, down: None, mouse_backend=lambda **kw: fake_mouse)
+    core = ConsoleCore(cfg, input_backend=fake_input)
     try:
         state = core.performance_state()
         assert state['tier'] == 5

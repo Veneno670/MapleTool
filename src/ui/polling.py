@@ -24,6 +24,7 @@ class SnapshotPoller(QObject):
         self._clock, self.timeout_s = clock, timeout_s
         self._submitted = 0.
         self._timed_out = False
+        self._pending_request = False
         self._worker_done.connect(self.collect, Qt.ConnectionType.QueuedConnection)
         self.timer = QTimer(self)
         self.timer.setInterval(500)
@@ -50,12 +51,15 @@ class SnapshotPoller(QObject):
             return
         self.collect()
         if self._future is None:
+            self._pending_request = False
             self._sample_generation = self._generation
             self._submitted = self._clock()
             self._timed_out = False
             fut = self._pool.submit(self._sample)
             self._future = fut
             fut.add_done_callback(self._notify_done)
+        elif self._sample_generation != self._generation:
+            self._pending_request = True
 
     def invalidate(self, drop_events=False):
         """操作发生后丢弃此前采样的状态，保留其已消费的事件。"""
@@ -67,7 +71,10 @@ class SnapshotPoller(QObject):
         return self.backend.snapshot(), self.backend.drain_events(100)
 
     def _check_timeout(self):
-        if self.closed or self._future is None or self._future.done():
+        if self.closed or self._future is None:
+            return
+        if self._future.done():
+            self.collect()
             return
         if not self._timed_out and self._clock() - self._submitted >= self.timeout_s:
             self._timed_out = True
@@ -94,6 +101,8 @@ class SnapshotPoller(QObject):
                 self.updated.emit(value)
             if events and self._sample_generation >= self._drop_events_before:
                 self.events.emit(events)
+        if self._pending_request and not self.closed:
+            self.request()
 
     def close(self):
         self.closed = True
@@ -130,6 +139,7 @@ class FramePoller(SnapshotPoller):
     def pause(self):
         if self.active:
             self.active = False
+            self._pending_request = False
             self.invalidate()
             self.timer.stop()
             self.collect_timer.stop()
