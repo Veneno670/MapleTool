@@ -236,11 +236,13 @@ class Esp32Hid:
         if new:
             log.warning("ESP32 固件 USB 报告发送失败 %d 次（累计 %d 次，64 回绕）", new, pong.fails)
 
-    def _write(self, ser, data: bytes) -> None:
+    def _write(self, ser, data: bytes) -> bool:
         with self._lock:
             if ser is self._ser:
                 ser.write(data)
                 self._last_tx_at = time.monotonic()
+                return True
+            return False
 
     def _fail(self, ser, reason: str) -> None:
         with self._lock:
@@ -287,11 +289,14 @@ class Esp32Hid:
                 raise InputBlocked(f"ESP32 未连接：{self.last_error}")
             return
         try:
-            self._write(ser, data)
+            sent = self._write(ser, data)
         except OSError as exc:
             self._fail(ser, f"串口断开：{exc}")
             if required:
                 raise InputBlocked(f"ESP32 已断开：{exc}") from exc
+            return
+        if not sent and required:
+            raise InputBlocked(f"ESP32 已断开：{self.last_error}")
 
     def mouse_backend(self, **kwargs):
         from src.input.esp32_mouse import Esp32Mouse

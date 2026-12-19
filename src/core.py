@@ -16,7 +16,7 @@ from src.capture.card import RemoteScreen
 from src.capture.capture import CaptureManager
 from src.common.config import ROOT, runtime_dir
 from src.common.images import save_png
-from src.common.os_env import is_admin
+from src.common.os_env import ProcessPerformanceGuard, is_admin
 from src.common.storage import StorageManager
 from src.input.input_driver import FocusGuard, InputDriver
 from src.motion.controller import MotionController
@@ -130,12 +130,14 @@ class ConsoleCore(LieDetectorControl):
         self._resume_at = None            # 到这个时刻（perf_counter）继续被测谎暂停的会话；None = 不恢复
         self._paused_by_detector = False  # 会话已被测谎暂停
         self._announce_hold_until = None  # 出过预告、还没完成一局小游戏：暂停保持到这个时刻（perf_counter）
+        sm_cfg = ac.get("mouse_smoothing") or {}
         self.mouse = MouseFollower(lambda: 0,
                                    lambda: self.allowed and self._game_foreground(),
                                    str(ac.get("interrupt_key", "F7")),
                                    self._mouse_backend(),
                                    self.runtime / "recordings" / "lie-mouse",
-                                   self._lie_mouse_smoother(ac))
+                                   self._lie_mouse_smoother(ac),
+                                   send_hz=float(sm_cfg.get("send_hz", 120.0)))
         from src.anticheat.device import select as select_yolo_device
         from src.common.performance import yolo_device
         # 必须在创建监视器（载入模型）之前定下设备；不可用时退回自动，提示留给界面显示
@@ -172,6 +174,7 @@ class ConsoleCore(LieDetectorControl):
         self.pause_key = str(cfg["input"].get("pause_key", "F9") or "")
         self._user_paused = threading.Event()
         self.pause_hotkey = HotkeyWatcher(self.pause_key, self._pause_hotkey) if self.pause_key else None
+        self._perf_guard = ProcessPerformanceGuard()
 
     # ---- 地图 ----
     @staticmethod
@@ -293,6 +296,7 @@ class ConsoleCore(LieDetectorControl):
             ensure_ready = getattr(self.driver.backend, "ensure_ready", None)
             if ensure_ready:
                 ensure_ready()
+            self.executor.cancel.clear()
             self._allow.set()
         else:
             self._allow.clear()
@@ -342,8 +346,8 @@ class ConsoleCore(LieDetectorControl):
     def _emergency_hotkey(self) -> None:
         """全局急停：立即松键、停止巡逻并关闭「允许控制」，需重新勾选才能再启动。"""
         reason = f"{self.emergency_key} 急停"
-        self.emergency_stop(reason)
         self._allow.clear()
+        self.emergency_stop(reason)
         self.emit({"type": "allow", "value": False, "reason": reason})
 
     @property
@@ -561,6 +565,8 @@ class ConsoleCore(LieDetectorControl):
         return result
 
     def start(self) -> None:
+        perf_state = self._perf_guard.acquire()
+        log.info('系统性能保护：%s', perf_state)
         if self.cfg.get('diagnostics', {}).get('enabled', True):
             from src.common.logging_setup import current_run_directory, retention_status
             from src.common.run_diagnostics import RunDiagnostics, run_metadata
@@ -657,7 +663,11 @@ class ConsoleCore(LieDetectorControl):
         return facing.stats() if facing is not None else None
 
     def _apply_visual_pose(self, obs):
-        """感知线程：人物识别结果交给定位；返回定位此刻发布的位姿（给逐帧记录用）。"""
+        """感知线程：人物识别结果交给定位，并同步已确认的画面朝向给驱动层；返回定位此刻发布的位姿。"""
+        fdiag = (getattr(obs, 'diag', None) or {}).get('facing') or {}
+        if fdiag.get('facing') in ('left', 'right') and isinstance(fdiag.get('confirmed_at'), (int, float)):
+            self.driver.visual_facing = fdiag['facing']
+            self.driver.visual_facing_at = float(fdiag['confirmed_at'])
         localizer = self.localizer
         if localizer is None:
             return None
@@ -736,4 +746,7 @@ class ConsoleCore(LieDetectorControl):
         diagnostics = getattr(self, 'run_diagnostics', None)
         if diagnostics is not None:
             diagnostics.close()
+        perf_guard = getattr(self, '_perf_guard', None)
+        if perf_guard is not None:
+            perf_guard.release()
         time.sleep(0.05)

@@ -98,14 +98,22 @@ class PassDialogConfirm:
         """观察中每帧调用。返回 None 表示继续观察，否则为结束原因：
         confirmed（按过 ESC 且弹窗已消失）、gone（未按 ESC 已自行消失）、
         unconfirmed（补按重试后仍未消失）、timeout（观察期内一直没出现）。"""
-        if self._deadline is None or frame is None:
+        if self._deadline is None:
+            return None
+        if frame is None:
+            if now >= self._deadline:
+                return self._finish("unconfirmed" if self.seen else "timeout")
             return None
         found = self.find(frame)
         if found is None:
             if self.seen:
                 return self._finish("confirmed" if self.esc_sent else "gone")
             return self._finish("timeout") if now >= self._deadline else None
-        self.seen = True
+        if not self.seen:
+            self.seen = True
+            max_close_s = (self.esc_delay[1] + max(0, self.max_attempts - 1) * self.retry_delay[1]
+                           + self.esc_wait_s + 2.0)
+            self._deadline = max(self._deadline, now + max_close_s)
         if self._esc_at is None:
             wait_s = (self._esc_sampler.seconds("esc", self.esc_delay[0])
                       if self._esc_sampler is not None else self._rng.uniform(*self.esc_delay))
@@ -127,6 +135,8 @@ class PassDialogConfirm:
                            if self._retry_sampler is not None else self._rng.uniform(*self.retry_delay))
                 self._esc_at = now + retry_s
             log.warning("[M6] 按 ESC 关闭测谎通过弹窗（第 %d/%d 次）", self.esc_attempts, self.max_attempts)
+        elif now >= self._deadline:
+            return self._finish("unconfirmed")
         return None
 
     def _finish(self, result: str) -> str:

@@ -25,6 +25,11 @@ class FakeBackend:
     def send(self, physical, down):
         self.events.append((physical, down))
 
+    def mouse_backend(self, **kwargs):
+        from types import SimpleNamespace
+        return SimpleNamespace(client_to_screen=lambda *a: None, move=lambda *a: None,
+                               key_down=lambda *a: False, cursor=lambda: None, flush=lambda: None)
+
 
 def make_driver(gate=lambda: True):
     backend = FakeBackend()
@@ -124,10 +129,13 @@ def test_storage_prune(tmp_path):
 
 
 @pytest.fixture
-def bridge(tmp_path):
+def bridge(tmp_path, monkeypatch):
     from src.bridge.server import BridgeServer
+    from src.capture.card import RemoteScreen
     from src.core import ConsoleCore
 
+    monkeypatch.setattr("src.core.RemoteScreen",
+                        lambda c, **kw: RemoteScreen(c, backend_factory=lambda: None, start=False, **kw))
     cfg = load_config()
     cfg["runtime"]["dir"] = str(tmp_path)
     cfg["window"]["title"] = "__no_such_window__"
@@ -186,3 +194,36 @@ def test_bridge_auth_status_and_permission(bridge):
     assert _req(server, "POST", "/stop", {})[0] == 200
     info = json.loads((server.info_path).read_text())
     assert info["token"] == server.token
+
+
+def test_focus_guard_survives_exception_and_releases_keys():
+    from src.input.input_driver import FocusGuard
+
+    driver, _ = make_driver()
+    driver.key_down("right")
+    calls = {"n": 0}
+
+    def flaky_fg():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("transient error")
+        return False
+
+    guard = FocusGuard(driver, flaky_fg, poll_s=0.01)
+    guard.start()
+    try:
+        deadline = time.monotonic() + 1.0
+        while (calls["n"] < 2 or driver.active) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert guard.is_alive() and driver.active == set()
+    finally:
+        guard.stop()
+        guard.join(timeout=1.0)
+
+
+def test_set_allowed_true_clears_executor_cancel(bridge):
+    core, _ = bridge
+    core.set_allowed(False)
+    assert core.executor.cancel.is_set()
+    core.set_allowed(True)
+    assert core.allowed and not core.executor.cancel.is_set()

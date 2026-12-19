@@ -508,7 +508,7 @@ def test_minigame_pauses_releases_keys_confirms_dialog_then_continues_same_sessi
     monkeypatch.setattr(core_mod.time, "perf_counter", lambda: clock[0])
     frame = cv2.imread(str(PASS_FRAME)); blank = np.zeros_like(frame)
     combat = _FakeCombat(strategy="sweep", route_source="P38单平台")
-    core, presses = _pause_core(combat, [frame, frame, blank, blank])
+    core, presses = _pause_core(combat, [frame, frame, blank, blank], confirm_resume_delay_s=0.5)
     core._on_lie_detector_event(_ev(DetectorState.COUNTDOWN))
     assert core.releases and combat.paused == "lie_detector_pause" and combat.stops == []
     core._on_lie_detector_event(_ev(DetectorState.ACTIVE, DetectorState.COUNTDOWN))
@@ -708,3 +708,53 @@ def test_warmup_arena_sample_produces_detections():
     from src.anticheat.tracker.yolo_tracker import WARMUP_ARENA, YoloShapeDetector
     assert WARMUP_ARENA.exists()
     assert YoloShapeDetector().warm_up() >= 5
+
+
+def test_mouse_follow_disconnect_callback_does_not_deadlock():
+    from src.anticheat.mouse import MouseFollower
+    from src.input.input_driver import InputBlocked
+
+    interrupted = []
+    holder = {}
+
+    class DisconnectingBackend:
+        def client_to_screen(self, hwnd, x, y):
+            return (x, y)
+
+        def key_down(self, key):
+            return False
+
+        def move(self, x, y):
+            # 模拟 ESP32 串口在移动瞬间断开 → 同步触发 emergency_stop → mouse.interrupt()
+            holder["mouse"].interrupt("串口断开")
+            interrupted.append(True)
+            raise InputBlocked("ESP32 已断开")
+
+    mouse = MouseFollower(lambda: 1, lambda: True, "F7", DisconnectingBackend())
+    holder["mouse"] = mouse
+    mouse.begin()
+    assert mouse.follow(100, 100) is False
+    assert interrupted == [True] and mouse.interrupted and "断开" in mouse.last_error
+
+
+def test_pass_dialog_confirm_terminates_when_esc_blocked_or_frames_missing():
+    frame = cv2.imread(str(PASS_FRAME))
+    confirm = PassDialogConfirm(PASS_TEMPLATE, lambda: False,
+                                {"confirm_watch_s": 2.0, "confirm_esc_delay_s": 0.5,
+                                 "confirm_esc_max_attempts": 1, "confirm_esc_wait_s": 1.0})
+    confirm.start(0.)
+    assert confirm.tick(None, 1.0) is None
+    assert confirm.tick(None, 2.5) == "timeout"
+    confirm.start(10.)
+    assert confirm.tick(frame, 10.) is None
+    assert confirm.tick(frame, 10.6) is None
+    assert confirm.tick(frame, 20.0) == "unconfirmed"
+
+
+def test_cancel_lie_detector_resume_cancels_pending_confirm():
+    combat = _FakeCombat(strategy="sweep")
+    core, _ = _pause_core(combat, [])
+    core.confirm.start(0.)
+    assert core.confirm.watching
+    core._cancel_lie_detector_resume()
+    assert not core.confirm.watching

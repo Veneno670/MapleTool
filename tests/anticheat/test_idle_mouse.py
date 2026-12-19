@@ -61,6 +61,37 @@ def test_move_can_be_cancelled_midway():
     assert 0 < len(b.moves) <= 5 and b.moves[-1][0] < 800
 
 
+def test_soft_cancel_coasts_smoothly_and_hard_cancel_stops_immediately():
+    b = _Mouse()
+    m, clock = _mover(b)
+    step = {"n": 0}
+
+    def soft():
+        step["n"] += 1
+        return step["n"] > 8
+
+    assert not m.move((0, 0), (800, 0), lambda: False, soft_cancelled=soft)
+    # 软打断（仅左手按攻击键）：不是原地急刹，而是沿切向再温和滑出 1~3 步收尾
+    assert 9 <= len(b.moves) <= 11 and b.moves[-1][0] < 800
+    diffs = [b.moves[i][0] - b.moves[i - 1][0] for i in range(8, len(b.moves))]
+    assert all(d >= 0 for d in diffs) and diffs[-1] <= diffs[0]
+
+    # 收尾期间一旦触发硬打断（右手方向键/测谎/急停）：立刻停下不再多走
+    b2 = _Mouse()
+    m2, _ = _mover(b2)
+    s2 = {"n": 0, "hard": False}
+
+    def soft2():
+        s2["n"] += 1
+        if s2["n"] > 8:
+            s2["hard"] = True
+            return True
+        return False
+
+    assert not m2.move((0, 0), (800, 0), lambda: s2["hard"], soft_cancelled=soft2)
+    assert len(b2.moves) == 8
+
+
 def _idle(cursor=None, player=None, following=False, allowed=True, busy=False, seed=3):
     b = _Mouse(cursor)
     idle = IdleMouse(b, lambda: 7, lambda: allowed, lambda: busy, lambda: following, lambda: player,
@@ -143,65 +174,6 @@ def test_follower_waits_reaction_time_then_slides_from_known_cursor():
     assert 0 < math.hypot(first[0] - 882, first[1] - 465) <= 60      # 从光标处滑出一步，不是直接跳到目标 (782, 415)
     f.end()
     assert b.flushes == 1
-
-
-def test_esp32_mouse_remembers_last_position_across_restarts(tmp_path):
-    from src.input.esp32_mouse import Esp32Mouse
-
-    class Dev:
-        def move(self, x, y):
-            pass
-    store = tmp_path / "mouse_position.json"
-    m = Esp32Mouse(Dev(), screen_size=(1920, 1080), client_origin=lambda: (0, 0), store=store)
-    assert m.cursor() is None
-    m.move(640, 360)
-    m.move(650, 370)
-    m.flush()
-    again = Esp32Mouse(Dev(), screen_size=(1920, 1080), client_origin=lambda: (0, 0), store=store)
-    assert again.cursor() == (650, 370)
-    other = Esp32Mouse(Dev(), screen_size=(2560, 1440), client_origin=lambda: (0, 0), store=store)
-    assert other.cursor() is None                                    # 屏幕变了不用旧坐标
-
-
-def test_esp32_mouse_move_never_flushes_disk_in_hot_path(tmp_path):
-    """12-03：60Hz 测谎跟随里 move() 绝不触发同步写盘（曾因 os.replace 阻塞 1.32s）；由 flush()/click() 落盘。"""
-    import threading
-    from src.input.esp32_mouse import Esp32Mouse
-
-    class Dev:
-        def move(self, x, y):
-            pass
-
-        def button(self, btn, down):
-            pass
-
-    store = tmp_path / "mouse_position.json"
-    m = Esp32Mouse(Dev(), screen_size=(1920, 1080), client_origin=lambda: (0, 0), store=store)
-    for i in range(60):
-        m.move(600 + i, 350 + i)
-    assert not store.exists()                                        # 热路径 move() 零写盘
-    m.flush()
-    assert store.exists()
-    m.click(700, 420)
-    again = Esp32Mouse(Dev(), screen_size=(1920, 1080), client_origin=lambda: (0, 0), store=store)
-    assert again.cursor() == (700, 420)                              # click() 自动落盘
-    # 多线程并发 flush 不抛竞争异常
-    errors = []
-
-    def worker(offset):
-        try:
-            for k in range(20):
-                m.move(700 + offset + k, 420)
-                m.flush()
-        except Exception as exc:
-            errors.append(exc)
-
-    threads = [threading.Thread(target=worker, args=(i * 10,)) for i in range(4)]
-    for th in threads:
-        th.start()
-    for th in threads:
-        th.join(timeout=5)
-    assert not errors
 
 
 class _Finder:
@@ -609,3 +581,138 @@ def test_human_mover_overshoot_dwell_curve_and_streaming_flag():
     assert found_over
     assert m.move((100, 100), (700, 100), lambda: False)
     assert b.flags and all(b.flags) and not b.device.streaming_idle_mouse
+
+
+def test_diversified_mouse_actions_stay_in_region_and_obey_relative_mouse_constraints():
+    from src.input.esp32_mouse import Esp32Mouse
+
+    class Dev:
+        relative = True
+        streaming_idle_mouse = False
+
+        def __init__(self):
+            self.rel = []
+            self.buttons = []
+
+        def move_rel(self, dx, dy):
+            self.rel.append((dx, dy))
+
+        def button(self, mask, down):
+            self.buttons.append((mask, down))
+
+    for action in ("move", "circle", "wiggle", "two_step", "micro"):
+        dev = Dev()
+        start = (900, 480)
+        mouse = Esp32Mouse(dev, screen_size=(1920, 1080), client_origin=lambda: (277, 167))
+        mouse.last_sent = start
+        clock = {"t": 100.0}
+        idle = IdleMouse(mouse, lambda: 7, lambda: True, lambda: False, lambda: False,
+                         lambda: (450.0, 350.0),
+                         {"actions": {action: 1.0, **{k: 0.0 for k in ("move", "circle", "wiggle", "two_step", "micro") if k != action}}},
+                         rng=random.Random(17), clock=lambda: clock["t"])
+        idle.mover.sleep = lambda s: clock.__setitem__("t", clock["t"] + s)
+        idle.mover.clock = lambda: clock["t"]
+        assert idle.wander_once()
+        # 绝不点击、必须走相对位移、累计位移精确等于终点减起点（无贴边漂移）
+        assert dev.buttons == []
+        assert len(dev.rel) > 5
+        assert max(math.hypot(dx, dy) for dx, dy in dev.rel) < 60.0
+        end = mouse.cursor()
+        assert (start[0] + sum(dx for dx, _ in dev.rel), start[1] + sum(dy for _, dy in dev.rel)) == end
+        # 全程每一步都在安全区内（距屏幕边缘充足余量）
+        cx, cy = start
+        for dx, dy in dev.rel:
+            cx += dx
+            cy += dy
+            assert 277 + 300 <= cx <= 277 + 1300 and 167 + 140 <= cy <= 167 + 620
+        # 最终落点远离人物
+        assert math.hypot((end[0] - 277) - 450.0, (end[1] - 167) - 310.0) >= 200.0
+        assert not dev.streaming_idle_mouse
+
+    # 当光标贴近安全区边缘导致画圈放不下时，自动回退普通移动且仍留在安全区
+    b = _Mouse(cursor=(404, 194))  # client (304, 144)，紧贴安全区左上角
+    idle = IdleMouse(b, lambda: 7, lambda: True, lambda: False, lambda: False, lambda: None,
+                     {"actions": {"move": 0.0, "circle": 1.0, "wiggle": 0.0, "two_step": 0.0, "micro": 0.0}},
+                     rng=random.Random(3))
+    idle.mover.sleep = lambda s: None
+    assert idle.wander_once()
+    ex, ey = b.moves[-1][0] - 100, b.moves[-1][1] - 50
+    assert 300 <= ex <= 1300 and 140 <= ey <= 620
+
+
+def test_wander_skips_when_next_wave_is_imminent():
+    wave = {"left": 0.8}
+    b = _Mouse(cursor=(700, 400))
+    idle = IdleMouse(b, lambda: 7, lambda: True, lambda: False, lambda: False, lambda: None,
+                     {"avoid_wave_s": 1.6}, rng=random.Random(5), wave_left=lambda: wave["left"])
+    idle.mover.sleep = lambda s: None
+    assert not idle.wander_once() and b.moves == []
+    wave["left"] = 3.5
+    assert idle.wander_once() and len(b.moves) > 5
+
+
+def test_long_break_fidget_is_probabilistic_once_per_break_and_respects_remaining_time():
+    # 多次独立长休息中：既有触发也有不触发（非必须）
+    triggered = 0
+    for i in range(40):
+        clock = {"t": 100.0 + i * 100.0}
+        lb = {"tier": "long", "started": clock["t"], "until": clock["t"] + 13.0, "planned_s": 13.0}
+        b = _Mouse(cursor=(900, 450))
+        idle = IdleMouse(b, lambda: 7, lambda: True, lambda: False, lambda: False, lambda: None,
+                         {"long_break_action_prob": 0.45, "long_break_delay_s": [1.5, 2.5, 4.0],
+                          "long_break_min_left_s": 2.2},
+                         rng=random.Random(i + 1), clock=lambda: clock["t"], long_break=lambda: lb)
+        idle.mover.sleep = lambda s: clock.__setitem__("t", clock["t"] + s)
+        idle.mover.clock = lambda: clock["t"]
+        # 刚进入长休息时不触发
+        assert not idle.maybe_long_break_fidget(clock["t"] + 0.5)
+        # 推进到触发窗口之后，最多触发一次
+        clock["t"] = lb["started"] + 5.0
+        first = idle.maybe_long_break_fidget(clock["t"])
+        second = idle.maybe_long_break_fidget(clock["t"] + 1.0)
+        assert not second
+        if first:
+            triggered += 1
+            assert len(b.moves) > 5
+    assert 5 < triggered < 35
+
+    # 临近长休息结束（剩余不足 long_break_min_left_s）时绝不触发
+    clock = {"t": 500.0}
+    lb_short = {"tier": "long", "started": 500.0, "until": 506.0, "planned_s": 6.0}
+    b2 = _Mouse(cursor=(900, 450))
+    idle2 = IdleMouse(b2, lambda: 7, lambda: True, lambda: False, lambda: False, lambda: None,
+                      {"long_break_action_prob": 1.0, "long_break_delay_s": [4.5, 4.8, 5.0],
+                       "long_break_min_left_s": 2.2},
+                      rng=random.Random(2), clock=lambda: clock["t"], long_break=lambda: lb_short)
+    idle2.mover.sleep = lambda s: clock.__setitem__("t", clock["t"] + s)
+    idle2.mover.clock = lambda: clock["t"]
+    assert not idle2.maybe_long_break_fidget(500.1)
+    assert not idle2.maybe_long_break_fidget(505.2)
+    assert b2.moves == []
+
+
+def test_idle_mouse_defaults_to_120hz_and_soft_cancel_coasts_at_high_hz():
+    idle, _ = _idle(cursor=(700, 400))
+    assert idle.mover.hz == 120.0
+
+    idle_custom = IdleMouse(_Mouse((700, 400)), lambda: 7, lambda: True, lambda: False, lambda: False,
+                            lambda: None, {"move_hz": 100}, rng=random.Random(1))
+    assert idle_custom.mover.hz == 100.0
+
+    b = _Mouse()
+    clock = {"t": 0.0}
+    m = HumanMover(b, random.Random(1), hz=120.0,
+                   sleep=lambda s: clock.__setitem__("t", clock["t"] + s),
+                   clock=lambda: clock["t"])
+    step = {"n": 0}
+
+    def soft():
+        step["n"] += 1
+        return step["n"] > 24                             # 滑出起步段后触发软打断
+
+    assert not m.move((0, 0), (800, 0), lambda: False, soft_cancelled=soft)
+    assert b.moves[-1][0] < 800
+    # 120Hz 软打断收尾仍保持约 50ms 减速滑出，且末尾增量单调递减
+    assert len(b.moves) >= 22
+    tail = [b.moves[i][0] - b.moves[i - 1][0] for i in range(-4, 0)]
+    assert all(d >= 0 for d in tail) and tail[-1] <= tail[0]

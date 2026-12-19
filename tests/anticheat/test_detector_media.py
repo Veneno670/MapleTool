@@ -130,3 +130,33 @@ def test_detector_passes_saved_output_device_to_audio_player(tmp_path):
     media.close()
     assert calls == [{'duration_s':10.,'output_device':'headset'}]
     assert next(e for e in events if e['result']=='sound_started')['output_device']=='headset'
+
+
+def test_play_alert_falls_back_to_system_default_when_device_unavailable(tmp_path, monkeypatch):
+    path = tmp_path/'alert.wav'; path.write_bytes(b'test')
+    now, commands = [0.], []
+
+    class Audio:
+        def command(self, text):
+            commands.append(text)
+            if text.endswith(' length'):
+                return '1000'
+            if text.endswith(' mode'):
+                return 'stopped'
+            return ''
+
+    class Stop:
+        def is_set(self):
+            return False
+
+        def wait(self, seconds):
+            now[0] += seconds
+            return False
+
+    def missing_device(*args, **kwargs):
+        raise OSError('指定的提示音输出设备不可用')
+
+    monkeypatch.setattr('src.anticheat.audio.play_on_output', missing_device)
+    play_alert(path, Stop(), duration_s=0.1, output_device='missing-headset',
+               audio_factory=Audio, clock=lambda: now[0])
+    assert any(c.startswith('play ') for c in commands)

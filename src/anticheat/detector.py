@@ -242,7 +242,7 @@ class AntiCheatLoop(threading.Thread):
         super().__init__(daemon=True, name="AntiCheatLoop")
         self.capture, self.monitor, self.on_tick = capture, monitor, on_tick
         self.on_frame = on_frame
-        self._stop = threading.Event()
+        self._halt = threading.Event()
         self.last_error = ""
         self.last_episode: dict | None = None   # 上一次测谎的节奏统计（EpisodeStats.summary）
 
@@ -250,7 +250,7 @@ class AntiCheatLoop(threading.Thread):
         last_id = None
         episode: EpisodeStats | None = None
         last_end = None
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             t_iter = time.perf_counter()
             t_next = t_iter + self.monitor.period
             active, fresh, failed = False, False, False
@@ -318,7 +318,7 @@ class AntiCheatLoop(threading.Thread):
                 if not fresh:
                     time.sleep(PRECISE_POLL_S)
             else:
-                self._stop.wait(max(0.0, t_next - time.perf_counter()))   # 待机（或出错）按周期等
+                self._halt.wait(max(0.0, t_next - time.perf_counter()))   # 待机（或出错）按周期等
 
     def stop(self) -> None:
-        self._stop.set()
+        self._halt.set()

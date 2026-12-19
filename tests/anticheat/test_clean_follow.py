@@ -472,3 +472,56 @@ def test_midgame_glide_finish_preserves_non_zero_velocity():
         t += 0.016
     assert f.glide is None
     assert float(np.hypot(*f.ov)) > 10.0
+
+
+def test_advance_preserves_kalman_semigroup_and_caps_coast():
+    """高频帧间 advance() 与直接跨整帧预测的卡尔曼先验一致，且视觉超时 MAX_COAST_S 后停止外推。"""
+    f_ref = CleanFollowFilter(rng=random.Random(7), human_habit=False, still_px=0)
+    f_sub = CleanFollowFilter(rng=random.Random(7), human_habit=False, still_px=0)
+    assert f_sub.advance(0.01) is None                    # 尚未收到观测不外推
+    for i in range(40):
+        t = i / 30.0
+        pt = (200.0 + 180.0 * t, 300.0 + 60.0 * t)
+        if i > 0:
+            # 在两个 30Hz 观测之间插入 3 次 120Hz advance()
+            for k in (1, 2, 3):
+                res = f_sub.advance((i - 1) / 30.0 + k / 120.0)
+                assert res is not None
+        f_ref.step(pt, t)
+        f_sub.step(pt, t)
+    assert np.allclose(f_sub.p, f_ref.p, atol=1e-6)
+    assert np.allclose(f_sub.v, f_ref.v, atol=1e-6)
+    assert np.allclose(f_sub.P, f_ref.P, atol=1e-6)
+    # 超过 MAX_COAST_S（120ms）没有新视觉帧时停止盲目外推
+    last_t = 39 / 30.0
+    assert f_sub.advance(last_t + 0.05) is not None
+    assert f_sub.advance(last_t + f_sub.MAX_COAST_S + 0.02) is None
+
+
+def test_advance_preserves_countdown_freeze_and_smooths_glide():
+    """倒计时冻住期间 advance() 绝不吐像素；进场滑行期间 advance() 按高频顺滑推进。"""
+    f = CleanFollowFilter(rng=random.Random(3))
+    f.begin_round(0.0)
+    cur = (200, 200)
+    f.step((500.0, 300.0), 0.0, cursor=cur)
+    assert f.glide is not None
+    # 进场滑行期间，在单次 30fps 间隔里多次 advance() 都顺滑向目标推进
+    glide_pts = []
+    for k in range(1, 5):
+        pos = f.advance(k * 0.008, cur)
+        assert pos is not None
+        cur = (int(round(pos[0])), int(round(pos[1])))
+        glide_pts.append(cur)
+    assert glide_pts[-1][0] > 200 and glide_pts[-1][0] < 500
+
+    # 倒计时停稳冻住后，高频 advance() 一个像素都不发
+    f2 = CleanFollowFilter(rng=random.Random(3))
+    f2.begin_round(0.0)
+    for i in range(40):
+        f2.step((500.0, 300.0), i / 50.0)
+    assert f2.holding
+    frozen = (int(round(f2.out[0])), int(round(f2.out[1])))
+    for k in range(1, 10):
+        pos = f2.advance(39 / 50.0 + k * 0.008, frozen)
+        assert pos is not None
+        assert (int(round(pos[0])), int(round(pos[1]))) == frozen

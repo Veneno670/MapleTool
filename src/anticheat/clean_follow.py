@@ -50,6 +50,7 @@ class CleanFollowFilter:
     """每次 step 计算一个屏幕位置；调度频率由检测循环决定。接口同 HumanPursuitFilter。"""
 
     GAP_S = 0.25          # 超过这么久没更新：新一轮，重新进场
+    MAX_COAST_S = 0.12    # 视觉帧间隙高频插值外推上限（秒）：覆盖 10~30fps 掉帧，视觉真卡死时不盲跑
     ENTRY_PX = 24.0       # 开局/跳变/光标被纠正后离目标超过此值才走滑行（同 human_pursuit）
     RESYNC_PX = 12.0      # 实际光标离内部位置超过此值：以实际光标为准（手动挪过或画面核对纠正过）
 
@@ -112,6 +113,7 @@ class CleanFollowFilter:
         self.out: np.ndarray | None = None     # 输出位置（浮点）
         self.ov = np.zeros(2)                  # 输出速度
         self.last_time: float | None = None
+        self._last_obs_time: float | None = None
         self.glide: _Glide | None = None
         self.pending: list[tuple[float, np.ndarray]] = []
         self.sure_since: float | None = None   # 跟踪器从何时起一直有把握（传了把握程度时才用）
@@ -247,7 +249,7 @@ class CleanFollowFilter:
         self.ov = np.zeros(2)
         self._reverse_hold_s = 0.0
         if quick:
-            dur = self.rng.uniform(0.052, 0.088)
+            dur = _bounded_lognormal(self.rng, 0.050, 0.066, 0.098, sigma=0.34)
             wake = self.rng.uniform(14.0, 19.0)
         else:
             dur = _bounded_lognormal(self.rng, 0.056, 0.088 * self._round_pause, 0.175, sigma=0.34)
@@ -368,9 +370,10 @@ class CleanFollowFilter:
 
         step_vec = self.ov * dt
         step_len = float(np.hypot(step_vec[0], step_vec[1]))
+        ov_spd = float(np.hypot(self.ov[0], self.ov[1]))
         if step_len > 1e-6:
             s_dir = step_vec / step_len
-            if (self._last_move_dir is not None and step_len < 1.8
+            if (self._last_move_dir is not None and ov_spd < 90.0
                     and float(np.dot(s_dir, self._last_move_dir)) < -0.25 and dist_true < 12.0):
                 self.ov = self.ov * 0.5
                 return
@@ -410,19 +413,75 @@ class CleanFollowFilter:
         else:
             self._follow_spring(dt)
 
+    def _advance_glide(self, dt: float, now: float) -> None:
+        self.holding = False               # 滑行中光标在动：不算冻住（滑完到了目标上，停稳了会再冻住）
+        pos, done = self.glide.point(self.p, now)
+        end_vel = (pos - self.out) / dt
+        if done:
+            self.ov = np.zeros(2) if not self.shape_moved else (0.55 * self.v + 0.25 * _clip_norm(end_vel, 220.0))
+        else:
+            self.ov = end_vel
+        self.out = pos
+        if done:
+            self.glide = None
+            self._reset_habit_state()
+
+    def _sync_cursor(self, cursor) -> bool:
+        if cursor is None:
+            return False
+        c = np.asarray(cursor, dtype=np.float64)
+        if self.out is None or math.dist(c, self.out) > self.RESYNC_PX:
+            moved_away = self.out is not None
+            self.out = c
+            self.ov = np.zeros(2)
+            self.glide = None
+            self._reset_habit_state()
+            return moved_away
+        return False
+
+    def advance(self, current_time: float, cursor=None) -> tuple[float, float] | None:
+        """视觉帧之间按高频时钟推进平滑器（不注入陈旧观测，仅按卡尔曼半群外推目标并推进跟随层）。
+        返回屏幕浮点坐标；尚未收到首帧观测或视觉超过 MAX_COAST_S 未更新时返回 None。"""
+        if self.p is None or self.out is None or self.last_time is None or self._last_obs_time is None:
+            return None
+        now = float(current_time)
+        if now <= self.last_time:
+            return None
+        if now - self._last_obs_time > self.MAX_COAST_S or now - self.last_time > self.GAP_S:
+            return None
+        dt = max(1e-4, min(0.05, now - self.last_time))
+        self.last_time = now
+        if (not self.shape_moved and self._round_t0 is not None
+                and now - self._round_t0 >= self.still_window_s):
+            self.shape_moved = True
+            self.holding = False
+        self._predict(dt)
+        if self._unsure_now and self.pending:
+            self.v = self.v * math.exp(-dt / self.unsure_decay_s)
+        moved_away = self._sync_cursor(cursor)
+        if moved_away and math.dist(self.p, self.out) > self.ENTRY_PX:
+            self.glide = _Glide(self.out, self.p, now, dt, self.rng)
+            self._reset_habit_state()
+        if self.glide is not None:
+            self._advance_glide(dt, now)
+            return self._finish()
+        self._follow(dt, now)
+        return self._finish()
+
     def step(self, target_screen_point, current_time: float, cursor=None,
              uncertainty=None) -> tuple[float, float]:
         """target_screen_point：跟踪器目标（屏幕坐标）；cursor：实际光标（双机为上次发出的点），读不到时为 None；
         uncertainty：跟踪器的 (候选分歧 px, 置信度)，传了才启用「拿不准先不跟」。"""
         now = float(current_time)
         if self.last_time is not None:
-            if now <= self.last_time:
+            if now <= self.last_time and (self._last_obs_time is None or now <= self._last_obs_time):
                 return self._finish()
             if now - self.last_time > self.GAP_S:
                 self.reset()
         fresh = self.last_time is None
-        dt = 0.016 if fresh else max(0.001, min(0.1, now - self.last_time))
-        self.last_time = now
+        dt = 0.016 if fresh else max(1e-4, min(0.1, max(0.0, now - self.last_time)))
+        self.last_time = max(now, self.last_time) if self.last_time is not None else now
+        self._last_obs_time = now
         z = np.asarray(target_screen_point, dtype=np.float64)
         if not self.unsure_gate:
             uncertainty = None
@@ -435,32 +494,14 @@ class CleanFollowFilter:
             self._seed(z)
         else:
             jumped = self._clean(z, now, dt, uncertainty)
-        moved_away = False
-        if cursor is not None:
-            c = np.asarray(cursor, dtype=np.float64)
-            if self.out is None or math.dist(c, self.out) > self.RESYNC_PX:
-                moved_away = self.out is not None
-                self.out = c
-                self.ov = np.zeros(2)
-                self.glide = None
-                self._reset_habit_state()
+        moved_away = self._sync_cursor(cursor)
         if self.out is None:
             self.out = self.p.copy()           # 读不到光标：从目标开始（同 human_pursuit）
         if (fresh or jumped or moved_away) and math.dist(self.p, self.out) > self.ENTRY_PX:
             self.glide = _Glide(self.out, self.p, now, dt, self.rng)
             self._reset_habit_state()
         if self.glide is not None:
-            self.holding = False               # 滑行中光标在动：不算冻住（滑完到了目标上，停稳了会再冻住）
-            pos, done = self.glide.point(self.p, now)
-            end_vel = (pos - self.out) / dt
-            if done:
-                self.ov = np.zeros(2) if not self.shape_moved else (0.55 * self.v + 0.25 * _clip_norm(end_vel, 220.0))
-            else:
-                self.ov = end_vel
-            self.out = pos
-            if done:
-                self.glide = None
-                self._reset_habit_state()
+            self._advance_glide(dt, now)
             return self._finish()
         self._follow(dt, now)
         return self._finish()

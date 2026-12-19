@@ -2,12 +2,15 @@
 from datetime import datetime
 import ctypes
 import json
+import logging
 from pathlib import Path
 import threading
 import time
 import uuid
 
 import cv2
+
+log = logging.getLogger(__name__)
 
 
 class WindowsAudio:
@@ -35,7 +38,12 @@ def play_alert(path, stop, *, duration_s=10., output_device='', audio_factory=Wi
         raise ValueError('提示音文件无效')
     if output_device:
         from src.anticheat.audio import play_on_output
-        return play_on_output(path, stop, output_device, duration_s=duration_s)
+        try:
+            return play_on_output(path, stop, output_device, duration_s=duration_s)
+        except (OSError, RuntimeError) as exc:
+            if stop.is_set():
+                return
+            log.warning('指定提示音输出设备不可用（%s），已自动改用系统默认扬声器播放', exc)
     audio = audio_factory()
     alias = 'maple_alert_' + uuid.uuid4().hex
     opened = False
@@ -59,8 +67,13 @@ def play_alert(path, stop, *, duration_s=10., output_device='', audio_factory=Wi
         if opened:
             try:
                 audio.command(f'stop {alias}')
+            except OSError:
+                pass
             finally:
-                audio.command(f'close {alias}')
+                try:
+                    audio.command(f'close {alias}')
+                except OSError:
+                    pass
 
 
 class DetectorMedia:
@@ -117,6 +130,7 @@ class DetectorMedia:
             self.player(path, stop, duration_s=10., **({'output_device':device} if device else {}))
             self._event(episode, 'sound_finished')
         except Exception as exc:
+            log.warning('提示音播放失败：%s', exc)
             self._event(episode, 'sound_error', error=str(exc))
 
     def _record(self, episode, stop):

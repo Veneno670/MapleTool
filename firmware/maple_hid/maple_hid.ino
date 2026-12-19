@@ -69,7 +69,8 @@ static uint32_t lastMoveCmdMs = 0;
 static uint32_t cmdGapQ4 = 16u << 4;    // 连续指令间隔的 Q4 定点平滑估计（初始 16ms）
 static uint32_t nextMouseTickUs = 0;    // 1ms 固定步进相位时钟
 static const uint32_t SPREAD_MAX_MS = 42;  // 覆盖双机 ~32fps（~31ms）乃至 25fps，消除帧尾静默空洞
-static const uint32_t PAUSE_GAP_MS = 65;   // 超过此间隔才视为停顿后再起步
+static const uint32_t PAUSE_GAP_MS = 65;   // 超过此间隔视为短微停后再起步（沿用近期帧周期防恢复首帧空洞）
+static const uint32_t LONG_IDLE_MS = 1200; // 超过此间隔视为长空闲新起一段，重置平滑帧周期估计
 static const uint32_t PHASE_ONE = 1024;
 static uint8_t reportFails = 0;
 static uint32_t lastFrameMs = 0;
@@ -288,12 +289,19 @@ static void moveMouse(int16_t dx, int16_t dy) {
     phaseY = nextRand() & 255u;
   }
   uint32_t spread;
-  if (gap > PAUSE_GAP_MS) {
-    // 停顿后再起步：用 12~18ms 顺滑起速，X/Y 各自独立随机相位（不人为 180° 错相）
+  if (gap > LONG_IDLE_MS) {
+    // 长空闲后新起一段：用 12~18ms 顺滑起速，X/Y 各自独立随机相位（不人为 180° 错相）
     spread = 12u + (nextRand() % 7u);
     phaseX = nextRand() & (PHASE_ONE - 1u);
     phaseY = nextRand() & (PHASE_ONE - 1u);
     cmdGapQ4 = 18u << 4;
+  } else if (gap > PAUSE_GAP_MS) {
+    // 短微停（如测谎 65~180ms 真人停顿）后恢复：沿用近期估计帧周期而非重置为 18ms，消除恢复前 1~2 帧尾空洞
+    int32_t est = (int32_t)((cmdGapQ4 + 8u) >> 4);
+    int32_t jitter = (int32_t)(nextRand() % 5u) - 2;  // -2 ~ +2ms 轻微起步扰动
+    spread = (uint32_t)constrain(est + jitter, (int32_t)12, (int32_t)SPREAD_MAX_MS);
+    phaseX = nextRand() & (PHASE_ONE - 1u);
+    phaseY = nextRand() & (PHASE_ONE - 1u);
   } else {
     // 连续追踪：平滑估计帧间隔并摊分至 SPREAD_MAX_MS（42ms），覆盖双机 ~32fps，消除帧尾静默
     uint32_t g = constrain(gap, (uint32_t)1, SPREAD_MAX_MS);

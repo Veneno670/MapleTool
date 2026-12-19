@@ -23,7 +23,16 @@ def min_jerk(tau: float) -> float:
 
 
 def fitts_seconds(dist: float, rng) -> float:
-    return (0.16 + 0.11 * math.log2(1.0 + dist / 30.0)) * math.exp(rng.gauss(0.0, 0.15))
+    base = 0.16 + 0.11 * math.log2(1.0 + dist / 30.0)
+    mult = None
+    for _ in range(8):
+        draw = math.exp(rng.gauss(0.0, 0.15))
+        if 0.72 <= draw <= 1.48:
+            mult = draw
+            break
+    if mult is None:
+        mult = bounded_point(1.0, 0.72, 1.48, rng=rng)
+    return base * mult
 
 
 def bends(rng) -> tuple[float, float]:
@@ -66,7 +75,7 @@ class HumanMover:
         over = overshoot and dist > 120 and self.rng.random() < 0.25
         tx, ty = ex, ey
         if over:
-            k = self.rng.uniform(0.02, 0.06) * dist
+            k = bounded_point(0.036, 0.018, 0.062, self.rng) * dist
             tx, ty = ex + ux * k + nx * self.rng.gauss(0, 2), ey + uy * k + ny * self.rng.gauss(0, 2)
         t1 = bounded_point(0.30, 0.22, 0.38, self.rng)
         t2 = bounded_point(0.75, 0.66, 0.84, self.rng)
@@ -98,8 +107,103 @@ class HumanMover:
         out[-1] = (out[-1][0], ex, ey)
         return out
 
-    def move(self, start: Point, end: Point, cancelled: Callable[[], bool]) -> bool:
-        """沿 path 发送绝对坐标；cancelled() 为真立即停下（光标停在已发出的最后一点）。"""
+    def circle_path(self, start: Point, *, rx: float, ry: float, turns: float = 1.25,
+                    clockwise: bool = True, tilt: float = 0.0,
+                    duration: float | None = None) -> list[tuple[float, float, float]]:
+        """手绘感不规则小圈路径：精确从 start 起步，起步慢/中间快/收尾慢，带轻微手腕扁率与漂移。"""
+        sx, sy = float(start[0]), float(start[1])
+        rx, ry = max(8.0, float(rx)), max(8.0, float(ry))
+        turns = max(0.5, float(turns))
+        sign = 1.0 if clockwise else -1.0
+        theta0 = self.rng.uniform(0.0, 2.0 * math.pi)
+        ct, st = math.cos(tilt), math.sin(tilt)
+        # 反推出圆心，保证 angle=theta0 时严格落在 start
+        lx0, ly0 = rx * math.cos(theta0), ry * math.sin(theta0)
+        cx = sx - (lx0 * ct - ly0 * st)
+        cy = sy - (lx0 * st + ly0 * ct)
+        # 轻微低频手绘起伏（仅在中间段生效，起点为 0）与轻微圆心漂移
+        w2 = self.rng.uniform(0.03, 0.08)
+        w3 = self.rng.uniform(0.02, 0.06)
+        p2 = self.rng.uniform(0.0, 2.0 * math.pi)
+        p3 = self.rng.uniform(0.0, 2.0 * math.pi)
+        drift_x = self.rng.gauss(0.0, 5.0)
+        drift_y = self.rng.gauss(0.0, 5.0)
+        # 估算椭圆周长并映射为自然手腕甩圈时长
+        perim = math.pi * (3.0 * (rx + ry) - math.sqrt(max(1.0, (3.0 * rx + ry) * (rx + 3.0 * ry))))
+        arc_len = perim * turns
+        if duration is None:
+            speed = bounded_point(500.0, 320.0, 760.0, rng=self.rng)
+            duration = max(0.45, min(1.85, arc_len / speed))
+        total = float(duration)
+        n = max(12, int(total * self.hz))
+        out = []
+        for i in range(1, n + 1):
+            tau = i / n
+            u = min_jerk(tau)
+            ang = theta0 + sign * 2.0 * math.pi * turns * u
+            env = math.sin(math.pi * min(1.0, max(0.0, u)))
+            r_mod = 1.0 + env * (w2 * math.sin(2.0 * (ang - theta0) + p2)
+                                 + w3 * math.cos(3.0 * (ang - theta0) + p3))
+            lx = rx * r_mod * math.cos(ang)
+            ly = ry * r_mod * math.sin(ang)
+            x = cx + drift_x * u + (lx * ct - ly * st)
+            y = cy + drift_y * u + (lx * st + ly * ct)
+            out.append((total * tau, x, y))
+        return out
+
+    def wiggle_path(self, start: Point, *, angle: float, amplitude: float, cycles: int = 2,
+                    duration: float | None = None) -> list[tuple[float, float, float]]:
+        """手搭鼠标无意识小幅来回轻晃：沿随机方向往返 2~3 次，带轻微手腕弧摆与非对称收尾。"""
+        sx, sy = float(start[0]), float(start[1])
+        amp = max(14.0, float(amplitude))
+        cycles = max(2, min(4, int(cycles)))
+        ux, uy = math.cos(angle), math.sin(angle)
+        nx, ny = -uy, ux
+        # 生成往返折返点序列（每次幅度自然略有差异，终点不必回到原像素）
+        waypoints: list[Point] = [(sx, sy)]
+        direction = 1.0 if self.rng.random() < 0.5 else -1.0
+        half_strokes = cycles * 2
+        for k in range(half_strokes):
+            scale = bounded_point(0.82 if k == half_strokes - 1 else 1.0, 0.55, 1.15, rng=self.rng)
+            if k == 0:
+                offset = direction * amp * 0.55 * scale
+            elif k == half_strokes - 1:
+                offset = direction * amp * bounded_point(0.18, -0.25, 0.45, rng=self.rng)
+            else:
+                offset = direction * amp * 0.5 * scale
+            lateral = self.rng.gauss(0.0, amp * 0.08)
+            waypoints.append((sx + ux * offset + nx * lateral, sy + uy * offset + ny * lateral))
+            direction = -direction
+        # 每段折返用微弧平滑拼接，总时长按各段距离自然分配
+        seg_dists = [max(4.0, math.hypot(b[0] - a[0], b[1] - a[1])) for a, b in zip(waypoints, waypoints[1:])]
+        total_dist = sum(seg_dists)
+        if duration is None:
+            speed = bounded_point(360.0, 220.0, 560.0, rng=self.rng)
+            duration = max(0.45, min(1.55, total_dist / speed))
+        total = float(duration)
+        out: list[tuple[float, float, float]] = []
+        t_acc = 0.0
+        for (ax, ay), (bx, by), d in zip(waypoints, waypoints[1:], seg_dists):
+            seg_t = total * (d / total_dist)
+            n = max(4, int(round(seg_t * self.hz)))
+            dx, dy = bx - ax, by - ay
+            snx, sny = -dy / d, dx / d
+            bow = bounded_offset(self.rng, 0.14) * d
+            p1 = (ax + 0.33 * dx + bow * snx, ay + 0.33 * dy + bow * sny)
+            p2 = (ax + 0.67 * dx + bow * 0.8 * snx, ay + 0.67 * dy + bow * 0.8 * sny)
+            for i in range(1, n + 1):
+                tau = i / n
+                px, py = bezier((ax, ay), p1, p2, (bx, by), min_jerk(tau))
+                out.append((t_acc + seg_t * tau, px, py))
+            t_acc += seg_t
+        return out
+
+    def follow_path(self, start: Point, points: list[tuple[float, float, float]],
+                    cancelled: Callable[[], bool],
+                    *, soft_cancelled: Callable[[], bool] | None = None) -> bool:
+        """沿已生成的 [(t, x, y)] 逐点发送坐标；cancelled() 硬停，soft_cancelled() 温和 3 步减速收尾。"""
+        if not points:
+            return True
         dev = getattr(self.backend, "device", None)
         has_stream = dev is not None and hasattr(dev, "streaming_idle_mouse")
         if has_stream:
@@ -107,13 +211,37 @@ class HumanMover:
         try:
             t0 = self.clock()
             last = None
-            for t, x, y in self.path(start, end):
+            prev_xy = (float(start[0]), float(start[1]))
+            cur_xy = prev_xy
+            step_dt = 1.0 / max(1.0, self.hz)
+            for t, x, y in points:
                 wait = t0 + t - self.clock()
                 if wait > 0:
                     self.sleep(wait)
                 if cancelled():
                     return False
+                if soft_cancelled is not None and soft_cancelled():
+                    vx, vy = cur_xy[0] - prev_xy[0], cur_xy[1] - prev_xy[1]
+                    if math.hypot(vx, vy) >= 0.5:
+                        cx, cy = cur_xy
+                        if self.hz <= 75.0:
+                            decays = (0.55, 0.25, 0.08)
+                        else:
+                            n_coast = max(3, min(8, int(round(0.050 * self.hz))))
+                            decays = tuple(math.exp(-k * step_dt / 0.018) for k in range(1, n_coast + 1))
+                        for decay in decays:
+                            self.sleep(step_dt)
+                            if cancelled():
+                                return False
+                            cx += vx * decay
+                            cy += vy * decay
+                            pt = (int(round(cx)), int(round(cy)))
+                            if pt != last:
+                                self.backend.move(*pt)
+                                last = pt
+                    return False
                 pt = (int(round(x)), int(round(y)))
+                prev_xy, cur_xy = cur_xy, (float(x), float(y))
                 if pt != last:
                     self.backend.move(*pt)
                     last = pt
@@ -121,3 +249,10 @@ class HumanMover:
         finally:
             if has_stream:
                 dev.streaming_idle_mouse = False
+
+    def move(self, start: Point, end: Point, cancelled: Callable[[], bool],
+             *, soft_cancelled: Callable[[], bool] | None = None) -> bool:
+        """沿 path 发送绝对坐标；cancelled() 为真立即停下（测谎/急停/右手方向键）。
+        soft_cancelled() 为真时（仅左手按攻击键等非紧急打断），沿当前切向速度做 3 步约 50ms 的自然减速收尾，
+        避免刚动 20ms 就原地急刹；收尾期间一旦触发 cancelled() 仍立即停下。"""
+        return self.follow_path(start, self.path(start, end), cancelled, soft_cancelled=soft_cancelled)

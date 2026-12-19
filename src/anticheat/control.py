@@ -94,8 +94,13 @@ class LieDetectorControl:
         quiet_sampler = HoldSampler({"quiet": tuple(float(v) * 1000.0 for v in quiet_cfg)}, 0.5) if isinstance(quiet_cfg, (list, tuple)) and len(quiet_cfg) == 3 else None
         quiet_state = {"last_act": float("-inf"), "need": 1.3}
 
+        from src.input.input_driver import MOVEMENT_KEYS
+
         def keyboard_active():
             return bool(self.driver.active)
+
+        def movement_active():
+            return bool(self.driver.active & MOVEMENT_KEYS)
 
         def keyboard_busy():
             if self.driver.active:
@@ -108,10 +113,21 @@ class LieDetectorControl:
                                        if quiet_sampler is not None else float(quiet_cfg or 0.0))
             return (time.perf_counter() - last_act) < quiet_state["need"]
 
+        def wave_left():
+            combat = getattr(self, "combat", None)
+            fn = getattr(combat, "wave_left_s", None) if combat is not None else None
+            return fn() if fn is not None else None
+
+        def long_break():
+            combat = getattr(self, "combat", None)
+            fn = getattr(combat, "long_break_state", None) if combat is not None else None
+            return fn() if fn is not None else None
+
         return IdleMouse(self.mouse.backend, lambda: 0,
                          lambda: self.allowed and not self.user_paused and self._game_foreground(), busy,
                          lambda: self.mouse.active, player_screen, cfg, wander=True, check=check,
-                         patrolling=patrolling, keyboard_busy=keyboard_busy, keyboard_active=keyboard_active)
+                         patrolling=patrolling, keyboard_busy=keyboard_busy, keyboard_active=keyboard_active,
+                         movement_active=movement_active, wave_left=wave_left, long_break=long_break)
 
     @staticmethod
     def _lie_mouse_smoother(ac: dict):
@@ -212,6 +228,9 @@ class LieDetectorControl:
                 return
             # 无预告的瞬时误触发：原会话、路线进度和统计原样继续
             self._paused_by_detector = False
+            undo = getattr(self.combat, "undo_transient_lie_detector", None)
+            if callable(undo):
+                undo()
             if self.combat.resume():
                 self.emit({"type": "lie_detector_resume", "ok": True, "transient": True})
             return
@@ -327,6 +346,9 @@ class LieDetectorControl:
             self._resume_at = None
             self._paused_by_detector = False
             self._announce_hold_until = None
+        confirm = getattr(self, "confirm", None)
+        if confirm is not None:
+            confirm.cancel()
 
     def cancel_auto_resume(self) -> dict:
         with self._resume_lock:

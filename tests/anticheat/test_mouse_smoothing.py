@@ -67,3 +67,118 @@ def test_core_builds_smoother_from_config():
     assert ConsoleCore._lie_mouse_smoother({"mouse_smoothing": {"enabled": False}}) is None
     with pytest.raises(ValueError, match="滤波模式"):           # 11-29 one_euro 已删除
         ConsoleCore._lie_mouse_smoother({"mouse_smoothing": {"mode": "one_euro"}})
+
+
+def test_high_freq_pacer_fills_gaps_between_slow_vision_frames(tmp_path):
+    """视觉帧率降到 20Hz 时，send_hz=120 高频补帧线程持续发出平滑中间点，轨迹单调递增且结束即停。"""
+    import random
+    import threading
+    import time
+    from src.anticheat.clean_follow import CleanFollowFilter
+    from src.anticheat.mouse import MouseFollower
+
+    lock = threading.Lock()
+    state = {"cursor": (400, 300)}
+    moves = []
+
+    def move(x, y):
+        with lock:
+            moves.append((time.perf_counter(), x, y))
+            state["cursor"] = (x, y)
+
+    backend = SimpleNamespace(
+        cursor=lambda: state["cursor"],
+        key_down=lambda k: False,
+        move=move,
+        client_to_screen=lambda h, x, y: (x + 100, y + 50),
+    )
+    smoother = CleanFollowFilter(rng=random.Random(11), still_px=0)
+    follower = MouseFollower(lambda: 1, lambda: True, "F7", backend, tmp_path, smoother, send_hz=120.0)
+    follower.begin()
+    try:
+        # 模拟 20Hz（每 50ms 一帧）低帧率匀速移动目标，共 0.45 秒（9 帧视觉观测）
+        t0 = time.perf_counter()
+        for i in range(9):
+            elapsed = time.perf_counter() - t0
+            assert follower.follow(300.0 + 260.0 * elapsed, 250.0 + 90.0 * elapsed)
+            time.sleep(0.05)
+    finally:
+        follower.end()
+
+    count_after_end = len(moves)
+    time.sleep(0.03)
+    assert len(moves) == count_after_end                  # end() 后绝不再发点
+
+    rows = [json.loads(l) for l in next(tmp_path.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()][1:]
+    paced_rows = [r for r in rows if r.get("paced")]
+    assert len(paced_rows) >= 15                          # 视觉只有 9 帧，高频补帧显著加密
+    ts = [r["t"] for r in rows]
+    assert ts == sorted(ts)                               # 时间戳严格单调不倒退
+    for r in rows:
+        ox = r["screen"][0] - r["smoothed"][0]
+        oy = r["screen"][1] - r["smoothed"][1]
+        assert abs(ox - 100.0) <= 1.0 and abs(oy - 50.0) <= 1.0  # screen - smoothed 始终对齐客户区偏移
+
+
+def test_high_freq_pacer_respects_reaction_delay_and_disconnect(tmp_path):
+    """开局反应延迟内不发点；硬件在补帧线程中断开也不死锁且立即停止。"""
+    import random
+    import time
+    from src.anticheat.clean_follow import CleanFollowFilter
+    from src.anticheat.mouse import MouseFollower
+    from src.input.input_driver import InputBlocked
+
+    moves = []
+    backend = SimpleNamespace(
+        cursor=lambda: (400, 300),
+        key_down=lambda k: False,
+        move=lambda x, y: moves.append((x, y)),
+        client_to_screen=lambda h, x, y: (x, y),
+    )
+    smoother = CleanFollowFilter(rng=random.Random(2), still_px=0)
+    follower = MouseFollower(lambda: 1, lambda: True, "F7", backend, None, smoother, send_hz=120.0)
+    follower.reaction = lambda: 0.12
+    follower.begin()
+    try:
+        assert follower.follow(500.0, 300.0) is False
+        time.sleep(0.05)
+        assert moves == []                                # 反应延迟期间补帧线程绝不提前动手
+    finally:
+        follower.end()
+
+    # 补帧线程发送时触发串口断开回调 -> interrupt() 不死锁
+    holder = {}
+    calls = {"n": 0}
+
+    class FlakyBackend:
+        def __init__(self):
+            self._cur = (200, 200)
+
+        def cursor(self):
+            return self._cur
+
+        def client_to_screen(self, h, x, y):
+            return (x, y)
+
+        def key_down(self, k):
+            return False
+
+        def move(self, x, y):
+            calls["n"] += 1
+            self._cur = (x, y)
+            if calls["n"] >= 2:
+                holder["f"].interrupt("串口断开")
+                raise InputBlocked("ESP32 已断开")
+
+    f2 = MouseFollower(lambda: 1, lambda: True, "F7", FlakyBackend(), None,
+                       CleanFollowFilter(rng=random.Random(3), still_px=0), send_hz=120.0)
+    holder["f"] = f2
+    f2.begin()
+    try:
+        f2.follow(450.0, 200.0)
+        deadline = time.perf_counter() + 0.5
+        while not (f2.interrupted and f2.last_error) and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        assert f2.interrupted and "断开" in f2.last_error
+    finally:
+        f2.end()
