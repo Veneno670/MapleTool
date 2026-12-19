@@ -76,10 +76,9 @@ class SelfTracker:
             self._load_cache()
         except (ValueError, OSError) as exc:
             self.missing.append(str(exc))
-        # 画面朝向：单向技能（needs_facing=true）或对称群攻起手控向（knockback_facing=true）时启用；否则关闭省耗时且避免无意义告警刷屏
+        # 画面朝向：按配置启用（默认开启；没截头部特征模板时 FacingEstimator 自动禁用），
+        # 即使当前技能不要求朝向（needs_facing=false），也持续核对反向瞬移等动作后的真实朝向。
         facing_cfg = dict(self.cfg.get('facing') or {})
-        if not self.cfg.get('needs_facing', True):
-            facing_cfg['enabled'] = False
         self.facing = FacingEstimator(next((cue for cue in self.cues if cue.name == 'appearance'), None),
                                       facing_cfg)
         self.reset()

@@ -44,6 +44,7 @@ class PatrolRoute:
     anchor: dict | None = None    # 单平台站点参数（x、容差）；None / 缺 x 时站点取刷新点中点
     chase_on_platform: bool | None = None   # 单平台追怪开关；None 按开（旧路线一律按开读入）
     flower: dict | None = None    # 吃花参数（MOB_CHASE §4.9）；x 为吃花位，旧定点路线没有 x 时用定点
+    merge_steps: bool | None = None   # 单平台合并相邻小台阶开关；None 按开（旧路线一律按开读入）
 
 
 @dataclass
@@ -61,11 +62,11 @@ class ResolvedRoute:
 
 
 def new_route(map_id, name, patrol_mode, topology_signature, platforms, anchor=None, chase_on_platform=None,
-              flower=None):
+              flower=None, merge_steps=None):
     route = PatrolRoute(ROUTE_VERSION, str(map_id), name, patrol_mode, topology_signature,
                         tuple(platforms), datetime.now().astimezone().isoformat(timespec='seconds'),
                         None if anchor is None else dict(anchor), chase_on_platform,
-                        None if flower is None else dict(flower))
+                        None if flower is None else dict(flower), merge_steps)
     validate_route(route)
     return route
 
@@ -118,6 +119,11 @@ def validate_route(route):
         check_anchor(route.anchor)
     if route.chase_on_platform is not None and not isinstance(route.chase_on_platform, bool):
         raise RouteError(f'chase_on_platform 必须是 true/false：{route.chase_on_platform!r}')
+    if route.merge_steps is not None:
+        if route.patrol_mode == 'multi':
+            raise RouteError('merge_steps 参数只用于单平台模式')
+        if not isinstance(route.merge_steps, bool):
+            raise RouteError(f'merge_steps 必须是 true/false：{route.merge_steps!r}')
     if route.flower is not None:
         check_flower(route.flower, route.patrol_mode)
     ids = [entry.platform_id for entry in route.platforms]
@@ -179,6 +185,8 @@ def route_to_dict(route):
                           if k in ANCHOR_KEYS or (k == 'offset_px' and route.anchor.get('x') is None and v)}
     if route.chase_on_platform is not None:
         data['chase_on_platform'] = route.chase_on_platform
+    if route.merge_steps is not None:
+        data['merge_steps'] = route.merge_steps
     if route.flower is not None:
         data['flower'] = dict(route.flower)
     return data
@@ -199,7 +207,8 @@ def route_from_dict(data):
                             data['topology_signature'], tuple(platforms), data.get('created_at', ''),
                             None if anchor is None else dict(anchor) if isinstance(anchor, dict) else anchor,
                             data.get('chase_on_platform'),
-                            None if flower is None else dict(flower) if isinstance(flower, dict) else flower)
+                            None if flower is None else dict(flower) if isinstance(flower, dict) else flower,
+                            data.get('merge_steps'))
     except (KeyError, TypeError) as exc:
         raise RouteError(f'路线文件缺少字段或格式错误：{exc}') from exc
     if not isinstance(route.created_at, str):
@@ -321,7 +330,9 @@ def route_single_plan(route, graph, platform_id, x_range, cfg, endpoints, guard=
                        anchor=route.anchor, chase=route.chase_on_platform is not False, flower=route.flower,
                        spawn_xs=guard.spawn_xs.get(platform_id, []) if guard else [],
                        step_spawns=guard.spawn_xs if guard else None,
-                       steam_xs=guard.steam_xs.get(platform_id, []) if guard and hasattr(guard, 'steam_xs') else ())
+                       steam_xs=guard.steam_xs.get(platform_id, []) if guard and hasattr(guard, 'steam_xs') else (),
+                       spawn_levels=guard.spawn_levels if guard and hasattr(guard, 'spawn_levels') else None,
+                       merge_steps=route.merge_steps is not False)
 
 
 def list_routes(directory, graph, map_id, signature, cfg, guard=None):

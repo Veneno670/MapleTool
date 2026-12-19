@@ -170,6 +170,100 @@ def test_station_tolerance_and_return_trigger_keep_clear_of_spawns():
     assert single_plan(g, 1, cfg, spawn_xs=[200., 500., 640., 800.]).point.x == 500.
 
 
+def test_station_uses_highest_level_mob_spawns_only():
+    """自动确定站点只看该平台等级最高的怪物刷新点；关闭开关或缺少等级时安全回退。"""
+    from src.combat.patrol.platform_plan import MergedStep, station_center
+    cfg = load_config()
+    g = graph(flat(12, 870, 1470))
+    all_xs = [1010., 1129., 1133., 1211., 1273.]
+    levels = {12: [(1010., 90), (1129., 51), (1133., 72), (1211., 43), (1273., 90)]}
+    plan = single_plan(g, 12, cfg, spawn_xs=all_xs, spawn_levels=levels)
+    assert plan.point.x == pytest.approx(1141.5)
+    assert plan.point_source == 'spawn_center'
+    assert plan.spawn_clearance_px == pytest.approx(131.5)
+    assert plan.tolerance_px == pytest.approx(50.)
+    # 手动站点压在低等级刷怪点上不提示，压在最高等级刷怪点旁才提示
+    manual_low = single_plan(g, 12, cfg, anchor={'x': 1130.}, spawn_xs=all_xs, spawn_levels=levels)
+    assert not manual_low.station_note
+    manual_high = single_plan(g, 12, cfg, anchor={'x': 1020.}, spawn_xs=all_xs, spawn_levels=levels)
+    assert '只有 10px' in manual_high.station_note
+    # 合并小台阶只有低级怪时不拉偏主台站点
+    step = MergedStep('right', 13, 1470., 1620., 40.)
+    step_levels = {12: levels[12], 13: [(1550., 43)]}
+    assert station_center((870., 1470.), all_xs, (step,), {12: all_xs, 13: [1550.]},
+                          platform_id=12, spawn_levels=step_levels) == pytest.approx(1141.5)
+    # 缺少某个怪物等级时安全回退到全部刷新点
+    unknown = {12: [(1010., 90), (1129., None), (1133., 72), (1211., 43), (1273., 90)]}
+    fallback = single_plan(g, 12, cfg, spawn_xs=all_xs, spawn_levels=unknown)
+    assert fallback.point.x == pytest.approx(945.) and fallback.point_source == 'spawn_avoid'
+    # 关闭开关时按全部刷新点计算
+    cfg['patrol_route']['anchor']['station_highest_level_only'] = False
+    legacy = single_plan(g, 12, cfg, spawn_xs=all_xs, spawn_levels=levels)
+    assert legacy.point.x == pytest.approx(945.) and legacy.point_source == 'spawn_avoid'
+
+
+def test_real_map_211042200_p12_station_centered_between_firehounds():
+    """211042200 地图：双火焰猎犬平台（P12/P15/P3/P13）在 UI 与控制台均取两只火焰猎犬中点。"""
+    from pathlib import Path
+    from src.combat.patrol.route import resolve_route
+    from src.ui.render.routes import generate, load_bundle
+    b = load_bundle(Path(__file__).resolve().parents[3] / 'data/maps/211042200/map.json')
+    expected = {12: 1141.5, 15: 199.5, 3: 2685.0, 13: 3573.5}
+    for pid, target_x in expected.items():
+        pl = b.graph.platforms[pid]
+        ui_plan = generate(b.graph, [pid], b.walk_speed, mode='single', cfg=b.cfg, guard=b.guard)
+        assert ui_plan.anchor['x'] == pytest.approx(target_x)
+        assert ui_plan.anchor['point_source'] == 'spawn_center'
+        assert ui_plan.anchor['tolerance_px'] == pytest.approx(50.)
+        rt = new_route('211042200', f'P{pid}', 'single', b.signature,
+                       [PatrolPlatform(pid, ((pl.x_min + pl.x_max) / 2, pl.surface_y_at((pl.x_min + pl.x_max) / 2)))])
+        resolved = resolve_route(rt, b.graph, '211042200', b.signature, b.cfg, b.guard)
+        assert resolved.single.point.x == pytest.approx(target_x)
+        assert resolved.single.point_source == 'spawn_center'
+        assert resolved.single.tolerance_px == pytest.approx(50.)
+
+
+def test_merge_steps_toggle_controls_p15_endpoints_and_round_trip(tmp_path):
+    """单平台「合并相邻台阶」开关：关闭后 P15 不再并入相邻岩浆池，端点收缩到平台内侧，且路线可往返读写。"""
+    from pathlib import Path
+    from src.combat.patrol.platform_plan import skill_half_width
+    from src.combat.patrol.route import resolve_route
+    from src.ui.render.routes import generate, load_bundle
+    b = load_bundle(Path(__file__).resolve().parents[3] / 'data/maps/211042200/map.json')
+    pl = b.graph.platforms[15]
+    pick = ((pl.x_min + pl.x_max) / 2, pl.surface_y_at((pl.x_min + pl.x_max) / 2))
+    inset = max(0., skill_half_width(b.cfg) - 10.)
+    pure_endpoints = [float(pl.x_min) + inset, float(pl.x_max) - inset]
+
+    # 默认开启：会合并右侧 P19（高跳跃力下也会合并左侧 P18），端点被外推贴近边缘
+    ui_on = generate(b.graph, [15], b.walk_speed, mode='single', cfg=b.cfg, guard=b.guard, merge_steps=True)
+    assert 19 in [s['platform_id'] for s in ui_on.anchor['merged_steps']]
+    assert ui_on.anchor['endpoints'][-1] > pure_endpoints[-1] + 100.
+
+    # 关闭开关：不再合并，端点缩回平台内侧
+    ui_off = generate(b.graph, [15], b.walk_speed, mode='single', cfg=b.cfg, guard=b.guard, merge_steps=False)
+    assert ui_off.anchor['merged_steps'] == []
+    assert ui_off.anchor['endpoints'] == pytest.approx(pure_endpoints)
+    assert ui_off.anchor['x'] == pytest.approx(199.5)
+
+    # 路线保存、读取、运行时解析一致
+    rt = new_route('211042200', 'P15不合并', 'single', b.signature, [PatrolPlatform(15, pick)], merge_steps=False)
+    save_route(rt, tmp_path)
+    loaded = load_route('P15不合并', tmp_path)
+    assert loaded.merge_steps is False
+    resolved = resolve_route(loaded, b.graph, '211042200', b.signature, b.cfg, b.guard)
+    assert resolved.single.merged_steps == ()
+    assert resolved.single.platform_ids == {15}
+    assert [p.x for p in resolved.single.endpoints] == pytest.approx(pure_endpoints)
+
+    # 多平台模式或非布尔值应被拒绝
+    with pytest.raises(RouteError, match='只用于单平台'):
+        new_route('211042200', 'bad', 'multi', b.signature, [PatrolPlatform(15, pick), PatrolPlatform(12, (1140., -272.))],
+                  merge_steps=False)
+    with pytest.raises(RouteError, match='true/false'):
+        new_route('211042200', 'bad2', 'single', b.signature, [PatrolPlatform(15, pick)], merge_steps='no')
+
+
 def test_working_range_is_limited_to_what_the_station_can_see():
     from src.combat.patrol.platform_plan import working_range
     cfg = load_config()
@@ -307,8 +401,8 @@ def test_chase_done_waits_for_imminent_wave_instead_of_walking_back():
     assert m.state == 'hold' and m.events[-2]['kind'] == 'recenter_wait'
     step(m, 7.5, x=700.)
     assert m.state == 'hold'                                 # 还在等这一波刷完
-    step(m, 7.9, x=700.)
-    assert m.state == 'recenter'                             # 7.0+0.8 后没有要追的：回站点
+    step(m, 8.4, x=700.)
+    assert m.state == 'recenter'                             # 7.0+[0.60~1.35] 后没有要追的：回站点
     far = machine()
     far.waves.last_start, far.waves.period = 0., 7.
     step(far, .1)

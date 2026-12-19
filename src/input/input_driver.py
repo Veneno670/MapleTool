@@ -34,6 +34,7 @@ class InputDriver:
         self._sleep, self._clock = sleep, clock
         self._move_ready_at = 0.0
         self.teleport_ready_at = 0.0
+        self.reverse_teleport_ready_at = 0.0
         self.cast_ready_at = 0.0
         self.last_cast_release_at = None
         self.last_teleport_at = None
@@ -53,6 +54,9 @@ class InputDriver:
         self._lock = threading.RLock()
         self.active: set[str] = set()
         self.facing = "right"
+        self.facing_changed_at = 0.0
+        self.visual_facing: str | None = None
+        self.visual_facing_at = 0.0
         self.last_dir_key: str | None = None
         self.last_dir_up_at: float | None = None
         self._dir_rev_cache: tuple[float, float] | None = None
@@ -223,6 +227,8 @@ class InputDriver:
             if key in MOVEMENT_KEYS:
                 self.last_movement_at = now
             if key in ("left", "right"):
+                if key != self.facing:
+                    self.facing_changed_at = now
                 self.facing = key
         self._emit(key, True)
 
@@ -368,14 +374,22 @@ class FocusGuard(threading.Thread):
         self.driver = driver
         self.is_foreground = is_foreground
         self.poll_s = poll_s
-        self._stop = threading.Event()
+        self._halt = threading.Event()
 
     def run(self) -> None:
-        while not self._stop.wait(self.poll_s):
-            self.driver.check_overlap_watchdog()
-            if self.driver.active and not self.is_foreground():
-                log.warning("采集画面中断或窗口遮挡，释放全部按键 %s", sorted(self.driver.active))
-                self.driver.release_all()
+        while not self._halt.wait(self.poll_s):
+            try:
+                self.driver.check_overlap_watchdog()
+                if self.driver.active and not self.is_foreground():
+                    log.warning("采集画面中断或窗口遮挡，释放全部按键 %s", sorted(self.driver.active))
+                    self.driver.release_all()
+            except Exception:
+                log.exception("焦点保护线程检查异常")
+                if self.driver.active:
+                    try:
+                        self.driver.release_all()
+                    except Exception:
+                        log.exception("焦点保护异常释放按键失败")
 
     def stop(self) -> None:
-        self._stop.set()
+        self._halt.set()

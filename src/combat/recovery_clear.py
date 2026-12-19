@@ -216,9 +216,9 @@ class RecoveryClear:
             self.caster.release()
             if casts:
                 swap(activity, 'clear_recover')
-                # 收招：从最后一次按键算起等完整动作时长。持续按住超过一个施法间隔时
+                # 收招：从最后一次按键算起等完整动作时长并叠加偏右随机余量。持续按住超过一个施法间隔时
                 # 可能在松键前刚开始新一轮施法，那就从松键起再等完整时长。
-                duration = self._skill_duration()
+                duration = self._skill_duration() + hold_s(self.core.driver, 'cast_recovery_jitter', 0.0)
                 last = self.caster.last_cast_time or released
                 repeated = self.caster.hold_mode and released-last >= self.caster.interval_s
                 self.wait(max(0., (released if repeated else last)+duration-self.clock()))

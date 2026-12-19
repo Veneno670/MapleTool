@@ -116,6 +116,24 @@ def test_empty_hp_bar_release_can_be_turned_off():
     assert driver.active == {'attack'}
 
 
+def test_should_wait_min_hold_defers_walk_cut_and_sets_wakeup():
+    """12-18：吃花/常规走位切打断攻击键前，未满 attack_min 时先推迟并挂接唤醒，杜绝 0~45ms 超短按。"""
+    import random
+    from src.input.humanize import HoldSampler
+
+    now = [10.0]
+    driver = Driver()
+    driver.holds = HoldSampler({'attack_min': [60, 80, 130]}, rng=random.Random(5))
+    caster = CastController(driver, load_config(), clock=lambda: now[0])
+    assert caster.cast(perception([mob()]))['ok']
+    now[0] = 10.02
+    assert caster.should_wait_min_hold(now[0]) is True
+    assert caster.next_wakeup_at() is not None and 10.06 <= caster.next_wakeup_at() <= 10.13
+    now[0] = 10.15
+    assert caster.should_wait_min_hold(now[0]) is False
+    assert caster.min_hold_ready_at is None
+
+
 @pytest.mark.parametrize('block', ['empty', 'stale', 'airborne', 'focus', 'pause', 'stop'])
 def test_sweep_loop_releases_held_key(tmp_path, block):
     loop, core = scene(tmp_path)
@@ -298,7 +316,10 @@ def test_release_reaction_waits_lognormal_human_delay_from_empty_since():
     assert driver.active == {'attack'}
     assert caster.release_ready_at is not None
     delay_ms = (caster.release_ready_at - 10.5) * 1000
-    assert 140.0 <= delay_ms <= 240.0
+    assert 140.0 <= delay_ms <= 295.0
+    # 多次抽样确认严格遵守 140ms 工具侧下限（游戏侧 ≥180ms 红线）
+    draws = [caster.release_reaction.seconds('release', 0.0) * 1000 for _ in range(200)]
+    assert min(draws) >= 140.0 and max(draws) <= 295.0 and len({round(d, 1) for d in draws}) > 40
     now[0] = caster.release_ready_at - 0.001
     caster.maintain(empty_p)
     assert driver.active == {'attack'}
@@ -380,3 +401,39 @@ def test_submit_and_stop_session_emit_cast_release_without_double_recording(tmp_
     stop_idx = next(i for i, e in enumerate(loop.events) if e.get('kind') == 'session_stop')
     rel_idx = max(i for i, e in enumerate(loop.events) if e.get('kind') == 'cast_release')
     assert rel_idx < stop_idx
+
+
+def test_only_behind_release_obeys_attack_min_and_release_reaction():
+    """12-18：only_behind 提前松键也要走 attack_min + release_reaction，并设置唤醒时刻，避免 0ms 微按与 10~30ms 瞬间松手。"""
+    import random
+    from src.input.humanize import HoldSampler
+
+    cfg = load_config()
+    cfg['combat']['attack_reaction'] = {'enabled': False}
+    cfg['combat']['release_reaction'] = {'enabled': True, 'delay_ms': [140, 182, 295]}
+    now = [10.0]
+    drv = Driver()
+    drv.holds = HoldSampler({
+        'attack_min': [60, 80, 130],
+        'cast_to_teleport': [300, 350, 440],
+        'cast_to_reverse_teleport': [460, 520, 620],
+    }, rng=random.Random(5))
+    caster = CastController(drv, cfg, clock=lambda: now[0], wait=lambda dt: None)
+    caster.release_reaction.rng = random.Random(5)
+    p = perception([mob()])
+    assert caster.cast(p)['ok'] is True
+    assert caster.holding is True
+
+    # 仅过 15ms 怪就掉到身后：必须推迟松键，且设置 next_wakeup_at
+    now[0] = 10.015
+    assert caster.should_delay_behind_release(now[0], {'timestamp': 10.010, 'attack': {}}) is True
+    wakeup = caster.next_wakeup_at()
+    assert wakeup is not None and wakeup >= 10.010 + 0.140 - 1e-6
+
+    # 到点后允许松开，并同时写入 reverse_teleport_ready_at (460~620ms)
+    now[0] = wakeup + 0.001
+    assert caster.should_delay_behind_release(now[0], {'timestamp': 10.010, 'attack': {}}) is False
+    caster.release('only_behind')
+    assert drv.teleport_ready_at >= now[0] + 0.300 - 1e-6
+    assert drv.reverse_teleport_ready_at >= now[0] + 0.460 - 1e-6
+    assert drv.reverse_teleport_ready_at <= now[0] + 0.620 + 1e-6

@@ -162,8 +162,30 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._stall_carry = None          # (goal, move_progress, failed_at)
         self._heartbeat_at = None
         self._return_meter = ReturnMeter()   # 定点掉台回位度量（只记录，不参与决策）
+        self._session_lie_detectors = 0
+        self._session_recoveries = 0
+        self._session_recovery_episodes = set()
         from src.combat.human_rhythm import HumanRhythm
         self._rhythm = HumanRhythm(self.cfg['combat'].get('human_rhythm'), now=time.perf_counter())
+
+    def wave_left_s(self, now: float | None = None) -> float | None:
+        """当前单平台刷怪离下一轮刷新还有多少秒（只读，供平时鼠标避开即将刷怪的瞬间）。"""
+        single = getattr(self, '_single', None)
+        if not self.running or self.paused or single is None:
+            return None
+        waves = getattr(single, 'waves', None)
+        if waves is None:
+            return None
+        t = time.perf_counter() if now is None else float(now)
+        return waves.time_to_next(t)
+
+    def long_break_state(self) -> dict | None:
+        """当前是否正处于长休息（只读，供平时鼠标按概率顺手做一次小动作）。"""
+        if not self.running or self.paused:
+            return None
+        rhythm = getattr(self, '_rhythm', None)
+        state = rhythm.break_state if rhythm is not None else None
+        return state if (state is not None and state.get('tier') == 'long') else None
 
     def _initial_coast_px(self):
         """flow_coast_px>0 为显式覆盖；0 时 = 走速×(定位滞后+输入延迟) + 客户端 walkDrag 滑行距离。"""
@@ -202,6 +224,15 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             values[2] += 1
 
     def _record(self, event):
+        if event.get('kind') == 'recovery_started':
+            episodes = getattr(self, '_session_recovery_episodes', None)
+            episode = event.get('episode')
+            if episodes is not None and episode is not None:
+                if episode not in episodes:
+                    episodes.add(episode)
+                    self._session_recoveries = getattr(self, '_session_recoveries', 0) + 1
+            elif hasattr(self, '_session_recoveries'):
+                self._session_recoveries += 1
         self.events.append(event)
         with self._measure_tick('event_emit'):
             self.core.emit({'type': 'combat', **event})
@@ -465,7 +496,6 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
                 and (self.worker is None or self._action_kind == 'walk')
                 and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None)
             ),
-            platform_context=self._platform_facing_context(perception.get('pose') or {}),
         )
         if self.caster.holding:
             if self._hold_progress_at is None:
@@ -657,7 +687,18 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             started = time.perf_counter()
             deadline = started+self.period
             changes = self._perception_changes
-            self.tick()
+            try:
+                self.tick()
+            except Exception as exc:
+                log.exception('战斗主循环未捕获异常，立即停止控制并释放按键')
+                try:
+                    self.stop_session(f'combat_error: {exc}', emergency=True)
+                except Exception:
+                    log.exception('异常停机收尾失败')
+                try:
+                    self.core.driver.release_all()
+                except Exception:
+                    log.exception('异常释放按键失败')
             # Clear before reading the latest keydown: a later worker callback
             # then wakes wait(), including skills faster than the base tick.
             self._wake.clear()

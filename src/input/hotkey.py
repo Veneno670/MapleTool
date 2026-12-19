@@ -20,7 +20,7 @@ class HotkeyWatcher(threading.Thread):
             from src.input.mouse import is_key_down
             is_down = is_key_down
         self.is_down = is_down
-        self._stop = threading.Event()
+        self._halt = threading.Event()
 
     def poll(self, was_down: bool) -> bool:
         """按下沿触发一次；按住不重复触发。返回本次是否按下。"""
@@ -34,8 +34,8 @@ class HotkeyWatcher(threading.Thread):
 
     def run(self) -> None:
         down = False
-        while not self._stop.wait(self.poll_s):
+        while not self._halt.wait(self.poll_s):
             down = self.poll(down)
 
     def stop(self) -> None:
-        self._stop.set()
+        self._halt.set()

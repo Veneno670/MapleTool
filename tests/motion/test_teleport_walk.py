@@ -348,3 +348,133 @@ def test_resync_key_uses_resync_tap_sampler():
         durs.append(round((log[1][0] - log[0][0]) * 1000, 1))
     assert min(durs) >= 40.0 - 1e-3 and max(durs) <= 95.0 + 1e-3
     assert len(set(durs)) > 5
+
+
+def test_reverse_teleport_uses_longer_right_skewed_lead_and_release_after(caplog):
+    """12-18 方案 A：面向与瞬移方向相反时使用更长且偏右分布的反向提前量与松键延迟；同向保持原配置。"""
+    import json
+    import logging
+    import random
+    from src.input.humanize import HoldSampler
+
+    caplog.set_level(logging.INFO, logger='src.motion.controller')
+    holds_cfg = {
+        'teleport': [50, 62, 95],
+        'teleport_lead': [15, 25, 45],
+        'teleport_reverse_lead': [55, 75, 130],
+        'teleport_release_after': [120, 145, 190],
+        'teleport_reverse_release_after': [180, 215, 265],
+        'teleport_settle': [80, 110, 160],
+        'teleport_gap': [800, 900, 1100],
+    }
+
+    same_leads, same_rels = [], []
+    rev_leads, rev_rels = [], []
+    for seed in range(20):
+        # 同向：默认朝右，向右瞬移
+        w, mc = setup(100)
+        mc.driver.holds = HoldSampler(holds_cfg, rng=random.Random(seed))
+        log_ev = []
+        orig = w.send
+        w.send = lambda physical, down, L=log_ev, O=orig, W=w: (L.append((W.t, physical, down)), O(physical, down))
+        mc.driver.facing = 'right'
+        assert mc.teleport_toward(w.pose(), 500)
+        dir_down = next(t for t, k, d in log_ev if k == 'RIGHT' and d)
+        tp_down = next(t for t, k, d in log_ev if k == 'SPACE' and d)
+        dir_up = next(t for t, k, d in log_ev if k == 'RIGHT' and not d and t > tp_down)
+        same_leads.append((tp_down - dir_down) * 1000)
+        same_rels.append((dir_up - tp_down) * 1000)
+
+        # 反向：朝左，向右瞬移
+        w2, mc2 = setup(100)
+        mc2.driver.holds = HoldSampler(holds_cfg, rng=random.Random(seed))
+        log_ev2 = []
+        orig2 = w2.send
+        w2.send = lambda physical, down, L=log_ev2, O=orig2, W=w2: (L.append((W.t, physical, down)), O(physical, down))
+        mc2.driver.facing = 'left'
+        assert mc2.teleport_toward(w2.pose(), 500)
+        dir_down2 = next(t for t, k, d in log_ev2 if k == 'RIGHT' and d)
+        tp_down2 = next(t for t, k, d in log_ev2 if k == 'SPACE' and d)
+        dir_up2 = next(t for t, k, d in log_ev2 if k == 'RIGHT' and not d and t > tp_down2)
+        rev_leads.append((tp_down2 - dir_down2) * 1000)
+        rev_rels.append((dir_up2 - tp_down2) * 1000)
+
+    assert min(same_leads) >= 15.0 - 0.5 and max(same_leads) <= 45.0 + 0.5
+    assert min(same_rels) >= 120.0 - 0.5 and max(same_rels) <= 190.0 + 20.0
+    assert min(rev_leads) >= 55.0 - 0.5 and max(rev_leads) <= 130.0 + 0.5
+    assert min(rev_rels) >= 180.0 - 0.5 and max(rev_rels) <= 265.0 + 20.0
+    assert sorted(rev_leads)[len(rev_leads) // 2] > sorted(same_leads)[len(same_leads) // 2] + 30.0
+
+    # 校验结构化日志携带 reverse / prev_facing / release_after_ms
+    recs = [json.loads(r.getMessage().split('瞬移记录 ', 1)[1])
+            for r in caplog.records if '瞬移记录 ' in r.getMessage()]
+    assert any(r['reverse'] is False and r['prev_facing'] == 'right' and 'release_after_ms' in r for r in recs)
+    assert any(r['reverse'] is True and r['prev_facing'] == 'left' and r['lead_ms'] >= 55.0 for r in recs)
+
+
+def test_visual_facing_mismatch_triggers_reverse_teleport_timing():
+    """按键朝向以为是 right，但画面朝向在宽限期后仍确认是 left：向右瞬移仍应走反向分档。"""
+    import random
+    from src.input.humanize import HoldSampler
+
+    w, mc = setup(100)
+    mc.driver.holds = HoldSampler({
+        'teleport': [50, 62, 95],
+        'teleport_lead': [15, 25, 45],
+        'teleport_reverse_lead': [55, 75, 130],
+        'teleport_release_after': [120, 145, 190],
+        'teleport_reverse_release_after': [180, 215, 265],
+    }, rng=random.Random(7))
+    mc.driver.facing = 'right'
+    mc.driver.facing_changed_at = 0.0
+    mc.driver.visual_facing = 'left'
+    mc.driver.visual_facing_at = 1.0
+    log_ev = []
+    orig = w.send
+    w.send = lambda physical, down: (log_ev.append((w.t, physical, down)), orig(physical, down))
+    assert mc.teleport_toward(w.pose(), 500)
+    dir_down = next(t for t, k, d in log_ev if k == 'RIGHT' and d)
+    tp_down = next(t for t, k, d in log_ev if k == 'SPACE' and d)
+    dir_up = next(t for t, k, d in log_ev if k == 'RIGHT' and not d and t > tp_down)
+    assert 55.0 - 0.5 <= (tp_down - dir_down) * 1000 <= 130.0 + 0.5
+    assert (dir_up - tp_down) * 1000 >= 180.0 - 0.5
+
+
+def test_reverse_teleport_respects_cast_to_reverse_teleport_while_same_uses_regular():
+    """12-18：松技能后反向瞬移遵守更长的 reverse_teleport_ready_at（避开 340~400ms 锁朝向窗口），同向仍用 teleport_ready_at。"""
+    import random
+    from src.input.humanize import HoldSampler
+
+    holds_cfg = {
+        'teleport': [50, 62, 95],
+        'teleport_lead': [15, 25, 45],
+        'teleport_reverse_lead': [55, 75, 130],
+        'teleport_release_after': [120, 145, 190],
+        'teleport_reverse_release_after': [180, 215, 265],
+    }
+
+    # 同向：只受 teleport_ready_at (0.34s) 约束
+    w1, mc1 = setup(100)
+    mc1.driver.holds = HoldSampler(holds_cfg, rng=random.Random(3))
+    mc1.driver.facing = 'right'
+    mc1.driver.teleport_ready_at = 0.340
+    mc1.driver.reverse_teleport_ready_at = 0.520
+    log1 = []
+    orig1 = w1.send
+    w1.send = lambda physical, down: (log1.append((w1.t, physical, down)), orig1(physical, down))
+    assert mc1.teleport_toward(w1.pose(), 500)
+    tp1 = next(t for t, k, d in log1 if k == 'SPACE' and d)
+    assert 0.335 <= tp1 < 0.420
+
+    # 反向：受 reverse_teleport_ready_at (0.52s) 约束
+    w2, mc2 = setup(100)
+    mc2.driver.holds = HoldSampler(holds_cfg, rng=random.Random(3))
+    mc2.driver.facing = 'left'
+    mc2.driver.teleport_ready_at = 0.340
+    mc2.driver.reverse_teleport_ready_at = 0.520
+    log2 = []
+    orig2 = w2.send
+    w2.send = lambda physical, down: (log2.append((w2.t, physical, down)), orig2(physical, down))
+    assert mc2.teleport_toward(w2.pose(), 500)
+    tp2 = next(t for t, k, d in log2 if k == 'SPACE' and d)
+    assert tp2 >= 0.520 - 1e-3

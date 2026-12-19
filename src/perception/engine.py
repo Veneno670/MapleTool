@@ -246,8 +246,7 @@ class PerceptionEngine:
             directory=(root/relative).resolve() if relative else expected
             if not directory.is_relative_to(expected):raise ValueError('角色模板路径越界')
         # 人物识别的门面（06A §10.1）；self.tracker 是怪物跟踪器，名字不能复用。
-        kb_facing = bool(((cfg.get("combat") or {}).get("knockback_facing") or {}).get("enabled", False))
-        tracking_cfg = {"needs_facing": bool(self.skill.get("needs_facing", False)) or kb_facing,
+        tracking_cfg = {"needs_facing": bool(self.skill.get("needs_facing", False)),
                         **self.cfg.get("self_tracking", {})}
         # 2026-11 重写的识别器（docs/specs/PLAYER_RECOGNITION_REWRITE.md）；学到的勋章模板、外貌样本按角色模板目录存盘。
         # 11-18 旧识别器（standalone，参考实现）已删

@@ -137,13 +137,13 @@ def test_session_commitment_cooldown_and_failures():
     plan, _ = plan_chase(view([mob(1, 800.)]), platform(), BOUNDS, cfg, now=10.)
     left, _ = plan_chase(view([mob(2, 200.)]), platform(), BOUNDS, cfg, now=10.)
     s.start(plan, 500., 0.)
-    assert not s.allows(left, 500., 1.) and s.allows(left, 500., 1.6)     # 方向承诺 1.5s
+    assert not s.allows(left, 500., 1.) and s.allows(left, 500., 2.3)     # 方向承诺 [1.25, 1.55, 2.25]s
     s.finish(2.)
-    assert not s.allows(plan, 500., 2.5) and s.allows(plan, 500., 3.8)    # 两次追击间隔 1s
+    assert not s.allows(plan, 500., 2.5) and s.allows(plan, 500., 3.8)    # 两次追击间隔 [0.75, 1.05, 1.75]s
     for k in range(3):
         s.start(plan, 500., 10.+k*5)
         s.arrived(11.+k*5)
-        assert s.check_arrival(12.1+k*5)
+        assert s.check_arrival(12.7+k*5)                                  # 到点宽限 [0.80, 1.05, 1.60]s
     assert 1 in s.unreachable(30.) and 1 not in s.unreachable(100.)
 
 
@@ -163,7 +163,7 @@ def test_far_target_skips_the_gap_between_chases_but_keeps_direction_commitment(
     s.start(far, 500., 2.1)
     s.finish(2.2)
     assert not s.allows(far_left, 500., 2.3)    # 承诺期内不反向
-    assert s.allows(far_left, 500., 3.7)
+    assert s.allows(far_left, 500., 4.4)
 
 
 # ---- 吃花 ----
@@ -179,7 +179,7 @@ def schedule(**opts):
 
 
 def test_flower_departs_by_remaining_time_and_waits_for_refresh():
-    f = schedule(lead_s=15)
+    f = schedule(lead_s=15, lead_jitter={'enabled': False})
     assert f.update(1., buff(60.), at_point=False, travel_s=3.) is False
     assert f.update(44., buff(17.), at_point=False, travel_s=3.) is True       # 约 17 ≤ 15+3
     assert f.events[-1]['kind'] == 'flower_depart'
@@ -199,7 +199,7 @@ def wait_at_point(f, start, seconds, reading=None):
 
 
 def test_flower_at_start_without_buff_waits_then_gives_up_until_icon_appears():
-    f = schedule()
+    f = schedule(absent_wait_s=125)
     assert f.update(0., BuffReading(False, 0.), at_point=False, travel_s=2.) is True       # 先去定点等
     assert wait_at_point(f, 1., 100.) is True                                               # 等不到 125s 不放弃
     assert wait_at_point(f, 101., 30.) is False and f.state == 'inactive'
@@ -210,7 +210,7 @@ def test_flower_at_start_without_buff_waits_then_gives_up_until_icon_appears():
 
 
 def test_flower_mid_run_miss_retries_then_pauses():
-    f = schedule(max_wait_s=30, retry_s=20)
+    f = schedule(max_wait_s=30, retry_s=20, absent_wait_s=125)
     f.update(0., buff(100.), at_point=False, travel_s=0.)                                   # 见过加成
     assert f.update(90., BuffReading(False, 0.), at_point=False, travel_s=2.) is True       # 到期没见刷新
     assert wait_at_point(f, 91., 32.) is False and f.missed == 1                            # 等 30s 记错过
@@ -226,7 +226,7 @@ def test_flower_mid_run_miss_retries_then_pauses():
 
 def test_flower_paused_probes_point_until_teammate_returns():
     # 用户 11-04：队友掉线几分钟导致暂停吃花；回来后放花时人在范围外读不到图标，只能靠定期去吃花位探
-    f = schedule(probe_interval_s=150, probe_wait_s=30)
+    f = schedule(probe_interval_s=150, probe_wait_s=30, absent_wait_s=125)
     f.update(0., BuffReading(False, 0.), at_point=False, travel_s=2.)
     wait_at_point(f, 1., 130.)
     assert f.state == 'inactive'
@@ -248,7 +248,7 @@ def test_flower_paused_probes_point_until_teammate_returns():
 
 
 def test_flower_probe_gives_up_when_point_unreachable():
-    f = schedule(probe_interval_s=150, probe_wait_s=30)
+    f = schedule(probe_interval_s=150, probe_wait_s=30, absent_wait_s=125)
     f.update(0., BuffReading(False, 0.), at_point=False, travel_s=2.)
     wait_at_point(f, 1., 130.)
     t = f.probe_at
@@ -257,7 +257,7 @@ def test_flower_probe_gives_up_when_point_unreachable():
 
 
 def test_flower_counts_down_between_reads():
-    f = schedule(lead_s=15)
+    f = schedule(lead_s=15, lead_jitter={'enabled': False})
     f.update(0., buff(40.), at_point=False, travel_s=0.)
     assert f.update(20., None, at_point=False, travel_s=0.) is False
     assert f.update(26., None, at_point=False, travel_s=0.) is True                         # 40-26=14
@@ -306,10 +306,42 @@ def test_hurt_mob_beats_more_fresh_mobs():
     assert plan.brief(500.)['hurt'] == 1
 
 
-def test_flower_lead_extra_varies_across_cycles():
-    f = schedule(lead_s=15)
-    extras = [f._sample_lead_extra() for _ in range(40)]
-    assert min(extras) >= 0.0 and max(extras) <= 3.0 and len({round(v, 3) for v in extras}) > 15
+def test_flower_lead_right_skewed_around_configured_median():
+    import random
+    import statistics as st
+    opts = flower_settings(load_config(), {'enabled': True, 'lead_s': 6.0})
+    f = FlowerSchedule(opts, 0., rng=random.Random(17))
+    leads = [f._sample_lead() for _ in range(300)]
+    assert min(leads) >= 3.72 and max(leads) <= 13.5
+    assert 5.5 <= st.median(leads) <= 6.6          # 中位数贴近用户填写的 6.0s
+    assert max(leads) - 6.0 > 6.0 - min(leads)     # 明显偏右长尾
+
+
+def test_flower_probe_and_miss_timings_are_randomized():
+    import random
+    opts = flower_settings(load_config(), {'enabled': True})
+    f = FlowerSchedule(opts, 0., rng=random.Random(23))
+    p_ivs = [f._sample_timing('probe_interval', 150.) for _ in range(40)]
+    p_waits = [f._sample_timing('probe_wait', 30.) for _ in range(40)]
+    m_waits = [f._sample_timing('max_wait', 30.) for _ in range(40)]
+    retries = [f._sample_timing('retry', 20.) for _ in range(40)]
+    absents = [f._sample_timing('absent_wait', 125.) for _ in range(40)]
+    assert 115. <= min(p_ivs) < max(p_ivs) <= 235. and len({round(v, 1) for v in p_ivs}) > 15
+    assert 20. <= min(p_waits) < max(p_waits) <= 44. and len({round(v, 1) for v in p_waits}) > 15
+    assert 22. <= min(m_waits) < max(m_waits) <= 42. and len({round(v, 1) for v in m_waits}) > 15
+    assert 14. <= min(retries) < max(retries) <= 36. and len({round(v, 1) for v in retries}) > 15
+    assert 115. <= min(absents) < max(absents) <= 150. and len({round(v, 1) for v in absents}) > 15
+
+
+def test_chase_boundary_goal_scatters_inward_without_wall_piling():
+    """12-18：追怪落点贴右边界时把撒点中心内收，不死堆在最右 3.5px 细缝里，同时保证命中数不减。"""
+    cfg = load_config()
+    goals = [plan_chase(view([mob(1, 975.)], x=600.), platform(), BOUNDS, cfg, now=10.)[0].goal_x
+             for _ in range(120)]
+    assert all(BOUNDS[0] <= g <= BOUNDS[1] for g in goals)
+    tight_wall = sum(1 for g in goals if g >= BOUNDS[1] - 3.5)
+    assert tight_wall / len(goals) < 0.25          # 不再有 35%~68% 死堆在右墙 3.5px 细缝
+    assert max(goals) - min(goals) >= 15.0         # 在可行内缩区间自然铺开
 
 
 

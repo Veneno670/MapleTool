@@ -80,6 +80,7 @@ class FacingEstimator:
             self._accept(vote, timestamp)
         self._compare(timestamp)
         return {'facing': self.facing, 'vote': vote, 'why': why, 'key': self._key, 'fused': self.fused(),
+                'confirmed_at': self.confirmed_at,
                 'scores': None if scores is None else [None if scores[s] is None else round(scores[s], 3)
                                                        for s in SIDES]}
 

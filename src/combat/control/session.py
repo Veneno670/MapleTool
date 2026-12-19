@@ -186,8 +186,11 @@ class SessionMixin:
         self._dead_tracks = {}
         self._hurt = {}
         self._hurt_out_since = {}
+        self._hurt_out_need = {}
+        self._hurt_min_hold_cache = None
         self._hurt_step_at = -1e9
         self._hurt_step_targets = frozenset()
+        self._sweep_unstick_need_s = None
         self._hold_progress_at = None
         self._hold_kills = 0
         self._hold_hp_drop_seen = False
@@ -195,6 +198,9 @@ class SessionMixin:
         self._hold_seen_ids = set()
         self._vanish_candidates = {}
         self._recent_kill_spots.clear()
+        self._session_lie_detectors = 0
+        self._session_recoveries = 0
+        self._session_recovery_episodes = set()
 
     def _record_session_start(self):
         from src.perception.mob_yolo import mob_backend
@@ -239,10 +245,24 @@ class SessionMixin:
                 else:
                     getattr(self.core.driver, 'release_soft', self.core.driver.release_all)()
             if was_running:
-                for episode in self._return_meter.finish(time.perf_counter(), reason):
+                ended = self._session_ended
+                duration_s = (max(0.0, ended - self._session_started)
+                              if self._session_started is not None else 0.0)
+                lie_count = getattr(self, '_session_lie_detectors', 0)
+                if reason == 'lie_detector_active' and lie_count == 0:
+                    lie_count = 1
+                recovery_count = getattr(self, '_session_recoveries', 0)
+                from src.common.bark import format_stop_summary, is_manual
+                summary = format_stop_summary(duration_s, reason, lie_count, recovery_count)
+                for episode in self._return_meter.finish(ended, reason):
                     self._record(episode)
-                self._record({'timestamp': time.perf_counter(), 'kind': 'session_stop', 'reason': reason,
+                self._record({'timestamp': ended, 'kind': 'session_stop', 'reason': reason,
+                              'duration_s': round(duration_s, 1),
+                              'lie_detectors': lie_count,
+                              'recoveries': recovery_count,
+                              'summary': summary,
                               'actions': {k: self._action_outcomes.get(k, 0) for k in OUTCOMES}})
+                (log.info if is_manual(reason) else log.warning)('本次巡逻小结：%s', summary)
             self._release_control()
             return self.status()
 
@@ -257,8 +277,16 @@ class SessionMixin:
             self._cancel_action(reason)
             getattr(self.core.driver, 'release_soft', self.core.driver.release_all)()
             self.recovery.freeze(self._paused_at)
+            if reason == 'lie_detector_pause':
+                self._session_lie_detectors = getattr(self, '_session_lie_detectors', 0) + 1
             self._record({'timestamp': self._paused_at, 'kind': 'session_pause', 'reason': reason})
             return True
+
+    def undo_transient_lie_detector(self):
+        """瞬时误触发自动恢复时回退本次测谎计数。"""
+        with self._lock:
+            if getattr(self, '_session_lie_detectors', 0) > 0:
+                self._session_lie_detectors -= 1
 
     def resume(self, now=None):
         """从暂停继续同一会话；感知/进度计时从现在重新起算，暂停时长不算作超时。"""

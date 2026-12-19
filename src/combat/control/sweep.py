@@ -93,6 +93,27 @@ class SweepMixin:
                     self._sweep_failures = 0
         return True
 
+    def _sweep_sample(self, name: str, range_key: str, default_s: float) -> float:
+        sampler = getattr(self, '_sweep_timing_sampler', None)
+        if sampler is None and not getattr(self, '_sweep_timing_sampler_init', False):
+            self._sweep_timing_sampler_init = True
+            sc = self.cfg.get('sweep') or {}
+            ranges = {}
+            for cfg_key, bucket in (('unstick_after_range_s', 'unstick_after'),
+                                    ('unstick_cooldown_range_s', 'unstick_cooldown'),
+                                    ('no_stop_range_s', 'no_stop'),
+                                    ('anchor_stall_pause_range_s', 'anchor_stall_pause')):
+                raw = sc.get(cfg_key)
+                if isinstance(raw, (list, tuple)) and len(raw) == 3 and float(raw[2]) > float(raw[0]):
+                    ranges[bucket] = tuple(float(v) * 1000.0 for v in raw)
+            if ranges:
+                from src.input.humanize import HoldSampler
+                sampler = HoldSampler(ranges, 0.5)
+                self._sweep_timing_sampler = sampler
+        if sampler is not None and name in sampler.ranges:
+            return sampler.seconds(name, default_s)
+        return float(default_s)
+
     def _anchor_walk_stalled(self, result, now):
         """定点平台上走回定点时按住方向不动：先停下打怪、过一会儿再走，不当导航失败。"""
         if (self._anchor is None or self._sweep_kind != 'walk' or '不动' not in str(result.get('reason', ''))
@@ -101,30 +122,18 @@ class SweepMixin:
         self._anchor_stalls = getattr(self, '_anchor_stalls', 0) + 1
         if self._anchor_stalls > ANCHOR_STALL_LIMIT:
             return False
-        self._anchor_walk_retry_at = now + ANCHOR_STALL_PAUSE_S
+        self._anchor_walk_retry_at = now + self._sweep_sample(
+            'anchor_stall_pause', 'anchor_stall_pause_range_s', ANCHOR_STALL_PAUSE_S)
         self._record({'timestamp': now, 'kind': 'anchor_walk_stalled', 'stalls': self._anchor_stalls,
                       'reason': result.get('reason', ''), 'x': self._action_x})
         return True
-
-    def _platform_facing_context(self, pose):
-        from src.combat.facing_policy import platform_context_from_graph
-        graph = getattr(getattr(self.core, 'motion', None), 'graph', None)
-        if graph is None or not pose:
-            return None
-        route = self._custom_route or {}
-        return platform_context_from_graph(
-            graph, pose.get('platform'),
-            route.get('platforms') or (),
-            route.get('merged_platforms') or (),
-        )
 
     def _sweep_cast(self, perception, now, mode):
         held = {'left', 'right'} & self.core.driver.active
         direction = next(iter(held)) if mode == 'walking' and len(held) == 1 else None
         if mode == 'walking' and self.cfg['skills'][self.caster.skill_name]['needs_facing'] and not direction:
             return False
-        platform_ctx = None if mode == 'walking' else self._platform_facing_context(perception.get('pose') or {})
-        result = self.caster.cast(perception, direction=direction, platform_context=platform_ctx)
+        result = self.caster.cast(perception, direction=direction)
         if not result.get('ok'):
             return False
         self._last_cast_time = result['cast_time']
@@ -141,8 +150,7 @@ class SweepMixin:
                       'action_kind': self._action_kind if self.worker else None,
                       **({'mob_hp': mob_hp} if mob_hp else {}),
                       **({'since_teleport_s': since_tp} if since_tp is not None else {}),
-                      **{k: result[k] for k in ('react_tier', 'react_delay_s',
-                                                'facing', 'kb_turn', 'kb_reason', 'kb_penalties') if k in result},
+                      **{k: result[k] for k in ('react_tier', 'react_delay_s') if k in result},
                       **cast_latency(perception, result['cast_time'], result['track_ids'],
                                      max((t for t in (getattr(self.caster, 'released_at', None),
                                                       getattr(self, '_cast_allowed_since', None))
@@ -165,16 +173,22 @@ class SweepMixin:
             return
         if self.caster.holding:
             self._sweep_still = (now, pose.x)
+            self._sweep_unstick_need_s = None
             return
         if self._sweep_still is None or abs(pose.x-self._sweep_still[1]) > cfg['unstick_px']:
             self._sweep_still = (now, pose.x)
+            self._sweep_unstick_need_s = self._sweep_sample('unstick_after', 'unstick_after_range_s', cfg['unstick_after_s'])
             return
-        threshold = cfg['unstick_after_s']
+        threshold = (self._sweep_unstick_need_s if getattr(self, '_sweep_unstick_need_s', None) is not None
+                     else float(cfg['unstick_after_s']))
+        cd_need = float(getattr(self, '_sweep_unstick_cd_s', cfg['unstick_cooldown_s']))
         if (now-self._sweep_still[0] < threshold
-                or (self._sweep_jump_at is not None and now-self._sweep_jump_at < cfg['unstick_cooldown_s'])):
+                or (self._sweep_jump_at is not None and now-self._sweep_jump_at < cd_need)):
             return
         self._sweep_jump_at = now
+        self._sweep_unstick_cd_s = self._sweep_sample('unstick_cooldown', 'unstick_cooldown_range_s', cfg['unstick_cooldown_s'])
         self._sweep_still = (now, pose.x)
+        self._sweep_unstick_need_s = self._sweep_sample('unstick_after', 'unstick_after_range_s', cfg['unstick_after_s'])
         self._record({'timestamp': now, 'kind': 'sweep_unstick_jump', 'platform_id': pose.platform_id,
                       'x': pose.x, 'direction': sorted(held)})
         self.core.driver.key_down('jump')
@@ -236,7 +250,7 @@ class SweepMixin:
     def _may_move_while_attacking(self, now):
         if not self._unhittable_timed_out(now):
             return False
-        self._sweep_no_stop_until = now + 1.5
+        self._sweep_no_stop_until = now + self._sweep_sample('no_stop', 'no_stop_range_s', 1.5)
         return True
 
     def _unsafe_trap_here(self, pose) -> bool:
@@ -284,19 +298,22 @@ class SweepMixin:
             else:
                 flower_due = flower is not None and flower.state == 'due'
             wave_left_s = single.waves.time_to_next(now) if single is not None else None
+            wave_period_s = (single.waves.period if (single is not None and single.waves.last_start is not None)
+                             else None)
             flower_soon = (flower is not None and flower.state == 'idle' and (
                 flower.retry_at is not None or (
                     flower.seen_buff and flower.remaining is not None
-                    and 0.0 < flower.remaining <= float(flower.opts.get('lead_s', 15.)) + 12.0)))
+                    and 0.0 < flower.remaining <= float(getattr(flower, '_lead_s', flower.opts.get('lead_s', 15.))) + 12.0)))
             live_in_range = [m for m in live_mobs(perception) if m.get('in_range')]
             safe_break = (self.worker is None and not self.caster.holding and not live_in_range
                           and not flower_due and not flower_soon
                           and pose.get('grounded') is True and pose.get('rope') is None
                           and not self._unsafe_trap_here(pose)
                           and (single is None or single.state == 'hold'))
-            wake_reason = rhythm.evaluate_wake(pose, in_range, flower_due=flower_due) if rhythm.in_break else None
+            wake_reason = rhythm.evaluate_wake(pose, in_range, flower_due=flower_due, now=now) if rhythm.in_break else None
             for ev in rhythm.tick(now, safe_to_start=safe_break, urgent_wake=bool(wake_reason),
-                                  wake_reason=wake_reason, wave_left_s=wave_left_s, start_pose=pose):
+                                  wake_reason=wake_reason, wave_left_s=wave_left_s,
+                                  wave_period_s=wave_period_s, start_pose=pose):
                 self._record(ev)
             rhythm.apply_scales(self.core.driver, self.caster)
             if getattr(self, '_multi_clear_sampler', None) is not None and rhythm.drift_enabled:
@@ -312,7 +329,17 @@ class SweepMixin:
             from src.combat.recovery_clear import on_path
             targets = on_path(in_range, pose['x'], route_dir, float(self.cfg['combat'].get('path_behind_px', 10)))
             if self.caster.holding and not targets:
-                self._release_cast('only_behind', now, perception)
+                delay_fn = getattr(self.caster, 'should_delay_behind_release', None)
+                if delay_fn is None or not delay_fn(now, perception):
+                    self._release_cast('only_behind', now, perception)
+            else:
+                clear_fn = getattr(self.caster, 'clear_behind_release', None)
+                if clear_fn is not None:
+                    clear_fn()
+        else:
+            clear_fn = getattr(self.caster, 'clear_behind_release', None)
+            if clear_fn is not None:
+                clear_fn()
         if self.caster.holding and targets and self._unhittable_timed_out(now):
             held_since = getattr(self.caster, '_held_since', now)
             limit = getattr(self, '_hold_unhittable_limit_s', float(cfg.get('max_stop_s', 6.5)))
@@ -322,12 +349,18 @@ class SweepMixin:
                           'platform_id': pose.get('platform'), 'x': pose.get('x')})
             self._release_cast('unhittable_timeout', now, perception)
             self._sweep_hold_until = None
-            self._sweep_no_stop_until = now + 1.5
+            self._sweep_no_stop_until = now + self._sweep_sample('no_stop', 'no_stop_range_s', 1.5)
         if pose.get('grounded') is True or self._sweep_ungrounded_since is None:
             self._sweep_ungrounded_since = now
+        if self._single is not None and self._flower is not None:
+            pid_f, px_f = pose.get('platform'), pose.get('x')
+            on_plat_f = (isinstance(pid_f, int) and pose.get('rope') is None and px_f is not None
+                         and self._patrol_on_route(pid_f, px_f) and pid_f == self._single.plan.platform_id)
+            self._flower_tick(now, px_f, on_plat_f)
+        urgent_flower_walk = self._urgent_flower_needs_walk(pose)
         reacting = getattr(self.caster, 'reaction_wait', None)
         ready_now = self.caster.ready(now)
-        want_cast = (targets and not vertical
+        want_cast = (targets and not vertical and not urgent_flower_walk
                      and (reacting is None or reacting(perception) is None)
                      and isinstance(pose.get('platform'), int) and pose.get('rope') is None
                      and (self._platform_patrol_no_rope() or cast_reposition_x(perception, self.core.motion.graph, self.cfg) is None))
@@ -357,7 +390,7 @@ class SweepMixin:
             self._cancel_action('sweep_stop_cast')
         if self._sweep_hold_until is not None and (not targets or self._unhittable_timed_out(now)):
             if targets:
-                self._sweep_no_stop_until = now + 1.5
+                self._sweep_no_stop_until = now + self._sweep_sample('no_stop', 'no_stop_range_s', 1.5)
             self._sweep_hold_until = None
         if self._single:
             moves = self._anchor_tick(perception, now, in_range)

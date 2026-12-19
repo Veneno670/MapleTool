@@ -1,8 +1,59 @@
 """地图出生点加载与安全站位；几何可打集合不代表真实命中或确认清空。"""
 from dataclasses import dataclass
+import json
+from pathlib import Path
 
 from src.combat.approach import rope_safe_positions
 from src.combat.targeting import finite_position
+
+_DEFAULT_LEVELS_PATH = Path(__file__).resolve().parents[2] / 'data' / 'mobs' / 'levels.json'
+_LEVELS_CACHE: dict[Path, tuple[int, dict[str, int]]] = {}
+
+
+def load_mob_levels(path: Path | None = None) -> dict[str, int]:
+    """读取本地怪物等级表（data/mobs/levels.json）；按文件修改时间缓存，缺失时返回空表。"""
+    target = Path(path).resolve() if path is not None else _DEFAULT_LEVELS_PATH
+    try:
+        mtime = target.stat().st_mtime_ns
+    except OSError:
+        _LEVELS_CACHE.pop(target, None)
+        return {}
+    cached = _LEVELS_CACHE.get(target)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    try:
+        raw = json.loads(target.read_text(encoding='utf-8'))
+        table = raw.get('levels', raw) if isinstance(raw, dict) else {}
+        levels = {
+            str(k): int(v)
+            for k, v in table.items()
+            if valid_mob_id(str(k)) and isinstance(v, (int, float)) and not isinstance(v, bool)
+        } if isinstance(table, dict) else {}
+    except (OSError, ValueError, TypeError):
+        levels = {}
+    _LEVELS_CACHE[target] = (mtime, levels)
+    return levels
+
+
+def spawn_level_pairs(spawns, mob_levels: dict[str, int] | None = None) -> dict[int, list[tuple[float, int | None]]]:
+    """按平台汇总出生点 (x, level)；查不到等级时记 None。"""
+    levels = load_mob_levels() if mob_levels is None else mob_levels
+    result: dict[int, list[tuple[float, int | None]]] = {}
+    for s in spawns:
+        lvl = levels.get(s.mob_id) if s.mob_id else None
+        result.setdefault(s.platform_id, []).append((float(s.x), lvl))
+    return result
+
+
+def filter_highest_level_xs(entries) -> list[float]:
+    """只保留最高等级怪物的刷新点 x；存在未知等级或空列表时回退为全部刷新点。"""
+    items = list(entries or ())
+    if not items:
+        return []
+    if all(lvl is not None for _, lvl in items):
+        top = max(lvl for _, lvl in items)
+        return [float(x) for x, lvl in items if lvl == top]
+    return [float(x) for x, _ in items]
 
 
 @dataclass(frozen=True)

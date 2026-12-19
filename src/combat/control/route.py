@@ -340,10 +340,27 @@ class RouteMixin:
         """快放花、要回吃花位的行走：不等框里的怪打完。"""
         return command[2] == 'flower' and getattr(self, '_flower_urgent', False)
 
+    def _urgent_flower_needs_walk(self, pose) -> bool:
+        """当前正处于紧急吃花且人尚未在吃花等待范围内：本拍即将派发吃花行走，避免先新按攻击键再被同拍立刻松开（0ms 微按）。"""
+        single = self._single
+        if single is None or single.flower_point is None or not getattr(self, '_flower_urgent', False):
+            return False
+        pid, x = pose.get('platform'), pose.get('x')
+        if not (isinstance(pid, int) and pose.get('rope') is None and x is not None
+                and self._patrol_on_route(pid, x) and pid == single.plan.platform_id):
+            return False
+        if single.at_flower(x):
+            return False
+        return (not single.flower_arrived) or (not single.flower_waiting(x))
+
     def _flower_tick(self, now, x, on_platform):
+        cached = getattr(self, '_flower_tick_cache', None)
+        if cached is not None and cached[0] == now:
+            return cached[1]
         flower, single = self._flower, self._single
         self._flower_urgent = False
         if flower is None or single.flower_point is None:
+            self._flower_tick_cache = (now, False)
             return False
         reading = self._read_buff(now)
         # 到过吃花位以后，被撞开等待半径以内也算在点上等（等待计时照常累计）
@@ -357,6 +374,7 @@ class RouteMixin:
         # 快放花（剩余 ≤ return_before_s + 走回去的时间；已到期或探点时剩余按 0 算）：在等待半径外就不管怪直接回
         remaining = flower.remaining if flower.remaining is not None else 0.
         self._flower_urgent = due and remaining <= float(flower.opts.get('return_before_s', 5.))+walk_s
+        self._flower_tick_cache = (now, due)
         return due
 
     def _chase_zone_view(self, single, pid, x):
@@ -504,18 +522,36 @@ class RouteMixin:
         urgent = self._wave_tick(perception, now, single, dead)
         hurt, hurt_near = self._hurt_mobs(perception, now, pose)
         out_since = self.__dict__.setdefault('_hurt_out_since', {})
+        out_need = self.__dict__.setdefault('_hurt_out_need', {})
+        opts = chase_settings(self.cfg)
+        hs_sampler = getattr(self, '_hurt_step_sampler', None)
+        if hs_sampler is None and not getattr(self, '_hurt_step_sampler_init', False):
+            self._hurt_step_sampler_init = True
+            hs_ranges = {}
+            for key, name in (('hurt_step_out_range_s', 'out'),
+                              ('hurt_step_min_hold_range_s', 'min_hold'),
+                              ('hurt_step_cooldown_range_s', 'cooldown')):
+                raw = opts.get(key)
+                if isinstance(raw, (list, tuple)) and len(raw) == 3 and float(raw[2]) > float(raw[0]):
+                    hs_ranges[name] = tuple(float(v) * 1000.0 for v in raw)
+            if hs_ranges:
+                from src.input.humanize import HoldSampler
+                hs_sampler = HoldSampler(hs_ranges, 0.5)
+                self._hurt_step_sampler = hs_sampler
         in_range_ids = {m.get('track_id') for m in in_range}
         live_hurt = [m for m in live_mobs(perception) if m['track_id'] in hurt and m['track_id'] not in dead]
         live_hurt_ids = {m['track_id'] for m in live_hurt}
         for tid in list(out_since):
             if tid not in live_hurt_ids or tid in in_range_ids:
                 out_since.pop(tid, None)
+                out_need.pop(tid, None)
         for m in live_hurt:
             tid = m['track_id']
-            if tid not in in_range_ids:
-                out_since.setdefault(tid, now)
-
-        opts = chase_settings(self.cfg)
+            if tid not in in_range_ids and tid not in out_since:
+                out_since[tid] = now
+                out_need[tid] = (hs_sampler.seconds('out', float(opts['hurt_step_out_s']))
+                                 if hs_sampler is not None and 'out' in hs_sampler.ranges
+                                 else float(opts['hurt_step_out_s']))
         if busy and owner == 'hurt_step_in':
             reach = float(horizontal_reach(selected_skill(self.cfg)))
             stop_margin = float(opts.get('hurt_step_stop_margin_px', 20.0))
@@ -538,10 +574,21 @@ class RouteMixin:
                 and time.perf_counter() >= getattr(self, '_walk_retry_at', 0.)):
             wait_cd = getattr(self.caster, 'waiting_cast_cooldown', None)
             held_since = getattr(self.caster, '_held_since', None)
+            if held_since is not None:
+                mh_cache = getattr(self, '_hurt_min_hold_cache', None)
+                if mh_cache is None or mh_cache[0] != held_since:
+                    need_mh = (hs_sampler.seconds('min_hold', float(opts['hurt_step_min_hold_s']))
+                               if hs_sampler is not None and 'min_hold' in hs_sampler.ranges
+                               else float(opts['hurt_step_min_hold_s']))
+                    self._hurt_min_hold_cache = (held_since, need_mh)
+                min_hold_need = self._hurt_min_hold_cache[1]
+            else:
+                min_hold_need = float(opts['hurt_step_min_hold_s'])
             hold_ok = (not self.caster.holding) or (
-                held_since is not None and (now - held_since) >= float(opts['hurt_step_min_hold_s'])
+                held_since is not None and (now - held_since) >= min_hold_need
             )
-            step_cd_ok = (now - getattr(self, '_hurt_step_at', -1e9)) >= float(opts['hurt_step_cooldown_s'])
+            step_cd_need = float(getattr(self, '_hurt_step_cd_s', float(opts['hurt_step_cooldown_s'])))
+            step_cd_ok = (now - getattr(self, '_hurt_step_at', -1e9)) >= step_cd_need
             if hold_ok and step_cd_ok and not (wait_cd is not None and wait_cd(now)):
                 step_bounds = single.plan.chase_bounds
                 if single.flower_waiting(x) and single.flower_point is not None:
@@ -552,12 +599,15 @@ class RouteMixin:
                 platform = self.core.motion.graph.platforms.get(pid)
                 step_plan = plan_hurt_step_in(
                     perception, platform, step_bounds, self.cfg,
-                    now=now, dead=dead, hurt=hurt, hurt_out_since=out_since,
+                    now=now, dead=dead, hurt=hurt, hurt_out_since=out_since, hurt_out_need=out_need,
                     unreachable=single.session.unreachable(now),
                 )
                 if step_plan is not None:
                     speed = float(self.cfg['physics']['walk_speed'])
                     self._hurt_step_at = now
+                    self._hurt_step_cd_s = (hs_sampler.seconds('cooldown', float(opts['hurt_step_cooldown_s']))
+                                            if hs_sampler is not None and 'cooldown' in hs_sampler.ranges
+                                            else float(opts['hurt_step_cooldown_s']))
                     self._hurt_step_targets = frozenset(t.track_id for t in step_plan.targets)
                     self._sweep_hold_until = None
                     self._sweep_kind = 'walk'
@@ -612,8 +662,9 @@ class RouteMixin:
         elif (isinstance(command, tuple) and command[0] == 'walk' and not busy
               and time.perf_counter() >= getattr(self, '_walk_retry_at', 0.)
               and (self._sweep_hold_until is None or self._flower_return_now(command))
-              and (not self.caster.holding or self._may_move_while_attacking(now)
-                   or self._flower_return_now(command))):
+              and (not self.caster.holding
+                   or ((self._may_move_while_attacking(now) or self._flower_return_now(command))
+                       and not self.caster.should_wait_min_hold(now)))):
             # 技能按着（框里还有怪，如吃花途中停下打怪）先打完再走；吃花指令每拍都会重发。
             # 例外：快放花还在等待半径外，松开技能直接回（_submit 先松技能键）
             goal, action_owner = command[1], command[2]

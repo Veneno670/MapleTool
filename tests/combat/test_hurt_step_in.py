@@ -187,14 +187,15 @@ def test_anchor_tick_tracks_hurt_out_since_dispatches_and_early_stops_hurt_step_
     m_in = _mob(1, x=320, y=81, in_range=True)
     m_out = _mob(2, x=-50, y=81, in_range=False)
 
-    # First tick at t=10.0: records _hurt_out_since[2] = 10.0, does not step yet (< 0.7s)
+    # First tick at t=10.0: records _hurt_out_since[2] = 10.0 and sampled need in [0.55, 1.10]s
     p1 = perception([m_in, m_out], pid=15, x=200)
     assert h._anchor_tick(p1, 10.0, [m_in]) is True
     assert h._hurt_out_since[2] == 10.0 and h.submitted == []
+    assert 0.55 <= h._hurt_out_need[2] <= 1.10
 
-    # Tick at t=10.8 (>= 0.7s): dispatches hurt_step_in toward m2 while m1 is still in_range
+    # Tick at t=11.15 (>= upper bound 1.10s): dispatches hurt_step_in toward m2 while m1 is still in_range
     p2 = perception([m_in, m_out], pid=15, x=200)
-    assert h._anchor_tick(p2, 10.8, [m_in]) is False
+    assert h._anchor_tick(p2, 11.15, [m_in]) is False
     assert len(h.submitted) == 1
     action, owner, _ = h.submitted[0]
     assert owner == 'hurt_step_in' and action.kind == 'walk' and action.x < 200.0
@@ -203,7 +204,7 @@ def test_anchor_tick_tracks_hurt_out_since_dispatches_and_early_stops_hurt_step_
     # Early stop once m2 re-enters box within reach - stop_margin (<= 180px from player)
     m_cap = _mob(2, x=-50, y=81, in_range=True)
     p3 = perception([m_in, m_cap], pid=15, x=120)
-    h._anchor_tick(p3, 11.2, [m_in, m_cap])
+    h._anchor_tick(p3, 11.5, [m_in, m_cap])
     assert h.cancelled == ['hurt_step_engaged']
     assert 2 not in h._hurt_out_since
 

@@ -8,7 +8,35 @@ from __future__ import annotations
 DEFAULTS = {'enabled': False, 'lead_s': 15., 'max_wait_s': 30., 'retry_s': 20., 'absent_wait_s': 125.,
             'tolerance_px': None, 'stay_px': 100., 'return_before_s': 5.,
             'refresh_low_s': 25., 'refresh_high_s': 90., 'confirm_reads': 2, 'duration_s': 120.,
-            'probe_interval_s': 150., 'probe_wait_s': 30.}
+            'probe_interval_s': 150., 'probe_wait_s': 30.,
+            'lead_jitter': None, 'max_wait_range_s': None, 'retry_range_s': None,
+            'absent_wait_range_s': None, 'probe_interval_range_s': None, 'probe_wait_range_s': None}
+
+
+def _lead_triple(lead_s: float, jitter_cfg) -> tuple[float, float, float] | None:
+    """以用户配置的 lead_s 为偏右对数正态中位数，生成安全的 [下限, 中位, 上限]（秒）。"""
+    med = max(0., float(lead_s))
+    if med <= 0. or not isinstance(jitter_cfg, dict) or not jitter_cfg.get('enabled', False):
+        return None
+    low_ratio = float(jitter_cfg.get('low_ratio', 0.62))
+    low_floor = float(jitter_cfg.get('low_floor_s', 3.5))
+    high_ratio = float(jitter_cfg.get('high_ratio', 2.25))
+    high_min_add = float(jitter_cfg.get('high_min_add_s', 7.0))
+    lo = min(med, max(0., med * low_ratio))
+    if med >= low_floor:
+        lo = min(med, max(lo, low_floor))
+    hi = max(med * high_ratio, med + high_min_add)
+    if hi <= lo or med <= lo:
+        return None
+    return (round(lo, 3), round(med, 3), round(hi, 3))
+
+
+def _valid_triple(val) -> tuple[float, float, float] | None:
+    if isinstance(val, (list, tuple)) and len(val) == 3:
+        lo, med, hi = (float(v) for v in val)
+        if 0. <= lo <= med <= hi and hi > lo:
+            return (lo, med, hi)
+    return None
 
 
 class BuffClock:
@@ -66,9 +94,23 @@ class BuffClock:
 
 def flower_settings(cfg, overrides=None):
     base = {**DEFAULTS, **(cfg.get('patrol_route', {}).get('flower') or {})}
-    for key, value in (overrides or {}).items():
+    # 标量覆写（如单元测试显式指定 max_wait_s=30）且未同时给对应区间时，清除默认区间避免静默忽略标量
+    scalar_to_range = {
+        'max_wait_s': 'max_wait_range_s',
+        'retry_s': 'retry_range_s',
+        'absent_wait_s': 'absent_wait_range_s',
+        'probe_interval_s': 'probe_interval_range_s',
+        'probe_wait_s': 'probe_wait_range_s',
+    }
+    ov = overrides or {}
+    for key, value in ov.items():
         if value is not None:
             base[key] = value
+        elif key in base and key.endswith('_range_s'):
+            base[key] = None
+    for sk, rk in scalar_to_range.items():
+        if sk in ov and ov[sk] is not None and rk not in ov:
+            base[rk] = None
     return base
 
 
@@ -85,7 +127,7 @@ class FlowerSchedule:
       每次探的时刻相对队友放花错开 30s，约 4 次（10 分钟）内一定碰上一次放花；探到即恢复。
     """
 
-    def __init__(self, opts, now):
+    def __init__(self, opts, now, rng=None):
         self.opts = dict(opts)
         self.state = 'idle'
         self.since = now
@@ -104,16 +146,48 @@ class FlowerSchedule:
         self._last_update = None
         self.got = self.missed = 0
         self.events = []
-        extra_cfg = self.opts.get('lead_extra_s')
+        self._lead_sampler = None
         self._lead_extra_sampler = None
-        if isinstance(extra_cfg, (list, tuple)) and len(extra_cfg) == 3:
+        self._timing_sampler = None
+        lead_tri = _lead_triple(self.opts['lead_s'], self.opts.get('lead_jitter'))
+        if lead_tri is not None:
             from src.input.humanize import HoldSampler
-            self._lead_extra_sampler = HoldSampler({'lead_extra': tuple(float(v) * 1000.0 for v in extra_cfg)}, 0.5)
-        self._lead_extra = self._sample_lead_extra()
+            sigma = float((self.opts.get('lead_jitter') or {}).get('sigma', 0.65))
+            self._lead_sampler = HoldSampler({'lead': tuple(v * 1000.0 for v in lead_tri)}, sigma, rng=rng)
+        else:
+            extra_tri = _valid_triple(self.opts.get('lead_extra_s'))
+            if extra_tri is not None:
+                from src.input.humanize import HoldSampler
+                self._lead_extra_sampler = HoldSampler({'lead_extra': tuple(v * 1000.0 for v in extra_tri)}, 0.5, rng=rng)
+        timing_ranges = {}
+        for opt_key, name in (('max_wait_range_s', 'max_wait'),
+                              ('retry_range_s', 'retry'),
+                              ('absent_wait_range_s', 'absent_wait'),
+                              ('probe_interval_range_s', 'probe_interval'),
+                              ('probe_wait_range_s', 'probe_wait')):
+            tri = _valid_triple(self.opts.get(opt_key))
+            if tri is not None:
+                timing_ranges[name] = tuple(v * 1000.0 for v in tri)
+        if timing_ranges:
+            from src.input.humanize import HoldSampler
+            self._timing_sampler = HoldSampler(timing_ranges, 0.5, rng=rng)
+        self._lead_s = self._sample_lead()
+        self._max_wait_s = self._sample_timing('max_wait', float(self.opts['max_wait_s']))
+        self._absent_wait_s = self._sample_timing('absent_wait', float(self.opts['absent_wait_s']))
+        self._probe_wait_s = self._sample_timing('probe_wait', float(self.opts['probe_wait_s']))
 
-    def _sample_lead_extra(self) -> float:
-        return (self._lead_extra_sampler.seconds('lead_extra', 0.0)
-                if self._lead_extra_sampler is not None else 0.0)
+    def _sample_lead(self) -> float:
+        base = float(self.opts['lead_s'])
+        if self._lead_sampler is not None:
+            return self._lead_sampler.seconds('lead', base)
+        extra = (self._lead_extra_sampler.seconds('lead_extra', 0.0)
+                 if self._lead_extra_sampler is not None else 0.0)
+        return base + extra
+
+    def _sample_timing(self, name: str, default_s: float) -> float:
+        if self._timing_sampler is not None and name in self._timing_sampler.ranges:
+            return self._timing_sampler.seconds(name, default_s)
+        return float(default_s)
 
     def _event(self, now, kind, **extra):
         self.events.append({'timestamp': now, 'kind': kind, **extra})
@@ -126,6 +200,8 @@ class FlowerSchedule:
         dt = 0. if self._last_update is None else min(1., max(0., now-self._last_update))
         self._last_update = now
         if reading is not None and reading.found:
+            if self.absent_waited > 0.:
+                self._absent_wait_s = self._sample_timing('absent_wait', float(self.opts['absent_wait_s']))
             self.seen_buff, self.absent_waited = True, 0.
             if self.state == 'inactive' or self.probing:
                 self._event(now, 'flower_active', remaining_s=round(remaining, 1), probe=self.probing)
@@ -137,12 +213,13 @@ class FlowerSchedule:
             if self.probe_at is None or now < self.probe_at:
                 return False
             self.probing, self.probe_waited, self.probes = True, 0., self.probes+1
+            self._probe_wait_s = self._sample_timing('probe_wait', float(self.opts['probe_wait_s']))
             self.state, self.since = 'due', now
             self.low_seen, self.confirm, self.expired_at = True, 0, None
             self._event(now, 'flower_probe', count=self.probes, x=None if x is None else round(x, 1),
-                        travel_s=round(travel_s, 2))
+                        travel_s=round(travel_s, 2), wait_limit_s=round(self._probe_wait_s, 1))
             return True
-        lead = float(self.opts['lead_s'])+self._lead_extra+max(0., travel_s)
+        lead = self._lead_s+max(0., travel_s)
         if self.state == 'idle':
             waiting_retry = self.retry_at is not None and now < self.retry_at and remaining <= 0.
             if remaining > lead:
@@ -150,7 +227,9 @@ class FlowerSchedule:
             elif not waiting_retry:
                 self.state, self.since = 'due', now
                 self.low_seen, self.confirm, self.expired_at = remaining <= self.opts['refresh_low_s'], 0, None
+                self._max_wait_s = self._sample_timing('max_wait', float(self.opts['max_wait_s']))
                 self._event(now, 'flower_depart', remaining_s=round(remaining, 1),
+                            lead_s=round(self._lead_s, 2),
                             x=None if x is None else round(x, 1), travel_s=round(travel_s, 2))
             return self.state == 'due'
         # due：去点上 / 在点上等
@@ -170,7 +249,7 @@ class FlowerSchedule:
                 self._event(now, 'flower_got', waited_s=round(now-self.since, 2),
                             before_s=None if before is None else round(before, 1), after_s=round(remaining, 1))
                 self.state, self.since, self.retry_at = 'idle', now, None
-                self._lead_extra = self._sample_lead_extra()
+                self._lead_s = self._sample_lead()
                 return False
             return True
         if reading is not None:
@@ -179,34 +258,36 @@ class FlowerSchedule:
             if at_point:
                 self.probe_waited += dt
             # 走不到吃花位（被挡、掉落）也不一直耗着：从出发算最多再多给 60s
-            if (self.probe_waited >= self.opts['probe_wait_s']
-                    or now-self.since >= self.opts['probe_wait_s']+60.):
+            if (self.probe_waited >= self._probe_wait_s
+                    or now-self.since >= self._probe_wait_s+60.):
                 self._event(now, 'flower_probe_end', waited_s=round(self.probe_waited, 1))
-                self._pause(now, self.since)                 # 起点到起点 probe_interval_s，探点时刻才会逐次错开
+                self._pause(now, self.since)                 # 起点到起点按偏右随机间隔，探点时刻逐次错开且无定频时钟
                 return False
             return True
         if at_point and remaining <= 0.:
             self.expired_at = now if self.expired_at is None else self.expired_at
             self.absent_waited += dt
-            if self.absent_waited >= self.opts['absent_wait_s']:
+            if self.absent_waited >= self._absent_wait_s:
                 self.missed += 0 if not self.seen_buff else 1
                 self._event(now, 'flower_inactive', waited_s=round(self.absent_waited, 1),
                             reason='no_buff_at_start' if not self.seen_buff else 'no_refresh')
                 self._pause(now)
                 return False
-            if self.seen_buff and now-self.expired_at >= self.opts['max_wait_s']:
+            if self.seen_buff and now-self.expired_at >= self._max_wait_s:
                 self.missed += 1
                 self._event(now, 'flower_missed', waited_s=round(now-self.since, 2), reason='no_refresh')
                 self.state, self.since = 'idle', now
-                self.retry_at = now+self.opts['retry_s']
+                retry_s = self._sample_timing('retry', float(self.opts['retry_s']))
+                self.retry_at = now+retry_s
                 return False
         return True
 
     def _pause(self, now, start=None):
-        """进入 / 回到 inactive：照常追怪，从 start（默认现在）起 probe_interval_s 后再探一次。"""
+        """进入 / 回到 inactive：照常追怪，从 start（默认现在）起按随机探点间隔后再探一次。"""
         start = now if start is None else start
         self.state, self.since, self.retry_at, self.probing = 'inactive', now, None, False
-        self.probe_at = max(now+1., start+float(self.opts['probe_interval_s']))
+        interval_s = self._sample_timing('probe_interval', float(self.opts['probe_interval_s']))
+        self.probe_at = max(now+1., start+interval_s)
 
     def status(self, now):
         inactive = self.state == 'inactive' or self.probing

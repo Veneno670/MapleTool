@@ -124,3 +124,30 @@ def test_cast_does_not_press_without_live_in_range_target():
     c, _, d = caster()
     assert not c.cast(perception([mob(in_range=False), mob(2, action='die1')]))['ok']
     assert d.downs == []
+
+
+def test_symmetric_skill_does_not_turn_or_break_hold_for_mob_direction():
+    from src.combat.cast import CastController
+
+    now = [10.0]
+    driver = Driver()
+    cfg = load_config()
+    cfg['combat']['attack_reaction']['enabled'] = False
+    c = CastController(driver, cfg, clock=lambda: now[0], wait=lambda _: False)
+
+    # 静止面对右侧时，无论前方远怪还是背后贴脸怪都不转身
+    res_front = c.cast(perception([mob(1, x=285)], x=100))
+    assert res_front['ok'] and driver.downs == ['attack'] and driver.facing == 'right'
+    assert 'kb_turn' not in res_front and 'kb_reason' not in res_front
+
+    # 长按超过 0.5s 期间出现背后近怪，不触发中途断按
+    now[0] = 10.6
+    c.maintain(perception([mob(2, x=40)], x=100))
+    assert driver.active == {'attack'} and c.holding
+
+    c.release()
+    driver.downs.clear()
+    now[0] = 11.0
+    res_rear = c.cast(perception([mob(2, x=40)], x=100))
+    assert res_rear['ok'] and driver.downs == ['attack'] and driver.facing == 'right'
+    assert 'kb_turn' not in res_rear and 'kb_reason' not in res_rear

@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 import random
 
-from src.input.humanize import HoldSampler
+from src.input.humanize import HoldSampler, bounded_point
 
 
 class HumanRhythm:
@@ -25,35 +25,43 @@ class HumanRhythm:
         sigma = float(cfg.get("sigma", 0.5))
         drift_cfg = cfg.get("drift") or {}
         self.drift_enabled = self.enabled and bool(drift_cfg.get("enabled", True))
-        self.fatigue_per_hour = float(drift_cfg.get("fatigue_per_hour", 0.025))
-        self.fatigue_cap = float(drift_cfg.get("fatigue_cap", 0.14))
-        self.scale_min = float(drift_cfg.get("scale_min", 0.92))
-        self.scale_max = float(drift_cfg.get("scale_max", 1.28))
-        self.attack_scale_cap = float(drift_cfg.get("attack_scale_cap", 1.10))
+        self.fatigue_per_hour = float(drift_cfg.get("fatigue_per_hour", 0.05))
+        self.fatigue_cap = float(drift_cfg.get("fatigue_cap", 0.20))
+        self.scale_min = float(drift_cfg.get("scale_min", 0.95))
+        self.scale_max = float(drift_cfg.get("scale_max", 1.32))
+        self.attack_scale_cap = float(drift_cfg.get("attack_scale_cap", 1.12))
 
         brk_cfg = cfg.get("micro_breaks") or {}
         self.breaks_enabled = self.enabled and bool(brk_cfg.get("enabled", True))
         self.wave_min_left_s = float(brk_cfg.get("wave_min_left_s", 3.0))
         self.wave_max_left_s = float(brk_cfg.get("wave_max_left_s", 5.5))
+        self.wave_danger_left_s = float(brk_cfg.get("wave_danger_left_s", 2.5))
         self.wave_max_wait_s = float(brk_cfg.get("wave_max_wait_s", 15.0))
         self.min_empty_s = float(brk_cfg.get("min_empty_s", 0.4))
+        self.long_retry_min_s = float(brk_cfg.get("long_retry_min_s", 3.0))
         self.wake_proximity_px = float(brk_cfg.get("wake_proximity_px", 55.0))
         self.long_wake_proximity_px = float(brk_cfg.get("long_wake_proximity_px", 50.0))
         self.wake_vertical_px = float(brk_cfg.get("wake_vertical_px", 60.0))
         self.wake_knockback_px = float(brk_cfg.get("wake_knockback_px", 25.0))
-        self.wake_crowd_count = int(brk_cfg.get("wake_crowd_count", 3))
-        self.long_wake_crowd_count = int(brk_cfg.get("long_wake_crowd_count", 4))
+        self.wake_ungrounded_s = float(brk_cfg.get("wake_ungrounded_s", 0.25))
+        self.wake_crowd_count = int(brk_cfg.get("wake_crowd_count", 4))
+        self.long_wake_crowd_count = int(brk_cfg.get("long_wake_crowd_count", 5))
+        # 长休息跳过刷怪波次：同平台忽略普通撞怪/贴身/堆怪，仅守住吃花、掉台、挂绳/离地三条安全底线；
+        # 总时长按刷怪周期动态封顶（默认不超过 2 个刷怪周期），避免久停被连续击退跌落平台。
+        self.long_ignore_combat_wake = bool(brk_cfg.get("long_ignore_combat_wake", True))
+        self.long_max_waves = float(brk_cfg.get("long_max_waves", 2.0))
 
         def _ms_triple(vals, default):
             v = vals if isinstance(vals, (list, tuple)) and len(vals) == 3 else default
             return tuple(float(x) * 1000.0 for x in v)
 
         self._sampler = HoldSampler({
-            "drift_interval": _ms_triple(drift_cfg.get("interval_s"), (900, 1800, 3000)),
+            "drift_interval": _ms_triple(drift_cfg.get("interval_s"), (600, 1140, 2100)),
             "short_gap": _ms_triple(brk_cfg.get("short_interval_s"), (480, 960, 1800)),
             "short_dur": _ms_triple(brk_cfg.get("short_duration_s"), (3.0, 6.0, 12.0)),
             "long_gap": _ms_triple(brk_cfg.get("long_interval_s"), (2700, 4500, 7200)),
             "long_dur": _ms_triple(brk_cfg.get("long_duration_s"), (10.0, 16.0, 28.0)),
+            "long_retry_gap": _ms_triple(brk_cfg.get("long_retry_gap_s"), (180, 300, 480)),
         }, sigma=sigma, rng=self.rng)
 
         self._session_started = float(now)
@@ -61,9 +69,10 @@ class HumanRhythm:
         self._drift_offset = 0.0
         self.scale = 1.0
         self.attack_scale = 1.0
-        self._next_drift_at = now + self._sampler.seconds("drift_interval", 1800.0)
+        self._next_drift_at = now + self._sampler.seconds("drift_interval", 1140.0)
         self._next_short_at = now + self._sampler.seconds("short_gap", 960.0)
         self._next_long_at = now + self._sampler.seconds("long_gap", 4500.0)
+        self._long_retries = 0
         self._break: dict | None = None   # {'tier', 'started', 'until', 'planned_s', 'start_x', 'start_platform'}
         self._break_due_since: float | None = None
         self._safe_since: float | None = None
@@ -74,9 +83,10 @@ class HumanRhythm:
         self._drift_offset = 0.0
         self.scale = 1.0
         self.attack_scale = 1.0
-        self._next_drift_at = now + self._sampler.seconds("drift_interval", 1800.0)
+        self._next_drift_at = now + self._sampler.seconds("drift_interval", 1140.0)
         self._next_short_at = now + self._sampler.seconds("short_gap", 960.0)
         self._next_long_at = now + self._sampler.seconds("long_gap", 4500.0)
+        self._long_retries = 0
         self._break = None
         self._break_due_since = None
         self._safe_since = None
@@ -90,27 +100,55 @@ class HumanRhythm:
     def in_break(self) -> bool:
         return self._break is not None
 
-    def evaluate_wake(self, pose: dict | None, in_range, *, flower_due: bool = False) -> str | None:
+    @property
+    def break_state(self) -> dict | None:
+        b = self._break
+        if b is None:
+            return None
+        return {
+            "tier": b["tier"],
+            "started": b["started"],
+            "until": b["until"],
+            "planned_s": b["planned_s"],
+        }
+
+    def evaluate_wake(self, pose: dict | None, in_range, *, flower_due: bool = False,
+                      now: float | None = None) -> str | None:
         """停顿期间的分级威胁唤醒判断：返回唤醒原因字符串，None 表示继续停顿。"""
         b = self._break
         if b is None:
             return None
+        tier = b.get("tier")
+        ignore_combat = bool(tier == "long" and self.long_ignore_combat_wake)
+        # 三条最低安全底线（长/短休息一律生效）：吃花到期、挂绳/跌落离地、换台跌落
         if flower_due:
             return "flower_due"
         if pose:
-            if pose.get("grounded") is False or pose.get("rope") is not None:
+            if pose.get("rope") is not None:
                 return "ungrounded"
             start_pid = b.get("start_platform")
             pid = pose.get("platform")
             if start_pid is not None and pid is not None and pid != start_pid:
                 return "platform_changed"
-            start_x = b.get("start_x")
-            x = pose.get("x")
-            if (start_x is not None and x is not None and math.isfinite(float(x))
-                    and abs(float(x) - start_x) >= self.wake_knockback_px):
-                return "knockback"
+            if pose.get("grounded") is False:
+                if now is None or self.wake_ungrounded_s <= 0:
+                    return "ungrounded"
+                since = b.get("ungrounded_since")
+                if since is None:
+                    b["ungrounded_since"] = float(now)
+                elif float(now) - since >= self.wake_ungrounded_s:
+                    return "ungrounded"
+            else:
+                b["ungrounded_since"] = None
+            if not ignore_combat:
+                start_x = b.get("start_x")
+                x = pose.get("x")
+                if (start_x is not None and x is not None and math.isfinite(float(x))
+                        and abs(float(x) - start_x) >= self.wake_knockback_px):
+                    return "knockback"
+        if ignore_combat:
+            return None
         mobs = in_range or ()
-        tier = b.get("tier")
         crowd_limit = self.long_wake_crowd_count if tier == "long" else self.wake_crowd_count
         if crowd_limit > 0 and len(mobs) >= crowd_limit:
             return "crowd"
@@ -131,10 +169,10 @@ class HumanRhythm:
     def _update_drift(self, now: float) -> bool:
         if not self.drift_enabled or now < self._next_drift_at:
             return False
-        self._next_drift_at = now + self._sampler.seconds("drift_interval", 1800.0)
-        # 温和均值回归随机游走 + 随连续时长缓慢累加的疲劳偏移
-        self._drift_offset = 0.65 * self._drift_offset + self.rng.gauss(0.0, 0.055)
-        self._drift_offset = max(-0.08, min(0.14, self._drift_offset))
+        self._next_drift_at = now + self._sampler.seconds("drift_interval", 1140.0)
+        # 温和均值回归随机游走 + 随连续时长缓慢累加的疲劳偏移（收窄负向偏移，避免长挂反而越打越快）
+        self._drift_offset = 0.60 * self._drift_offset + self.rng.gauss(0.0, 0.055)
+        self._drift_offset = max(-0.05, min(0.14, self._drift_offset))
         active_h = max(0.0, (now - self._session_started - self._rest_credit_s) / 3600.0)
         fatigue = min(self.fatigue_cap, active_h * self.fatigue_per_hour)
         self.scale = max(self.scale_min, min(self.scale_max, 1.0 + fatigue + self._drift_offset))
@@ -156,8 +194,39 @@ class HumanRhythm:
             if react is not None and getattr(react, "sampler", None) is not None:
                 react.sampler.scale = self.attack_scale
 
+    def _sample_long_duration(self, wave_left_s: float | None, wave_period_s: float | None) -> float:
+        """按刷怪周期决定长休息时长：跳过一波刷怪且严格不超过 long_max_waves 个周期，同时打散醒来时机。"""
+        lo_ms, med_ms, hi_ms = self._sampler.ranges["long_dur"]
+        lo_cfg, med_cfg, hi_cfg = lo_ms / 1000.0, med_ms / 1000.0, hi_ms / 1000.0
+        if wave_period_s is None or wave_period_s <= 0 or self.long_max_waves <= 0:
+            return self._sampler.seconds("long_dur", med_cfg)
+        p = float(wave_period_s)
+        hard_cap = min(hi_cfg, p * self.long_max_waves)
+        if hard_cap <= 0.5:
+            return max(0.5, hard_cap)
+        if wave_left_s is not None and wave_left_s >= 0.0:
+            w = float(wave_left_s)
+            lo = max(min(lo_cfg, 1.35 * p), w + 0.65 * p)
+            if lo > hard_cap - 0.8:
+                lo = min(hard_cap, max(w + 0.35 * p, hard_cap * 0.65))
+            span = max(0.0, hard_cap - lo)
+            if span <= 0.1:
+                return hard_cap
+            target = w + 1.15 * p
+            med = min(hard_cap - 0.22 * span, max(lo + 0.22 * span, target))
+            second_wave = w + p
+            dur = bounded_point(med, lo, hard_cap, rng=self.rng, sigma_ratio=0.48)
+            # 避免每次都在第二波刷怪的精确瞬间醒来（保留自然散布）
+            if span >= 1.6 and abs(dur - second_wave) < 0.35 and self.rng.random() < 0.75:
+                dur = bounded_point(med, lo, hard_cap, rng=self.rng, sigma_ratio=0.48)
+            return min(hard_cap, max(lo, dur))
+        lo = min(lo_cfg, hard_cap * 0.7)
+        med = min(hard_cap, max(lo, min(med_cfg, (lo + hard_cap) * 0.5)))
+        return bounded_point(med, lo, hard_cap, rng=self.rng, sigma_ratio=0.48)
+
     def tick(self, now: float, *, safe_to_start: bool, urgent_wake: bool,
              wake_reason: str | None = None, wave_left_s: float | None = None,
+             wave_period_s: float | None = None,
              start_pose: dict | None = None) -> list[dict]:
         """每拍更新漂移与微停顿状态，返回产生的诊断事件列表。"""
         events: list[dict] = []
@@ -176,6 +245,13 @@ class HumanRhythm:
                 if actual >= 10.0:
                     self.note_rest(actual)
                 interrupted = bool(urgent_wake and now < b["until"])
+                if b["tier"] == "long":
+                    if interrupted and actual < self.long_retry_min_s and self._long_retries < 2:
+                        # 长休息刚起手就被打断（秒醒）：不直接推到 1 小时后，几分钟后找安全空档补歇一次
+                        self._long_retries += 1
+                        self._next_long_at = now + self._sampler.seconds("long_retry_gap", 300.0)
+                    else:
+                        self._long_retries = 0
                 reason = (wake_reason or "urgent") if interrupted else "natural"
                 events.append({"timestamp": now, "kind": "micro_break_end", "tier": b["tier"],
                                "planned_s": round(b["planned_s"], 2), "actual_s": round(actual, 2),
@@ -192,11 +268,14 @@ class HumanRhythm:
         want_short = now >= self._next_short_at
         if not (want_long or want_short):
             return events
-        # 波次对齐：只认真正刚清完波的干净相位 [wave_min_left_s, wave_max_left_s]（避开刷怪瞬间 6.8~7.0s 的回绕区）
+        # 波次对齐：只认真正刚清完波的干净相位 [wave_min_left_s, wave_max_left_s]；
+        # 距下次刷怪不足 wave_danger_left_s（默认 2.5s）或刚回绕到 >wave_max_left_s 时绝不因超时硬停
         if wave_left_s is not None and self.wave_min_left_s > 0:
-            bad_phase = wave_left_s < self.wave_min_left_s or (
+            in_danger = (self.wave_danger_left_s > 0 and wave_left_s < self.wave_danger_left_s) or (
                 self.wave_max_left_s > self.wave_min_left_s and wave_left_s > self.wave_max_left_s)
-            if bad_phase:
+            if in_danger:
+                return events
+            if wave_left_s < self.wave_min_left_s:
                 if self._break_due_since is None:
                     self._break_due_since = now
                 if now - self._break_due_since < self.wave_max_wait_s:
@@ -205,7 +284,7 @@ class HumanRhythm:
         self._safe_since = None
         if want_long:
             tier = "long"
-            dur = self._sampler.seconds("long_dur", 16.0)
+            dur = self._sample_long_duration(wave_left_s, wave_period_s)
             self._next_long_at = now + dur + self._sampler.seconds("long_gap", 4500.0)
             self._next_short_at = max(self._next_short_at, now + dur + self._sampler.seconds("short_gap", 960.0))
         else:
@@ -217,10 +296,12 @@ class HumanRhythm:
         self._break = {
             "tier": tier, "started": now, "until": now + dur, "planned_s": dur,
             "start_x": float(sx) if sx is not None and math.isfinite(float(sx)) else None,
-            "start_platform": sp,
+            "start_platform": sp, "ungrounded_since": None,
         }
         ev = {"timestamp": now, "kind": "micro_break_start", "tier": tier, "planned_s": round(dur, 2)}
         if wave_left_s is not None:
             ev["wave_left_s"] = round(float(wave_left_s), 2)
+        if wave_period_s is not None and wave_period_s > 0:
+            ev["wave_period_s"] = round(float(wave_period_s), 2)
         events.append(ev)
         return events

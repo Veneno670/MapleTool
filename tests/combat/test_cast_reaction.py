@@ -97,7 +97,6 @@ def test_tap_mode_cast_adds_right_skewed_interval_jitter():
     cfg = load_config()
     cfg['combat']['attack_mode'] = 'tap'
     cfg['combat']['attack_reaction']['enabled'] = False
-    cfg['combat']['knockback_facing']['enabled'] = False
     clock = [10.0]
     drv = Driver()
     drv.holds = HoldSampler({'tap_interval_jitter': [15, 42, 115], 'attack': [40, 60, 110]}, rng=random.Random(7))

@@ -93,17 +93,40 @@ class TeleportMixin:
         margin = self.p.teleport_fall_margin_px if self._end_is_fall(platform, end) else self.p.edge_margin
         return sign * (end - x) >= self.p.teleport_px + margin
 
+    def _effective_facing(self) -> str | None:
+        """人物当前朝向：优先采信晚于上次换向按键加滞后余量的画面确认朝向，否则用按键朝向。"""
+        key_facing = getattr(self.driver, 'facing', None)
+        vis_facing = getattr(self.driver, 'visual_facing', None)
+        vis_at = float(getattr(self.driver, 'visual_facing_at', 0.) or 0.)
+        changed_at = float(getattr(self.driver, 'facing_changed_at', 0.) or 0.)
+        if vis_facing in ('left', 'right') and vis_at >= changed_at + 0.35:
+            return vis_facing
+        return key_facing if key_facing in ('left', 'right') else None
+
+    def _sample_tp_hold(self, base_name: str, reverse_name: str, default_s: float, reverse: bool) -> float:
+        sampler = getattr(self.driver, 'holds', None)
+        if reverse and sampler is not None and reverse_name in sampler.ranges:
+            return sampler.seconds(reverse_name, default_s)
+        return hold_s(self.driver, base_name, default_s)
+
     def teleport_toward(self, pose, target: float, *, not_before: float = 0.) -> bool:
-        """朝 target 瞬移一次：方向键先按 teleport_lead_ms 再点瞬移键，随后松方向键等定位跳变。
+        """朝 target 瞬移一次：方向键先按提前量再点瞬移键，随后延续按住方向键再松。
+        面向与瞬移方向相反时使用更长且偏右分布的反向提前量与松键延迟，避免瞬移后朝向未转过来。
         返回是否看到跳变；不论成败都计入间隔（被吞的按键游戏不报错）。调用方需要的话自己再按方向键。"""
         not_before = max(float(not_before or 0.), float(getattr(self.driver, 'teleport_ready_at', 0.) or 0.))
         sign = 1 if target > pose.x else -1
         key, other = ('right', 'left') if sign > 0 else ('left', 'right')
         x0 = pose.x
+        prev_facing = self._effective_facing()
+        already_held = key in self.driver.active
+        reverse = (not already_held) and prev_facing in ('left', 'right') and prev_facing != key
+        if reverse:
+            not_before = max(not_before, float(getattr(self.driver, 'reverse_teleport_ready_at', 0.) or 0.))
         self._release(other)
         lead = None
-        if key not in self.driver.active:
-            lead = hold_s(self.driver, "teleport_lead", self.p.teleport_lead_ms / 1000)
+        if not already_held:
+            lead = self._sample_tp_hold("teleport_lead", "teleport_reverse_lead",
+                                        self.p.teleport_lead_ms / 1000, reverse)
         # 提前量算进施法完→瞬移间隔；先等再按方向，避免等待期间角色提前走出去。
         wait = not_before - self.clock() - (lead or 0.)
         if wait > 0:
@@ -164,8 +187,10 @@ class TeleportMixin:
                     break
                 self._tick()
         finally:
-            # 11-15/12-04 方向键按到瞬移键按下 release_after 之后再松（偏右对数正态随机，下限 120ms 仍远高于瞬移按住上限防卡键）
-            release_after = hold_s(self.driver, 'teleport_release_after', self.p.teleport_release_after_s)
+            # 11-15/12-04/12-18 方向键按到瞬移键按下 release_after 之后再松（反向瞬移适当拉长以覆盖落地转身）
+            release_after = self._sample_tp_hold(
+                'teleport_release_after', 'teleport_reverse_release_after',
+                self.p.teleport_release_after_s, reverse)
             try:
                 wait = pressed + release_after - self.clock()
                 if wait > 0:
@@ -178,15 +203,17 @@ class TeleportMixin:
                     if p is not None and sign * (p.x - x0) >= .6 * self.p.teleport_px:
                         self.teleport_stats['jumped'] += 1
                         jumped, landed_x = True, p.x
-                # 每次瞬移一行结构化记录（实测核对：连续瞬移间隔、方向键领先、瞬移键按住时长、距上次施法松键间隔）
+                # 每次瞬移一行结构化记录（实测核对：连续瞬移间隔、同/反向领先、松键延后、瞬移键按住时长、距上次施法松键间隔）
                 log.info('瞬移记录 %s', json.dumps({
-                    't': round(pressed, 3), 'dir': key, 'platform': pose.platform_id, 'x0': round(x0, 1),
+                    't': round(pressed, 3), 'dir': key, 'prev_facing': prev_facing, 'reverse': reverse,
+                    'platform': pose.platform_id, 'x0': round(x0, 1),
                     'target': round(target, 1), 'jumped': jumped,
                     'x1': None if landed_x is None else round(landed_x, 1),
                     'since_prev_s': None if previous is None else round(pressed - previous, 3),
                     'since_cast_release_s': since_cast_rel,
                     'gap_s': round(self._teleport_gap_s, 3), 'lead_ms': None if lead is None else round(lead * 1000, 1),
-                    'tap_ms': round(tap * 1000, 1), 'in_recovery': in_recovery,
+                    'tap_ms': round(tap * 1000, 1), 'release_after_ms': round(release_after * 1000, 1),
+                    'in_recovery': in_recovery,
                     'interrupted': self.cancel.is_set()}, ensure_ascii=False))
         if not jumped:
             if not self.cancel.is_set():
@@ -198,12 +225,13 @@ class TeleportMixin:
             log.info('瞬移 %s P%s x %.0f 未见跳变%s（累计 %d/%d）', key, pose.platform_id, x0,
                      '，后摇中' if in_recovery else '', self.teleport_stats['jumped'], self.teleport_stats['used'])
             # 11-15 ESP32：游戏卡着反方向键，朝右连按 4 次瞬移都没跳，人物反而一路往左走下平台。
-            # 方向键松开后看 0.25s：卡着的反方向键会把人物往回带
+            # 方向键松开后观察偏右随机时长（默认 ~265ms）：卡着的反方向键会把人物往回带
             start_pose = self._pose_if_fresh()
             moved_back = 0.
             if getattr(self.p, 'phantom_resync', 1) and start_pose is not None:
+                probe_s = hold_s(self.driver, 'teleport_miss_probe', 0.25)
                 t2 = self.clock()
-                while self.clock() - t2 < .25:
+                while self.clock() - t2 < probe_s:
                     self._raw_sleep(1.0 / self.p.loop_hz)
                     p = self.get_pose()
                     if p is not None and p.ok and p.platform_id is not None:

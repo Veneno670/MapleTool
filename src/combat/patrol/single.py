@@ -56,6 +56,18 @@ class SinglePlatformPatrol:
             if isinstance(eh_cfg, (list, tuple)) and len(eh_cfg) == 3
             and float(eh_cfg[2]) > float(eh_cfg[0]) else None
         )
+        ra_cfg = self.opts.get('replan_after_range_s')
+        self._replan_after_sampler = (
+            HoldSampler({'replan_after': tuple(float(v) * 1000.0 for v in ra_cfg)}, 0.5, self._rng)
+            if isinstance(ra_cfg, (list, tuple)) and len(ra_cfg) == 3
+            and float(ra_cfg[2]) > float(ra_cfg[0]) else None
+        )
+        ws_cfg = anchor_cfg.get('wave_settle_range_s')
+        self._wave_settle_sampler = (
+            HoldSampler({'wave_settle': tuple(float(v) * 1000.0 for v in ws_cfg)}, 0.5, self._rng)
+            if isinstance(ws_cfg, (list, tuple)) and len(ws_cfg) == 3
+            and float(ws_cfg[2]) > float(ws_cfg[0]) else None
+        )
         self.recenter_jitter_px = float(anchor_cfg.get('recenter_jitter_px', 0.) or 0.)
         self._recenter_x = plan.point.x if plan.point is not None else None
         self.flower_jitter_px = float(flower_cfg.get('jitter_px', 0.) or 0.)
@@ -76,6 +88,7 @@ class SinglePlatformPatrol:
         self.chase_started = None
         self.engaged_in_chase = False   # 本次追击是否已经打到过（进过框）
         self.walk_started = None
+        self._replan_after_cur = float(self.opts['replan_after_s'])
         self.hold_until = 0.
         self._engage_hold_cur: float | None = None
         self.blind_until = 0.           # 盲区退步后这段时间内站着打，不当作被撞开立刻回站点
@@ -226,7 +239,9 @@ class SinglePlatformPatrol:
         if left is not None and self.anchor_x is not None and math.isfinite(x):
             walk_s = abs(x-self.anchor_x)/self.walk_speed+self.wave_walk_margin_s
             if left <= walk_s:
-                self.recenter_after = now+left+self.wave_settle_s
+                settle = (self._wave_settle_sampler.seconds('wave_settle', self.wave_settle_s)
+                          if self._wave_settle_sampler is not None else self.wave_settle_s)
+                self.recenter_after = now + left + settle
                 self.events.append({'timestamp': now, 'kind': 'recenter_wait', 'x': round(x, 1),
                                     'wave_in_s': round(left, 2), 'walk_s': round(walk_s, 2)})
                 return 'hold'
@@ -261,6 +276,10 @@ class SinglePlatformPatrol:
         self.chase_goal, self.chase_walking, self.replan = plan.goal_x, True, None
         self._engage_hold_cur = None
         self.walk_started = now
+        self._replan_after_cur = (
+            self._replan_after_sampler.seconds('replan_after', float(self.opts['replan_after_s']))
+            if self._replan_after_sampler is not None else float(self.opts['replan_after_s'])
+        )
         return ('walk', plan.goal_x, CHASE_OWNER)
 
     def update(self, now, *, on_platform, x, engaged, busy, cancellable=False, owner=None,
@@ -373,7 +392,7 @@ class SinglePlatformPatrol:
                 direction = 1 if (self.chase_goal or x) >= x else -1
                 if (chase_plan is not None and self.chase_goal is not None
                         and (chase_plan.goal_x-self.chase_goal)*direction > self.opts['replan_px']
-                        and now-(self.walk_started or now) >= self.opts['replan_after_s']):
+                        and now-(self.walk_started or now) >= self._replan_after_cur):
                     self.replan = chase_plan
                     return 'cancel' if cancellable and owner == CHASE_OWNER else None
                 return None

@@ -227,6 +227,15 @@ def test_new_default_humanize_ranges_are_valid():
     assert 100 <= r["jump_retry_wait"][0] < r["jump_retry_wait"][2] <= 350
     assert 60 <= r["rope_repress"][0] < r["rope_repress"][2] <= 250
     assert 10 <= r["tap_interval_jitter"][0] < r["tap_interval_jitter"][2] <= 200
+    assert 380 <= r["cast_recovery_cap"][0] < r["cast_recovery_cap"][2] <= 660
+    assert 380 <= r["knockback_hold"][0] < r["knockback_hold"][2] <= 800
+    assert 200 <= r["teleport_miss_probe"][0] < r["teleport_miss_probe"][2] <= 400
+    # 空怪松键工具侧下限 ≥140ms（叠加双机采集卡 ~40ms ≥180ms 真人红线）
+    rel = cfg["combat"]["release_reaction"]["delay_ms"]
+    assert rel[0] >= 140 and rel[0] < rel[1] < rel[2]
+    # 角色「林皇」冰咆哮收招配置已补齐
+    lin = yaml.safe_load((ROOT / "config/characters/林皇.yaml").read_text(encoding="utf-8"))
+    assert lin["skills"]["wz_2211002"]["cast_recovery_ms"] == 780
 
 
 def test_lie_detector_sample_resume_delay_respects_extra_and_zero_base():
@@ -246,3 +255,72 @@ def test_lie_detector_sample_resume_delay_respects_extra_and_zero_base():
         for _ in range(30)
     ]
     assert all(2.0 <= d <= 3.35 for d in delays) and len({round(d, 3) for d in delays}) > 10
+
+
+def test_cast_recovery_cap_and_knockback_hold_are_randomized():
+    from src.combat.cast import CastController
+    from src.common.config import load_config
+    from tests.combat.test_combat import Driver, mob, perception
+
+    cfg = load_config()
+    cfg["skills"]["wz_test"] = dict(cfg["skills"]["thunderbolt"], cast_recovery_ms=780)
+    cfg["combat"]["skill"] = "wz_test"
+
+    class RecDriver(Driver):
+        def __init__(self):
+            super().__init__()
+            self.until = []
+
+        def hold_movement_until(self, t):
+            self.until.append(t)
+
+    now = [10.0]
+    drv = RecDriver()
+    drv.holds = HoldSampler.from_cfg(cfg["input"]["humanize"], rng=random.Random(31))
+    caster = CastController(drv, cfg, clock=lambda: now[0])
+    caps = []
+    for i in range(25):
+        t0 = 10.0 + i * 3.0
+        now[0] = t0
+        assert caster.cast(perception([mob()]))["ok"]
+        # 按住 0.80s > 0.78s，剩余 0.76s 必触发 cap 截断
+        now[0] = t0 + 0.80
+        caster.release("no_target")
+        caps.append(round((drv.until[-1] - (t0 + 0.80)) * 1000, 1))
+    # cap=[420,505,610] + jitter=[15,35,90] -> 不再死堆 520ms
+    assert min(caps) >= 435.0 and max(caps) <= 700.0
+    assert len(set(caps)) > 12
+
+    # 击退短暂离地宽限也随 knockback_hold 随机化（不再固定 500ms）
+    kb_limits = []
+    air = perception([mob()])
+    air["pose"]["grounded"] = False
+    for i in range(25):
+        t0 = 100.0 + i * 3.0
+        now[0] = t0
+        assert caster.cast(perception([mob()]))["ok"]
+        now[0] = t0 + 0.1
+        caster.maintain(air)
+        kb_limits.append(round(caster._airborne_limit_s * 1000, 1))
+        caster.release("test")
+    assert min(kb_limits) >= 420.0 and max(kb_limits) <= 700.0 and len(set(kb_limits)) > 12
+
+
+def test_fitts_seconds_and_clean_follow_quick_pause_are_bounded():
+    import math
+    from src.anticheat.clean_follow import CleanFollowFilter
+    from src.anticheat.human_path import fitts_seconds
+
+    rng = random.Random(42)
+    base = 0.16 + 0.11 * math.log2(1.0 + 400.0 / 30.0)
+    vals = [fitts_seconds(400.0, rng) for _ in range(2000)]
+    assert min(vals) >= base * 0.72 - 1e-9 and max(vals) <= base * 1.48 + 1e-9
+
+    f = CleanFollowFilter(rng=random.Random(42))
+    durs = []
+    for i in range(200):
+        f._enter_pause(float(i), quick=True)
+        durs.append((f._pause_until - float(i)) * 1000.0)
+    assert min(durs) >= 50.0 and max(durs) <= 98.0
+    assert statistics.mean(durs) > statistics.median(durs)
+

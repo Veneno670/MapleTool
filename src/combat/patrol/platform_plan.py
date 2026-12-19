@@ -280,13 +280,51 @@ def flower_clamp(points, point_x, lead_s, walk_speed):
     return [SweepPoint(p.platform_id, min(max(p.x, lo), hi)) for p in points]
 
 
-def station_center(work, spawn_xs, steps=(), step_spawns=None):
-    """站点自动位置（偏移 0 点）：工作范围内刷新点最左与最右的中点，合并的小台阶上的刷新点也算（用户 11-04）；
+def station_spawns_for_platform(platform_id, work, spawn_xs, steps=(), step_spawns=None,
+                                *, spawn_levels=None, highest_level_only=True):
+    """选定单平台站点计算所用的刷新点 (主台避让用 x 列表, 站点中点用 x 列表)。
+
+    highest_level_only 开启且提供了各平台怪物等级表（pid -> [(x, level)]）时，
+    主台工作范围与合并小台阶合在一起只保留等级最高的怪物刷新点；任一怪物缺少等级时安全回退为全部刷新点。
+    """
+    lo, hi = float(work[0]), float(work[1])
+    if highest_level_only and spawn_levels:
+        main_entries = list(spawn_levels.get(platform_id, ()))
+        in_work = [(float(x), lvl) for x, lvl in main_entries if lo <= float(x) <= hi]
+        combined = list(in_work)
+        for step in steps:
+            combined += [(float(x), lvl) for x, lvl in spawn_levels.get(step.platform_id, ())
+                         if step.x_min <= float(x) <= step.x_max]
+        if combined and all(lvl is not None for _, lvl in combined):
+            top = max(lvl for _, lvl in combined)
+            center_xs = [x for x, lvl in combined if lvl == top]
+            avoid_main = [float(x) for x, lvl in main_entries if lvl == top]
+            return avoid_main, center_xs
+        if main_entries and all(lvl is not None for _, lvl in main_entries):
+            top = max(lvl for _, lvl in main_entries)
+            avoid_main = [float(x) for x, lvl in main_entries if lvl == top]
+            return avoid_main, [x for x in avoid_main if lo <= x <= hi]
+    main_xs = [float(x) for x in spawn_xs]
+    center_xs = [x for x in main_xs if lo <= x <= hi]
+    for step in steps:
+        center_xs += [float(x) for x in (step_spawns or {}).get(step.platform_id, ())
+                      if step.x_min <= float(x) <= step.x_max]
+    return main_xs, center_xs
+
+
+def station_center(work, spawn_xs, steps=(), step_spawns=None,
+                   *, platform_id=None, spawn_levels=None, highest_level_only=True):
+    """站点自动位置（偏移 0 点）：工作范围内（最高等级）刷新点最左与最右的中点，合并的小台阶上的刷新点也算；
     不足两个刷新点时取范围中点；结果夹在工作范围内（人只站选定平台）。step_spawns 为 {平台: 刷新点 x}。"""
     lo, hi = float(work[0]), float(work[1])
-    xs = [float(x) for x in spawn_xs if lo <= float(x) <= hi]
-    for step in steps:
-        xs += [float(x) for x in (step_spawns or {}).get(step.platform_id, ()) if step.x_min <= float(x) <= step.x_max]
+    if platform_id is not None and spawn_levels:
+        _, xs = station_spawns_for_platform(platform_id, work, spawn_xs, steps, step_spawns,
+                                            spawn_levels=spawn_levels, highest_level_only=highest_level_only)
+    else:
+        xs = [float(x) for x in spawn_xs if lo <= float(x) <= hi]
+        for step in steps:
+            xs += [float(x) for x in (step_spawns or {}).get(step.platform_id, ())
+                   if step.x_min <= float(x) <= step.x_max]
     if len(xs) < 2:
         return (lo+hi)/2
     return min(max((min(xs)+max(xs))/2, lo), hi)
@@ -343,13 +381,13 @@ def working_range(platform, x_range, spawn_xs, cfg):
 
 
 def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor_on=True, anchor=None,
-                chase=True, flower=None, spawn_xs=(), step_spawns=None, steam_xs=()):
+                chase=True, flower=None, spawn_xs=(), step_spawns=None, steam_xs=(), spawn_levels=None,
+                merge_steps=True):
     """单平台：始终守一个站点（MOB_CHASE §4.11，不再两端往返）；吃花位与站点分开（用户 11-04）。
 
-    站点：anchor.x（手动）→ 旧「中点 + 偏移」→ station_center（含合并小台阶的刷新点，step_spawns 为
-    {平台: 刷新点 x}，没给时只算选定平台）。吃花位只在勾吃花时有：
-    flower.x，没有时（旧定点路线）就是站点。端点（追怪能站的范围）= 工作范围两端各向内收「技能单侧 − 10」，
-    不叠加防击落内缩；endpoints / anchor_on 参数保留兼容，已不再使用。
+    站点：anchor.x（手动）→ 旧「中点 + 偏移」→ station_center（含合并小台阶的刷新点；默认只看最高等级怪）。
+    吃花位只在勾吃花时有：flower.x，没有时（旧定点路线）就是站点。端点（追怪能站的范围）= 工作范围两端各向内收
+    「技能单侧 − 10」，不叠加防击落内缩；endpoints / anchor_on 参数保留兼容，已不再使用。
     """
     from src.combat.flower import flower_settings
     platform = graph.platforms.get(platform_id)
@@ -364,11 +402,15 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
     flower_on = bool(flower and flower.get('enabled'))
     opts = anchor_settings(cfg, anchor)
     anchor = anchor or {}
-    steps = tuple(merged_steps(graph, platform_id, cfg, work))
-    center = station_center(work, spawn_xs, steps, step_spawns)
+    steps = tuple(merged_steps(graph, platform_id, cfg, work)) if merge_steps else ()
+    highest_only = bool(opts.get('station_highest_level_only', True))
+    station_spawns, center_spawns = station_spawns_for_platform(
+        platform_id, work, spawn_xs, steps, step_spawns,
+        spawn_levels=spawn_levels, highest_level_only=highest_only)
+    center = (lo+hi)/2 if len(center_spawns) < 2 else min(max((min(center_spawns)+max(center_spawns))/2, lo), hi)
     clear_px = float(opts.get('spawn_clear_px', 65.))
     steam_clear_px = float(cfg.get('sweep', {}).get('steam_clear_px', 45.))
-    avoid_xs = list(spawn_xs) + list(steam_xs or ())
+    avoid_xs = list(station_spawns) + list(steam_xs or ())
     contact_px = float(opts.get('spawn_contact_px', 48.))
     if anchor.get('x') is not None:
         x, source = anchor['x'], 'manual'
@@ -379,14 +421,14 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
         eff_clear = max(clear_px, steam_clear_px if steam_xs else 0.)
         x, moved = clear_of_spawns(center, avoid_xs, lo, hi, eff_clear) if eff_clear > 0 else (center, False)
         source = 'spawn_avoid' if moved else 'spawn_center'
-    clearance = spawn_clearance(x, spawn_xs)
+    clearance = spawn_clearance(x, station_spawns)
     steam_clearance = spawn_clearance(x, steam_xs) if steam_xs else None
     station_note = ''
     if steam_clearance is not None and steam_clear_px > 0 and steam_clearance < steam_clear_px:
         nearest_st = min(steam_xs, key=lambda s: abs(float(s)-float(x)))
         station_note = f'站点离蒸汽喷口 x={float(nearest_st):g} 只有 {steam_clearance:.0f}px，容易被喷飞打断施法'
     elif clearance is not None and clear_px > 0 and clearance < clear_px:
-        nearest = min(spawn_xs, key=lambda s: abs(float(s)-float(x)))
+        nearest = min(station_spawns, key=lambda s: abs(float(s)-float(x)))
         station_note = (f'站点离刷新点 x={float(nearest):g} 只有 {clearance:.0f}px（建议至少 {clear_px:g}px）：'
                         '打不死的怪刷出来会把人撞飞')
     if not lo <= float(x) <= hi:

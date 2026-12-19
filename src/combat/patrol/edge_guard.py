@@ -26,9 +26,11 @@ class PlatformGuard:
 @dataclass
 class GuardContext:
     """规划时需要的地图信息：每个平台的出生点 x、蒸汽喷口 x，及运行期已加收量。"""
-    spawn_xs: dict = field(default_factory=dict)       # pid -> [x, ...]
-    runtime_extra: dict = field(default_factory=dict)  # (pid, 'left'|'right') -> px
-    steam_xs: dict = field(default_factory=dict)       # pid -> [x, ...]
+    spawn_xs: dict = field(default_factory=dict)          # pid -> [x, ...]（全怪物）
+    runtime_extra: dict = field(default_factory=dict)     # (pid, 'left'|'right') -> px
+    steam_xs: dict = field(default_factory=dict)          # pid -> [x, ...]
+    station_spawn_xs: dict = field(default_factory=dict)  # pid -> [x, ...]（仅该平台最高等级怪）
+    spawn_levels: dict = field(default_factory=dict)      # pid -> [(x, level|None), ...]
 
 
 def settings(cfg):
@@ -119,7 +121,7 @@ def spawn_xs_by_platform(spawns):
 
 
 def context_from_map(map_doc, graph, cfg):
-    from src.combat.sites import load_spawns
+    from src.combat.sites import filter_highest_level_xs, load_spawns, spawn_level_pairs
     steam = {}
     tol = float(cfg['combat'].get('platform_tolerance_px', 18))
     for tr in (map_doc or {}).get('traps') or ():
@@ -129,4 +131,8 @@ def context_from_map(map_doc, graph, cfg):
             p = graph.platform_below(cx, cy - 8.0, tolerance=tol + 24.0)
             if p is not None:
                 steam.setdefault(p.id, []).append(cx)
-    return GuardContext(spawn_xs_by_platform(load_spawns(map_doc, graph, cfg)), steam_xs=steam)
+    spawns = load_spawns(map_doc, graph, cfg)
+    pairs = spawn_level_pairs(spawns)
+    station_xs = {pid: filter_highest_level_xs(entries) for pid, entries in pairs.items()}
+    return GuardContext(spawn_xs_by_platform(spawns), steam_xs=steam,
+                        station_spawn_xs=station_xs, spawn_levels=pairs)

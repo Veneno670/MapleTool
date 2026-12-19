@@ -1,15 +1,9 @@
 """技能施法门控；单调时钟记录真实按键，冷却不会因会话重启缩短。"""
 import time
-import random
 import threading
 
 from src.common.skills import cast_interval_s
 from src.input.humanize import hold_s
-from src.combat.facing_policy import (
-    choose_knockback_facing,
-    effective_facing,
-    should_break_hold_for_rear_collision,
-)
 from src.combat.targeting import attack_targets, can_attack
 
 
@@ -128,7 +122,7 @@ def release_latency(perception, release_time):
 
 class CastController:
     def __init__(self, driver, cfg, clock=time.perf_counter, wait=time.sleep, ground_guard=None,
-                 skill_name=None, on_cast=None, rng=None):
+                 skill_name=None, on_cast=None):
         self.driver, self.cfg, self.clock, self.wait = driver, cfg, clock, wait
         self.ground_guard = ground_guard
         self.on_cast = on_cast
@@ -145,6 +139,7 @@ class CastController:
         self._min_hold_s = 0.0          # 12-04 本次按住最短时长（仅对 no_target 生效，防 0~20ms 超短微按）
         self._repress_ready_at = 0.0    # 12-04 松开后最早允许再次按下技能键的时刻（防 0ms 瞬断）
         self._airborne_since = None     # 按着技能时短暂离地（被撞击退）的起点，见 maintain
+        self._airborne_limit_s = None   # 本次短暂离地抽样的不松键宽限时长
         self.knockback_hold_s = float(cfg['combat'].get('knockback_hold_s', .5))
         self.reaction = ReactionDelay.from_cfg(cfg['combat'].get('attack_reaction'))
         rel_cfg = cfg['combat'].get('release_reaction') or {}
@@ -154,25 +149,20 @@ class CastController:
             self.release_reaction = HoldSampler({'release': rel_cfg.get('delay_ms', (140, 160, 240))},
                                                 float(rel_cfg.get('sigma', 0.5)))
         self._release_plan = None       # (empty_since, delay_s)：同一次空框只抽一次松键反应延迟
+        self._behind_since = None       # only_behind 首次出现时刻（防 0ms 微按与 10~30ms 瞬间松手）
+        self._behind_plan = None        # (behind_since, delay_s)
         self.reaction_ready_at = None
         self.repress_ready_at = None
         self.release_ready_at = None
-        self._last_kb_turn_at = None
-        self._last_rear_break_at = None
-        self._kb_move_gap = None
-        self._kb_tp_gap = None
-        self._kb_skip_decision = None
-        self._kb_post_hold_safe = None
-        self._cd_cache = {}
-        self._pending_cast_chained = False
-        self._last_cast_chained = False
-        self._last_hold_s = 0.0
-        self._kb_rng = rng or random.Random()
+        self.behind_release_ready_at = None
+        self.min_hold_ready_at = None
         self._lock = threading.RLock()
 
     def next_wakeup_at(self):
-        """返回战斗循环应提前唤醒的最早截止时刻（出手反应 / 松键反应 / 重按冷却）。"""
-        ts = [t for t in (self.reaction_ready_at, self.repress_ready_at, self.release_ready_at) if t is not None]
+        """返回战斗循环应提前唤醒的最早截止时刻（出手反应 / 松键反应 / 重按冷却 / 最短按住）。"""
+        ts = [t for t in (self.reaction_ready_at, self.repress_ready_at,
+                          self.release_ready_at, self.behind_release_ready_at,
+                          self.min_hold_ready_at) if t is not None]
         return min(ts) if ts else None
 
     def reaction_wait(self, perception, now=None):
@@ -211,6 +201,8 @@ class CastController:
         ready_at = released + gap_s
         self.chase_teleport_not_before = ready_at
         self.driver.teleport_ready_at = ready_at
+        rev_s = hold_s(self.driver, 'cast_to_reverse_teleport', 0.0)
+        self.driver.reverse_teleport_ready_at = released + rev_s if rev_s > 0 else ready_at
         self.driver.last_cast_release_at = released
         hold = getattr(self.driver, 'hold_movement_until', None)
         period = self.recovery_s()
@@ -219,8 +211,8 @@ class CastController:
         elapsed = max(0., released-since)
         rem = period - (elapsed % period)
         if elapsed >= period:
-            # 多段长按期间键盘重复延迟会让模运算失相；松键后的收招锁移动封顶在 0.52s 以内，防白罚一整轮 780ms
-            rem = min(rem, 0.52)
+            # 多段长按期间键盘重复延迟会让模运算失相；松键后的收招锁移动按偏右随机封顶，防白罚一整轮 780ms 且不堆 520ms 尖峰
+            rem = min(rem, hold_s(self.driver, 'cast_recovery_cap', 0.52))
         jitter = hold_s(self.driver, 'cast_recovery_jitter', 0.0)
         hold(released + rem + jitter)
 
@@ -231,12 +223,6 @@ class CastController:
                 self.last_release_reason = reason
                 self.driver.key_up(self._held_key)
                 self.released_at = self.clock()
-                self._last_hold_s = (
-                    max(0.0, self.released_at - self._held_since)
-                    if self._held_since is not None else 0.0
-                )
-                self._last_cast_chained = bool(self._pending_cast_chained)
-                self._pending_cast_chained = False
                 self._hold_movement(self._held_since, self.released_at)
                 repress = hold_s(self.driver, 'attack_repress', 0.0)
                 self._repress_ready_at = self.released_at + repress if repress > 0 else 0.0
@@ -244,11 +230,64 @@ class CastController:
             self._held_since = None
             self._min_hold_s = 0.0
             self._airborne_since = None
+            self._airborne_limit_s = None
             self._release_plan = None
-            self._pending_cast_chained = False
+            self._behind_since = None
+            self._behind_plan = None
             self.release_ready_at = None
+            self.behind_release_ready_at = None
+            self.min_hold_ready_at = None
 
-    def maintain(self, perception, allowed=True, *, platform_context=None):
+    def should_wait_min_hold(self, now: float | None = None) -> bool:
+        """常规走位（吃花/回站点/追怪）准备松开按住的攻击键前，若未满本次最短按住时长则先稍等再切，防 0~45ms 超短微按。"""
+        with self._lock:
+            if not self.holding or self._held_since is None or self._min_hold_s <= 0:
+                self.min_hold_ready_at = None
+                return False
+            now = self.clock() if now is None else float(now)
+            until = self._held_since + self._min_hold_s
+            if now < until:
+                self.min_hold_ready_at = until
+                return True
+            self.min_hold_ready_at = None
+            return False
+
+    def clear_behind_release(self) -> None:
+        with self._lock:
+            self._behind_since = None
+            self._behind_plan = None
+            self.behind_release_ready_at = None
+
+    def should_delay_behind_release(self, now: float, perception=None) -> bool:
+        """only_behind 提前松键也要遵守最短按住与人类松手反应延迟，避免 0ms 微按与 10~30ms 超人松键。"""
+        with self._lock:
+            if not self.holding:
+                self._behind_since = self._behind_plan = self.behind_release_ready_at = None
+                return False
+            obs_ts = (perception or {}).get('timestamp')
+            empty_since = ((perception or {}).get('attack') or {}).get('empty_since')
+            if self._behind_since is None:
+                if isinstance(empty_since, (int, float)):
+                    self._behind_since = float(empty_since)
+                elif isinstance(obs_ts, (int, float)):
+                    self._behind_since = float(obs_ts)
+                else:
+                    self._behind_since = float(now)
+            wait_until = None
+            if self._held_since is not None and self._min_hold_s > 0:
+                wait_until = self._held_since + self._min_hold_s
+            if self.release_reaction is not None:
+                if self._behind_plan is None or self._behind_plan[0] != self._behind_since:
+                    self._behind_plan = (self._behind_since, self.release_reaction.seconds('release', 0.0))
+                rel_until = self._behind_plan[0] + self._behind_plan[1]
+                wait_until = rel_until if wait_until is None else max(wait_until, rel_until)
+            if wait_until is not None and now < wait_until:
+                self.behind_release_ready_at = wait_until
+                return True
+            self.behind_release_ready_at = None
+            return False
+
+    def maintain(self, perception, allowed=True):
         """Revalidate a held key each observation; never invent repeated casts."""
         with self._lock:
             if not self.holding:
@@ -276,50 +315,21 @@ class CastController:
                       else 'no_target' if not targets            # 内缩命中范围里（需朝向时只算面前）没有活怪
                       else 'not_grounded' if self.ground_guard is not None and not self.ground_guard()
                       else None)
-            if (reason is None and not skill.get('needs_facing')
-                    and not ({'left', 'right'} & set(getattr(self.driver, 'active', ())))):
-                kb_cfg = (self.cfg.get('combat') or {}).get('knockback_facing') or {}
-                if kb_cfg.get('enabled', False) and kb_cfg.get('mid_hold_break_enabled', True):
-                    now = self.clock()
-                    held_s = (now - self._held_since) if self._held_since is not None else 0.0
-                    min_s = float(kb_cfg.get('mid_hold_break_min_s', 0.35))
-                    if held_s >= min_s:
-                        cd_ok = True
-                        if self._last_rear_break_at is not None:
-                            break_cd = self._cached_cooldown(
-                                'mid_hold_break_cooldown',
-                                self._last_rear_break_at,
-                                float(kb_cfg.get('mid_hold_break_cooldown_s', 2.0)),
-                            )
-                            cd_ok = now - self._last_rear_break_at >= break_cd
-                        if cd_ok and self._last_kb_turn_at is not None:
-                            col_cd = self._cached_cooldown(
-                                'kb_collision_cooldown',
-                                self._last_kb_turn_at,
-                                float(kb_cfg.get('avoid_collision_cooldown_s', 0.8)),
-                            )
-                            turn_at = now + self._expected_post_hold_tail(held_s, kb_cfg)
-                            cd_ok = (turn_at - self._last_kb_turn_at) >= col_cd
-                        if cd_ok:
-                            current = effective_facing(perception, self.driver.facing)
-                            if should_break_hold_for_rear_collision(
-                                targets, pose, skill, current, kb_cfg,
-                                platform=platform_context, now=(perception or {}).get('timestamp'),
-                            ):
-                                self._last_rear_break_at = now
-                                reason = 'kb_rear_danger'
             airborne = reason in ('cannot_attack', 'not_grounded') and pose.get('rope') is None
             if airborne:
                 # 被怪撞得击退、小跳一下（11-25：闪空时人被横推中位 33px、脚底高约 17px，旁边有怪）：手动时手指还按着，
-                # 落地就接着放。knockback_hold_s 内不松键；松了再按要等落地确认和下一次决策，约 400ms。
+                # 落地就接着放。knockback_hold 内不松键；松了再按要等落地确认和下一次决策，约 400ms。
                 # 244 次「不能出手」松键里真正长时间离地的只有 39 次。
-                now = self.clock()
-                if self._airborne_since is None:
-                    self._airborne_since = now
-                if now - self._airborne_since < self.knockback_hold_s:
-                    return
+                if self.knockback_hold_s > 0:
+                    now = self.clock()
+                    if self._airborne_since is None:
+                        self._airborne_since = now
+                        self._airborne_limit_s = hold_s(self.driver, 'knockback_hold', self.knockback_hold_s)
+                    if now - self._airborne_since < (self._airborne_limit_s or self.knockback_hold_s):
+                        return
             else:
                 self._airborne_since = None
+                self._airborne_limit_s = None
             if reason == 'no_target':
                 now = self.clock()
                 wait_until = None
@@ -368,175 +378,12 @@ class CastController:
         cast_ready = float(getattr(self.driver, 'cast_ready_at', 0.0) or 0.0)
         return now < max(self._repress_ready_at, cast_ready)
 
-    def cast(self, perception, direction=None, *, platform_context=None):
+    def cast(self, perception, direction=None):
         with self._lock:
-            self.maintain(perception, platform_context=platform_context)
-            return self._cast(perception, direction, platform_context)
+            self.maintain(perception)
+            return self._cast(perception, direction)
 
-    def _cached_cooldown(self, name: str, anchor, base_s: float) -> float:
-        """按 anchor 缓存一次冷却采样，防止等待期间反复重抽并保留 <=0 关闭开关。"""
-        base = float(base_s)
-        if base <= 0.0:
-            return 0.0
-        cached = self._cd_cache.get(name)
-        if cached is None or cached[0] != anchor:
-            cached = (anchor, hold_s(self.driver, name, base))
-            self._cd_cache[name] = cached
-        return cached[1]
-
-    def _expected_post_hold_tail(self, held_s: float, kb_cfg: dict) -> float:
-        """在不消耗随机数的情况下估算松键后至少需等待的后摇安全尾窗时长。"""
-        period = self.recovery_s()
-        safe_cfg = float(kb_cfg.get('post_hold_turn_safe_s', 0.82))
-        if period <= 0 or safe_cfg <= 0.0:
-            return 0.0
-        hold_min_s = float(kb_cfg.get('post_hold_min_s', 0.30))
-        min_trigger = min(period, hold_min_s) if hold_min_s > 0 else period
-        if not (held_s >= min_trigger or self._pending_cast_chained):
-            return 0.0
-        holds = getattr(self.driver, 'holds', None)
-        rng = getattr(holds, 'ranges', None)
-        extra_min = (
-            float(rng['post_hold_turn_extra'][0]) / 1000.0
-            if isinstance(rng, dict) and 'post_hold_turn_extra' in rng
-            else max(0.0, safe_cfg - period)
-        )
-        return period + max(0.0, extra_min)
-
-    def _post_hold_remaining(self, now: float, kb_cfg: dict) -> float:
-        """计算施法后摇未满前不宜转身的安全尾窗剩余时间；若松键后已瞬移取消后摇则返回 0。"""
-        period = self.recovery_s()
-        if period <= 0 or self.released_at is None:
-            return 0.0
-        last_tp = getattr(self.driver, 'last_teleport_at', None)
-        if last_tp is not None and last_tp >= self.released_at:
-            return 0.0
-        safe_cfg = float(kb_cfg.get('post_hold_turn_safe_s', 0.82))
-        if safe_cfg <= 0.0:
-            return 0.0
-        hold_min_s = float(kb_cfg.get('post_hold_min_s', 0.30))
-        min_trigger = min(period, hold_min_s) if hold_min_s > 0 else period
-        if not (self._last_hold_s >= min_trigger or self._last_cast_chained):
-            return 0.0
-        if self._kb_post_hold_safe is None or self._kb_post_hold_safe[0] != self.released_at:
-            extra_default = max(0.0, safe_cfg - period)
-            extra = hold_s(self.driver, 'post_hold_turn_extra', extra_default)
-            self._kb_post_hold_safe = (self.released_at, period + extra)
-        return max(0.0, self.released_at + self._kb_post_hold_safe[1] - now)
-
-    def _turn_pre_wait(self, target_facing: str, now: float, kb_cfg: dict, post_hold_rem: float = 0.0) -> float:
-        """汇总转身前需非阻塞等待的时间（移动锁、施法后摇尾窗、反向松键间隙、瞬移落点间隙）。"""
-        rem_fn = getattr(self.driver, 'movement_hold_remaining', None)
-        pre_wait = max(float(rem_fn()) if callable(rem_fn) else 0.0, post_hold_rem)
-        last_dir_up = getattr(self.driver, 'last_dir_up_at', None)
-        last_dir_key = getattr(self.driver, 'last_dir_key', None)
-        if last_dir_up is not None and last_dir_key != target_facing:
-            if self._kb_move_gap is None or self._kb_move_gap[0] != last_dir_up:
-                self._kb_move_gap = (
-                    last_dir_up,
-                    hold_s(self.driver, 'turn_after_move', float(kb_cfg.get('turn_after_move_ms', 115.0)) / 1000),
-                )
-            pre_wait = max(pre_wait, last_dir_up + self._kb_move_gap[1] - now)
-        last_tp = getattr(self.driver, 'last_teleport_at', None)
-        if last_tp is not None:
-            if self._kb_tp_gap is None or self._kb_tp_gap[0] != last_tp:
-                self._kb_tp_gap = (
-                    last_tp,
-                    hold_s(self.driver, 'turn_after_teleport', float(kb_cfg.get('turn_after_teleport_ms', 165.0)) / 1000),
-                )
-            pre_wait = max(pre_wait, last_tp + self._kb_tp_gap[1] - now)
-        return pre_wait
-
-    def _execute_turn(self, target_facing: str, now: float, kb_cfg: dict, *,
-                      post_hold_rem: float = 0.0, mark_kb_turn: bool = False) -> str:
-        """统一执行拟人化转身：非阻塞前等 → 落地核对 → facing 点按 → turn_to_cast 间隙。"""
-        pre_wait = self._turn_pre_wait(target_facing, now, kb_cfg, post_hold_rem=post_hold_rem)
-        if pre_wait > 0:
-            # 非阻塞排队等待，防止长等期间超过 GroundMonitor 0.5s 过期窗口并触发误判取消
-            until = now + pre_wait
-            self._repress_ready_at = max(self._repress_ready_at, until)
-            self.repress_ready_at = max(self.repress_ready_at or 0.0, until)
-            return 'wait'
-        if self.ground_guard is not None and not self.ground_guard():
-            return 'not_grounded'
-
-        self.driver.key_down(target_facing)
-        try:
-            if self.wait(hold_s(self.driver, 'facing', self.cfg['combat']['facing_tap_ms'] / 1000)):
-                return 'cancelled'
-        finally:
-            self.driver.key_up(target_facing)
-        if mark_kb_turn:
-            self._last_kb_turn_at = self.clock()
-            self._kb_skip_decision = None
-        turn_gap = hold_s(self.driver, 'turn_to_cast', float(kb_cfg.get('turn_to_cast_ms', 80.0)) / 1000)
-        if turn_gap > 0 and self.wait(turn_gap):
-            return 'cancelled'
-        return 'ok'
-
-    def _prepare_kb_facing(self, skill, direction, perception, pose, candidates, platform_context):
-        """对 needs_facing=False 技能在静止起手时按击退/吸引物理选朝向；被取消返回 None。"""
-        if skill['needs_facing'] or direction is not None or not candidates:
-            return {}
-        kb_cfg = (self.cfg.get('combat') or {}).get('knockback_facing') or {}
-        if not kb_cfg.get('enabled', False):
-            return {}
-        current = effective_facing(perception, self.driver.facing)
-        decision = choose_knockback_facing(
-            candidates, pose, skill, current, kb_cfg,
-            platform=platform_context, now=(perception or {}).get('timestamp'),
-        )
-        if not decision.should_turn:
-            return {'facing': current, 'kb_turn': False,
-                    'kb_reason': decision.reason, 'kb_penalties': decision.penalties}
-        now = self.clock()
-        is_col = decision.reason in ('avoid_collision', 'mixed')
-        post_hold_rem = None
-        if self._last_kb_turn_at is not None:
-            cooldown = self._cached_cooldown(
-                'kb_collision_cooldown' if is_col else 'kb_turn_cooldown',
-                self._last_kb_turn_at,
-                float(kb_cfg.get(
-                    'avoid_collision_cooldown_s' if is_col else 'turn_cooldown_s',
-                    0.8 if is_col else 2.2,
-                )),
-            )
-            if now - self._last_kb_turn_at < cooldown:
-                if is_col:
-                    post_hold_rem = self._post_hold_remaining(now, kb_cfg)
-                    pre_wait = self._turn_pre_wait(decision.facing, now, kb_cfg, post_hold_rem=post_hold_rem)
-                else:
-                    pre_wait = 0.0
-                if pre_wait <= 0.0 or (now + pre_wait) - self._last_kb_turn_at < cooldown:
-                    return {'facing': current, 'kb_turn': False, 'kb_reason': 'cooldown',
-                            'kb_penalties': decision.penalties}
-        if post_hold_rem is None:
-            post_hold_rem = self._post_hold_remaining(now, kb_cfg)
-        if post_hold_rem > 0 and decision.reason == 'pull_far':
-            return {'facing': current, 'kb_turn': False, 'kb_reason': 'post_hold_recovery',
-                    'kb_penalties': decision.penalties}
-        skip_prob = float(kb_cfg.get('pull_far_skip_prob', 0.18))
-        last_dir_up = getattr(self.driver, 'last_dir_up_at', None)
-        last_tp = getattr(self.driver, 'last_teleport_at', None)
-        if decision.reason == 'pull_far' and skip_prob > 0:
-            epoch = (self.released_at, last_dir_up, last_tp, self._last_kb_turn_at)
-            if self._kb_skip_decision is None or self._kb_skip_decision[0] != epoch:
-                self._kb_skip_decision = (epoch, self._kb_rng.random() < skip_prob)
-            if self._kb_skip_decision[1]:
-                return {'facing': current, 'kb_turn': False, 'kb_reason': 'human_skip',
-                        'kb_penalties': decision.penalties}
-
-        status = self._execute_turn(decision.facing, now, kb_cfg, post_hold_rem=post_hold_rem, mark_kb_turn=True)
-        if status == 'cancelled':
-            return None
-        if status == 'wait':
-            return {'wait': True}
-        if status == 'not_grounded':
-            return {'not_grounded': True}
-        return {'facing': decision.facing, 'kb_turn': True,
-                'kb_reason': decision.reason, 'kb_penalties': decision.penalties}
-
-    def _cast(self, perception, direction=None, platform_context=None):
+    def _cast(self, perception, direction=None):
         if not can_attack(perception):
             return {'ok': False, 'reason': 'player_not_grounded'}
         from src.common.skills import hit_bounds, intersects, perception_inset
@@ -561,52 +408,30 @@ class CastController:
                     m for m in attack_targets(perception, self.cfg)
                     if intersects(m.get('world_bbox'), bounds, pose['x'], pose['feet_y'],
                                   m.get('min_overlap_area', 0))]
-            current = effective_facing(perception, self.driver.facing)
             facing = max(directions, key=lambda d: (min(len(choices[d]), int(skill['mob_count'])),
                                                     -min((abs(m['world'][0]-pose['x']) for m in choices[d]), default=float('inf')),
                                                     -min((m['track_id'] for m in choices[d]), default=float('inf')),
-                                                    d == current))
+                                                    d == self.driver.facing))
             mobs = sorted(choices[facing], key=lambda m: (abs(m['world'][0]-pose['x']), m['track_id']))
             if not mobs:
                 return {'ok': False, 'reason': 'no_target_or_cooldown'}
-            if direction is None and facing != current:
-                kb_cfg = (self.cfg.get('combat') or {}).get('knockback_facing') or {}
-                now = self.clock()
-                post_hold_rem = self._post_hold_remaining(now, kb_cfg)
-                status = self._execute_turn(facing, now, kb_cfg, post_hold_rem=post_hold_rem, mark_kb_turn=False)
-                if status == 'cancelled':
-                    return {'ok': False, 'reason': 'cancelled'}
-                if status == 'wait':
-                    return {'ok': False, 'reason': 'turn_wait'}
-                if status == 'not_grounded':
-                    return {'ok': False, 'reason': 'player_not_grounded'}
+            if direction is None and facing != self.driver.facing:
+                self.driver.key_down(facing)
+                try:
+                    if self.wait(hold_s(self.driver, 'facing', self.cfg['combat']['facing_tap_ms']/1000)):
+                        return {'ok': False, 'reason': 'cancelled'}
+                finally:
+                    self.driver.key_up(facing)
         candidates = mobs[:int(skill['mob_count'])]
-        kb_meta = self._prepare_kb_facing(skill, direction, perception, pose, candidates, platform_context)
-        if kb_meta is None:
-            return {'ok': False, 'reason': 'cancelled'}
-        if kb_meta.get('wait'):
-            return {'ok': False, 'reason': 'kb_turn_wait'}
-        if kb_meta.get('not_grounded'):
-            return {'ok': False, 'reason': 'player_not_grounded'}
         key = skill['key']
         # M4 发布的 Pose 可能比 M3 最新定位慢一帧，按键前再次确认落地。
         if self.ground_guard is not None and not self.ground_guard():
             return {'ok': False, 'reason': 'player_not_grounded'}
-        cast_now = self.clock()
-        period = self.recovery_s()
-        last_tp = getattr(self.driver, 'last_teleport_at', None)
-        prev_in_recovery = (
-            self.released_at is not None and period > 0
-            and (last_tp is None or last_tp < self.released_at)
-            and 0.0 <= (cast_now - self.released_at) < period
-        )
-        after_tp = (last_tp is not None and 0.0 <= (cast_now - last_tp) < 0.35)
         self.driver.key_down(key)
         self.last_cast_time = self.clock()
         if self.hold_mode:
             self._held_key, self._held_skill = key, self.skill_name
             self._held_since = self.last_cast_time
-            self._pending_cast_chained = bool(prev_in_recovery or after_tp)
             self._min_hold_s = hold_s(self.driver, 'attack_min', 0.0)
             self.repress_ready_at = None
             try:
@@ -616,7 +441,7 @@ class CastController:
                 self.release()
                 raise
             return {'ok': True, 'cast_time': self.last_cast_time, 'input_mode': 'hold',
-                    'track_ids': [m['track_id'] for m in candidates], **_react_fields(react), **kb_meta}
+                    'track_ids': [m['track_id'] for m in candidates], **_react_fields(react)}
         try:
             if self.on_cast is not None:
                 self.on_cast()
@@ -628,4 +453,4 @@ class CastController:
             self._tap_interval_s = self.interval_s + hold_s(self.driver, 'tap_interval_jitter', 0.0)
         # 这些 ID 只是本次候选，不能当作真实命中或击杀。
         return {'ok': True, 'cast_time': self.last_cast_time,
-                'track_ids': [m['track_id'] for m in candidates], **_react_fields(react), **kb_meta}
+                'track_ids': [m['track_id'] for m in candidates], **_react_fields(react)}

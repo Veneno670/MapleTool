@@ -200,4 +200,24 @@ def test_tracker_reports_the_facing_it_sees(facing_stage):
     assert step(1.5, 'left', 'right').facing == 'right'           # 一帧不改判
     obs = step(1.75, 'left', 'right')
     assert obs.facing == 'left' and obs.brief()['facing'] == 'left'
+    assert obs.diag['facing']['confirmed_at'] == 1.75
     assert tracker.facing.stats()['flips'] == 1
+
+
+def test_tracker_keeps_visual_facing_enabled_even_when_skill_does_not_need_facing(tmp_path):
+    """12-18：非单向技能（如冰咆哮 needs_facing=False）也要保持画面朝向检测开启，以便核对反向瞬移等动作后的真实朝向。"""
+    templates = tmp_path / 'tpl'
+    templates.mkdir()
+    feature = head()
+    (templates / 'nametag.png').write_bytes(cv2.imencode('.png', plate())[1].tobytes())
+    (templates / 'feature.png').write_bytes(cv2.imencode('.png', feature)[1].tobytes())
+    (templates / 'feature_mask.png').write_bytes(cv2.imencode('.png', np.full((36, 32), 255, np.uint8))[1].tobytes())
+    (templates / 'meta.json').write_text(json.dumps(dict(
+        feet_offset=[0, -12], client_size=[1366, 768], body_offset=[50, 112],
+        feature=dict(box=[34, 30, 32, 36], facing='right'))), encoding='utf-8')
+    tracker = SelfTracker(templates, {'needs_facing': False, 'facing': {'enabled': True}}, 1., [])
+    assert tracker.ready and tracker.facing.enabled
+    tracker.close()
+    disabled = SelfTracker(templates, {'needs_facing': False, 'facing': {'enabled': False}}, 1., [])
+    assert disabled.ready and not disabled.facing.enabled
+    disabled.close()
