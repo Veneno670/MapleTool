@@ -14,6 +14,8 @@ python tools/render.py
 
 输出目录必须位于 Bundle 源目录之外；每次运行都会创建新的时间戳目录，不覆盖旧结果。当前工具直接使用 Bundle 提取数据，独立运行；旧小地图、导航与独立验证器（`verification/`）代码已移除。
 
+支持原始 UnityFS 和 2026-12 客户端新增的 Addressable Shield 封装（文件头 `a4acef29`）。读取时校验封装 SHA-256，仅在内存中解码受限大小的 AES 前缀，后续内容仍按需读取，不修改游戏文件或生成整包解密副本。新格式需要 `pycryptodome`，已加入项目与 Render 工具的依赖清单。WZJS 支持 v5/v6 及有符号 64 位整数；未知版本、校验失败或截断文件会明确报错。报告中的文件哈希始终对应原始源文件。
+
 `extract` 默认解析 `json_*.bundle`，其中 Canvas 节点只保存为 `{"$type": "canvas"}` 元数据。实际像素位于 `spritesheet_*.bundle`。`render_map` 会联查 WZSS 图集和纹理页，并额外输出 `<map-id>.minimap.png`；来源、Canvas 尺寸和世界范围写入 `render-report.json` 的 `minimap` 字段。
 
 `--maprender` 默认组合原生背景/地砖/物件及黄色原始Foothold和梯绳。怪物本体、名字牌、世界X/Y、编号、小地图插图均为显式可选项。例图对应当前客户端地图 **104040000／射手训练场Ⅰ**；名字和等级读取当前客户端String/实体info，不抄录其他版本截图。怪物脚点只使用原始 `life.cy`，且必须与其登记 `life.fh` 在 `life.x` 的表面吻合；原始生成Y、实体ID、方向、精灵origin与资源路径仍保存在报告中。

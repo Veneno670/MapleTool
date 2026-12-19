@@ -1,4 +1,4 @@
-"""Decode this client's WZJS v5 data from a Unity MonoBehaviour payload.
+"""Decode this client's WZJS v5/v6 data from a Unity MonoBehaviour payload.
 
 Observed layout: 36 little-endian int32 index words preceding ``WZJS``,
 version int32, 32-byte node records, typed value pools and UTF-8 string pools.
@@ -27,8 +27,8 @@ class _Reader:
         if self.size < 8 or self.base + self.size > len(raw):
             raise WzjsError("WZJS declared size is outside the supplied payload")
         version = self.unpack("i", 4)[0]
-        if version != 5:
-            raise WzjsError(f"Unsupported WZJS version {version}; expected 5")
+        if version not in (5, 6):
+            raise WzjsError(f"Unsupported WZJS version {version}; expected 5 or 6")
         if any(n < 0 for n in self.header):
             raise WzjsError("Negative WZJS pool offset or count")
         if self.header[1] != 8:
@@ -86,14 +86,15 @@ def decode_wzjs(raw: bytes) -> dict:
     if not count:
         raise WzjsError("WZJS node table is empty")
     names, paths, strings = r.strings(26), r.strings(29), r.strings(32)
-    # These pools have not appeared in this client's 17 JSON bundles.
-    for at in (6, 12, 20, 22, 24):
+    # Reject pools whose representation has not been verified in this client.
+    for at in (6, 20, 22, 24):
         if h[at]:
             raise WzjsError(f"Unsupported nonempty value pool at header word {at}")
     values = {
         3: r.values(4, "B"),
         5: r.values(8, "h"),
         6: r.values(10, "i"),
+        7: r.values(12, "q"),
         8: r.values(14, "f"),
         9: r.values(18, "d"),
         # Unity Vector2 uses two IEEE-754 float32 values, including origin,

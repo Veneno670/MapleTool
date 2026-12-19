@@ -71,9 +71,13 @@ def load_unity():
 
 
 def bundle_header(path: Path) -> dict:
+    from .shield_bundle import SHIELD_MAGIC
+
     with path.open("rb") as stream:
         head = stream.read(80)
     signature = head.split(b"\0", 1)[0].decode("ascii", "replace")
+    if head.startswith(SHIELD_MAGIC):
+        signature = "AddressableShield"
     return {
         "signature": signature,
         "header_hex": head[:48].hex(),
@@ -220,9 +224,14 @@ def process(args) -> int:
             env = None
             try:
                 info.update(bundle_header(bundle))
-                if info["signature"] not in ("UnityFS", "UnityRaw", "UnityWeb"):
+                if info["signature"] not in ("UnityFS", "UnityRaw", "UnityWeb", "AddressableShield"):
                     raise ValueError("不是已识别的 Unity Bundle 文件头；请检查是否自定义封装/加密")
-                env = unity.load(str(bundle))
+                if info["signature"] in ("UnityFS", "AddressableShield"):
+                    from .stream_bundle import load_bundle
+
+                    env = load_bundle(bundle)
+                else:
+                    env = unity.load(str(bundle))
                 info["unity_versions"] = sorted({str(asset.unity_version) for asset in env.assets})
                 info["object_types"] = dict(Counter(obj.type.name for obj in env.objects))
                 info["assets"] = 0
@@ -263,6 +272,9 @@ def process(args) -> int:
                 print(f"  Bundle 失败: {info['error']}", flush=True)
             finally:
                 summary["bundles"].append(info)
+                owner = getattr(env, "stream_owner", None)
+                if owner is not None:
+                    owner.close()
                 env = None
                 obj = None
                 gc.collect()

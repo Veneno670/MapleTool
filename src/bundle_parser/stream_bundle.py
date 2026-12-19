@@ -12,6 +12,11 @@ import UnityPy
 from UnityPy.helpers.CompressionHelper import decompress_lz4
 from UnityPy.streams import EndianBinaryReader
 
+try:
+    from .shield_bundle import open_bundle_stream
+except ImportError:  # supports map_assets.py's direct-script entry point
+    from shield_bundle import open_bundle_stream
+
 MAX_BLOCK = 16 * 1024 * 1024
 MAX_READ = 64 * 1024 * 1024
 CACHE_BYTES = 8 * 1024 * 1024
@@ -49,7 +54,7 @@ def decompress(data, size, flags):
 
 class BundleStream:
     def __init__(self, path):
-        self.file = open(path, "rb")
+        self.file = open_bundle_stream(path)
         self.cache = OrderedDict()
         self.cache_bytes = 0
         self.bytes_read = 0
@@ -64,7 +69,7 @@ class BundleStream:
             size, packed, unpacked, flags = r.read_long(), r.read_u_int(), r.read_u_int(), r.read_u_int()
             if size != r.Length or flags & ~0x2FF:
                 raise ValueError("Unsupported UnityFS size/flags")
-            # This reader deliberately supports the shipped modern, unencrypted bundles.
+            # The envelope reader exposes modern UnityFS bytes for both source formats.
             if version < 7 or not engine.startswith(("2021.", "2022.", "2023.", "6000.")):
                 raise ValueError(f"Unsupported UnityFS version {version}/{engine}")
             if packed > MAX_BLOCK or unpacked > MAX_BLOCK:
