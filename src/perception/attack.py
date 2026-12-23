@@ -30,7 +30,7 @@ class AttackView:
 
 
 def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None, min_overlap_area=0,
-                    error_screen=None):
+                    error_screen=None, *, hit_mode="overlap"):
     """位置有误差时按最坏情况仍命中的目标施法：判定框内缩，绝不放宽攻击框（02A §9.1）。
 
     error_screen 是自己脚底位置的误差半宽（屏幕像素）。怪物坐标由同一投影推得，
@@ -50,7 +50,7 @@ def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None, 
     if error is None or error[0] < 0 or error[1] < 0:
         # 误差无效（NaN/负数/长度错误）：本帧不输出可用攻击几何
         return AttackView(None, None, (), None)
-    from src.common.skills import attack_bounds, attack_polygon, hit_bounds, intersects
+    from src.common.skills import attack_bounds, attack_polygon, hit_bounds, mob_intersects
     bounds = attack_bounds(skill, facing)
     left, top, right, bottom = bounds
     box = (feet[0]+left, feet[1]+top, right-left, bottom-top)
@@ -71,7 +71,8 @@ def evaluate_attack(world_feet, tracks, skill, facing="right", projection=None, 
         target = _coordinates(track.world_bbox, 4)
         if not track.fresh or not getattr(track, 'attack_ready', True) or anchor is None or target is None or target[2] <= 0 or target[3] <= 0:
             continue
-        overlap = usable and intersects(target, judge, *feet, min_overlap_area)
+        overlap = usable and mob_intersects(target, judge, *feet, min_overlap_area,
+                                            mode=hit_mode, foot_x=anchor[0])
         if overlap:
             in_range.append(track.track_id)
         else:

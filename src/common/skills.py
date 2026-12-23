@@ -181,6 +181,64 @@ def intersects(box, bounds, x, y, min_overlap_area=0):
         return False
 
 
+def hit_mode(cfg) -> str:
+    """命中判定模式：foot（按怪物脚点横向进技能框 + 纵向身体高度有交集）或 overlap（旧外框面积擦边）。"""
+    mode = str(((cfg or {}).get('combat') or {}).get('hit_mode', 'foot')).strip().lower()
+    return 'overlap' if mode == 'overlap' else 'foot'
+
+
+def hold_hysteresis_px(cfg) -> float:
+    """按住连打期间允许怪物脚点小幅退到技能边界外多少像素仍不急着松键（仍要求本体框与技能框有重合）。"""
+    raw = ((cfg or {}).get('combat') or {}).get('hold_hysteresis_px', 20.0)
+    try:
+        v = float(raw)
+        return v if math.isfinite(v) and v > 0.0 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def foot_intersects(box, bounds, x, y, *, foot_x=None, x_margin=0.0):
+    """按怪物脚点横向进入技能范围 + 纵向身体高度与技能高度有交集判定命中。
+
+    - 横向：怪物脚点 x（默认取框底边中点）须落在 [x + left - x_margin, x + right + x_margin]；
+    - 纵向：怪物身体高度 [by, by + bh] 与技能在该横向位置的上下沿有正重叠（兼容火精灵等浮空怪与梯形技能）；
+    - x_margin > 0（连打防抖）时，仍额外要求怪物外框与未放宽的技能框至少有真实重合，绝不对彻底脱框的小怪空放。
+    """
+    try:
+        if not box or len(box) != 4:
+            return False
+        bx, by, bw, bh = (float(v) for v in box)
+        if not all(math.isfinite(v) for v in (bx, by, bw, bh, x, y)) or bw <= 0 or bh <= 0:
+            return False
+        left, top, right, bottom = bounds
+        margin = max(0.0, float(x_margin))
+        fx = bx + bw / 2.0 if foot_x is None else float(foot_x)
+        if not math.isfinite(fx):
+            return False
+        if not (x + left - margin <= fx <= x + right + margin):
+            return False
+        if getattr(bounds, 'taper', None) is None:
+            height = max(0.0, min(by + bh, y + bottom) - max(by, y + top))
+        else:
+            rel_x = min(max(fx - x, left), right)
+            t, btm = _vertical_at(bounds, rel_x)
+            height = max(0.0, min(by + bh, y + btm) - max(by, y + t))
+        if height <= 0.0:
+            return False
+        if margin > 0.0:
+            return intersects(box, bounds, x, y, 0.0)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def mob_intersects(box, bounds, x, y, min_overlap_area=0, *, mode='overlap', foot_x=None, hold_hysteresis_px=0.0):
+    """统一的怪物命中判定入口：支持 foot（脚点进框 + 连打防抖）与 overlap（面积阈值）。"""
+    if mode == 'foot':
+        return foot_intersects(box, bounds, x, y, foot_x=foot_x, x_margin=hold_hysteresis_px)
+    return intersects(box, bounds, x, y, min_overlap_area)
+
+
 def hit_bounds(skill, direction='right', error_world=None):
     """命中判定框（相对脚底，世界像素）；位置有误差时按误差内缩，内缩为空返回 None。
 

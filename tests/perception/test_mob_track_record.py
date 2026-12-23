@@ -38,7 +38,7 @@ def test_record_has_pose_and_one_row_per_mob():
                        'world_bbox': [90.0, -440.0, 60.0, 43.0], 'velocity': [-35.3, 0.0], 'action': 'move',
                        'seen_age_s': 0.0, 'fresh': True, 'in_range': True, 'attack_ready': True,
                        'killed_by_hp': False, 'score': 0.912, 'bbox': [600.0, 300.0, 60.0, 43.0],
-                       'first_seen_age_s': 2.0, 'raw_action': 'move', 'hp_empty': False}
+                       'first_seen_age_s': 2.0, 'raw_action': 'move', 'hp_empty': False, 'die_vanished': False}
     assert rows[1]['world_x'] is None and rows[1]['world_bbox'] is None and rows[1]['first_seen_age_s'] is None
     assert rows[1]['seen_age_s'] == 0.8 and rows[1]['fresh'] is False and rows[1]['in_range'] is False
 

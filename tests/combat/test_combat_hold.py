@@ -91,10 +91,24 @@ def test_hit_suspect_mob_keeps_the_skill_held():
     assert driver.active == {'attack'}
 
 
-def test_empty_hp_bar_releases_the_held_skill_before_death_is_confirmed():
-    """11-29：头顶已清空血条的怪不再按住技能（等它消失才确认会多放一次冰咆哮），也不为它重新出手。"""
+def test_empty_hp_bar_release_is_disabled_by_default():
+    """12-22：默认关闭怪物血条识别与空血条提前松键，避免误判丝血导致反复松键补刀。"""
+    cfg = load_config()
+    assert cfg['perception']['hp_bars']['enabled'] is False
+    assert cfg['combat']['release_on_empty_bar'] is False
     driver = Driver()
-    caster = CastController(driver, load_config())
+    caster = CastController(driver, cfg)
+    assert caster.cast(perception([mob()]))['ok']
+    caster.maintain(perception([dict(mob(action='hit_suspect'), hp_empty=True)]))
+    assert driver.active == {'attack'}
+
+
+def test_empty_hp_bar_releases_the_held_skill_when_explicitly_enabled():
+    """显式开启 release_on_empty_bar=True 时仍支持空血条提前松键。"""
+    cfg = load_config()
+    cfg['combat']['release_on_empty_bar'] = True
+    driver = Driver()
+    caster = CastController(driver, cfg)
     assert caster.cast(perception([mob()]))['ok']
     empty = dict(mob(action='hit_suspect'), hp_empty=True)
     caster.maintain(perception([empty]))
@@ -106,14 +120,58 @@ def test_empty_hp_bar_releases_the_held_skill_before_death_is_confirmed():
     assert driver.active == {'attack'}
 
 
-def test_empty_hp_bar_release_can_be_turned_off():
+def test_die_vanished_releases_after_human_reaction_and_cancels_if_mob_recovers():
+    """12-22 方案A：die_vanished 默认开启，经 release_reaction 人类松键延迟后松手；期间若怪重新露头则无缝继续按住。"""
+    import random
+
     cfg = load_config()
-    cfg['combat']['release_on_empty_bar'] = False
+    assert cfg['combat']['release_on_die_vanish'] is True
+    assert cfg['perception']['tracker']['die_release_vanish_s'] == pytest.approx(0.15)
+    now = [10.0]
     driver = Driver()
-    caster = CastController(driver, cfg)
+    caster = CastController(driver, cfg, clock=lambda: now[0])
+    caster.release_reaction.rng = random.Random(19)
     assert caster.cast(perception([mob()]))['ok']
-    caster.maintain(perception([dict(mob(action='hit_suspect'), hp_empty=True)]))
+
+    # 刚进入 die_vanished 且 empty_since=10.5：人类松键延迟窗口内不立刻松手
+    vanished = dict(mob(action='hit_suspect'), die_vanished=True)
+    p_van = perception([vanished])
+    p_van['attack'] = {'empty_since': 10.5}
+    now[0] = 10.55
+    caster.maintain(p_van)
+    assert driver.active == {'attack'} and caster.release_ready_at is not None
+
+    # 误报在松键前重新露头：无缝取消松键，不产生多一次重按
+    now[0] = 10.60
+    p_back = perception([mob(action='stand')])
+    p_back['attack'] = {'empty_since': None}
+    caster.maintain(p_back)
+    assert driver.active == {'attack'} and caster.release_ready_at is None
+
+    # 真正死亡消失后到点利落松手，且不会对 die_vanished 目标再次起手
+    p_van2 = perception([vanished])
+    p_van2['attack'] = {'empty_since': 11.0}
+    now[0] = 11.05
+    caster.maintain(p_van2)
+    assert driver.active == {'attack'} and caster.release_ready_at is not None
+    now[0] = caster.release_ready_at + 0.001
+    caster.maintain(p_van2)
+    assert not driver.active and caster.last_release_reason == 'no_target'
+    assert not caster.cast(p_van2)['ok']
+
+    # 框内还有别的活怪时照常按住
+    assert caster.cast(perception([mob(), dict(mob(i=2, action='hit_suspect'), die_vanished=True)]))['ok']
+    caster.maintain(perception([mob(), dict(mob(i=2, action='hit_suspect'), die_vanished=True)]))
     assert driver.active == {'attack'}
+
+    # 显式关闭 release_on_die_vanish=False 时回退到继续按住
+    cfg_off = load_config()
+    cfg_off['combat']['release_on_die_vanish'] = False
+    driver_off = Driver()
+    caster_off = CastController(driver_off, cfg_off, clock=lambda: now[0])
+    assert caster_off.cast(perception([mob()]))['ok']
+    caster_off.maintain(p_van2)
+    assert driver_off.active == {'attack'}
 
 
 def test_should_wait_min_hold_defers_walk_cut_and_sets_wakeup():
@@ -437,3 +495,37 @@ def test_only_behind_release_obeys_attack_min_and_release_reaction():
     assert drv.teleport_ready_at >= now[0] + 0.300 - 1e-6
     assert drv.reverse_teleport_ready_at >= now[0] + 0.460 - 1e-6
     assert drv.reverse_teleport_ready_at <= now[0] + 0.620 + 1e-6
+
+
+def test_perception_invalid_respects_attack_min_preventing_micro_hold(tmp_path):
+    """12-22：刚按下攻击键后遇短暂感知失效，须遵守 attack_min 最短按住保护，杜绝 1~14ms 超短微按。"""
+    import random
+    from src.input.humanize import HoldSampler
+
+    now = [100.0]
+    loop, core = scene(tmp_path)
+    try:
+        loop._submit = lambda *args: None
+        core.driver.holds = HoldSampler({'attack_min': [60, 80, 130]}, rng=random.Random(9))
+        loop.caster.clock = lambda: now[0]
+        frame(core, now[0], [mob()])
+        loop.tick(now[0])
+        assert core.driver.active == {'attack'} and loop.caster.holding is True
+
+        # 仅过 4ms 出现感知失效（如过期帧）：不得 4ms 立刻松开，须挂接唤醒等待 attack_min
+        now[0] = 100.004
+        core.snapshot['stale'] = True
+        loop.tick(now[0])
+        assert core.driver.active == {'attack'} and loop.caster.holding is True
+        assert not [e for e in loop.events if e.get('kind') == 'cast_release']
+        wakeup = loop.caster.next_wakeup_at()
+        assert wakeup is not None and 100.06 <= wakeup <= 100.13
+
+        # 满 attack_min 后若仍失效再干净松开，held_s 必然 ≥60ms
+        now[0] = wakeup + 0.001
+        loop.tick(now[0])
+        assert 'attack' not in core.driver.active and loop.caster.holding is False
+        rels = [e for e in loop.events if e.get('kind') == 'cast_release']
+        assert len(rels) == 1 and rels[0]['reason'] == 'perception_invalid' and rels[0]['held_s'] >= 0.06
+    finally:
+        loop.stop_session()

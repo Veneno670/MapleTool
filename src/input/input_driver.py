@@ -89,6 +89,28 @@ class InputDriver:
         with self._lock:
             self._move_ready_at = 0.0
 
+    def effective_facing(self) -> str | None:
+        """人物当前朝向：优先采信晚于上次换向按键加滞后余量的画面确认朝向，否则用按键朝向。"""
+        vis = self.visual_facing
+        if vis in ("left", "right") and self.visual_facing_at >= self.facing_changed_at + 0.35:
+            return vis
+        return self.facing if self.facing in ("left", "right") else None
+
+    def movement_ready_at(self, key: str) -> float:
+        """按移动键前需等待的最早截止时刻（施法收招锁移动 + 反向换向间隙）；无需等待返回 0.0。"""
+        if not self.exclusive or key not in MOVEMENT_KEYS or key in self.active:
+            return 0.0
+        now = self._clock()
+        deadline = min(self._move_ready_at, now + 1.0)
+        if (key in ("left", "right") and self.holds is not None
+                and "direction_reverse_gap" in self.holds.ranges
+                and self.last_dir_up_at is not None
+                and self.last_dir_key is not None and self.last_dir_key != key):
+            if self._dir_rev_cache is None or self._dir_rev_cache[0] != self.last_dir_up_at:
+                self._dir_rev_cache = (self.last_dir_up_at, self.holds.seconds("direction_reverse_gap", 0.082))
+            deadline = max(deadline, min(self.last_dir_up_at + self._dir_rev_cache[1], now + 1.0))
+        return deadline if deadline > now else 0.0
+
     def _wait_movement_ready(self, key: str, cancel=None) -> bool:
         if not self.exclusive or key in self.active:
             return not (cancel is not None and cancel.is_set())
@@ -100,14 +122,9 @@ class InputDriver:
                 if wait > 0:
                     self._sleep(min(wait, gap))
             return True
-        deadline = min(self._move_ready_at, self._clock() + 1.0)
-        if (key in ("left", "right") and self.holds is not None
-                and "direction_reverse_gap" in self.holds.ranges
-                and self.last_dir_up_at is not None
-                and self.last_dir_key is not None and self.last_dir_key != key):
-            if self._dir_rev_cache is None or self._dir_rev_cache[0] != self.last_dir_up_at:
-                self._dir_rev_cache = (self.last_dir_up_at, self.holds.seconds("direction_reverse_gap", 0.082))
-            deadline = max(deadline, min(self.last_dir_up_at + self._dir_rev_cache[1], self._clock() + 1.0))
+        deadline = self.movement_ready_at(key)
+        if deadline <= 0.0:
+            return not (cancel is not None and cancel.is_set())
         while True:
             if cancel is not None and cancel.is_set():
                 return False

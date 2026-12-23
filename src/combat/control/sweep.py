@@ -133,9 +133,21 @@ class SweepMixin:
         direction = next(iter(held)) if mode == 'walking' and len(held) == 1 else None
         if mode == 'walking' and self.cfg['skills'][self.caster.skill_name]['needs_facing'] and not direction:
             return False
-        result = self.caster.cast(perception, direction=direction)
+        preferred_facing = None
+        facing_meta = None
+        if mode == 'stationary' and direction is None and hasattr(self, '_choose_push_facing'):
+            preferred_facing, facing_meta = self._choose_push_facing(perception, now, holding=False)
+        result = self.caster.cast(perception, direction=direction, preferred_facing=preferred_facing)
         if not result.get('ok'):
             return False
+        if preferred_facing is not None and facing_meta is not None:
+            self._facing_turn_at = now
+            self._pending_push_facing = None
+            if hasattr(self, '_sample_push_facing_cooldowns'):
+                from src.combat.facing_push import push_facing_settings
+                self._sample_push_facing_cooldowns(push_facing_settings(self.cfg), bool(facing_meta.get('urgent')))
+            self._record({'timestamp': now, 'kind': 'facing_adjust', 'phase': 'pre_cast',
+                          'to': preferred_facing, **facing_meta})
         self._last_cast_time = result['cast_time']
         self.stats.total_casts += 1
         self._sweep_counts[f'{mode}_casts'] += 1
@@ -357,6 +369,8 @@ class SweepMixin:
             on_plat_f = (isinstance(pid_f, int) and pose.get('rope') is None and px_f is not None
                          and self._patrol_on_route(pid_f, px_f) and pid_f == self._single.plan.platform_id)
             self._flower_tick(now, px_f, on_plat_f)
+        if not targets and getattr(self.caster, 'facing_ready_at', None) is not None:
+            self.caster.facing_ready_at = None
         urgent_flower_walk = self._urgent_flower_needs_walk(pose)
         reacting = getattr(self.caster, 'reaction_wait', None)
         ready_now = self.caster.ready(now)
@@ -403,6 +417,9 @@ class SweepMixin:
         if moves and time.perf_counter() < getattr(self, '_walk_retry_at', 0.):
             moves = False
         if moves and self.caster.holding and not self._may_move_while_attacking(now):
+            moves = False
+        if (moves and targets and getattr(self.caster, 'facing_ready_at', None) is not None
+                and now < self.caster.facing_ready_at):
             moves = False
         if self.worker is None and self._sweep_hold_until is None and moves:
             self.sweep.navigation_penalties = dict(getattr(self.core.navigator, 'penalty', {}))

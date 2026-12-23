@@ -407,6 +407,118 @@ class RouteMixin:
         return ({'box_world': (x0, y0, x1-x0, y1-y0), 'color': (255, 200, 0), 'label': 'CHASE',
                  'line_world': ((left, surface), (right, surface))},)
 
+    def _push_facing_sampler(self, opts):
+        sampler = getattr(self, '_pf_sampler', None)
+        if sampler is None and not getattr(self, '_pf_sampler_init', False):
+            self._pf_sampler_init = True
+            ranges = {}
+            for key, bucket in (
+                ('turn_cooldown_range_s', 'turn_cd'),
+                ('hold_turn_cooldown_range_s', 'hold_turn_cd'),
+                ('hold_min_range_s', 'hold_min'),
+                ('urgent_hold_min_range_s', 'urgent_hold_min'),
+                ('urgent_turn_cooldown_range_s', 'urgent_turn_cd'),
+            ):
+                raw = opts.get(key)
+                if isinstance(raw, (list, tuple)) and len(raw) == 3 and float(raw[2]) > float(raw[0]):
+                    ranges[bucket] = tuple(float(v) * 1000.0 for v in raw)
+            if ranges:
+                from src.input.humanize import HoldSampler
+                sampler = HoldSampler(ranges, 0.5)
+                self._pf_sampler = sampler
+        return sampler
+
+    def _sample_push_facing_cooldowns(self, opts, urgent: bool = False):
+        sampler = self._push_facing_sampler(opts)
+        if sampler is not None:
+            self._facing_cd_start_s = sampler.seconds('turn_cd', opts['turn_cooldown_s'])
+            self._facing_cd_hold_s = sampler.seconds('hold_turn_cd', opts['hold_turn_cooldown_s'])
+            self._facing_cd_urgent_s = sampler.seconds('urgent_turn_cd', 0.45)
+        else:
+            self._facing_cd_start_s = opts['turn_cooldown_s']
+            self._facing_cd_hold_s = opts['hold_turn_cooldown_s']
+            self._facing_cd_urgent_s = 0.45
+
+    def _choose_push_facing(self, perception, now, *, holding=False):
+        """冰咆哮等无朝向对称技能 ±21px 推拉面向优化；所有转身冷却与最短按住均走偏右对数正态随机化。"""
+        from src.combat.facing_push import choose_push_facing, push_facing_settings
+        opts = push_facing_settings(self.cfg)
+        if not opts['enabled']:
+            return None, None
+        driver = getattr(self.core, 'driver', None)
+        current_facing = (driver.effective_facing() if driver is not None and hasattr(driver, 'effective_facing')
+                          else getattr(driver, 'facing', None))
+        pending = getattr(self, '_pending_push_facing', None)
+        if not holding and pending is not None:
+            p_dir, p_until, _p_reason, _p_gain = pending
+            if now > p_until or p_dir == current_facing:
+                self._pending_push_facing = None
+                pending = None
+        pose = (perception or {}).get('pose') or {}
+        pid = pose.get('platform')
+        graph = getattr(getattr(self.core, 'motion', None), 'graph', None)
+        platform = graph.platforms.get(pid) if (graph is not None and isinstance(pid, int)) else None
+        hazards = None
+        single = getattr(self, '_single', None)
+        if single is not None and getattr(single.plan, 'platform_id', None) == pid:
+            hazards = getattr(single.plan, 'hazards', None)
+        elif graph is not None and isinstance(pid, int) and platform is not None:
+            from src.combat.patrol.platform_plan import platform_side_hazards
+            hazards = platform_side_hazards(graph, pid, self.cfg)
+        mob_attacks = getattr(self, '_mob_attacks', None)
+        hurt = frozenset(getattr(self, '_hurt', None) or ())
+        decision = choose_push_facing(
+            perception, platform, hazards, current_facing, self.cfg,
+            mob_attacks=mob_attacks, hurt=hurt, holding=holding,
+        )
+        if not holding and pending is not None:
+            # 刚因 hold_release 松键准备转身：用最新一帧感知复核是否仍需转向同一边，怪已死/走远时直接放弃陈旧转身
+            p_dir = pending[0]
+            if decision is not None and decision.direction == p_dir:
+                return p_dir, {
+                    'reason': decision.reason,
+                    'gain': round(decision.gain, 1),
+                    'urgent': decision.urgent,
+                    'from_hold': True,
+                }
+            self._pending_push_facing = None
+        if decision is None:
+            return None, None
+        if not hasattr(self, '_facing_cd_start_s'):
+            self._sample_push_facing_cooldowns(opts)
+        last_turn = float(getattr(self, '_facing_turn_at', -1e9))
+        if holding:
+            held_since = getattr(self.caster, '_held_since', None) or getattr(self.caster, 'last_cast_time', None)
+            sampler = self._push_facing_sampler(opts)
+            cache_key = (held_since, bool(decision.urgent))
+            cache = getattr(self, '_pf_hold_min_cache', None)
+            if cache is None or cache[0] != cache_key:
+                if decision.urgent:
+                    need_min = sampler.seconds('urgent_hold_min', 0.17) if sampler is not None else 0.17
+                else:
+                    need_min = sampler.seconds('hold_min', opts['hold_min_s']) if sampler is not None else opts['hold_min_s']
+                self._pf_hold_min_cache = (cache_key, need_min)
+            min_hold = self._pf_hold_min_cache[1]
+            cd_need = float(self._facing_cd_urgent_s if decision.urgent else self._facing_cd_hold_s)
+            if held_since is not None and (now - float(held_since)) < min_hold:
+                return None, None
+            if (now - last_turn) < cd_need:
+                return None, None
+        else:
+            # 常规起手转身若仍处在上一次施法收招锁移动期间，不强行卡后摇点按（容易被游戏吞掉转身且拖慢出招）
+            if not decision.urgent:
+                rem_fn = getattr(driver, 'movement_hold_remaining', None)
+                if rem_fn is not None and float(rem_fn() or 0.0) > 0.0:
+                    return None, None
+            cd_need = float(self._facing_cd_urgent_s if decision.urgent else self._facing_cd_start_s)
+            if (now - last_turn) < cd_need:
+                return None, None
+        return decision.direction, {
+            'reason': decision.reason,
+            'gain': round(decision.gain, 1),
+            'urgent': decision.urgent,
+        }
+
     def _merged_step_watch(self, on_step, pid, x, now):
         """掉到合并的小台阶：记一条不报警的事件；回到选定平台时记用了多久（统计用，不报警）。"""
         drop = getattr(self, '_step_drop', None)
@@ -502,11 +614,13 @@ class RouteMixin:
         # 原来一旦见过死亡就 30 秒都算死（11-04，一击必杀时防将死的怪被读回活怪）；打不死一击的怪挨打时
         # 会被认成死亡，再这样算会丢下还活着的怪去追别的（11-25）。
         # 头顶已清空血条、等确认的怪也先不当目标（11-29：否则技能按到它消失，怪死后多放一次）；误报撤销后恢复。
-        release_empty = self.cfg['combat'].get('release_on_empty_bar', True)
+        release_empty = self.cfg['combat'].get('release_on_empty_bar', False)
+        release_die_vanish = self.cfg['combat'].get('release_on_die_vanish', True)
         self._dead_tracks = dead = {m['track_id']: now for m in perception.get('mobs') or ()
                                     if isinstance(m.get('track_id'), int)
                                     and (str(m.get('action', '')).startswith('die') or m.get('killed_by_hp')
-                                         or (release_empty and m.get('hp_empty')))}
+                                         or (release_empty and m.get('hp_empty'))
+                                         or (release_die_vanish and m.get('die_vanished')))}
         in_range = [m for m in in_range if m.get('track_id') not in dead]
         on_route = (isinstance(pid, int) and pose.get('rope') is None and x is not None
                     and self._patrol_on_route(pid, x))
@@ -539,7 +653,28 @@ class RouteMixin:
                 hs_sampler = HoldSampler(hs_ranges, 0.5)
                 self._hurt_step_sampler = hs_sampler
         in_range_ids = {m.get('track_id') for m in in_range}
-        live_hurt = [m for m in live_mobs(perception) if m['track_id'] in hurt and m['track_id'] not in dead]
+        reach = float(horizontal_reach(selected_skill(self.cfg)))
+        from src.combat.sites import is_long_range_mob, load_mob_attacks, mob_attack_range
+        mob_attacks = load_mob_attacks()
+        all_live = [m for m in live_mobs(perception) if m['track_id'] not in dead]
+        ranged_threats = set()
+        if on_platform and x is not None and opts.get('ranged_step_enabled', True):
+            plat_obj = self.core.motion.graph.platforms.get(pid)
+            here_y = plat_obj.surface_y_at(float(x)) if plat_obj is not None else pose.get('feet_y')
+            if here_y is not None:
+                for m in all_live:
+                    tid = m['track_id']
+                    if tid in in_range_ids:
+                        continue
+                    mid = m.get('mob_id')
+                    if not is_long_range_mob(mid, reach, mob_attacks):
+                        continue
+                    mx, my = float(m['world'][0]), float(m['world'][1])
+                    mrng = mob_attack_range(mid, mob_attacks)
+                    if abs(my - float(here_y)) <= 55.0 and abs(mx - float(x)) <= mrng + 20.0:
+                        ranged_threats.add(tid)
+        priority_step_ids = set(hurt) | ranged_threats
+        live_hurt = [m for m in all_live if m['track_id'] in priority_step_ids]
         live_hurt_ids = {m['track_id'] for m in live_hurt}
         for tid in list(out_since):
             if tid not in live_hurt_ids or tid in in_range_ids:
@@ -553,7 +688,6 @@ class RouteMixin:
                                  if hs_sampler is not None and 'out' in hs_sampler.ranges
                                  else float(opts['hurt_step_out_s']))
         if busy and owner == 'hurt_step_in':
-            reach = float(horizontal_reach(selected_skill(self.cfg)))
             stop_margin = float(opts.get('hurt_step_stop_margin_px', 20.0))
             targets = getattr(self, '_hurt_step_targets', frozenset())
             captured = (x is not None and any(
@@ -590,7 +724,7 @@ class RouteMixin:
             step_cd_need = float(getattr(self, '_hurt_step_cd_s', float(opts['hurt_step_cooldown_s'])))
             step_cd_ok = (now - getattr(self, '_hurt_step_at', -1e9)) >= step_cd_need
             if hold_ok and step_cd_ok and not (wait_cd is not None and wait_cd(now)):
-                step_bounds = single.plan.chase_bounds
+                step_bounds = getattr(single.plan, 'effective_chase_bounds', single.plan.chase_bounds)
                 if single.flower_waiting(x) and single.flower_point is not None:
                     fp = single.flower_point
                     stay_r = max(single.flower_stay_px, float(single.plan.flower_tolerance_px or 0.))
@@ -601,6 +735,7 @@ class RouteMixin:
                     perception, platform, step_bounds, self.cfg,
                     now=now, dead=dead, hurt=hurt, hurt_out_since=out_since, hurt_out_need=out_need,
                     unreachable=single.session.unreachable(now),
+                    ranged_threats=frozenset(ranged_threats),
                 )
                 if step_plan is not None:
                     speed = float(self.cfg['physics']['walk_speed'])
@@ -617,6 +752,7 @@ class RouteMixin:
                         'hurt': step_plan.hurt, 'hits': step_plan.hits,
                         'gap_px': round(step_plan.gap_px, 1),
                         'targets': sorted(self._hurt_step_targets),
+                        **({'ranged_threats': sorted(ranged_threats)} if ranged_threats else {}),
                     })
                     self._submit(
                         CombatAction('walk', pid, step_plan.goal_x,
@@ -625,18 +761,87 @@ class RouteMixin:
                     )
                     return False
 
+            # 悬崖救命 / 推拉面向纠偏：按住对称技能（如冰咆哮）期间若继续当前朝向会把怪吸进悬崖/贴脸或推出框外，
+            # 干净松键，下一拍点按转身再续打（全程不重叠发键）
+            if self.caster.holding and hasattr(self, '_choose_push_facing') and hasattr(self, '_release_cast'):
+                pf_dir, pf_meta = self._choose_push_facing(perception, now, holding=True)
+                if pf_dir is not None and pf_meta is not None:
+                    self._pending_push_facing = (pf_dir, now + 1.5, pf_meta['reason'], float(pf_meta['gain']))
+                    self._facing_turn_at = now
+                    from src.combat.facing_push import push_facing_settings
+                    self._sample_push_facing_cooldowns(push_facing_settings(self.cfg), bool(pf_meta.get('urgent')))
+                    self._record({'timestamp': now, 'kind': 'facing_adjust', 'phase': 'hold_release',
+                                  'to': pf_dir, **pf_meta})
+                    self._release_cast('facing_adjust', now, perception)
+                    return False
+
+            # 打空自纠偏：对最外缘目标持续施法满 whiff_step_s 仍 0 击杀、0 掉血、0 位移、0 受击反馈，自动朝目标补迈一小步
+            whiff_s = float(opts.get('whiff_step_s', 2.0))
+            whiff_cd = float(opts.get('whiff_step_cooldown_s', 3.0))
+            progress_at = getattr(self, '_hold_progress_at', None)
+            if (opts.get('whiff_step_enabled', True) and self.caster.holding
+                    and progress_at is not None and (now - progress_at) >= whiff_s
+                    and getattr(self, '_hold_kills', 0) == 0
+                    and not getattr(self, '_hold_hp_drop_seen', False)
+                    and (now - getattr(self, '_whiff_step_at', -1e9)) >= whiff_cd
+                    and x is not None and not (wait_cd is not None and wait_cd(now))):
+                has_hit_evidence = any(
+                    (isinstance(m.get('hp_ratio'), (int, float)) and float(m['hp_ratio']) < 0.99)
+                    or str(m.get('action', '')).lower().startswith('hit')
+                    for m in in_range
+                )
+                if not has_hit_evidence:
+                    platform = self.core.motion.graph.platforms.get(pid)
+                    here_y = platform.surface_y_at(float(x)) if platform is not None else pose.get('feet_y')
+                    edge_min = max(120.0, reach - 25.0)
+                    edge_mobs = [
+                        m for m in in_range
+                        if here_y is not None and abs(float(m['world'][1]) - float(here_y)) <= 55.0
+                        and abs(float(m['world'][0]) - float(x)) >= edge_min
+                    ]
+                    if edge_mobs:
+                        target = min(edge_mobs, key=lambda m: abs(float(m['world'][0]) - float(x)))
+                        mx = float(target['world'][0])
+                        step_px = float(opts.get('whiff_step_px', 50.0))
+                        avoid_px = float(opts.get('hurt_step_avoid_px', 55.0))
+                        direction_sign = 1.0 if mx > float(x) else -1.0
+                        raw_goal = float(x) + direction_sign * step_px
+                        if direction_sign > 0:
+                            raw_goal = min(raw_goal, mx - avoid_px)
+                        else:
+                            raw_goal = max(raw_goal, mx + avoid_px)
+                        sb = getattr(single.plan, 'effective_chase_bounds', single.plan.chase_bounds)
+                        goal_x = round(min(max(raw_goal, float(sb[0])), float(sb[1])), 1)
+                        if abs(goal_x - float(x)) >= 25.0:
+                            speed = float(self.cfg['physics']['walk_speed'])
+                            self._whiff_step_at = now
+                            self._hold_progress_at = now
+                            self._sweep_hold_until = None
+                            self._sweep_kind = 'walk'
+                            self._record({
+                                'timestamp': now, 'kind': 'whiff_step_in',
+                                'x': round(float(x), 1), 'goal_x': goal_x,
+                                'target_id': target['track_id'],
+                                'mob_dx': round(mx - float(x), 1),
+                            })
+                            self._submit(
+                                CombatAction('walk', pid, goal_x,
+                                             timeout_s=abs(goal_x - float(x)) / speed * 2. + 4.),
+                                'whiff_step_in', now,
+                            )
+                            return False
+
         if single.plan.chase and on_platform and not in_range and (not flower_due or single.flower_waiting(x)):
             platform = self.core.motion.graph.platforms.get(pid)
-            plan, reason = plan_chase(perception, platform, single.plan.chase_bounds, self.cfg, now=now,
+            plan, reason = plan_chase(perception, platform, getattr(single.plan, 'effective_chase_bounds', single.plan.chase_bounds), self.cfg, now=now,
                                       home_x=single.anchor_x, unreachable=single.session.unreachable(now),
                                       round_trip=single.anchor_on, near_ok=single.session.near_allowed(now) or urgent,
-                                      dead=dead, hurt=hurt)
+                                      dead=dead, hurt=hurt, mob_attacks=mob_attacks)
             single.session.note(reason, now)
             if (plan is None and hurt and reason not in ('engaged', None)
                     and (reason != self._hurt_skip_last_reason or now - self._hurt_skip_log_at >= 1.0)):
                 self._hurt_skip_last_reason = reason
                 self._hurt_skip_log_at = now
-                reach = horizontal_reach(selected_skill(self.cfg))
                 hurt_rows = [{'id': m['track_id'], 'x': round(float(m['world'][0]), 1),
                               'gap': round(abs(float(m['world'][0]) - float(x)) - reach, 1),
                               'hp': m.get('hp_ratio')}
@@ -644,8 +849,17 @@ class RouteMixin:
                 self._record({'timestamp': now, 'kind': 'chase_skip_hurt', 'reason': reason,
                               'x': round(float(x), 1), 'hurt_mobs': hurt_rows})
         self._chase_zone = self._chase_zone_view(single, pid, x) if single.plan.chase and on_platform else None
+        # 追长手远程怪途中不等刚擦边就急刹车：若框里全是需要扣深的长手远程怪、且都还卡在外缘，继续多迈一段再停步
+        chase_engaged = bool(in_range)
+        if (chase_engaged and busy and owner == 'anchor_chase' and x is not None
+                and single.chase_goal is not None and abs(float(x) - float(single.chase_goal)) > 12.0):
+            r_inset = float(opts.get('ranged_engage_inset_px', 35.0))
+            if r_inset > 0 and all(is_long_range_mob(m.get('mob_id'), reach, mob_attacks) for m in in_range):
+                deep_limit = max(80.0, reach - r_inset)
+                if all(abs(float(m['world'][0]) - float(x)) > deep_limit for m in in_range):
+                    chase_engaged = False
         command = single.update(now, on_platform=on_platform, x=x if x is not None else math.nan,
-                                engaged=bool(in_range), busy=busy, cancellable=cancellable, owner=owner,
+                                engaged=chase_engaged, busy=busy, cancellable=cancellable, owner=owner,
                                 chase_plan=plan, flower_due=flower_due,
                                 blind_step=None,
                                 urgent=urgent, flower_urgent=self._flower_urgent,
@@ -685,11 +899,13 @@ class RouteMixin:
             return True
         pose = perception['pose']
         pid, x = pose.get('platform'), pose.get('x')
-        release_empty = self.cfg['combat'].get('release_on_empty_bar', True)
+        release_empty = self.cfg['combat'].get('release_on_empty_bar', False)
+        release_die_vanish = self.cfg['combat'].get('release_on_die_vanish', True)
         self._dead_tracks = dead = {m['track_id']: now for m in perception.get('mobs') or ()
                                     if isinstance(m.get('track_id'), int)
                                     and (str(m.get('action', '')).startswith('die') or m.get('killed_by_hp')
-                                         or (release_empty and m.get('hp_empty')))}
+                                         or (release_empty and m.get('hp_empty'))
+                                         or (release_die_vanish and m.get('die_vanished')))}
         in_range = [m for m in in_range if m.get('track_id') not in dead]
         busy = self.worker is not None
         owner = self._owner if busy else None

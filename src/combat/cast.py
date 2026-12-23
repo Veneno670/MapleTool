@@ -75,7 +75,7 @@ class ReactionDelay:
             self._recast_plans[track_id] = plan
         return plan
 
-    def decisive(self, perception, released_at=None):
+    def decisive(self, perception, released_at=None, cfg=None):
         """框内活怪里最早可以出手的那一只：{'track_id','tier','delay_s','ready_at'}；
         松键后同一只怪重新出手：配了 recast_ms 时按复现帧起算一档紧凑复打延迟，未配时返回 None；
         没有进框时刻的信息也返回 None。"""
@@ -84,7 +84,7 @@ class ReactionDelay:
         obs_ts = (perception or {}).get('timestamp')
         has_recast = 'recast' in self.sampler.ranges
         best = None
-        for m in attack_targets(perception):
+        for m in attack_targets(perception, cfg):
             if not m.get('in_range'):
                 continue
             tid = m['track_id']
@@ -156,13 +156,14 @@ class CastController:
         self.release_ready_at = None
         self.behind_release_ready_at = None
         self.min_hold_ready_at = None
+        self.facing_ready_at = None
         self._lock = threading.RLock()
 
     def next_wakeup_at(self):
-        """返回战斗循环应提前唤醒的最早截止时刻（出手反应 / 松键反应 / 重按冷却 / 最短按住）。"""
+        """返回战斗循环应提前唤醒的最早截止时刻（出手反应 / 松键反应 / 重按冷却 / 最短按住 / 转身等待）。"""
         ts = [t for t in (self.reaction_ready_at, self.repress_ready_at,
                           self.release_ready_at, self.behind_release_ready_at,
-                          self.min_hold_ready_at) if t is not None]
+                          self.min_hold_ready_at, self.facing_ready_at) if t is not None]
         return min(ts) if ts else None
 
     def reaction_wait(self, perception, now=None):
@@ -170,7 +171,7 @@ class CastController:
         if self.reaction is None or self.holding:
             self.reaction_ready_at = None
             return None
-        plan = self.reaction.decisive(perception, self.released_at)
+        plan = self.reaction.decisive(perception, self.released_at, self.cfg)
         now = self.clock() if now is None else now
         waiting = plan is not None and now < plan['ready_at']
         self.reaction_ready_at = plan['ready_at'] if waiting else None    # 战斗循环按它提前醒来，不等下一拍
@@ -237,6 +238,7 @@ class CastController:
             self.release_ready_at = None
             self.behind_release_ready_at = None
             self.min_hold_ready_at = None
+            self.facing_ready_at = None
 
     def should_wait_min_hold(self, now: float | None = None) -> bool:
         """常规走位（吃花/回站点/追怪）准备松开按住的攻击键前，若未满本次最短按住时长则先稍等再切，防 0~45ms 超短微按。"""
@@ -293,17 +295,22 @@ class CastController:
             if not self.holding:
                 self._held_key = self._held_skill = None
                 return
+            self.facing_ready_at = None
             skill = self.cfg['skills'][self.skill_name]
-            from src.common.skills import hit_bounds, intersects, perception_inset
+            from src.common.skills import hit_bounds, hit_mode, hold_hysteresis_px, mob_intersects, perception_inset
             pose = perception.get('pose', {})
             targets = attack_targets(perception, self.cfg)
             inset = perception_inset(perception)
+            mode = hit_mode(self.cfg)
+            hyst = hold_hysteresis_px(self.cfg) if mode == 'foot' else 0.0
             if skill.get('needs_facing') and can_attack(perception) and inset is not None:
                 bounds = hit_bounds(skill, self.driver.facing, inset)
                 targets = [] if bounds is None else [
-                    m for m in targets if intersects(m.get('world_bbox'), bounds,
-                                                    pose['x'], pose['feet_y'],
-                                                    m.get('min_overlap_area', 0))]
+                    m for m in targets if mob_intersects(
+                        m.get('world_bbox'), bounds, pose['x'], pose['feet_y'],
+                        m.get('min_overlap_area', 0), mode=mode,
+                        foot_x=(float(m['world'][0]) if m.get('world') else None),
+                        hold_hysteresis_px=hyst)]
             elif inset is None:
                 # 位置误差非法：失败关闭，不能把无效误差当成零误差继续按住
                 targets = []
@@ -371,34 +378,40 @@ class CastController:
         return self.last_cast_time is None or now >= self.last_cast_time + self._tap_interval_s
 
     def waiting_cast_cooldown(self, now=None):
-        """未按住攻击键、且仅因重按冷却或瞬移后出手底线暂未到点而不能立刻出手。"""
+        """未按住攻击键、且仅因重按冷却、瞬移后出手底线或等后摇结束再转身而不能立刻出手。"""
         now = self.clock() if now is None else now
         if self.hold_mode and self.holding:
             return False
         cast_ready = float(getattr(self.driver, 'cast_ready_at', 0.0) or 0.0)
-        return now < max(self._repress_ready_at, cast_ready)
+        facing_ready = float(self.facing_ready_at or 0.0)
+        return now < max(self._repress_ready_at, cast_ready, facing_ready)
 
-    def cast(self, perception, direction=None):
+    def cast(self, perception, direction=None, preferred_facing=None):
         with self._lock:
             self.maintain(perception)
-            return self._cast(perception, direction)
+            return self._cast(perception, direction, preferred_facing=preferred_facing)
 
-    def _cast(self, perception, direction=None):
+    def _cast(self, perception, direction=None, preferred_facing=None):
         if not can_attack(perception):
             return {'ok': False, 'reason': 'player_not_grounded'}
-        from src.common.skills import hit_bounds, intersects, perception_inset
+        from src.common.skills import hit_bounds, hit_mode, mob_intersects, perception_inset
         inset = perception_inset(perception)
         if inset is None:
             return {'ok': False, 'reason': 'position_uncertain'}
+        mode = hit_mode(self.cfg)
         mobs = [m for m in attack_targets(perception, self.cfg) if m.get('in_range')]
         if not self.ready() or (not mobs and not self.cfg['skills'][self.skill_name].get('needs_facing')):
             return {'ok': False, 'reason': 'no_target_or_cooldown'}
         if self.reaction_wait(perception) is not None:
             return {'ok': False, 'reason': 'reaction_wait'}
-        react = None if self.reaction is None else self.reaction.decisive(perception, self.released_at)
+        react = None if self.reaction is None else self.reaction.decisive(perception, self.released_at, self.cfg)
         skill = self.cfg['skills'][self.skill_name]
         pose = perception['pose']
         mobs.sort(key=lambda m: (abs(m['world'][0]-pose['x']), m['track_id']))
+        self.facing_ready_at = None
+        cur_facing = (self.driver.effective_facing() if hasattr(self.driver, 'effective_facing')
+                      else getattr(self.driver, 'facing', None))
+        ready_fn = getattr(self.driver, 'movement_ready_at', None)
         if skill['needs_facing']:
             directions = (direction,) if direction in ('left', 'right') else ('left', 'right')
             choices = {}
@@ -406,22 +419,48 @@ class CastController:
                 bounds = hit_bounds(skill, facing, inset)
                 choices[facing] = [] if bounds is None else [
                     m for m in attack_targets(perception, self.cfg)
-                    if intersects(m.get('world_bbox'), bounds, pose['x'], pose['feet_y'],
-                                  m.get('min_overlap_area', 0))]
+                    if mob_intersects(m.get('world_bbox'), bounds, pose['x'], pose['feet_y'],
+                                      m.get('min_overlap_area', 0), mode=mode,
+                                      foot_x=(float(m['world'][0]) if m.get('world') else None))]
             facing = max(directions, key=lambda d: (min(len(choices[d]), int(skill['mob_count'])),
                                                     -min((abs(m['world'][0]-pose['x']) for m in choices[d]), default=float('inf')),
                                                     -min((m['track_id'] for m in choices[d]), default=float('inf')),
-                                                    d == self.driver.facing))
+                                                    d == cur_facing))
             mobs = sorted(choices[facing], key=lambda m: (abs(m['world'][0]-pose['x']), m['track_id']))
             if not mobs:
                 return {'ok': False, 'reason': 'no_target_or_cooldown'}
-            if direction is None and facing != self.driver.facing:
+            if direction is None and facing != cur_facing:
+                ready_at = float(ready_fn(facing) or 0.0) if ready_fn is not None else 0.0
+                if ready_at > self.clock():
+                    self.facing_ready_at = ready_at
+                    return {'ok': False, 'reason': 'facing_wait'}
                 self.driver.key_down(facing)
                 try:
                     if self.wait(hold_s(self.driver, 'facing', self.cfg['combat']['facing_tap_ms']/1000)):
                         return {'ok': False, 'reason': 'cancelled'}
                 finally:
                     self.driver.key_up(facing)
+        elif (direction is None and preferred_facing in ('left', 'right')
+              and preferred_facing != cur_facing
+              and not ({'left', 'right'} & self.driver.active)):
+            # 若仍在施法收招锁移动或反向换向间隙内，非阻塞返回并挂接精确唤醒，杜绝在主循环内硬睡 ~500ms 拖出过期帧与超短按
+            ready_at = float(ready_fn(preferred_facing) or 0.0) if ready_fn is not None else 0.0
+            if ready_at > self.clock():
+                self.facing_ready_at = ready_at
+                return {'ok': False, 'reason': 'facing_wait'}
+            # 对称技能（如冰咆哮）±21px 推拉面向优化：点按方向键走 facing=[30,40,70]ms 偏右对数正态；
+            # exclusive_keys=true 时驱动在 key_down(attack) 自动按 action_gap=[25,38,75]ms 偏右对数正态错开，不重复叠加固定 30ms 尖峰
+            self.driver.key_down(preferred_facing)
+            try:
+                if self.wait(hold_s(self.driver, 'facing', self.cfg['combat']['facing_tap_ms']/1000)):
+                    return {'ok': False, 'reason': 'cancelled'}
+            finally:
+                self.driver.key_up(preferred_facing)
+            if not getattr(self.driver, 'exclusive', False):
+                gap_s = hold_s(self.driver, 'action_gap',
+                               max(0., float(self.cfg['combat'].get('cast_after_move_ms', 30))) / 1000.0)
+                if gap_s > 0 and self.wait(gap_s):
+                    return {'ok': False, 'reason': 'cancelled'}
         candidates = mobs[:int(skill['mob_count'])]
         key = skill['key']
         # M4 发布的 Pose 可能比 M3 最新定位慢一帧，按键前再次确认落地。

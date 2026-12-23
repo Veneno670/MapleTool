@@ -70,6 +70,7 @@ class TrackedMob:
     raw_action: str = ''            # 识别器给出的原始动作（action 是确认死亡后的对外标签）
     hp_empty: bool = False          # 头顶出现过清空血条、死亡还没确认（怪还在画面里）：按住的技能可以先松开
     hp_ratio: float | None = None   # 最近未被伤害数字遮挡时读到的血条填充比例 (0, 1]；遮挡期间短暂保留供残怪补刀与卡怪判定
+    die_vanished: bool = False      # 见过视觉死亡动作且已从画面消失满 die_release_vanish_s（死亡尚未满 death_vanish_s 正式确认）：战斗层可先松键
 
     def brief(self):
         result = asdict(self)
@@ -95,6 +96,7 @@ class _Track:
     killed_until: float | None = None   # 确认死亡后保持死亡到此刻：死亡动画末尾读成活体动作也不复活
     raw_action: str = ''                # 最近一次检测的原始动作
     die_since: float | None = None      # 死亡迹象（死亡动作 / 清空血条）挂起起点，尚未确认
+    die_anim_seen: bool = False         # 本次死亡迹象期间是否亲眼见过视觉死亡动作（区别于仅由血条触发）
     hp_empty: bool = False              # 挂起期间见过清空血条：确认后标成 die_hp
     hp_until: float | None = None       # 清空血条后到此刻前，读成活体也不撤销死亡迹象
     hp_since: float | None = None       # 这次挂起里第一次看到清空血条的时刻（不随后续帧刷新）
@@ -123,8 +125,8 @@ class MobTracker:
         defaults = dict(fresh_s=.5, drop_s=.6, max_distance=90, min_iou=.05,
                         distance_weight=1., iou_weight=.35, ema_alpha=.6,
                         velocity_alpha=.4, max_predict_s=.5, damping=.85,
-                        max_speed=500, max_dt=.6, death_vanish_s=.5, death_hold_s=1.,
-                        hp_release_s=.6, hp_ratio_ttl_s=3.5)
+                        max_speed=500, max_dt=.6, death_vanish_s=.5, die_release_vanish_s=.15,
+                        death_hold_s=1., hp_release_s=.6, hp_ratio_ttl_s=3.5)
         self.cfg = {key: _time(cfg.get(key, value)) for key, value in defaults.items()}
         for key, value in self.cfg.items():
             if value < 0:
@@ -196,6 +198,7 @@ class MobTracker:
         track.action = (HP_KILLED_ACTION if track.hp_empty
                         else track.raw_action if _is_die(track.raw_action) else 'die1')
         track.die_since = track.hp_until = track.hp_since = track.hp_release_until = None
+        track.die_anim_seen = False
         track.hp_empty = False
         track.hp_ratio = track.hp_ratio_ts = None
         track.killed_until = ts + self.cfg["death_hold_s"]
@@ -216,6 +219,14 @@ class MobTracker:
                                            and track.killed_until is None
                                            and ts - track.hp_ratio_ts <= self.cfg["hp_ratio_ttl_s"])
                         else None)
+            die_vanish_s = self.cfg["die_release_vanish_s"]
+            die_vanished = (
+                die_vanish_s > 0
+                and track.die_anim_seen
+                and track.die_since is not None
+                and track.killed_until is None
+                and ts - track.last_seen >= die_vanish_s
+            )
             result.append(TrackedMob(
                 track.track_id, track.mob_id, screen, track.score, track.action,
                 ts, track.last_seen, track.velocity,
@@ -227,7 +238,8 @@ class MobTracker:
                 # 只在第一次看到空血条后 hp_release 窗口内对外标空：剩一丝血读成空条时，过后接着打（11-29/12-04）
                 hp_empty=(track.hp_empty and track.killed_until is None and hp_until is not None
                           and ts < hp_until),
-                hp_ratio=hp_ratio))
+                hp_ratio=hp_ratio,
+                die_vanished=die_vanished))
         return tuple(result)
 
     def mark_killed(self, track_ids, ts: float, hold_s: float = 1.5) -> None:
@@ -314,6 +326,8 @@ class MobTracker:
                     or (track.hp_until is not None and seen < track.hp_until))):
                 # 挂起中读到受击标签不撤销：模板识别会把将死的怪读成 hit1（11-04）；YOLO 的受击僵直站起来是 stand
                 track.score = score
+                if _is_die(detection.action):
+                    track.die_anim_seen = True
                 if track.die_since is None:
                     track.die_since = seen
                 # 挂起中（怪还在画面里）：按受击的活怪处理，跟随位置、算作新鲜，但击退不计入速度
@@ -326,6 +340,7 @@ class MobTracker:
                 track.first_seen = seen     # 确认死亡后又在原处出现活怪：当新刷的怪
                 track.hp_ratio = track.hp_ratio_ts = None
             track.die_since = track.hp_until = track.hp_since = track.hp_release_until = None   # 站起来了：挂起的死亡是受击僵直
+            track.die_anim_seen = False
             track.hp_empty = False
             track.score, track.action = score, detection.action
             dt = seen - track.last_seen

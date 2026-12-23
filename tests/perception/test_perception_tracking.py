@@ -421,3 +421,55 @@ def test_hit_label_while_suspect_keeps_pending_death():
     mot.update([det(ts=.1, action="die1")], .1)
     assert mot.update([det(ts=.3, action="hit1")], .3)[0].action == "hit_suspect"
     assert mot.predict(.8)[0].action == "die1"
+
+
+def test_die_vanished_triggers_early_for_release_while_keeping_death_confirm_at_half_second():
+    """12-22 方案A：见过视觉死亡动作且消失满 die_release_vanish_s（0.15s）即标 die_vanished，
+    但正式死亡确认仍等满 death_vanish_s（0.5s），未见死亡动作的活怪和仅空血条怪不受影响。"""
+    mot = tracker(die_release_vanish_s=.15, death_vanish_s=.5)
+    mot.update([det()], 0)
+    dying, = mot.update([det(ts=.1, action="die1")], .1)
+    assert dying.action == "hit_suspect" and not dying.die_vanished     # 还在画面里，不触发
+
+    still_waiting, = mot.predict(.24)                                    # 消失 0.14s < 0.15s
+    assert still_waiting.action == "hit_suspect" and still_waiting.fresh and not still_waiting.die_vanished
+
+    vanished, = mot.predict(.25)                                         # 消失满 0.15s：触发松键标记，仍未正式判死
+    assert vanished.action == "hit_suspect" and vanished.fresh and vanished.die_vanished
+
+    confirmed, = mot.predict(.61)                                        # 消失满 0.5s：正式确认死亡
+    assert confirmed.action == "die1" and not confirmed.die_vanished
+
+
+def test_die_vanished_ignores_live_occlusion_and_hp_only_and_resets_on_comeback():
+    """未见死亡动作的活怪遮挡、仅血条判空不触发 die_vanished；误报死亡后怪重新露头立即清除且不裂轨。"""
+    mot = tracker(die_release_vanish_s=.15, death_vanish_s=.5)
+    # 1. 纯活怪被特效遮挡 0.25s：绝不触发 die_vanished
+    mot.update([det(x=0, ts=0)], 0)
+    occluded, = mot.predict(.25)
+    assert occluded.fresh and not occluded.die_vanished
+
+    # 2. 仅空血条（从未见过视觉 die 动作）消失 0.25s：不触发 die_vanished
+    mot.mark_killed([1], .25, 1.5)
+    hp_only, = mot.predict(.45)
+    assert hp_only.action == "hit_suspect" and not hp_only.die_vanished
+
+    # 3. 见过 die1 后消失触发 die_vanished，但在 0.5s 前又重新识别为 die1/hit1 或站起来：立即清零不裂轨
+    mot2 = tracker(die_release_vanish_s=.15, death_vanish_s=.5)
+    first, = mot2.update([det(x=0, ts=0)], 0)
+    mot2.update([det(x=0, ts=.1, action="die1")], .1)
+    assert mot2.predict(.26)[0].die_vanished is True
+    # 再次看到 hit1/die1 刷新 last_seen：计时归零
+    seen_again, = mot2.update([det(x=0, ts=.28, action="hit1")], .28)
+    assert seen_again.track_id == first.track_id and not seen_again.die_vanished
+    assert mot2.predict(.44)[0].die_vanished is True
+    # 误报恢复成活怪 stand：保持原 track_id 与 first_seen，彻底撤销 die_vanished
+    recovered, = mot2.update([det(x=0, ts=.46, action="stand")], .46)
+    assert recovered.track_id == first.track_id and recovered.first_seen == 0
+    assert recovered.action == "stand" and not recovered.die_vanished
+
+    # 4. die_release_vanish_s=0 关闭该功能
+    mot_off = tracker(die_release_vanish_s=0, death_vanish_s=.5)
+    mot_off.update([det(ts=0)], 0)
+    mot_off.update([det(ts=.1, action="die1")], .1)
+    assert not mot_off.predict(.4)[0].die_vanished

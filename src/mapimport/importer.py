@@ -98,8 +98,9 @@ def import_map(map_id: str, source: Path, render: bool, maps_root: Path | None =
         mob_ids = [str(life["id"]) for life in doc["life"] if life.get("type") == "m" and life.get("id") is not None]
         if mob_ids:
             try:
-                from src.bundle_parser.mob_catalog import extract_levels
+                from src.bundle_parser.mob_catalog import extract_attacks, extract_levels
                 extract_levels(source, ROOT / "data" / "mobs" / "levels.json", mob_ids, assets=assets, merge=True)
+                extract_attacks(source, ROOT / "data" / "mobs" / "attacks.json", mob_ids, assets=assets, merge=True)
             except Exception:
                 pass
     # Release cyclic UnityPy environments before starting the renderer process.

@@ -1,0 +1,4508 @@
+{
+  "version": 1,
+  "extracted_at": "2026-12-19T17:12:23.733607+00:00",
+  "mobs": {
+    "0100100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 8,
+      "attacks": []
+    },
+    "0100101": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 15,
+      "attacks": []
+    },
+    "0120100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 20,
+      "attacks": []
+    },
+    "0130100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 40,
+      "attacks": []
+    },
+    "0130101": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 40,
+      "attacks": []
+    },
+    "0210100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 50,
+      "attacks": []
+    },
+    "1110100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 250,
+      "attacks": []
+    },
+    "1110101": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 250,
+      "attacks": []
+    },
+    "1120100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 200,
+      "attacks": []
+    },
+    "1130100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 300,
+      "attacks": []
+    },
+    "1140100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 330,
+      "attacks": []
+    },
+    "1210100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 75,
+      "attacks": []
+    },
+    "1210101": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 120,
+      "attacks": []
+    },
+    "1210102": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 80,
+      "attacks": []
+    },
+    "1210103": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 30,
+      "max_hp": 240,
+      "attacks": []
+    },
+    "2110200": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 300,
+      "attacks": []
+    },
+    "2130100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 550,
+      "attacks": []
+    },
+    "2130103": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 50,
+      "max_hp": 285,
+      "attacks": []
+    },
+    "2220000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 2000,
+      "attacks": []
+    },
+    "2220100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 350,
+      "attacks": []
+    },
+    "2230100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 720,
+      "attacks": []
+    },
+    "2230101": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 500,
+      "attacks": []
+    },
+    "2230102": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 550,
+      "attacks": []
+    },
+    "2230110": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 500,
+      "attacks": []
+    },
+    "2230111": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 600,
+      "attacks": []
+    },
+    "2300100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 30,
+      "max_hp": 300,
+      "attacks": []
+    },
+    "3000000": {
+      "ranged": true,
+      "max_range_px": 280.0,
+      "pushed": 10,
+      "max_hp": 900,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 280.0
+        }
+      ]
+    },
+    "3000001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "3000002": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "3000003": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "3000004": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "3110100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1200,
+      "attacks": []
+    },
+    "3210100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1000,
+      "attacks": []
+    },
+    "3210200": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1100,
+      "attacks": []
+    },
+    "3210201": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1100,
+      "attacks": []
+    },
+    "3210202": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1100,
+      "attacks": []
+    },
+    "3210800": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1,
+      "max_hp": 1500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "3220000": {
+      "ranged": true,
+      "max_range_px": 288.0,
+      "pushed": 1,
+      "max_hp": 7000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 288.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "3230100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1250,
+      "attacks": []
+    },
+    "3230101": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 50,
+      "max_hp": 1200,
+      "attacks": []
+    },
+    "3230102": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1950,
+      "attacks": []
+    },
+    "3230200": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 100,
+      "max_hp": 1300,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "3230300": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 1700,
+      "attacks": []
+    },
+    "3230301": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 1700,
+      "attacks": []
+    },
+    "4090000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100,
+      "max_hp": 2200,
+      "attacks": []
+    },
+    "4130100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 200,
+      "max_hp": 2700,
+      "attacks": []
+    },
+    "4130101": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 2000,
+      "max_hp": 2550,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "4130102": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 300,
+      "max_hp": 2700,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "4130104": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 300,
+      "max_hp": 2700,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "4230100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 2000,
+      "attacks": []
+    },
+    "4230101": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 100,
+      "max_hp": 1800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "4230102": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 2800,
+      "attacks": []
+    },
+    "4230103": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100,
+      "max_hp": 2200,
+      "attacks": []
+    },
+    "4230104": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 400,
+      "max_hp": 3000,
+      "attacks": []
+    },
+    "4230105": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 100,
+      "max_hp": 2100,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "4230106": {
+      "ranged": true,
+      "max_range_px": 210.0,
+      "pushed": 200,
+      "max_hp": 2500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 210.0
+        }
+      ]
+    },
+    "4230107": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 1600,
+      "attacks": []
+    },
+    "4230108": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 2300,
+      "attacks": []
+    },
+    "4230122": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 100,
+      "max_hp": 2100,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "4230125": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100,
+      "max_hp": 2450,
+      "attacks": []
+    },
+    "4230126": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100,
+      "max_hp": 2750,
+      "attacks": []
+    },
+    "4230400": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1700,
+      "max_hp": 2650,
+      "attacks": []
+    },
+    "5090000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 400,
+      "max_hp": 4800,
+      "attacks": []
+    },
+    "5100000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 3700,
+      "attacks": []
+    },
+    "5100001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 3700,
+      "attacks": []
+    },
+    "5100002": {
+      "ranged": false,
+      "max_range_px": 110.0,
+      "pushed": 500,
+      "max_hp": 3600,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 110.0
+        }
+      ]
+    },
+    "5120000": {
+      "ranged": true,
+      "max_range_px": 210.0,
+      "pushed": 500,
+      "max_hp": 4000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 210.0
+        }
+      ]
+    },
+    "5120001": {
+      "ranged": true,
+      "max_range_px": 220.0,
+      "pushed": 500,
+      "max_hp": 4200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 220.0
+        }
+      ]
+    },
+    "5120002": {
+      "ranged": true,
+      "max_range_px": 220.0,
+      "pushed": 500,
+      "max_hp": 4200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 220.0
+        }
+      ]
+    },
+    "5120003": {
+      "ranged": true,
+      "max_range_px": 220.0,
+      "pushed": 500,
+      "max_hp": 4200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 220.0
+        }
+      ]
+    },
+    "5130100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 3200,
+      "attacks": []
+    },
+    "5130101": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1000,
+      "max_hp": 4000,
+      "attacks": []
+    },
+    "5130102": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1500,
+      "max_hp": 4800,
+      "attacks": []
+    },
+    "5130103": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 3800,
+      "attacks": []
+    },
+    "5130104": {
+      "ranged": true,
+      "max_range_px": 161.0,
+      "pushed": 800,
+      "max_hp": 4600,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 161.0
+        }
+      ]
+    },
+    "5130105": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 4400,
+      "attacks": []
+    },
+    "5130106": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 4400,
+      "attacks": []
+    },
+    "5130107": {
+      "ranged": true,
+      "max_range_px": 150.0,
+      "pushed": 800,
+      "max_hp": 4500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 100.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 150.0
+        }
+      ]
+    },
+    "5130108": {
+      "ranged": true,
+      "max_range_px": 150.0,
+      "pushed": 600,
+      "max_hp": 4500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 100.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 150.0
+        }
+      ]
+    },
+    "5140000": {
+      "ranged": true,
+      "max_range_px": 161.0,
+      "pushed": 1000,
+      "max_hp": 5800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 161.0
+        }
+      ]
+    },
+    "5150000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1100,
+      "max_hp": 6000,
+      "attacks": []
+    },
+    "5150001": {
+      "ranged": true,
+      "max_range_px": 60.0,
+      "pushed": 500,
+      "max_hp": 4600,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 60.0
+        }
+      ]
+    },
+    "5200000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 600,
+      "attacks": []
+    },
+    "5200001": {
+      "ranged": true,
+      "max_range_px": 280.0,
+      "pushed": 0,
+      "max_hp": 900,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 280.0
+        }
+      ]
+    },
+    "5200002": {
+      "ranged": true,
+      "max_range_px": 280.0,
+      "pushed": 0,
+      "max_hp": 900,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 280.0
+        }
+      ]
+    },
+    "5220000": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1000,
+      "max_hp": 25000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "5220001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1000,
+      "max_hp": 4000,
+      "attacks": []
+    },
+    "5220002": {
+      "ranged": true,
+      "max_range_px": 160.0,
+      "pushed": 600,
+      "max_hp": 9800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 160.0
+        }
+      ]
+    },
+    "5300000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1000,
+      "attacks": []
+    },
+    "5300001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1100,
+      "attacks": []
+    },
+    "5300100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 4000,
+      "attacks": []
+    },
+    "5400000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1000,
+      "max_hp": 1400,
+      "attacks": []
+    },
+    "6090000": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1000,
+      "max_hp": 11000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "6090001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 800,
+      "max_hp": 7700,
+      "attacks": []
+    },
+    "6130100": {
+      "ranged": true,
+      "max_range_px": 270.0,
+      "pushed": 1000,
+      "max_hp": 6000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 270.0
+        }
+      ]
+    },
+    "6130101": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1000,
+      "max_hp": 20000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "6130102": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1000,
+      "max_hp": 7200,
+      "attacks": []
+    },
+    "6130103": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1000,
+      "max_hp": 7200,
+      "attacks": []
+    },
+    "6130104": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100,
+      "max_hp": 14800,
+      "attacks": []
+    },
+    "6220000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1500,
+      "max_hp": 31000,
+      "attacks": []
+    },
+    "6230100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1500,
+      "max_hp": 5500,
+      "attacks": []
+    },
+    "6230101": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100,
+      "max_hp": 20000,
+      "attacks": []
+    },
+    "6230200": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1500,
+      "max_hp": 7800,
+      "attacks": []
+    },
+    "6230201": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1500,
+      "max_hp": 7800,
+      "attacks": []
+    },
+    "6230401": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1200,
+      "max_hp": 7600,
+      "attacks": []
+    },
+    "6230600": {
+      "ranged": true,
+      "max_range_px": 270.0,
+      "pushed": 1500,
+      "max_hp": 7700,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 270.0
+        }
+      ]
+    },
+    "6230601": {
+      "ranged": true,
+      "max_range_px": 270.0,
+      "pushed": 2000,
+      "max_hp": 13000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 270.0
+        }
+      ]
+    },
+    "6230602": {
+      "ranged": true,
+      "max_range_px": 60.0,
+      "pushed": 800,
+      "max_hp": 7500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 60.0
+        }
+      ]
+    },
+    "6300000": {
+      "ranged": true,
+      "max_range_px": 190.0,
+      "pushed": 2000,
+      "max_hp": 11000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 190.0
+        }
+      ]
+    },
+    "6300001": {
+      "ranged": true,
+      "max_range_px": 190.0,
+      "pushed": 2000,
+      "max_hp": 11000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 190.0
+        }
+      ]
+    },
+    "6300002": {
+      "ranged": true,
+      "max_range_px": 190.0,
+      "pushed": 2000,
+      "max_hp": 11000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 190.0
+        }
+      ]
+    },
+    "6300003": {
+      "ranged": true,
+      "max_range_px": 280.0,
+      "pushed": 100,
+      "max_hp": 40000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 280.0
+        }
+      ]
+    },
+    "6300004": {
+      "ranged": false,
+      "max_range_px": 120.0,
+      "pushed": 500,
+      "max_hp": 38000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 120.0
+        }
+      ]
+    },
+    "6300005": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1500,
+      "max_hp": 35000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "6400000": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 2000,
+      "max_hp": 13000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "6400001": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 2000,
+      "max_hp": 13000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "6400002": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 2000,
+      "max_hp": 13000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "6400003": {
+      "ranged": true,
+      "max_range_px": 280.0,
+      "pushed": 100,
+      "max_hp": 60000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 280.0
+        }
+      ]
+    },
+    "6400004": {
+      "ranged": true,
+      "max_range_px": 280.0,
+      "pushed": 100,
+      "max_hp": 80000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 280.0
+        }
+      ]
+    },
+    "6400005": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 3000,
+      "max_hp": 50000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "6400006": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 3000,
+      "max_hp": 50000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "6400008": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 3000,
+      "max_hp": 30000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "6400009": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 3000,
+      "max_hp": 28000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "7130000": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 1200,
+      "max_hp": 15500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "7130001": {
+      "ranged": true,
+      "max_range_px": 220.0,
+      "pushed": 1500,
+      "max_hp": 15200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 220.0
+        }
+      ]
+    },
+    "7130100": {
+      "ranged": true,
+      "max_range_px": 320.0,
+      "pushed": 1000,
+      "max_hp": 15000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 320.0
+        }
+      ]
+    },
+    "7130101": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1500,
+      "max_hp": 18000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 209.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "7130102": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 2500,
+      "max_hp": 20000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "7130103": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1500,
+      "max_hp": 15300,
+      "attacks": []
+    },
+    "7130200": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 1500,
+      "max_hp": 16000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "8130100": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 3000,
+      "max_hp": 50000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "8140000": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 5000,
+      "max_hp": 27000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "8140100": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 3000,
+      "max_hp": 29000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "8140500": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 5000,
+      "max_hp": 45000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "8150000": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 5000,
+      "max_hp": 100000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "8220000": {
+      "ranged": true,
+      "max_range_px": 20.0,
+      "pushed": 3000,
+      "max_hp": 87000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 3,
+          "magic": true,
+          "projectile": false,
+          "range_px": 20.0
+        }
+      ]
+    },
+    "8220001": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 3000,
+      "max_hp": 120000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "8800000": {
+      "ranged": true,
+      "max_range_px": 800.0,
+      "pushed": 50000,
+      "max_hp": 66000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 800.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 800.0
+        },
+        {
+          "name": "attack3",
+          "type": 3,
+          "magic": false,
+          "projectile": false,
+          "range_px": 60.0
+        }
+      ]
+    },
+    "8800001": {
+      "ranged": true,
+      "max_range_px": 800.0,
+      "pushed": 50000,
+      "max_hp": 88000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 800.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 800.0
+        },
+        {
+          "name": "attack3",
+          "type": 3,
+          "magic": false,
+          "projectile": false,
+          "range_px": 60.0
+        }
+      ]
+    },
+    "8800002": {
+      "ranged": true,
+      "max_range_px": 800.0,
+      "pushed": 50000,
+      "max_hp": 110000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 800.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 800.0
+        },
+        {
+          "name": "attack3",
+          "type": 3,
+          "magic": false,
+          "projectile": false,
+          "range_px": 60.0
+        }
+      ]
+    },
+    "8800003": {
+      "ranged": true,
+      "max_range_px": 1100.0,
+      "pushed": 50000,
+      "max_hp": 33000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 1100.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 1100.0
+        }
+      ]
+    },
+    "8800004": {
+      "ranged": true,
+      "max_range_px": 1100.0,
+      "pushed": 50000,
+      "max_hp": 33000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 1100.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 1100.0
+        }
+      ]
+    },
+    "8800005": {
+      "ranged": true,
+      "max_range_px": 700.0,
+      "pushed": 50000,
+      "max_hp": 22000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 700.0
+        }
+      ]
+    },
+    "8800006": {
+      "ranged": true,
+      "max_range_px": 800.0,
+      "pushed": 50000,
+      "max_hp": 22000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 3,
+          "magic": false,
+          "projectile": false,
+          "range_px": 60.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 800.0
+        }
+      ]
+    },
+    "8800007": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 50000,
+      "max_hp": 27500000,
+      "attacks": []
+    },
+    "8800008": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 50000,
+      "max_hp": 30000000,
+      "attacks": []
+    },
+    "8800009": {
+      "ranged": true,
+      "max_range_px": 1100.0,
+      "pushed": 50000,
+      "max_hp": 25300000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 1100.0
+        },
+        {
+          "name": "attack2",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 1000.0
+        }
+      ]
+    },
+    "8800010": {
+      "ranged": true,
+      "max_range_px": 1100.0,
+      "pushed": 50000,
+      "max_hp": 25300000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 1100.0
+        },
+        {
+          "name": "attack2",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 0.0
+        }
+      ]
+    },
+    "9000001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "9000002": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 600,
+      "attacks": []
+    },
+    "9000100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 600,
+      "attacks": []
+    },
+    "9000101": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1,
+      "max_hp": 800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9000200": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "9000201": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 600,
+      "attacks": []
+    },
+    "9000300": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "9000301": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 600,
+      "attacks": []
+    },
+    "9001000": {
+      "ranged": false,
+      "max_range_px": 110.0,
+      "pushed": 2000,
+      "max_hp": 150000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 110.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 110.0
+        }
+      ]
+    },
+    "9001001": {
+      "ranged": true,
+      "max_range_px": 150.0,
+      "pushed": 1500,
+      "max_hp": 90000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 150.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 150.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 150.0
+        }
+      ]
+    },
+    "9001002": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 1500,
+      "max_hp": 120000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9001003": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 1500,
+      "max_hp": 120000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9001004": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1500,
+      "max_hp": 130000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 110.0
+        },
+        {
+          "name": "attack3",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        },
+        {
+          "name": "attack4",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 110.0
+        }
+      ]
+    },
+    "9001005": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "9001006": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "9001007": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 800,
+      "attacks": []
+    },
+    "9001008": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 0,
+      "max_hp": 70000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 110.0
+        },
+        {
+          "name": "attack3",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        },
+        {
+          "name": "attack4",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 110.0
+        }
+      ]
+    },
+    "9100000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 9999,
+      "max_hp": 9999,
+      "attacks": []
+    },
+    "9100001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 9999,
+      "max_hp": 9999,
+      "attacks": []
+    },
+    "9100002": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 9999,
+      "max_hp": 9999,
+      "attacks": []
+    },
+    "9100003": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 9999,
+      "max_hp": 99999,
+      "attacks": []
+    },
+    "9100004": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 9999,
+      "max_hp": 99999,
+      "attacks": []
+    },
+    "9200000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 550,
+      "attacks": []
+    },
+    "9200001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1000,
+      "attacks": []
+    },
+    "9200002": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 250,
+      "attacks": []
+    },
+    "9200003": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 300,
+      "attacks": []
+    },
+    "9200004": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 250,
+      "attacks": []
+    },
+    "9200005": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 50,
+      "attacks": []
+    },
+    "9200006": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1,
+      "max_hp": 1500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9200007": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 100,
+      "max_hp": 1800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9200008": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 350,
+      "attacks": []
+    },
+    "9200009": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1000,
+      "max_hp": 4000,
+      "attacks": []
+    },
+    "9200010": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 500,
+      "attacks": []
+    },
+    "9200011": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 720,
+      "attacks": []
+    },
+    "9200012": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 3200,
+      "attacks": []
+    },
+    "9200013": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 2000,
+      "attacks": []
+    },
+    "9200014": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1500,
+      "max_hp": 5500,
+      "attacks": []
+    },
+    "9200018": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 3700,
+      "attacks": []
+    },
+    "9200019": {
+      "ranged": true,
+      "max_range_px": 161.0,
+      "pushed": 1000,
+      "max_hp": 5800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 161.0
+        }
+      ]
+    },
+    "9200020": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 2500,
+      "max_hp": 20000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "9200021": {
+      "ranged": true,
+      "max_range_px": 190.0,
+      "pushed": 2000,
+      "max_hp": 11000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 190.0
+        }
+      ]
+    },
+    "9200022": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1000,
+      "max_hp": 7200,
+      "attacks": []
+    },
+    "9300000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 50,
+      "max_hp": 320,
+      "attacks": []
+    },
+    "9300001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1000,
+      "attacks": []
+    },
+    "9300002": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 2000,
+      "attacks": []
+    },
+    "9300003": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 300,
+      "max_hp": 8000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9300004": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 600,
+      "max_hp": 4100,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9300018": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 8,
+      "attacks": []
+    },
+    "9300038": {
+      "ranged": true,
+      "max_range_px": 150.0,
+      "pushed": 500,
+      "max_hp": 9000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 150.0
+        }
+      ]
+    },
+    "9300039": {
+      "ranged": true,
+      "max_range_px": 320.0,
+      "pushed": 1500,
+      "max_hp": 672000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 320.0
+        }
+      ]
+    },
+    "9300040": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 99999,
+      "max_hp": 4400,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9300041": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 500,
+      "max_hp": 7300,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9300042": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 500,
+      "max_hp": 7300,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9300043": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 7300,
+      "attacks": []
+    },
+    "9300044": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 3000,
+      "attacks": []
+    },
+    "9300045": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 400,
+      "max_hp": 6600,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9300046": {
+      "ranged": true,
+      "max_range_px": 270.0,
+      "pushed": 350,
+      "max_hp": 6300,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 270.0
+        }
+      ]
+    },
+    "9300047": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 450,
+      "max_hp": 7200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9300048": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 500,
+      "max_hp": 10000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9300049": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 500,
+      "max_hp": 10000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9300050": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 25000,
+      "attacks": []
+    },
+    "9300051": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 6400,
+      "attacks": []
+    },
+    "9300052": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 6400,
+      "attacks": []
+    },
+    "9300053": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 6400,
+      "attacks": []
+    },
+    "9300054": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 400,
+      "max_hp": 6600,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9300055": {
+      "ranged": true,
+      "max_range_px": 270.0,
+      "pushed": 350,
+      "max_hp": 6300,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 270.0
+        }
+      ]
+    },
+    "9300056": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 450,
+      "max_hp": 7200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9300057": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 99999,
+      "max_hp": 4400,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9300058": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 75,
+      "attacks": []
+    },
+    "9300059": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 120,
+      "attacks": []
+    },
+    "9300060": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100,
+      "max_hp": 1100,
+      "attacks": []
+    },
+    "9300061": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 5000,
+      "attacks": []
+    },
+    "9300062": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 80,
+      "attacks": []
+    },
+    "9300063": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 60,
+      "attacks": []
+    },
+    "9300064": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 155,
+      "attacks": []
+    },
+    "9300081": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 80,
+      "attacks": []
+    },
+    "9300082": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 60,
+      "attacks": []
+    },
+    "9300083": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 155,
+      "attacks": []
+    },
+    "9300155": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 75,
+      "attacks": []
+    },
+    "9300156": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 300,
+      "attacks": []
+    },
+    "9300158": {
+      "ranged": true,
+      "max_range_px": 400.0,
+      "pushed": 50000,
+      "max_hp": 100000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 400.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 400.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 350.0
+        }
+      ]
+    },
+    "9300159": {
+      "ranged": true,
+      "max_range_px": 350.0,
+      "pushed": 50000,
+      "max_hp": 100000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 3,
+          "magic": false,
+          "projectile": false,
+          "range_px": 30.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 350.0
+        }
+      ]
+    },
+    "9300313": {
+      "ranged": false,
+      "max_range_px": 105.0,
+      "pushed": null,
+      "max_hp": 10,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 105.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 105.0
+        }
+      ]
+    },
+    "9300314": {
+      "ranged": true,
+      "max_range_px": 240.0,
+      "pushed": 2,
+      "max_hp": 10,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 240.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 240.0
+        }
+      ]
+    },
+    "9303000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1000,
+      "attacks": []
+    },
+    "9303001": {
+      "ranged": true,
+      "max_range_px": 288.0,
+      "pushed": 1,
+      "max_hp": 1000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 288.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9303002": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1,
+      "max_hp": 1000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9303004": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1,
+      "max_hp": 1000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9303012": {
+      "ranged": true,
+      "max_range_px": 320.0,
+      "pushed": 1,
+      "max_hp": 5000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 320.0
+        }
+      ]
+    },
+    "9303013": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 1,
+      "max_hp": 10000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9303015": {
+      "ranged": true,
+      "max_range_px": 20.0,
+      "pushed": 1,
+      "max_hp": 10000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 3,
+          "magic": true,
+          "projectile": false,
+          "range_px": 20.0
+        }
+      ]
+    },
+    "9500100": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 50,
+      "attacks": []
+    },
+    "9500101": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 75,
+      "attacks": []
+    },
+    "9500102": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 80,
+      "attacks": []
+    },
+    "9500103": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 30,
+      "max_hp": 240,
+      "attacks": []
+    },
+    "9500104": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 200,
+      "attacks": []
+    },
+    "9500105": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 250,
+      "attacks": []
+    },
+    "9500106": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 300,
+      "attacks": []
+    },
+    "9500108": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1200,
+      "attacks": []
+    },
+    "9500110": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 100,
+      "max_hp": 1300,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9500111": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 50,
+      "max_hp": 1200,
+      "attacks": []
+    },
+    "9500112": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1000,
+      "max_hp": 1400,
+      "attacks": []
+    },
+    "9500115": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1950,
+      "attacks": []
+    },
+    "9500116": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 100,
+      "max_hp": 1800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9500121": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 300,
+      "max_hp": 2800,
+      "attacks": []
+    },
+    "9500123": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1100,
+      "max_hp": 6000,
+      "attacks": []
+    },
+    "9500124": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1000,
+      "max_hp": 20000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500125": {
+      "ranged": true,
+      "max_range_px": 270.0,
+      "pushed": 1000,
+      "max_hp": 6000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 270.0
+        }
+      ]
+    },
+    "9500126": {
+      "ranged": true,
+      "max_range_px": 270.0,
+      "pushed": 1500,
+      "max_hp": 7700,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 270.0
+        }
+      ]
+    },
+    "9500128": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 2000,
+      "max_hp": 13000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500131": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 1200,
+      "max_hp": 15500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9500132": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 1500,
+      "max_hp": 16000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9500133": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 2500,
+      "max_hp": 20000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "9500134": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 5000,
+      "max_hp": 27000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9500138": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 5000,
+      "max_hp": 45000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9500139": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 3000,
+      "max_hp": 50000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "9500140": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 5000,
+      "max_hp": 100000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9500141": {
+      "ranged": true,
+      "max_range_px": 190.0,
+      "pushed": 2000,
+      "max_hp": 11000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 190.0
+        }
+      ]
+    },
+    "9500142": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1000,
+      "max_hp": 7200,
+      "attacks": []
+    },
+    "9500157": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 50,
+      "max_hp": 1200,
+      "attacks": []
+    },
+    "9500168": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1,
+      "max_hp": 945,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500169": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 1,
+      "max_hp": 3094,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "9500170": {
+      "ranged": true,
+      "max_range_px": 320.0,
+      "pushed": 200,
+      "max_hp": 8925,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 320.0
+        }
+      ]
+    },
+    "9500171": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 500,
+      "max_hp": 18620,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9500306": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 2000,
+      "attacks": []
+    },
+    "9500307": {
+      "ranged": true,
+      "max_range_px": 288.0,
+      "pushed": 1,
+      "max_hp": 7000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 288.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9500308": {
+      "ranged": true,
+      "max_range_px": 160.0,
+      "pushed": 600,
+      "max_hp": 9800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 160.0
+        }
+      ]
+    },
+    "9500309": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1000,
+      "max_hp": 25000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500311": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1500,
+      "max_hp": 31000,
+      "attacks": []
+    },
+    "9500315": {
+      "ranged": true,
+      "max_range_px": 20.0,
+      "pushed": 3000,
+      "max_hp": 87000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 3,
+          "magic": true,
+          "projectile": false,
+          "range_px": 20.0
+        }
+      ]
+    },
+    "9500316": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 3000,
+      "max_hp": 120000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500325": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1,
+      "max_hp": 5000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500326": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 50,
+      "max_hp": 25500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500327": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 50,
+      "max_hp": 9500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "9500328": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 50,
+      "max_hp": 13000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9500329": {
+      "ranged": true,
+      "max_range_px": 320.0,
+      "pushed": 50,
+      "max_hp": 19300,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 320.0
+        }
+      ]
+    },
+    "9500337": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 2000,
+      "attacks": []
+    },
+    "9500338": {
+      "ranged": true,
+      "max_range_px": 288.0,
+      "pushed": 1,
+      "max_hp": 7000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 288.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9500340": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 300,
+      "max_hp": 8000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500341": {
+      "ranged": true,
+      "max_range_px": 160.0,
+      "pushed": 600,
+      "max_hp": 9800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 160.0
+        }
+      ]
+    },
+    "9500342": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1000,
+      "max_hp": 25000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500345": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 1000,
+      "max_hp": 20000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500346": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1500,
+      "max_hp": 31000,
+      "attacks": []
+    },
+    "9500351": {
+      "ranged": true,
+      "max_range_px": 320.0,
+      "pushed": 1500,
+      "max_hp": 672000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 320.0
+        }
+      ]
+    },
+    "9500353": {
+      "ranged": true,
+      "max_range_px": 330.0,
+      "pushed": 3000,
+      "max_hp": 50000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack2",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 250.0
+        },
+        {
+          "name": "attack3",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 330.0
+        }
+      ]
+    },
+    "9500355": {
+      "ranged": true,
+      "max_range_px": 20.0,
+      "pushed": 3000,
+      "max_hp": 87000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 3,
+          "magic": true,
+          "projectile": false,
+          "range_px": 20.0
+        }
+      ]
+    },
+    "9500357": {
+      "ranged": true,
+      "max_range_px": 250.0,
+      "pushed": 3000,
+      "max_hp": 120000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": false,
+          "projectile": true,
+          "range_px": 250.0
+        }
+      ]
+    },
+    "9500358": {
+      "ranged": true,
+      "max_range_px": 300.0,
+      "pushed": 5000,
+      "max_hp": 100000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 300.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 300.0
+        }
+      ]
+    },
+    "9500400": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100000,
+      "max_hp": 10000,
+      "attacks": []
+    },
+    "9501000": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501001": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501002": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501003": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501004": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501005": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501006": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501007": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501008": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501009": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501010": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501011": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501012": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501013": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501014": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501015": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501016": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": null,
+      "max_hp": null,
+      "attacks": []
+    },
+    "9501017": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": []
+    },
+    "9501018": {
+      "ranged": true,
+      "max_range_px": 230.0,
+      "pushed": 0,
+      "max_hp": 300000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 230.0
+        }
+      ]
+    },
+    "9601115": {
+      "ranged": true,
+      "max_range_px": 240.0,
+      "pushed": 999999999,
+      "max_hp": 16000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": null,
+          "magic": false,
+          "projectile": true,
+          "range_px": 240.0
+        },
+        {
+          "name": "attack2",
+          "type": null,
+          "magic": false,
+          "projectile": true,
+          "range_px": 240.0
+        }
+      ]
+    },
+    "9602773": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1,
+      "max_hp": 1500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9602774": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 100,
+      "max_hp": 1800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9602775": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1250,
+      "attacks": []
+    },
+    "9602795": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 5000,
+      "max_hp": 1000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9603112": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1,
+      "max_hp": 6000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9603113": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 10000,
+      "attacks": []
+    },
+    "9603114": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1,
+      "max_hp": 14000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9603115": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 5000,
+      "max_hp": 800000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 290.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9603116": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1,
+      "max_hp": 10000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9603117": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 16000,
+      "attacks": []
+    },
+    "9603118": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 1,
+      "max_hp": 22000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9603119": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 5000,
+      "max_hp": 1000000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 290.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9603122": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 5000,
+      "attacks": []
+    },
+    "9603123": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 0,
+      "max_hp": 5000,
+      "attacks": []
+    },
+    "9603124": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 5000,
+      "max_hp": 160000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 290.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9603132": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 25,
+      "max_hp": 1200,
+      "attacks": []
+    },
+    "9603133": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1200,
+      "attacks": []
+    },
+    "9603134": {
+      "ranged": true,
+      "max_range_px": 400.0,
+      "pushed": 1,
+      "max_hp": 1500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 400.0
+        }
+      ]
+    },
+    "9603135": {
+      "ranged": true,
+      "max_range_px": 400.0,
+      "pushed": 50,
+      "max_hp": 1800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": false,
+          "projectile": false,
+          "range_px": 400.0
+        }
+      ]
+    },
+    "9603136": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 150,
+      "max_hp": 2800,
+      "attacks": []
+    },
+    "9603137": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 600,
+      "attacks": []
+    },
+    "9603138": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1000,
+      "attacks": []
+    },
+    "9603139": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 50,
+      "max_hp": 2200,
+      "attacks": []
+    },
+    "9603140": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100,
+      "max_hp": 2650,
+      "attacks": []
+    },
+    "9603141": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 100,
+      "max_hp": 2700,
+      "attacks": []
+    },
+    "9603142": {
+      "ranged": true,
+      "max_range_px": 420.0,
+      "pushed": 250,
+      "max_hp": 4000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 420.0
+        }
+      ]
+    },
+    "9603143": {
+      "ranged": true,
+      "max_range_px": 440.0,
+      "pushed": 250,
+      "max_hp": 4200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 440.0
+        }
+      ]
+    },
+    "9603144": {
+      "ranged": true,
+      "max_range_px": 440.0,
+      "pushed": 250,
+      "max_hp": 4200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 440.0
+        }
+      ]
+    },
+    "9603145": {
+      "ranged": true,
+      "max_range_px": 440.0,
+      "pushed": 250,
+      "max_hp": 4200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 440.0
+        }
+      ]
+    },
+    "9603146": {
+      "ranged": true,
+      "max_range_px": 600.0,
+      "pushed": 600,
+      "max_hp": 15500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 1,
+          "magic": true,
+          "projectile": false,
+          "range_px": 600.0
+        }
+      ]
+    },
+    "9603147": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 750,
+      "max_hp": 5500,
+      "attacks": []
+    },
+    "9603148": {
+      "ranged": true,
+      "max_range_px": 540.0,
+      "pushed": 750,
+      "max_hp": 7700,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 540.0
+        }
+      ]
+    },
+    "9603149": {
+      "ranged": true,
+      "max_range_px": 640.0,
+      "pushed": 500,
+      "max_hp": 15000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 640.0
+        }
+      ]
+    },
+    "9603150": {
+      "ranged": true,
+      "max_range_px": 540.0,
+      "pushed": 1000,
+      "max_hp": 13000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 540.0
+        }
+      ]
+    },
+    "9603151": {
+      "ranged": true,
+      "max_range_px": 500.0,
+      "pushed": 750,
+      "max_hp": 18000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 418.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 500.0
+        }
+      ]
+    },
+    "9603152": {
+      "ranged": true,
+      "max_range_px": 322.0,
+      "pushed": 500,
+      "max_hp": 5800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 322.0
+        }
+      ]
+    },
+    "9603153": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 500,
+      "max_hp": 7200,
+      "attacks": []
+    },
+    "9603154": {
+      "ranged": true,
+      "max_range_px": 380.0,
+      "pushed": 1000,
+      "max_hp": 11000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 380.0
+        }
+      ]
+    },
+    "9603155": {
+      "ranged": true,
+      "max_range_px": 660.0,
+      "pushed": 1250,
+      "max_hp": 20000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 660.0
+        }
+      ]
+    },
+    "9603156": {
+      "ranged": true,
+      "max_range_px": 580.0,
+      "pushed": 2500,
+      "max_hp": 27000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 580.0
+        }
+      ]
+    },
+    "9603157": {
+      "ranged": true,
+      "max_range_px": 500.0,
+      "pushed": 1000,
+      "max_hp": 13000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 500.0
+        }
+      ]
+    },
+    "9603158": {
+      "ranged": true,
+      "max_range_px": 440.0,
+      "pushed": 750,
+      "max_hp": 15200,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 440.0
+        }
+      ]
+    },
+    "9603159": {
+      "ranged": true,
+      "max_range_px": 580.0,
+      "pushed": 750,
+      "max_hp": 16000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 580.0
+        }
+      ]
+    },
+    "9603160": {
+      "ranged": true,
+      "max_range_px": 600.0,
+      "pushed": 1500,
+      "max_hp": 29000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 600.0
+        }
+      ]
+    },
+    "9603161": {
+      "ranged": true,
+      "max_range_px": 600.0,
+      "pushed": 2500,
+      "max_hp": 45000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 600.0
+        }
+      ]
+    },
+    "9603162": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": 1,
+      "max_hp": 1200,
+      "attacks": []
+    },
+    "9603164": {
+      "ranged": true,
+      "max_range_px": 150.0,
+      "pushed": 800,
+      "max_hp": 4500,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": false,
+          "projectile": false,
+          "range_px": 100.0
+        },
+        {
+          "name": "attack2",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 150.0
+        }
+      ]
+    },
+    "9603165": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": 100,
+      "max_hp": 1300,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9603166": {
+      "ranged": true,
+      "max_range_px": 161.0,
+      "pushed": 800,
+      "max_hp": 4600,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 161.0
+        }
+      ]
+    },
+    "9603167": {
+      "ranged": true,
+      "max_range_px": 161.0,
+      "pushed": 1000,
+      "max_hp": 5800,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 161.0
+        }
+      ]
+    },
+    "9603168": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 1500,
+      "max_hp": 16000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9603169": {
+      "ranged": true,
+      "max_range_px": 290.0,
+      "pushed": 5000,
+      "max_hp": 27000,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 0,
+          "magic": true,
+          "projectile": false,
+          "range_px": 290.0
+        }
+      ]
+    },
+    "9999998": {
+      "ranged": true,
+      "max_range_px": 200.0,
+      "pushed": null,
+      "max_hp": 1,
+      "attacks": [
+        {
+          "name": "attack1",
+          "type": 2,
+          "magic": true,
+          "projectile": true,
+          "range_px": 200.0
+        }
+      ]
+    },
+    "9999999": {
+      "ranged": false,
+      "max_range_px": 0.0,
+      "pushed": null,
+      "max_hp": 1,
+      "attacks": []
+    }
+  }
+}

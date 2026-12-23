@@ -157,6 +157,8 @@ class SinglePlan:
     spawn_clearance_px: float | None = None  # 站点离最近刷新点的距离
     stand_clear_px: float | None = None      # 自动站点：离站点这么远以内站着，离刷新点仍有 spawn_contact_px（回站点触发线也按它封顶）
     station_note: str = ''                   # 手动站点压在刷新点上等提示
+    safe_chase_bounds: tuple | None = None   # 按悬崖/封闭墙区分后的实际可追击区间（未设置时回退 chase_bounds）
+    hazards: dict | None = None              # 平台左右端性质：{'left': ..., 'right': ...}（cliff / wall / merged / free_drop）
 
     @property
     def platform_ids(self):
@@ -166,6 +168,10 @@ class SinglePlan:
     @property
     def chase_bounds(self):
         return self.endpoints[0].x, self.endpoints[-1].x
+
+    @property
+    def effective_chase_bounds(self):
+        return self.safe_chase_bounds if self.safe_chase_bounds is not None else self.chase_bounds
 
     @property
     def flower_tolerance_px(self):
@@ -182,6 +188,7 @@ class SinglePlan:
                 'spawn_clearance_px': None if self.spawn_clearance_px is None else round(self.spawn_clearance_px, 1),
                 'station_note': self.station_note,
                 'endpoints': [round(p.x, 1) for p in self.endpoints],
+                'safe_chase_bounds': [round(v, 1) for v in self.effective_chase_bounds],
                 'loop_seconds': round(self.loop_seconds, 3), 'chase_on_platform': self.chase,
                 'merged_steps': [s.brief() for s in self.merged_steps],
                 'flower_x': None if self.flower_point is None else round(self.flower_point.x, 1),
@@ -380,14 +387,143 @@ def working_range(platform, x_range, spawn_xs, cfg):
     return left, left+limit, True
 
 
+def platform_side_hazards(graph, platform_id, cfg, steps=()):
+    """判断平台左右两端的边界性质：'merged'（合并小台阶）/ 'wall'（封闭墙）/ 'free_drop'（秒回跌落）/ 'cliff'（高成本悬崖）。"""
+    from src.combat.patrol.edge_guard import _return_seconds, settings as guard_settings
+    merged = {s.side for s in steps}
+    route_pids = {platform_id, *(s.platform_id for s in steps)}
+    free_s = guard_settings(cfg)['free_return_s']
+    result = {}
+    for side in ('left', 'right'):
+        if side in merged:
+            result[side] = 'merged'
+            continue
+        offs = [e for e in graph.out_edges(platform_id) if e.action == 'walk_off' and e.direction == side]
+        if not offs:
+            result[side] = 'wall'
+            continue
+        back = min(_return_seconds(graph, cfg, e, route_pids) for e in offs)
+        result[side] = 'free_drop' if back <= free_s else 'cliff'
+    return result
+
+
+def station_safe_bounds(platform, work, hazards, cfg, opts):
+    """步骤 1：计算自动默认站点的防跌落安全区 [safe_lo, safe_hi]。
+    高成本悬崖侧保留 station_cliff_margin_px（默认 130px），封闭墙/秒回侧保留 edge_margin，合并台阶侧不额外收缩。
+    """
+    lo, hi = float(work[0]), float(work[1])
+    wall_margin = float(opts.get('station_wall_margin_px', cfg['motion']['edge_margin']))
+    cliff_margin = float(opts.get('station_cliff_margin_px', 130.0))
+    l_kind, r_kind = hazards['left'], hazards['right']
+    left_in = 0.0 if l_kind == 'merged' else (cliff_margin if l_kind == 'cliff' else wall_margin)
+    right_in = 0.0 if r_kind == 'merged' else (cliff_margin if r_kind == 'cliff' else wall_margin)
+    safe_lo = max(lo, float(platform.x_min) + left_in)
+    safe_hi = min(hi, float(platform.x_max) - right_in)
+    if safe_lo > safe_hi:
+        # 窄平台兜底：先退回基础边距，还不够则取工作区正中
+        base_lo = max(lo, float(platform.x_min) + wall_margin)
+        base_hi = min(hi, float(platform.x_max) - wall_margin)
+        if base_lo <= base_hi:
+            safe_lo, safe_hi = base_lo, base_hi
+        else:
+            mid = (lo + hi) / 2.0
+            safe_lo = safe_hi = mid
+    return safe_lo, safe_hi
+
+
+def single_spawn_station(s0, platform, safe_lo, safe_hi, hazards, avoid_xs, all_spawns, cfg, opts, eff_clear):
+    """步骤 2：平台仅有一个最高等级刷新点 s0 时的防跌落黄金选位。
+    在 s0 ± offset 中优先选择：位于防跌落安全区内、打得到 s0、避开 s0/蒸汽喷口、
+    远离高成本悬崖并兼顾覆盖更多本台其他刷新点的一侧。
+    """
+    s0 = float(s0)
+    offset = max(float(eff_clear), float(opts.get('single_spawn_offset_px', 80.0)))
+    reach = skill_half_width(cfg)
+    keep_hit = float(opts.get('keep_hit_px', 30.0))
+    max_hit_dist = max(offset, reach - keep_hit)
+    cliff_margin = float(opts.get('station_cliff_margin_px', 130.0))
+    cliff_comfort = cliff_margin + 50.0
+    high_cliffs = []
+    if hazards['left'] == 'cliff':
+        high_cliffs.append(float(platform.x_min))
+    if hazards['right'] == 'cliff':
+        high_cliffs.append(float(platform.x_max))
+
+    raw = [s0 - offset, s0 + offset]
+    if s0 - offset < safe_lo:
+        raw.append(safe_lo)
+    if s0 + offset > safe_hi:
+        raw.append(safe_hi)
+    candidates = []
+    for c in raw:
+        if safe_lo - 1e-6 <= c <= safe_hi + 1e-6:
+            c = min(max(c, safe_lo), safe_hi)
+            candidates.append(c)
+            if eff_clear > 0 and avoid_xs:
+                nudged, moved = clear_of_spawns(c, avoid_xs, safe_lo, safe_hi, eff_clear)
+                if moved:
+                    candidates.append(nudged)
+    if not candidates:
+        candidates.append(min(max(s0, safe_lo), safe_hi))
+    # 去重
+    unique = []
+    for c in candidates:
+        if not any(abs(c - u) < 1e-4 for u in unique):
+            unique.append(c)
+
+    hit_span = max(0.0, reach - 10.0)
+
+    def _score(c):
+        hits_s0 = 1 if abs(c - s0) <= max_hit_dist + 1e-6 else 0
+        clr = spawn_clearance(c, avoid_xs)
+        clear_ok = 1 if (clr is None or eff_clear <= 0 or clr >= eff_clear - 1e-6) else 0
+        cliff_dist = (min(abs(c - e) for e in high_cliffs) if high_cliffs
+                      else min(c - float(platform.x_min), float(platform.x_max) - c))
+        cliff_ok = 1 if (not high_cliffs or cliff_dist >= cliff_comfort - 1e-6) else 0
+        covered = sum(1 for sx in all_spawns if abs(float(sx) - c) <= hit_span + 1e-6)
+        tie_dist = -round(abs(c - s0), 3) if clear_ok else round(clr if clr is not None else abs(c - s0), 3)
+        return (hits_s0, clear_ok, cliff_ok, covered, round(cliff_dist, 3), tie_dist)
+
+    best = max(unique, key=_score)
+    moved = abs(best - s0) > 1e-6
+    return best, ('spawn_avoid' if moved else 'spawn_center')
+
+
+def _safe_chase_bounds(platform, work, endpoints, hazards, cfg, opts, flower_point=None, flower_opts=None):
+    """按左右端是否悬崖/封闭墙计算实际追怪边界：悬崖侧保留 chase_cliff_margin_px，墙端按 edge_margin，不缩窄原 endpoints。"""
+    lo, hi = float(work[0]), float(work[1])
+    ep_lo, ep_hi = float(endpoints[0].x), float(endpoints[-1].x)
+    wall_margin = float(cfg['motion']['edge_margin'])
+    cliff_margin = float(opts.get('chase_cliff_margin_px', 110.0))
+    l_kind, r_kind = hazards['left'], hazards['right']
+    if l_kind == 'merged':
+        c_lo = ep_lo
+    else:
+        l_in = cliff_margin if l_kind == 'cliff' else wall_margin
+        c_lo = min(ep_lo, max(lo, float(platform.x_min) + l_in))
+    if r_kind == 'merged':
+        c_hi = ep_hi
+    else:
+        r_in = cliff_margin if r_kind == 'cliff' else wall_margin
+        c_hi = max(ep_hi, min(hi, float(platform.x_max) - r_in))
+    if flower_point is not None and flower_opts is not None and lo <= flower_point.x <= hi:
+        span = float(flower_opts['lead_s']) * float(cfg['physics']['walk_speed'])
+        f_lo, f_hi = flower_point.x - span, flower_point.x + span
+        c_lo = min(max(c_lo, f_lo), f_hi)
+        c_hi = min(max(c_hi, f_lo), f_hi)
+    if c_lo > c_hi:
+        return ep_lo, ep_hi
+    return round(c_lo, 1), round(c_hi, 1)
+
+
 def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor_on=True, anchor=None,
                 chase=True, flower=None, spawn_xs=(), step_spawns=None, steam_xs=(), spawn_levels=None,
                 merge_steps=True):
     """单平台：始终守一个站点（MOB_CHASE §4.11，不再两端往返）；吃花位与站点分开（用户 11-04）。
 
-    站点：anchor.x（手动）→ 旧「中点 + 偏移」→ station_center（含合并小台阶的刷新点；默认只看最高等级怪）。
+    站点：anchor.x（手动）→ 旧「中点 + 偏移」→ 防跌落默认站点三步法（安全区 + 单高怪黄金安全侧 / 多高怪中点避刷）。
     吃花位只在勾吃花时有：flower.x，没有时（旧定点路线）就是站点。端点（追怪能站的范围）= 工作范围两端各向内收
-    「技能单侧 − 10」，不叠加防击落内缩；endpoints / anchor_on 参数保留兼容，已不再使用。
+    「技能单侧 − 10」，不叠加防击落内缩；safe_chase_bounds 按悬崖/墙端放宽追击范围以深覆盖边角远程怪。
     """
     from src.combat.flower import flower_settings
     platform = graph.platforms.get(platform_id)
@@ -403,11 +539,18 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
     opts = anchor_settings(cfg, anchor)
     anchor = anchor or {}
     steps = tuple(merged_steps(graph, platform_id, cfg, work)) if merge_steps else ()
+    hazards = platform_side_hazards(graph, platform_id, cfg, steps)
+    safe_lo, safe_hi = station_safe_bounds(platform, work, hazards, cfg, opts)
     highest_only = bool(opts.get('station_highest_level_only', True))
     station_spawns, center_spawns = station_spawns_for_platform(
         platform_id, work, spawn_xs, steps, step_spawns,
         spawn_levels=spawn_levels, highest_level_only=highest_only)
-    center = (lo+hi)/2 if len(center_spawns) < 2 else min(max((min(center_spawns)+max(center_spawns))/2, lo), hi)
+    if len(center_spawns) >= 2:
+        center = min(max((min(center_spawns)+max(center_spawns))/2, lo), hi)
+    elif len(center_spawns) == 1:
+        center = min(max(float(center_spawns[0]), lo), hi)
+    else:
+        center = (lo+hi)/2
     clear_px = float(opts.get('spawn_clear_px', 65.))
     steam_clear_px = float(cfg.get('sweep', {}).get('steam_clear_px', 45.))
     avoid_xs = list(station_spawns) + list(steam_xs or ())
@@ -416,11 +559,24 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
         x, source = anchor['x'], 'manual'
     elif anchor.get('offset_px'):
         # 旧「中点 + 偏移」：0 点与编辑器、自动站点同一口径
-        x, source = min(max(center+float(anchor['offset_px']), lo), hi), 'legacy_auto'
+        legacy_base = (lo+hi)/2 if len(center_spawns) < 2 else center
+        x, source = min(max(legacy_base+float(anchor['offset_px']), lo), hi), 'legacy_auto'
     else:
         eff_clear = max(clear_px, steam_clear_px if steam_xs else 0.)
-        x, moved = clear_of_spawns(center, avoid_xs, lo, hi, eff_clear) if eff_clear > 0 else (center, False)
-        source = 'spawn_avoid' if moved else 'spawn_center'
+        if len(center_spawns) == 1 and (safe_hi - safe_lo) >= max(eff_clear, 1.0):
+            all_plat_spawns = [float(sx) for sx in spawn_xs if lo <= float(sx) <= hi]
+            for st in steps:
+                all_plat_spawns += [float(sx) for sx in (step_spawns or {}).get(st.platform_id, ())
+                                    if st.x_min <= float(sx) <= st.x_max]
+            x, source = single_spawn_station(
+                center_spawns[0], platform, safe_lo, safe_hi, hazards,
+                avoid_xs, all_plat_spawns, cfg, opts, eff_clear,
+            )
+        else:
+            base_center = (lo + hi) / 2.0 if len(center_spawns) < 2 else center
+            clamped = min(max(base_center, safe_lo), safe_hi)
+            x, moved = clear_of_spawns(clamped, avoid_xs, safe_lo, safe_hi, eff_clear) if eff_clear > 0 else (clamped, False)
+            source = 'spawn_avoid' if (moved or abs(x - base_center) > 1e-6) else 'spawn_center'
     clearance = spawn_clearance(x, station_spawns)
     steam_clearance = spawn_clearance(x, steam_xs) if steam_xs else None
     station_note = ''
@@ -469,7 +625,8 @@ def single_plan(graph, platform_id, cfg, x_range=None, endpoints=None, *, anchor
     flower_opts = flower_settings(cfg, flower) if flower_on else None
     if flower_point is not None and lo <= flower_point.x <= hi:
         endpoints = flower_clamp(endpoints, flower_point.x, flower_opts['lead_s'], cfg['physics']['walk_speed'])
+    safe_chase = _safe_chase_bounds(platform, work, endpoints, hazards, cfg, opts, flower_point, flower_opts)
     loop_s = 2*(endpoints[-1].x-endpoints[0].x)/cfg['physics']['walk_speed']
     return SinglePlan(platform_id, (lo, hi), list(endpoints), point, True, tolerance, auto,
                       bool(chase), flower_opts, source, loop_s, steps, range_auto, flower_point,
-                      center, clearance, stand_clear, station_note)
+                      center, clearance, stand_clear, station_note, safe_chase, dict(hazards))

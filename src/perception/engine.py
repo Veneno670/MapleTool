@@ -41,7 +41,7 @@ def _mob_rows(snapshot, now):
 # 怪物轨迹记录每只怪一行的列（docs/backlog/MOB_CHASE.md 阶段 0，离线验证追怪用）
 MOB_TRACK_COLUMNS = ('track_id', 'mob_id', 'world_x', 'world_feet_y', 'world_bbox', 'velocity',
                      'action', 'seen_age_s', 'fresh', 'in_range', 'attack_ready', 'killed_by_hp',
-                     'score', 'bbox', 'first_seen_age_s', 'raw_action', 'hp_empty')
+                     'score', 'bbox', 'first_seen_age_s', 'raw_action', 'hp_empty', 'die_vanished')
 
 
 def _rounded(values, digits=1):
@@ -64,7 +64,8 @@ def _mob_track_record(snapshot, observation):
                      mob.track_id in in_range, mob.attack_ready, mob.killed_by_hp,
                      round(mob.score, 3), _rounded(mob.bbox),
                      None if mob.first_seen is None else round(ts - mob.first_seen, 3),
-                     getattr(mob, 'raw_action', '') or mob.action, getattr(mob, 'hp_empty', False)])
+                     getattr(mob, 'raw_action', '') or mob.action, getattr(mob, 'hp_empty', False),
+                     getattr(mob, 'die_vanished', False)])
     pose, me = observation.pose, snapshot.self_obs
     return {'frame_id': observation.packet.frame_id, 'timestamp': ts,
             'context': observation.context.brief(), 'keys': sorted(observation.keys),
@@ -293,7 +294,7 @@ class PerceptionEngine:
         10-31 实测 16 个空血条里 14 个同帧本体仍识别为 move/stand。找到就把下方的怪判死。
         只扫人物附近区域（约 1.3ms）；没有人物位置时不整屏扫。有填充的血条只留证据，不改状态。"""
         cfg = self.cfg.get('hp_bars', {})
-        if not cfg.get('enabled', True) or self_obs.position == 'unusable' or not self_obs.feet_screen:
+        if not cfg.get('enabled', False) or self_obs.position == 'unusable' or not self_obs.feet_screen:
             return mobs
         packet = observation.packet
         started = time.perf_counter()
@@ -308,9 +309,12 @@ class PerceptionEngine:
         # （是同一只怪）。放宽后，超出原核心范围的只在窗口里唯一一只怪时才认，避免把挨着的活怪判死。
         core_dx = float(cfg.get('core_dx', 16))
         core_lo, core_hi = (float(v) for v in cfg.get('core_gap', (10, 32)))
+        empty_overlap_dx = float(cfg.get('empty_overlap_dx', 20))
+        empty_high_hp_min = float(cfg.get('empty_high_hp_min', 0.45))
         for index, bar in enumerate(bars):
             best = nearest = None
             candidates = 0
+            close_mobs = []
             for mob in mobs:
                 if mob.bbox is None:
                     continue
@@ -321,10 +325,37 @@ class PerceptionEngine:
                     nearest = (cost, mob, dx, gap)
                 if dx <= max_dx and gap_lo <= gap <= gap_hi:
                     candidates += 1
+                    close_mobs.append((cost, mob, dx, gap))
                     if best is None or cost < best[0]:
                         best = (cost, mob, dx, gap)
             if best is not None and candidates > 1 and not (best[2] <= core_dx and core_lo <= best[3] <= core_hi):
                 best = None
+            # 重叠怪空血条防串台（2026-12-19 P13 33.2s 实锤）：两只怪紧贴重叠时，死怪的空血条不可误绑到
+            # 旁边刚读过中高血量（>=45%）的活怪身上，或有多只活怪紧挨在同一条空血下（<=empty_overlap_dx）时跳过误杀
+            if best is not None and bar.empty:
+                target_mob = best[1]
+                tx, ty, tw, th = target_mob.bbox
+                tcx = tx + tw / 2.0
+                overlapping_peers = [
+                    m for m in mobs
+                    if m.track_id != target_mob.track_id and m.bbox is not None
+                    and abs((m.bbox[0] + m.bbox[2] / 2.0) - tcx) <= empty_overlap_dx
+                    and abs(m.bbox[1] - ty) <= 32.0
+                ]
+                if overlapping_peers:
+                    high_hp = (target_mob.hp_ratio is not None and float(target_mob.hp_ratio) >= empty_high_hp_min)
+                    peer_dying = any(
+                        str(p.action).lower().startswith('die') or p.hp_empty or p.track_id in killed
+                        for p in overlapping_peers
+                    )
+                    live_peer_under_bar = any(
+                        m.track_id != target_mob.track_id and m.fresh
+                        and not str(m.action).lower().startswith('die')
+                        and dx <= core_dx and core_lo <= gap <= core_hi
+                        for _, m, dx, gap in close_mobs
+                    )
+                    if high_hp or peer_dying or live_peer_under_bar:
+                        best = None
             chosen = best or nearest
             if chosen is None:
                 continue
@@ -427,11 +458,13 @@ class PerceptionEngine:
             mobs = tuple(replace(m, attack_ready=(m.first_seen is not None and
                          pkt.timestamp >= m.first_seen + float(delays.get(m.mob_id, 0)) / 1000))
                          if delays.get(m.mob_id, 0) else m for m in mobs)
+        from src.common.skills import hit_mode as _hit_mode
         attack = evaluate_attack(feet_world if projected else None, mobs,
                                  self.skill, observation.facing, projection,
                                  getattr(self.mobs, 'attack_overlap_area', 1500) *
                                  (projection.scale ** 2 if projected else 1),
-                                 error_screen=error_screen)
+                                 error_screen=error_screen,
+                                 hit_mode=_hit_mode(self.runtime_cfg))
         attack = replace(attack, inset_reason=inset_reason)
         finished=time.perf_counter()
         timings=getattr(self,'timings',None)
@@ -529,10 +562,15 @@ class PerceptionLoop(threading.Thread):
         """记下框内每只活怪第一次进框、框内变空的帧时刻；返回 (带时刻的快照, 框内是否有变化)。"""
         if not isinstance(snapshot, PerceptionSnapshot):
             return snapshot, False
+        combat_cfg = (getattr(self.engine, 'runtime_cfg', None) or {}).get('combat') or {}
+        release_empty = bool(combat_cfg.get('release_on_empty_bar', False))
+        release_die_vanish = bool(combat_cfg.get('release_on_die_vanish', True))
         present = frozenset(m.track_id for m in snapshot.mobs if m.track_id in snapshot.attack.in_range
                             and not str(m.action).lower().startswith('die'))
-        # 头顶已清空血条的怪不算框里的活怪（技能该松了），但进框时刻照留：误报撤销后接着打不重新等反应
-        live = present - {m.track_id for m in snapshot.mobs if getattr(m, 'hp_empty', False)}
+        # 满足提前松键条件的将死怪不算框里的活怪（触发 empty_since 与唤醒），但进框时刻照留：误报恢复后接着打不重新等反应
+        live = present - {m.track_id for m in snapshot.mobs
+                          if (release_empty and getattr(m, 'hp_empty', False))
+                          or (release_die_vanish and getattr(m, 'die_vanished', False))}
         since = {tid: self._in_range_since.get(tid, ts) for tid in present}
         if live:
             self._empty_since = None

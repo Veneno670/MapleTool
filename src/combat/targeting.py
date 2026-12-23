@@ -22,14 +22,19 @@ def live_mobs(perception):
 
 
 def attack_targets(perception, cfg=None):
-    """值得出手 / 接着按住技能的活怪：live_mobs 去掉头顶已清空血条、等确认死亡的怪。
-    11-25 起清空血条只算死亡迹象，要等怪消失 death_vanish_s 才确认（比首次判死晚中位约 0.68s），
-    期间还当活怪的话技能键一直按着，冰咆哮一轮 780ms，怪死后常多放一次。
-    击杀统计、追怪等仍用 live_mobs；误报（多段血）时 kill_hold_s 后撤销，恢复成目标。"""
+    """值得出手 / 接着按住技能的活怪：live_mobs 去掉已进入松键确认窗口的将死怪。
+    - release_on_empty_bar（默认关闭）：头顶已清空血条、等确认死亡的怪；
+    - release_on_die_vanish（默认开启）：亲眼见过死亡动作且已从画面消失满 die_release_vanish_s 的怪。
+    击杀统计、追怪、防丢残怪等仍用 live_mobs；若误报后怪重新露头，track 立即清除标记并恢复为目标。"""
     mobs = live_mobs(perception)
-    if cfg is not None and not (cfg.get('combat') or {}).get('release_on_empty_bar', True):
+    combat = (cfg.get('combat') or {}) if cfg is not None else {}
+    release_empty = bool(combat.get('release_on_empty_bar', False))
+    release_die_vanish = bool(combat.get('release_on_die_vanish', True))
+    if not release_empty and not release_die_vanish:
         return mobs
-    return [m for m in mobs if not m.get('hp_empty')]
+    return [m for m in mobs
+            if not (release_empty and m.get('hp_empty'))
+            and not (release_die_vanish and m.get('die_vanished'))]
 
 
 def can_attack(perception):
@@ -51,13 +56,15 @@ def mob_platform(mob, graph, tolerance):
     return p.id if p else None
 
 
-def coverage_at(mobs, x, y, skill, inset, facing=None):
-    from src.common.skills import attack_bounds, intersects
+def coverage_at(mobs, x, y, skill, inset, facing=None, *, mode='overlap', hold_hysteresis_px=0.0):
+    from src.common.skills import attack_bounds, mob_intersects
     if y is None:
         return 0
     directions = (facing,) if facing else (('left', 'right') if skill.get('needs_facing') else ('right',))
     bounds = [attack_bounds(skill, d, inset) for d in directions]
-    counts = [sum(intersects(m.get('world_bbox'), box, x, y,
-                             m.get('min_overlap_area', 0)) for m in mobs
+    counts = [sum(mob_intersects(m.get('world_bbox'), box, x, y,
+                                 m.get('min_overlap_area', 0), mode=mode,
+                                 foot_x=(float(m['world'][0]) if m.get('world') else None),
+                                 hold_hysteresis_px=hold_hysteresis_px) for m in mobs
                   if m.get('attack_ready', True)) for box in bounds]
     return min(max(counts, default=0), int(skill['mob_count']))

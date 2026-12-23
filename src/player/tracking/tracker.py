@@ -36,6 +36,8 @@ DEFAULTS = {
     'recheck_interval_s': 1.,   # 锁定但没读到名字时，隔这么久全屏核对一次
     'recheck_seen_interval_s': 5.,   # 同上，但其他线索刚确认过位置时用这个更长的间隔
     'name_margin_px': (28., 18.),   # 在预测位置周围找名字的最小范围（半宽、半高）
+    'camera_lost_name_s': .8,       # 镜头偶发对不上时，刚见过自己这么久内仍在上一脚点小范围续跟名牌，防进 0.2s 盲区
+    'camera_lost_name_margin_px': (64., 36.),
     'camera_radius_px': 48,
     'cue_error_px': {'medal': 2., 'appearance': 5.},
     'hold_error_px': 3.,        # 停稳后保持时对外报告的误差下限
@@ -401,6 +403,17 @@ class SelfTracker:
             half = (max(float(mx), error[0]+12.), max(float(my), error[1]+10.))
             origin = (predicted[0]-self.name_to_feet[0], predicted[1]-self.name_to_feet[1])
             hits = self.reader.read(frame, (origin[0]-half[0], origin[1]-half[1], tw+2*half[0], th+2*half[1]))
+            if hits:
+                return min(hits, key=lambda h: abs(h.x-origin[0])+abs(h.y-origin[1]))
+        elif (self._locked and self._last_feet is not None and self._last_seen is not None
+              and 0 <= timestamp - self._last_seen <= float(self.cfg['camera_lost_name_s'])):
+            # 镜头偶发对不上时，在上一帧脚点小范围续跟名牌（<0.3ms），避免掉进 0.2s 全屏冷却盲区清空怪物列表
+            mx, my = self.cfg['camera_lost_name_margin_px']
+            origin = (self._last_feet[0]-self.name_to_feet[0], self._last_feet[1]-self.name_to_feet[1])
+            hits = self.reader.read(frame, (origin[0]-float(mx), origin[1]-float(my), tw+2*float(mx), th+2*float(my)))
+            hits = [h for h in hits if not self._in_ui(h.x+tw/2, h.y+th/2)]
+            if len(hits) == 1:
+                return hits[0]
             if hits:
                 return min(hits, key=lambda h: abs(h.x-origin[0])+abs(h.y-origin[1]))
         # 全屏找：未锁定时用来首次锁定；锁定后隔一段时间核对一次，防止估计悄悄跑偏

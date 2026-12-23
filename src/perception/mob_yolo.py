@@ -206,12 +206,46 @@ class YoloMobDetector:
                     action = LIVE_ACTION
                 out.append(MobDetection(mob_id, box, float(score), action, float(ts),
                                         (box[0] + box[2] / 2, box[1] + box[3])))
-            return out
+            return _suppress_cross_class_dups(out)
         except Exception as exc:
             self.last_error = f"YOLO 怪物识别出错：{exc}"
             return []
         finally:
             self.last_ms = (time.perf_counter() - started) * 1000
+
+
+def _box_iou(a, b) -> float:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix1, iy1 = max(ax, bx), max(ay, by)
+    ix2, iy2 = min(ax + aw, bx + bw), min(ay + ah, by + bh)
+    iw, ih = max(0.0, ix2 - ix1), max(0.0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0.0:
+        return 0.0
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0.0 else 0.0
+
+
+def _suppress_cross_class_dups(detections: list[MobDetection], iou_thr: float = 0.75) -> list[MobDetection]:
+    """跨类别高重叠去重（2026-12-20 P13 实测：冰冻中火焰猎犬偶发同时框出 8140500 + 7130001 双叠框）。
+    只合并不同种类、同生死态且 IoU >= iou_thr 的几乎同框误检，保留置信度更高的框。
+    """
+    if len(detections) <= 1:
+        return detections
+    ordered = sorted(detections, key=lambda d: d.score, reverse=True)
+    kept: list[MobDetection] = []
+    for cand in ordered:
+        c_dead = cand.action == DEATH_ACTION
+        dup = any(
+            k.mob_id != cand.mob_id
+            and (k.action == DEATH_ACTION) == c_dead
+            and _box_iou(k.bbox, cand.bbox) >= iou_thr
+            for k in kept
+        )
+        if not dup:
+            kept.append(cand)
+    return kept
 
 
 def mob_backend(detector) -> str | None:

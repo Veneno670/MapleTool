@@ -173,6 +173,7 @@ def test_engine_projects_only_same_frame_and_exposes_json(tmp_path):
 
 def test_overlap_threshold_follows_replaced_templates_and_world_scale(tmp_path):
     e = engine(tmp_path)
+    e.runtime_cfg = {'combat': {'hit_mode': 'overlap'}}
     e.cfg['screen_to_world'] = 2
     result = e.process(observation()).brief(now=1.1)
     assert result['attack']['min_overlap_area'] == 2400

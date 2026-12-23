@@ -25,7 +25,7 @@ diagnostics:
     lost_s: 5                  # 人物识别连续不可用这么多秒也触发
 
 character:
-  name: 林皇                   # config/characters/<角色名>.yaml；模板按角色隔离
+  name: ''                     # 本机在 config/local.yaml 指定角色名，档案存于 config/characters/<角色名>.yaml；模板按角色隔离
   job: 法师（冰，雷）
 
 window:
@@ -140,7 +140,10 @@ skills:
 
 combat:                       # M5 自动战斗；仅 /combat/start 明确启动后发键
   attack_mode: hold           # 有可攻击活怪时持续按键；tap才按cast_interval_ms定时点按
-  release_on_empty_bar: true  # 11-29 怪头顶出现清空血条就不再为它按住/出手（死亡确认要等怪消失，晚中位约 0.68s，冰咆哮一轮 525ms，原来怪死后常多放一次）；误报撤销后恢复成目标
+  hit_mode: foot              # 命中判定：foot=怪物脚点横向进技能范围+纵向身体高度有交集（大怪天然自带防击退余量）；overlap=旧面积擦边
+  hold_hysteresis_px: 20.0    # 按住连打防抖：脚点模式下怪小幅退到技能边界外这么多像素（仍与外框重合）时不急着松键重按
+  release_on_empty_bar: false # 12-22 默认关闭血条判空提前松键（多段血怪血条读空误判高，易漏丝血反复补刀）
+  release_on_die_vanish: true # 12-22 方案A：亲眼见过怪物死亡动作且从画面消失满 die_release_vanish_s 后先松键，减少对着空气多放技能（击杀记账与未见死亡动作的遮挡保护仍等满 0.5s）
   knockback_hold_s: 0.5       # 按住技能时被怪撞得短暂离地（击退小跳），这么久内不松键，落地接着放（11-25：「不能出手」松键 244 次只有 39 次是长时间离地）；0=离地立即松
   attack_reaction:            # 11-28/12-04 怪进框出手反应延迟（从采集帧起算，游戏侧约再加 40ms 采集卡固有延迟，偏右对数正态）；
                               # 遵循「保出手速度 + 偏反应极限下限」：仅收敛超快极值、保住中位出手速度；enabled: false=立即出手
@@ -201,7 +204,24 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
   no_hit_reposition_casts: 3 # 连续无受击且仅技能框边缘相交时重新逼近，避免反复空打
   selection_retry_s: 2.0      # 没有目标时重试间隔（秒）
   attack_ms: 50               # 攻击逻辑键按住时长（毫秒）
-  facing_tap_ms: 30           # needs_facing=true 时方向键点按时长（毫秒）
+  facing_tap_ms: 30           # needs_facing=true 或推拉面向优化时方向键点按时长（毫秒）
+  push_facing:                # 12-20 冰咆哮等无朝向对称技能 ±21px 推拉面向优化（悬崖防吸怪、防吸到贴脸、把外缘远程怪拉回腹地）
+    enabled: true
+    push_px: 21.0             # 211042200 P13 实测：每发冰咆哮沿人物面朝方向平移怪物约 21px
+    cliff_danger_px: 135.0    # 距高成本悬崖此距离内严禁背对平台内侧怪放技能（防把怪吸到脸上撞下悬崖）
+    face_danger_px: 78.0      # 防继续把背后怪吸进此贴脸碰撞区（静止击飞实测 75~89px）
+    push_out_margin_px: 25.0  # 多血远程怪离技能边不到此距离时避免继续往外推脱框
+    pull_start_px: 125.0      # 远程怪距人物超过此距离时，背对它每发可安全拉近 21px
+    start_threshold: 180.0    # 起手出手前满足此风险降幅才点按转身（过滤边缘轻微抖动）
+    hold_threshold: 380.0     # 按住连打中须满足较高风险降幅才松键转身（保留悬崖/长手远程/明显贴脸吸怪，减少打断连发）
+    turn_cooldown_s: 2.5      # 两次起手转身最小间隔标量兜底（秒）
+    turn_cooldown_range_s: [1.80, 2.50, 4.00]       # 12-22 起手转身冷却偏右对数正态
+    hold_turn_cooldown_s: 4.5 # 按住期间两次中断转身最小间隔标量兜底
+    hold_turn_cooldown_range_s: [3.20, 4.50, 7.20]  # 12-22 按住期间中断转身冷却偏右对数正态
+    hold_min_s: 1.25          # 按住连打最短时长标量兜底（让 1~2 发技能先打满再考虑中途转身）
+    hold_min_range_s: [0.90, 1.25, 1.95]            # 12-22 按住连打中常规转身前最短按住（偏右对数正态）
+    urgent_hold_min_range_s: [0.12, 0.17, 0.28]     # 12-20 悬崖救命转身前最短按住（偏右对数正态）
+    urgent_turn_cooldown_range_s: [0.35, 0.48, 0.78] # 12-20 悬崖救命转身冷却（偏右对数正态）
   cast_recovery_ms: 525       # 一次施法动作时长（Bundle 特效 7 帧×75ms）：松开技能键后等这一次做完才按移动键；0=不等
   cast_while_walking: false   # 11-09 用户定：走着遇怪先松方向键、下一拍再按技能（全程只按一个键）。
                               # true=按下技能同时松方向键（更快），但 ESP32 下方向键自动重复中「技能↓→1ms 后方向↑」仍会让游戏漏掉松键（11-09 01:51 卡右键跌落）
@@ -233,6 +253,13 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
     hurt_step_min_hold_range_s: [0.38, 0.48, 0.72] # 12-16 靠步前最短按住偏右随机化（替代固定 0.45s）
     hurt_step_cooldown_range_s: [2.20, 2.85, 4.10] # 12-16 两次靠步冷却偏右随机化（替代固定 2.80s）
     hurt_step_avoid_px: 55.0  # 靠步落点尽量避开同层怪中心 ±55px（防一脚踩进贴身撞飞区）
+    ranged_chase_inset_px: 35.0   # 追“手比当前技能长”的远程怪时，落点把怪扣进技能框腹地至少这么深
+    ranged_engage_inset_px: 35.0  # 追远程怪途中不等刚擦边就急刹车，多走这么深（且不贴脸）再停步出手
+    ranged_step_enabled: true     # 框内有怪时，若同层框外有长手远程怪正处在其射程内，也纳入顺步靠拢一起冻住
+    whiff_step_enabled: true      # 打空自纠偏：对最外缘目标连打一段时间无血条变化、无位移也无受击反馈，自动朝目标补迈一小步
+    whiff_step_s: 2.0             # 持续按住攻击满此时长仍无击杀/掉血/位移/受击时触发打空自纠偏（约 2.5 轮冰咆哮）
+    whiff_step_px: 50.0           # 打空自纠偏单次补迈步长（px）
+    whiff_step_cooldown_s: 3.0    # 两次打空补迈最小间隔（秒），防来回抖动
     max_chase_px: null        # null=按一轮刷新走得到的距离：定点开往返算（7×走速÷2≈460px），定点关单程（≈920px）；
                               # 追击开始后一轮刷新时间内还没打到也放弃
     stand_px: 80              # 落点离怪这么远（比技能半宽近，一次走够；怪一进框就停）
@@ -249,6 +276,7 @@ combat:                       # M5 自动战斗；仅 /combat/start 明确启动
     far_gap_px: 150           # 目标离技能框边超过这么远：不会自己走进来，不等 engage_hold_s / cooldown_s 直接走（方向承诺照旧）；
                               # 11-10 实测追击里站着白等占 12% 时间。设很大（如 99999）即恢复原来的固定等待
     edge_return_px: 30        # 被怪撞出追怪范围超过这么远就边打边走回站点（合并小台阶那侧不管）；11-04 长测被连续撞退掉下左边缘
+    cliff_edge_return_px: 15  # 12-20 高成本悬崖侧收紧回撤触发线（115 - 15 = 100px > 实测最大单次击飞 89px），防落入一步悬崖区
     replan_px: 120            # 走动中怪跑到比原落点更远这么多才重派（落点变近交给进框即停）
     replan_after_s: 1.0       # 一段行走至少走这么久才允许重派
     commit_s: 1.5             # 方向承诺：这段时间内不反向追
@@ -321,6 +349,9 @@ patrol_route:                 # 指定平台巡逻（M5_FIXED_PATROL_SPEC）；�
     spawn_clear_px: 65        # 11-18 用户认可：自动站点离刷新点至少这么远（怪半宽约 28 + 人半宽约 20 + 刷新偏差 95% 档 17），
                               # 刷新点中点不满足就挪到最近的够宽空当；手动站点不挪只提示；0=不避开
     station_highest_level_only: true  # 12-17 自动确定站点时只看该平台等级最高的怪物刷新点（低级怪碰撞伤害低，避免被挤偏）
+    station_cliff_margin_px: 130      # 12-20 自动默认站点距高成本跌落悬崖边的最小防跌落安全距离（封闭墙端只需 edge_margin）
+    single_spawn_offset_px: 80        # 12-20 平台仅有 1 个最高等级刷新点时，朝平台安全内侧偏移的黄金站位距离
+    chase_cliff_margin_px: 115        # 12-20 追怪时距高成本跌落悬崖边的最小安全距离（配合 cliff_edge_return_px=15，回撤线 100px > 实测最大击飞 89px）
     spawn_contact_px: 48      # 怪物半宽 + 人物半宽：自动站点的容差和回站点触发线都收到「离刷新点仍有这么远」；
                               # 新怪第一次认出时离人这么近记 spawn_contact（理论被撞飞）
     tolerance_ratio: 0.125    # default_tolerance_px 设为 null 时才用：按可走跨度×此比例自适应
@@ -475,8 +506,8 @@ perception:
     vertical_px: 4           # 纵向（实测 p99 2.8）
     settle_s: 1.0
     long_lost_s: 2.0
-  hp_bars:                   # 怪物头顶血条辅助识别（严格全黑 fill==0.0 判空血，飘字遮挡时交由本体动作判死）
-    enabled: true
+  hp_bars:                   # 怪物头顶血条辅助识别（12-22 默认关闭：血条误判高且易干扰击杀与复打统计，统一交由 YOLO 死亡动作与原地消失兜底）
+    enabled: false
     roi_half_width: 350      # 只扫人物脚底左右这么宽
     roi_above: 260           # 脚底以上这么高（血条在怪物框顶上方约 20px）
     roi_below: 60
@@ -499,6 +530,7 @@ perception:
     max_speed: 500           # 有限速度上限 px/s
     max_dt: 0.6              # 计算速度的最大可信间隔 s
     death_vanish_s: 0.5      # 有死亡迹象（YOLO 死亡动作 / 清空血条）后，怪从画面消失满这么久才算真死；还在画面里就当受击的活怪（11-25：连续挨打时受击被连续认成死亡，「死亡标签满 0.4s」46% 过早，消失 0.5s 回放 8%）
+    die_release_vanish_s: 0.15  # 12-22 方案A：见过视觉死亡动作且怪从画面消失满此秒数后，战斗层先进入松键反应窗口（叠加 140~295ms 人类松键延迟，总计消失后约 0.30~0.45s 松手；0=关闭）
     hp_release_s: 0.6        # 11-29 第一次看到清空血条后这么久内不当出手目标（未配 hp_release_ms 时的固定回退值）
     hp_release_ms: [450, 580, 850]  # 12-04 每只怪独立抽样的空血暂放窗口（毫秒，偏右对数正态），打散原固定 600ms 复打尖峰
     death_hold_s: 1.0        # 确认死亡后保持这么久，死亡动画末尾偶尔读成活体动作也不复活（取代单平台原来的 30 秒判死）

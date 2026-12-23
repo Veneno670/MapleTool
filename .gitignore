@@ -20,6 +20,7 @@ mapletool-test-config-*/
 
 # Per-character configuration and captured identity templates stay local.
 config/characters/
+config/local.yaml
 config/local.yaml.bak
 config/local.yaml.lock
 config/bark.local.json

@@ -203,13 +203,19 @@ class SinglePlatformPatrol:
         return abs(x-point.x) <= (self.plan.tolerance_px if tolerance is None else tolerance)
 
     def pushed_out(self, x):
-        """被撞出追怪范围超过 edge_return_px（那一侧没有合并小台阶，掉下去就是真跌落）。"""
+        """被撞出追怪范围超过边距（那一侧没有合并小台阶，掉下去就是真跌落）。
+        高成本悬崖侧收紧为 cliff_edge_return_px（默认 15px，使回撤触发线距悬崖 100px > 实测最大单次击飞 89px）。
+        """
         if x is None or not math.isfinite(x):
             return False
-        left, right = self.plan.chase_bounds
+        left, right = getattr(self.plan, 'effective_chase_bounds', self.plan.chase_bounds)
         merged = {s.side for s in getattr(self.plan, 'merged_steps', ())}
+        hazards = getattr(self.plan, 'hazards', None) or {}
         margin = float(self.opts['edge_return_px'])
-        return (x < left-margin and 'left' not in merged) or (x > right+margin and 'right' not in merged)
+        cliff_margin = min(margin, float(self.opts.get('cliff_edge_return_px', 15.0)))
+        l_margin = cliff_margin if hazards.get('left') == 'cliff' else margin
+        r_margin = cliff_margin if hazards.get('right') == 'cliff' else margin
+        return (x < left - l_margin and 'left' not in merged) or (x > right + r_margin and 'right' not in merged)
 
     @property
     def flower_point(self):

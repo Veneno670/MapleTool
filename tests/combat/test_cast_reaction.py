@@ -32,6 +32,23 @@ def test_in_range_times_and_changes_are_tracked_per_live_mob():
     assert changed and snap.in_range_since == () and snap.in_range_empty_since == 1.5
 
 
+def test_die_vanished_sets_empty_since_and_preserves_in_range_since_on_recovery():
+    """12-22 方案A：唯一活怪标上 die_vanished 时立即触发 empty_since 并保留进框时刻；误报恢复时清掉 empty_since。"""
+    loop = PerceptionLoop(None, None)
+    def snap_with(mobs):
+        return PerceptionSnapshot(observation=None, self_obs=None,
+                                  mobs=tuple(mobs),
+                                  attack=AttackView(None, None, tuple(m.track_id for m in mobs), None),
+                                  processing_ms=0., error='', fresh_s=.5, stale_s=.5)
+    s1, ch1 = loop._track_in_range(snap_with([NS(track_id=7, action='move', die_vanished=False)]), 1.0)
+    assert ch1 and dict(s1.in_range_since) == {7: 1.0} and s1.in_range_empty_since is None
+    s2, ch2 = loop._track_in_range(snap_with([NS(track_id=7, action='hit_suspect', die_vanished=True)]), 1.25)
+    assert ch2 and dict(s2.in_range_since) == {7: 1.0} and s2.in_range_empty_since == 1.25
+    # 误报后怪重新露头：清掉 empty_since 且沿用原进框时刻 1.0（不重新等 sudden 延迟）
+    s3, ch3 = loop._track_in_range(snap_with([NS(track_id=7, action='stand', die_vanished=False)]), 1.35)
+    assert ch3 and dict(s3.in_range_since) == {7: 1.0} and s3.in_range_empty_since is None
+
+
 def test_snapshot_brief_carries_the_timestamps():
     snap = snapshot([1], [(1, 'move')])
     snap = PerceptionSnapshot(**{**snap.__dict__, 'in_range_since': ((1, 2.5),), 'in_range_empty_since': None})

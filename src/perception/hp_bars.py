@@ -17,8 +17,10 @@ import numpy as np
 WHITE_MIN = 225        # 近白：三通道都 ≥ 此值
 WHITE_SPREAD = 16      # 且通道差 ≤ 此值（排除浅黄/浅粉文字）
 BLACK_MAX = 24         # 黑框/空填充：三通道最大值 ≤ 此值
-GREEN_MIN = 150        # 血量填充：绿通道 ≥ 此值
+GREEN_MIN = 150        # 血量填充（绿条）：绿通道 ≥ 此值
 GREEN_MARGIN = 100     # 且比红/蓝通道都高出这么多（光效偏白/偏蓝，不满足）
+WARM_MIN = 140         # 残血填充（≤20% 变黄/橙/红）：红或绿通道 ≥ 此值
+WARM_BLUE_MARGIN = 90  # 且明显高于蓝通道（排除冰咆哮冰蓝/灰白光效、雷电蓝紫光效）
 EMPTY_DARK_MIN = .6    # 「清空」还要求填充区大部分是黑的（实测光效盖住左端时仍 ≈0.9）
 MOB_INNER_W = (46, 56)  # 内圈白框宽（实测 50）；玩家血条白框 65+
 MOB_INNER_H = (7, 8)    # 内圈白框高（实测 8，外框 10）；10-31 长测 1749 个怪物血条全是 10 高，
@@ -46,6 +48,23 @@ class HpBar:
     @property
     def empty(self) -> bool:
         return self.fill == 0.0 and self.dark >= EMPTY_DARK_MIN
+
+
+def _leading_warm_fill(cols: np.ndarray) -> np.ndarray:
+    """只保留贴着最左端（前 2 列起）连续的残血暖色列，允许最多 1 列缝隙，避免空血条右端飘字误判为残血。"""
+    out = np.zeros_like(cols, dtype=bool)
+    if cols.size == 0 or not cols[:2].any():
+        return out
+    gap = 0
+    for i, hit in enumerate(cols):
+        if hit:
+            out[i] = True
+            gap = 0
+        else:
+            gap += 1
+            if gap > 1:
+                break
+    return out
 
 
 def find_hp_bars(frame: np.ndarray, roi: tuple[int, int, int, int] | None = None,
@@ -85,11 +104,18 @@ def find_hp_bars(frame: np.ndarray, roi: tuple[int, int, int, int] | None = None
         inner = patch[2:-2, 2:-2].astype(np.int16)
         if inner.size == 0:
             continue
-        # 填充从左往右，只认血条的亮绿（实测 RGB 0,243,0）：10-31 冰咆哮的冰蓝/白色光效盖住空血条左端，
-        # 按「非黑」算会读成 0.06 而漏判。按列判断绿色占比，取列占比。
+        # 填充从左往右：高血量为亮绿（实测 RGB 0,243,0），≤20% 残血会变黄/橙/红（不再满足纯绿，
+        # 12-19 长测里 0.01~0.18 区间 0 命中、836 次误判空血导致重打占比 31%）。
+        # 残血暖色统一满足 max(r, g) 高且明显高于蓝通道，同时要求贴着最左端连续，
+        # 既兼容黄/橙/红残血，又不误认冰咆哮冰蓝/灰白光效（10-31）或空血条右端飘过的黄色伤害数字。
         b, g, r = inner[..., 0], inner[..., 1], inner[..., 2]
         green = (g >= GREEN_MIN) & (g - np.maximum(r, b) >= GREEN_MARGIN)
-        fill = float((green.mean(axis=0) >= .4).mean())
+        green_cols = green.mean(axis=0) >= .4
+        rg_max = np.maximum(r, g)
+        warm = (rg_max >= WARM_MIN) & (rg_max - b >= WARM_BLUE_MARGIN)
+        warm_cols = (green | warm).mean(axis=0) >= .4
+        filled_cols = green_cols | _leading_warm_fill(warm_cols)
+        fill = float(filled_cols.mean())
         # 其他玩家头顶血条是红色填充：不是绿色也不是黑色，不能当成「清空」
         dark = float((inner.max(axis=2) <= BLACK_MAX).mean())
         bars.append(HpBar(int(x-1+ox), int(y-1+oy), int(w+2), int(h+2), round(fill, 3), round(border, 3),

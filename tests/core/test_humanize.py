@@ -233,9 +233,6 @@ def test_new_default_humanize_ranges_are_valid():
     # 空怪松键工具侧下限 ≥140ms（叠加双机采集卡 ~40ms ≥180ms 真人红线）
     rel = cfg["combat"]["release_reaction"]["delay_ms"]
     assert rel[0] >= 140 and rel[0] < rel[1] < rel[2]
-    # 角色「林皇」冰咆哮收招配置已补齐
-    lin = yaml.safe_load((ROOT / "config/characters/林皇.yaml").read_text(encoding="utf-8"))
-    assert lin["skills"]["wz_2211002"]["cast_recovery_ms"] == 780
 
 
 def test_lie_detector_sample_resume_delay_respects_extra_and_zero_base():

@@ -8,6 +8,62 @@ from src.combat.targeting import finite_position
 
 _DEFAULT_LEVELS_PATH = Path(__file__).resolve().parents[2] / 'data' / 'mobs' / 'levels.json'
 _LEVELS_CACHE: dict[Path, tuple[int, dict[str, int]]] = {}
+_DEFAULT_ATTACKS_PATH = Path(__file__).resolve().parents[2] / 'data' / 'mobs' / 'attacks.json'
+_ATTACKS_CACHE: dict[Path, tuple[int, dict[str, dict]]] = {}
+
+
+def load_mob_attacks(path: Path | None = None) -> dict[str, dict]:
+    """读取本地怪物攻击方式与射程表（data/mobs/attacks.json）；按文件修改时间缓存，缺失时返回空表。"""
+    target = Path(path).resolve() if path is not None else _DEFAULT_ATTACKS_PATH
+    try:
+        mtime = target.stat().st_mtime_ns
+    except OSError:
+        _ATTACKS_CACHE.pop(target, None)
+        return {}
+    cached = _ATTACKS_CACHE.get(target)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    try:
+        raw = json.loads(target.read_text(encoding='utf-8'))
+        table = raw.get('mobs', raw) if isinstance(raw, dict) else {}
+        attacks = {
+            str(k): v
+            for k, v in table.items()
+            if valid_mob_id(str(k)) and isinstance(v, dict)
+        } if isinstance(table, dict) else {}
+    except (OSError, ValueError, TypeError):
+        attacks = {}
+    _ATTACKS_CACHE[target] = (mtime, attacks)
+    return attacks
+
+
+def mob_attack_range(mob_id: str | None, attacks: dict[str, dict] | None = None) -> float:
+    """怪物最大横向攻击射程（像素）；无攻击技能的纯近战怪返回 0。"""
+    if not mob_id:
+        return 0.0
+    table = load_mob_attacks() if attacks is None else attacks
+    row = table.get(str(mob_id))
+    if not isinstance(row, dict):
+        return 0.0
+    rng = row.get('max_range_px')
+    try:
+        v = float(rng)
+        return v if v > 0.0 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def is_long_range_mob(mob_id: str | None, skill_reach: float, attacks: dict[str, dict] | None = None) -> bool:
+    """判断怪物是否属于“手比当前技能长”的远程/长手怪（能在我技能范围外打到我、不会老实走进来）。"""
+    if not mob_id:
+        return False
+    table = load_mob_attacks() if attacks is None else attacks
+    row = table.get(str(mob_id))
+    if not isinstance(row, dict):
+        return False
+    rng = mob_attack_range(mob_id, table)
+    reach = max(0.0, float(skill_reach))
+    return rng > reach or (bool(row.get('ranged')) and rng >= max(120.0, reach - 10.0))
 
 
 def load_mob_levels(path: Path | None = None) -> dict[str, int]:

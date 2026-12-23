@@ -17,8 +17,8 @@ def platform():
     return Platform(2, [Foothold(2, 0, 0, 0, 200, 1000, 200, 0, 0)])
 
 
-def mob(i, x, in_range=False, vx=0., age=1., y=200.):
-    return dict(track_id=i, mob_id='5120001', world=(x, y), world_bbox=(x-25, y-60, 50, 60), fresh=True,
+def mob(i, x, in_range=False, vx=0., age=1., y=200., mob_id='4230108'):
+    return dict(track_id=i, mob_id=mob_id, world=(x, y), world_bbox=(x-25, y-60, 50, 60), fresh=True,
                 in_range=in_range, action='move', velocity=(vx, 0.), first_seen=10.-age)
 
 

@@ -19,6 +19,7 @@ class SceneCamera:
     MIN_TEXTURE = 14.   # 灰度标准差：纯色块对不出位置
     MIN_SCORE = .72     # 单块归一化相关门槛
     MAX_PATCHES = 10
+    FALLBACK_PATCHES = 20   # 首轮 10 块被动态岩浆/人物/特效盖住凑不满 3 块时，补测次优静止小块
     MIN_INLIERS = 3
     STRIDE = 8
 
@@ -65,7 +66,7 @@ class SceneCamera:
             return 0.
         return float(self._texture[row, col])
 
-    def _patches(self, shape, guess, exclude):
+    def _ranked_patches(self, shape, guess, exclude):
         fh, fw = shape
         gx, gy = int(round(guess[0])), int(round(guess[1]))
         top, bottom = int(fh*self.ui_top), int(fh*self.ui_bottom)-self.PATCH
@@ -78,6 +79,11 @@ class SceneCamera:
                 if texture > 0:
                     found.append((texture, sx, sy))
         found.sort(reverse=True)
+        return found
+
+    def _patches(self, shape, guess, exclude):
+        fh, fw = shape
+        found = self._ranked_patches(shape, guess, exclude)
         # 纹理最强的优先，但摊开到画面各处，免得全挤在一个会被特效盖住的角落
         chosen, cells = [], set()
         for texture, sx, sy in found:
@@ -90,10 +96,36 @@ class SceneCamera:
                 break
         return chosen
 
-    def locate(self, frame_gray: np.ndarray, guess, radius: int = 24, exclude=()):
-        """返回 (offset, 一致的小块数, 参与的小块数)；对不上返回 None。"""
-        patches = self._patches(frame_gray.shape[:2], guess, exclude)
-        gx, gy = int(round(guess[0])), int(round(guess[1]))
+    def _fallback_patches(self, shape, guess, exclude, primary):
+        """首轮失败时的补充小块：避开首轮已测块，按不同行/网格分散挑次优纹理块（如 211042200 避开底部动态岩浆）。"""
+        fh, fw = shape
+        used = set(primary)
+        found = [item for item in self._ranked_patches(shape, guess, exclude) if (item[1], item[2]) not in used]
+        if not found:
+            return []
+        # 先按 (行, 列) 轮询分散取，确保高纹理动态底边（岩浆）不会独占全部补测名额
+        by_row: dict[int, list[tuple[int, int]]] = {}
+        for _, sx, sy in found:
+            by_row.setdefault(sy, []).append((sx, sy))
+        chosen: list[tuple[int, int]] = []
+        # 优先取非最底行的静止平台/岩石，再补其余行
+        rows = sorted(by_row.keys())
+        idx = 0
+        while len(chosen) < self.FALLBACK_PATCHES:
+            added = False
+            for r in rows:
+                items = by_row[r]
+                if idx < len(items):
+                    chosen.append(items[idx])
+                    added = True
+                    if len(chosen) >= self.FALLBACK_PATCHES:
+                        break
+            if not added:
+                break
+            idx += 1
+        return chosen
+
+    def _match_patches(self, frame_gray: np.ndarray, patches, gx: int, gy: int, radius: int):
         h, w = self.gray.shape
         votes = []
         for sx, sy in patches:
@@ -106,15 +138,40 @@ class SceneCamera:
             _, score, _, (px, py) = cv2.minMaxLoc(scores)
             if np.isfinite(score) and score >= self.MIN_SCORE:
                 votes.append((px-radius+gx, py-radius+gy, score))
+        return votes
+
+    def _consensus(self, votes):
         if len(votes) < self.MIN_INLIERS:
             return None
         arr = np.array([v[:2] for v in votes], np.float64)
-        median = np.median(arr, axis=0)
-        inliers = np.abs(arr-median).max(axis=1) <= 1.
-        if int(inliers.sum()) < self.MIN_INLIERS or inliers.mean() < .5:
+        # 找最大一致簇（±1px 内），防止少量高分动态杂波拉偏全局中位数
+        best_inliers = None
+        best_count = 0
+        for pt in arr:
+            mask = np.abs(arr - pt).max(axis=1) <= 1.
+            cnt = int(mask.sum())
+            if cnt > best_count:
+                best_count = cnt
+                best_inliers = mask
+        if best_inliers is None or best_count < self.MIN_INLIERS or (best_count / len(votes)) < .5:
             return None
-        offset = np.round(np.median(arr[inliers], axis=0))
-        return (float(offset[0]), float(offset[1])), int(inliers.sum()), len(votes)
+        offset = np.round(np.median(arr[best_inliers], axis=0))
+        return (float(offset[0]), float(offset[1])), best_count, len(votes)
+
+    def locate(self, frame_gray: np.ndarray, guess, radius: int = 24, exclude=()):
+        """返回 (offset, 一致的小块数, 参与的小块数)；对不上返回 None。"""
+        gx, gy = int(round(guess[0])), int(round(guess[1]))
+        primary = self._patches(frame_gray.shape[:2], guess, exclude)
+        votes = self._match_patches(frame_gray, primary, gx, gy, radius)
+        found = self._consensus(votes)
+        if found is not None:
+            return found
+        # 首轮被动态岩浆/UI/特效挡住凑不满 3 块时，补测次优分散小块
+        extra = self._fallback_patches(frame_gray.shape[:2], guess, exclude, primary)
+        if extra:
+            votes.extend(self._match_patches(frame_gray, extra, gx, gy, radius))
+            return self._consensus(votes)
+        return None
 
     def world_of(self, screen, offset):
         return (screen[0]+offset[0]+self.origin[0], screen[1]+offset[1]+self.origin[1])

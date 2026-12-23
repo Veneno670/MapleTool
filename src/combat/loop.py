@@ -12,7 +12,7 @@ from src.combat.approach import cast_reposition_x
 from src.combat.grounding import GroundMonitor
 from src.combat.models import CombatStats
 from src.combat.return_metrics import ReturnMeter
-from src.combat.targeting import live_mobs, finite_position
+from src.combat.targeting import attack_targets, live_mobs, finite_position
 from src.input.humanize import HoldSampler
 from src.recovery.supervisor import RecoverySupervisor
 
@@ -120,7 +120,10 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._hold_kills = 0
         self._hold_hp_drop_seen = False
         self._hold_min_hp = {}
+        self._hold_mob_start_x = {}
         self._hold_seen_ids = set()
+        self._facing_turn_at = -1e9
+        self._pending_push_facing = None
         self._vanish_candidates = {}
         self._recent_kill_spots = deque(maxlen=32)
         self.route_source = None
@@ -469,7 +472,11 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             if not self.running:
                 return False
         if not valid:
-            self._release_cast('perception_invalid', now)
+            # 短暂感知失效先遵守 attack_min（60~130ms）最短按住保护，防刚按攻击键 1~14ms 就瞬松；
+            # 急停/失焦/测谎等由 _tick_gate 立即强松，不经过这里。
+            wait_min = getattr(self.caster, 'should_wait_min_hold', None)
+            if not (self.caster.holding and wait_min is not None and wait_min(now)):
+                self._release_cast('perception_invalid', now)
             # M4 玩家识别短时失效不取消已由 M3 小地图定位监控的移动。
             if self.worker and now-self._action_started >= self._action_timeout:
                 self._cancel_action('action_timeout')
@@ -487,7 +494,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
             held = {'left', 'right'} & self.core.driver.active
             moving = self._sweep_walking(perception)
             direction = next(iter(held)) if moving and len(held) == 1 else None
-            perception = sweep_cast_view(perception, self.cfg, direction)
+            perception = sweep_cast_view(perception, self.cfg, direction, holding=True)
         held_since = self.caster.last_cast_time if self.caster.holding else None
         self.caster.maintain(
             perception,
@@ -506,8 +513,9 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
                 self._hold_kills = 0
                 self._hold_hp_drop_seen = False
                 self._hold_min_hp = {}
+                self._hold_mob_start_x = {}
                 self._hold_seen_ids = set()
-            # 技能按着时框里的活怪算挨过打；同时跟踪新目标进框与未被伤害数字遮挡时的血条下降，重置卡怪计时
+            # 技能按着时框里的活怪算挨过打；同时跟踪新目标进框、血条下降与受击推拉位移（>=10px），重置卡怪/打空计时
             for m in perception.get('mobs', []):
                 tid = m.get('track_id')
                 if (m.get('in_range') and m.get('fresh') and isinstance(tid, int)
@@ -516,6 +524,16 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
                     if tid not in self._hold_seen_ids:
                         self._hold_seen_ids.add(tid)
                         self._hold_progress_at = now
+                    w = m.get('world')
+                    if isinstance(w, (list, tuple)) and len(w) >= 1 and isinstance(w[0], (int, float)) and math.isfinite(float(w[0])):
+                        wx = float(w[0])
+                        sx = self._hold_mob_start_x.get(tid)
+                        if sx is None:
+                            self._hold_mob_start_x[tid] = wx
+                        elif abs(wx - sx) >= 10.0:
+                            # 冰咆哮每命中一发平移 ~21px：只要目标出现 >=10px 真实位移即证实有效命中，不再误判打空
+                            self._hold_mob_start_x[tid] = wx
+                            self._hold_progress_at = now
                     hp = m.get('hp_ratio')
                     if isinstance(hp, (int, float)) and 0.0 <= float(hp) <= 1.0:
                         fhp = float(hp)
@@ -543,7 +561,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
     def _record_cast_release(self, held_since, now, perception=None):
         """统一记录 cast_release 事件并重置本轮按住统计，避免打断/停机路径漏记。"""
         rem_live = (
-            sum(1 for m in live_mobs(perception) if m.get('in_range') and not m.get('hp_empty'))
+            sum(1 for m in attack_targets(perception, self.cfg) if m.get('in_range'))
             if perception is not None else None
         )
         release_delay_s = release_latency(perception, now) if perception is not None else None
@@ -561,6 +579,7 @@ class CombatLoop(SessionMixin, ActionMixin, RecoveryMixin, RouteMixin, SweepMixi
         self._hold_kills = 0
         self._hold_hp_drop_seen = False
         self._hold_min_hp.clear()
+        self._hold_mob_start_x.clear()
         self._hold_seen_ids.clear()
 
     def _release_cast(self, reason: str, now: float | None = None, perception=None):

@@ -141,3 +141,95 @@ def test_widened_window_does_not_guess_between_two_mobs():
     tracker = MobTracker({})
     mobs = tracker.update([_det(57, 60, 1.), _det(78, 60, 1.)], 1.)
     assert _apply(mobs, tracker) == {57: DEATH_SUSPECT_ACTION, 78: 'move'}
+
+
+def _synth_bar_image(fill_cols_bgr: list[tuple[int, int, tuple[int, int, int]]]) -> np.ndarray:
+    """构造一张含 52×10 标准怪物血条（外黑内白，48×6 填充区）的合成图，血条位于 (20, 20)。"""
+    img = np.full((80, 120, 3), 40, dtype=np.uint8)
+    x, y = 20, 20
+    img[y:y+10, x:x+52] = (0, 0, 0)         # 外圈 1px 黑框 + 内部黑底
+    img[y+1:y+9, x+1:x+51] = (243, 243, 243) # 内圈 1px 白框
+    img[y+2:y+8, x+2:x+50] = (0, 0, 0)       # 48×6 填充区先清空
+    for start, end, bgr in fill_cols_bgr:
+        img[y+2:y+8, x+2+start:x+2+end] = bgr
+    return img
+
+
+def test_low_hp_warm_bars_are_not_treated_as_empty():
+    """12-19 长测：怪物 ≤20% 残血变红/橙/黄时，不能因为没有纯绿就判成空血条。"""
+    cases = [
+        ((0, 0, 243), 1),      # 1px 丝血亮红
+        ((15, 20, 165), 4),    # 4px 偏暗红
+        ((0, 140, 255), 6),    # 6px 橙色
+        ((0, 243, 255), 9),    # 9px 亮黄（~19%）
+        ((0, 230, 140), 10),   # 10px 黄绿过渡（~21%）
+    ]
+    for bgr, cols in cases:
+        (bar,) = find_hp_bars(_synth_bar_image([(0, cols, bgr)]))
+        assert not bar.empty, f'bgr={bgr} cols={cols} 被误判空血'
+        assert abs(bar.fill - cols / 48) < 0.002
+
+
+def test_yellow_damage_on_right_edge_does_not_mask_empty_bar_or_inflate_low_hp():
+    # 真空血条右端擦到黄色伤害字：左端仍是黑的，照常判空血
+    (empty_bar,) = find_hp_bars(_synth_bar_image([(38, 44, (0, 240, 255))]))
+    assert empty_bar.fill == 0.0 and empty_bar.empty
+
+    # 残血 5px 红条 + 右端擦到黄色伤害字：只计左侧 5px，不把右端黄字算进血量
+    (low_bar,) = find_hp_bars(_synth_bar_image([(0, 5, (0, 0, 243)), (38, 44, (0, 240, 255))]))
+    assert not low_bar.empty and abs(low_bar.fill - 5 / 48) < 0.002
+
+
+def test_ice_blue_or_white_glow_on_left_still_reads_empty():
+    for glow_bgr in ((255, 190, 90), (220, 220, 220), (240, 120, 150)):
+        (bar,) = find_hp_bars(_synth_bar_image([(0, 6, glow_bgr)]))
+        assert bar.fill == 0.0 and bar.empty
+
+
+def test_low_hp_red_bar_updates_hp_ratio_and_keeps_mob_alive():
+    """接入验证：20% 以下残血红条应更新 hp_ratio，而非触发 DEATH_SUSPECT_ACTION 导致提前松键。"""
+    img = _synth_bar_image([(0, 6, (0, 0, 243))])  # 血条 (20,20,52,10)，中心 x=46, bottom=30
+    tracker = MobTracker({})
+    # 怪物框放在血条正下方 20px：x=20, y=50, w=52 -> 中心 x=46, gap=20
+    mobs = tracker.update([_det(20, 50, 1.)], 1.)
+    observation = SimpleNamespace(packet=SimpleNamespace(image=img, timestamp=1., frame_id=1),
+                                  context=SimpleNamespace(mode='stationary'))
+    me = SimpleNamespace(position='visual', feet_screen=(60., 70.))
+    (mob,) = PerceptionEngine._apply_hp_bars(_engine(tracker), observation, me, mobs)
+    assert mob.action == 'move'
+    assert mob.hp_ratio is not None and abs(mob.hp_ratio - 6 / 48) < 0.002
+    assert not mob.hp_empty
+
+
+def test_overlapping_empty_bar_does_not_misbind_to_healthy_peer():
+    """重影防错绑：两只怪几乎重叠（横向 < 20px）时，不能把旁边死怪的空血条错绑给 79% 血的健康怪。"""
+    # 1. 先让 mob A 读到 79% 血条（38/48 绿条），然后 mob B 贴在旁边 2px 处进入死怪态，
+    #    同位置出现空血条 -> mob A 不得被标记 hp_empty 或 DEATH_SUSPECT_ACTION
+    healthy_img = _synth_bar_image([(0, 38, (0, 220, 0))])
+    empty_img = _synth_bar_image([])
+    tracker = MobTracker({})
+    engine = _engine(tracker)
+    me = SimpleNamespace(position='visual', feet_screen=(60., 70.))
+
+    mobs1 = tracker.update([_det(20, 50, 1.0)], 1.0)
+    obs1 = SimpleNamespace(packet=SimpleNamespace(image=healthy_img, timestamp=1.0, frame_id=1),
+                           context=SimpleNamespace(mode='stationary'))
+    (a1,) = PerceptionEngine._apply_hp_bars(engine, obs1, me, mobs1)
+    assert a1.hp_ratio is not None and a1.hp_ratio > 0.75
+
+    # 下一帧：旁边 2px 多出一只同高怪物，血条位置变为全黑空血条
+    mobs2 = tracker.update([_det(20, 50, 1.1), _det(22, 50, 1.1)], 1.1)
+    obs2 = SimpleNamespace(packet=SimpleNamespace(image=empty_img, timestamp=1.1, frame_id=2),
+                           context=SimpleNamespace(mode='stationary'))
+    out = PerceptionEngine._apply_hp_bars(engine, obs2, me, mobs2)
+    by_x = {int(m.bbox[0]): m for m in out}
+    assert not by_x[20].hp_empty and by_x[20].action == 'move'
+
+    # 单独一只残血怪（没有重叠同行）正常绑定空血条
+    tracker_solo = MobTracker({})
+    engine_solo = _engine(tracker_solo)
+    solo_mobs = tracker_solo.update([_det(20, 50, 2.0)], 2.0)
+    obs_solo = SimpleNamespace(packet=SimpleNamespace(image=empty_img, timestamp=2.0, frame_id=3),
+                               context=SimpleNamespace(mode='stationary'))
+    (solo_out,) = PerceptionEngine._apply_hp_bars(engine_solo, obs_solo, me, solo_mobs)
+    assert solo_out.action == DEATH_SUSPECT_ACTION and solo_out.hp_ratio == 0.0
